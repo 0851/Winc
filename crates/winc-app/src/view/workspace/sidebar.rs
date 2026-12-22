@@ -69,6 +69,7 @@ pub(in crate::view) fn draw_sidebar(app: &mut App, frame: &mut Frame<'_>) {
     }
 
     draw_project_header(app, frame);
+    open_editors::draw_open_editors(app, frame);
     draw_tree(app, frame);
     if !app.outline_docked() {
         outline::draw_outline(app, frame);

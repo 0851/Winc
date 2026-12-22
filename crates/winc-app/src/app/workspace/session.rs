@@ -371,6 +371,7 @@ impl App {
         if let Some(session) = session.as_ref() {
             self.restore_lsp_origins(&session.lsp_origins);
             self.restore_recent_files(&session.recent_files);
+            self.panels.open_editors.visible = session.open_editors;
         }
     }
 
@@ -403,6 +404,7 @@ impl App {
         if let Some(session) = session.as_ref() {
             self.restore_lsp_origins(&session.lsp_origins);
             self.restore_recent_files(&session.recent_files);
+            self.panels.open_editors.visible = session.open_editors;
         }
         if session
             .as_ref()
@@ -727,6 +729,7 @@ impl App {
         }
         let sidebar_hidden = !self.panels.sidebar.visible;
         let outline_open = self.panels.outline.open;
+        let open_editors = self.panels.open_editors.visible;
         let outline_height = self.panels.outline.height;
         let locked = (self.editor.documents.iter()).filter(|doc| doc.is_locked());
         let readonly = locked.filter_map(|doc| doc.path.clone()).collect();
@@ -795,6 +798,7 @@ impl App {
                 readonly_all,
                 sidebar_hidden,
                 outline_open,
+                open_editors,
                 outline_height,
                 window,
                 panes,

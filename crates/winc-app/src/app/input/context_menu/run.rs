@@ -797,11 +797,15 @@ impl App {
                 MenuCommand::NewSshTerminal => self.open_terminal_host_picker(),
                 _ => {}
             },
-            MenuTarget::TreeTools => {
-                if let Some(tool) = tree_tool_of(command) {
-                    self.run_tree_tool(tool);
+            MenuTarget::TreeTools => match command {
+                MenuCommand::ToggleOpenEditors => self.toggle_open_editors_visible(),
+                MenuCommand::ToggleOutlineSection => self.toggle_outline_section(),
+                _ => {
+                    if let Some(tool) = tree_tool_of(command) {
+                        self.run_tree_tool(tool);
+                    }
                 }
-            }
+            },
             // 目录菜单的文件直接打开（`PopupRow::Entry`），片段与插件按钮菜单的命令在开头处理。
             MenuTarget::Folder | MenuTarget::Snippet(_) | MenuTarget::PluginOverflow => {}
         }

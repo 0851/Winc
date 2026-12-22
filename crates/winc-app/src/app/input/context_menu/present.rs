@@ -181,6 +181,12 @@ impl App {
             MenuTarget::AuxTab(tab)
         } else if self.outline_header_context_target(x, y) {
             MenuTarget::OutlineHeader
+        } else if self.layout.open_editors.contains(x, y)
+            && let Some(
+                crate::app::OpenEditorTarget::Row(id) | crate::app::OpenEditorTarget::Close(id),
+            ) = winc_layout::hit(&self.hits.open_editors, x, y)
+        {
+            MenuTarget::Tab(id)
         } else if let Some(id) = self.terminal_tab_context_target(x, y) {
             MenuTarget::TerminalTab(id)
         } else if let Some((id, block)) = self.terminal_context_target(x, y) {
@@ -1452,9 +1458,9 @@ impl App {
         }
     }
 
-    /// 文件树工具栏「⋯」的菜单：列出收起的各个工具，按工具栏中的顺序排列。
+    /// 文件树工具栏「⋯」的菜单：列出收起的各个工具，以及「已打开的编辑器」「大纲」等视图开关。
     pub(super) fn tree_tools_menu(&self) -> Vec<MenuEntry> {
-        winc_layout::folded_tools(self.hits.tree_tools.len())
+        let mut entries: Vec<MenuEntry> = winc_layout::folded_tools(self.hits.tree_tools.len())
             .iter()
             .map(|&tool| {
                 let command = match tool {
@@ -1466,7 +1472,15 @@ impl App {
                 };
                 MenuEntry::Item(command, true)
             })
-            .collect()
+            .collect();
+        if !entries.is_empty() {
+            entries.push(MenuEntry::Separator);
+        }
+        entries.push(MenuEntry::Item(MenuCommand::ToggleOpenEditors, true));
+        if !self.outline_docked() {
+            entries.push(MenuEntry::Item(MenuCommand::ToggleOutlineSection, true));
+        }
+        entries
     }
 
     /// 处理对项目名的点击：在项目名下方弹出最近项目菜单。

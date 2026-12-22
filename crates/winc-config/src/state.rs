@@ -321,6 +321,8 @@ pub struct Session {
     pub sidebar_hidden: bool,
     /// 左侧文件树下方的大纲是否展开；没有记录过的目录为 `false`。
     pub outline_open: bool,
+    /// 左侧文件树上方的「已打开的编辑器」面板是否显示；默认关闭。
+    pub open_editors: bool,
     /// 左侧大纲展开时的高度（逻辑像素）；0 表示默认值。
     pub outline_height: f32,
     /// 开着这个目录的窗口关闭时的大小和位置；没有记录时用 [`State::window`]。

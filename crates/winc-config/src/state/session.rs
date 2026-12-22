@@ -153,6 +153,9 @@ pub(super) fn session_json(session: &Session) -> Json {
     if session.outline_open {
         items.push(("outlineOpen", Json::Bool(true)));
     }
+    if session.open_editors {
+        items.push(("openEditors", Json::Bool(true)));
+    }
     if session.outline_height > 0.0 {
         items.push((
             "outlineHeight",
@@ -356,6 +359,7 @@ pub(super) fn read_session(
         project: s.get("project").and_then(Json::as_str).map(PathBuf::from),
         sidebar_hidden: (s.get("sidebarHidden").and_then(Json::as_bool)).unwrap_or(false),
         outline_open: (s.get("outlineOpen").and_then(Json::as_bool)).unwrap_or(false),
+        open_editors: (s.get("openEditors").and_then(Json::as_bool)).unwrap_or(false),
         outline_height: (s.get("outlineHeight").and_then(Json::as_number))
             .filter(|n| n.is_finite() && *n > 0.0)
             .map_or(0.0, |n| n as f32),

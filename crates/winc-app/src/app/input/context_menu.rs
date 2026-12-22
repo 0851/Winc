@@ -797,6 +797,10 @@ pub enum MenuCommand {
     TreeCollapseAll,
     /// 文件树工具栏的「⋯」：定位当前文件。
     TreeLocate,
+    /// 文件树工具栏的「⋯」：显示或隐藏「已打开的编辑器」面板。
+    ToggleOpenEditors,
+    /// 文件树工具栏的「⋯」：展开或收起「大纲」面板。
+    ToggleOutlineSection,
     /// 打开文件树的过滤框。
     TreeFilter,
     SelectAll,
