@@ -176,6 +176,7 @@ impl Action {
             MoveLinesDown => t!("cmd-move-lines-down"),
             CopyLinesUp => t!("cmd-copy-lines-up"),
             CopyLinesDown => t!("cmd-copy-lines-down"),
+            DuplicateLineOrSelection => t!("cmd-duplicate-line-or-selection"),
             JoinLines => t!("cmd-join-lines"),
             ExpandSelection => t!("cmd-expand-selection"),
             ShrinkSelection => t!("cmd-shrink-selection"),

@@ -154,6 +154,7 @@ impl Action {
             | MoveLinesDown
             | CopyLinesUp
             | CopyLinesDown
+            | DuplicateLineOrSelection
             | JoinLines
             | ExpandSelection
             | ShrinkSelection

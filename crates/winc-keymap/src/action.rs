@@ -237,6 +237,8 @@ pub enum Action {
     MoveLinesDown,
     CopyLinesUp,
     CopyLinesDown,
+    /// 重复选中的文字，没有选区时向下复制整行。
+    DuplicateLineOrSelection,
     JoinLines,
     ExpandSelection,
     ShrinkSelection,

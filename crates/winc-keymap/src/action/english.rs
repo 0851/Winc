@@ -162,6 +162,7 @@ impl Action {
             MoveLinesDown => "Move Line Down",
             CopyLinesUp => "Copy Line Up",
             CopyLinesDown => "Copy Line Down",
+            DuplicateLineOrSelection => "Duplicate Line or Selection",
             JoinLines => "Join Lines",
             ExpandSelection => "Expand Selection",
             ShrinkSelection => "Shrink Selection",

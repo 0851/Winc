@@ -187,6 +187,7 @@ pub const ACTIONS: &[Action] = {
         MoveLinesDown,
         CopyLinesUp,
         CopyLinesDown,
+        DuplicateLineOrSelection,
         JoinLines,
         ExpandSelection,
         ShrinkSelection,

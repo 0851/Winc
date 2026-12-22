@@ -145,6 +145,8 @@ pub enum Command {
         /// 是否向下复制。
         down: bool,
     },
+    /// 把选中的文字重复一份，紧接在选区之后并选中。没有选区时向下复制整行。
+    Duplicate,
     /// 把选中的文字拖放到位置 `at`（字符偏移）：`copy` 为真时复制，否则移动。
     DropText {
         /// 放下的位置（字符偏移）。
@@ -263,7 +265,9 @@ impl Document {
             self.record_cursors();
         }
 
-        if self.has_cursors() && !matches!(command, Command::Undo | Command::Redo) {
+        // `Command::Duplicate` 的事务已包含全部选区。
+        let whole = matches!(command, Command::Undo | Command::Redo | Command::Duplicate);
+        if self.has_cursors() && !whole {
             self.execute_each(command, page_lines, tab_width, auto_pairs);
         } else {
             self.execute_one(command, page_lines, tab_width, auto_pairs);
@@ -605,6 +609,7 @@ impl Document {
             Command::DeleteLine => edit::delete_lines(text, sel),
             &Command::MoveLines { down } => edit::move_lines(text, sel, down),
             &Command::CopyLines { down } => Some(edit::copy_lines(text, sel, down, &options)),
+            Command::Duplicate => Some(self.duplicate()),
             &Command::DropText { at, copy } => edit::drop_text(text, sel, at, copy),
             &Command::ChangeCase(case) => transform::change_case(text, sel, case),
             Command::TransposeChars => transform::transpose(text, sel),

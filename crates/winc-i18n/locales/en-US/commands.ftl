@@ -163,6 +163,7 @@ cmd-move-lines-up = Move Line Up
 cmd-move-lines-down = Move Line Down
 cmd-copy-lines-up = Copy Line Up
 cmd-copy-lines-down = Copy Line Down
+cmd-duplicate-line-or-selection = Duplicate Line or Selection
 cmd-join-lines = Join Lines
 cmd-expand-selection = Expand Selection
 cmd-shrink-selection = Shrink Selection

@@ -163,6 +163,7 @@ cmd-move-lines-up = 向上移动行
 cmd-move-lines-down = 向下移动行
 cmd-copy-lines-up = 向上复制行
 cmd-copy-lines-down = 向下复制行
+cmd-duplicate-line-or-selection = 重复行或所选内容
 cmd-join-lines = 合并行
 cmd-expand-selection = 扩大选区
 cmd-shrink-selection = 缩小选区

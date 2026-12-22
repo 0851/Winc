@@ -383,8 +383,13 @@ const IDS: &[(Action, &[&str], &[&str])] = &[
     (CopyLinesUp, &[], &["editor.action.copyLinesUpAction"]),
     (
         CopyLinesDown,
-        &["EditorDuplicate", "EditorDuplicateLines"],
+        &["EditorDuplicateLines"],
         &["editor.action.copyLinesDownAction"],
+    ),
+    (
+        DuplicateLineOrSelection,
+        &["EditorDuplicate"],
+        &["editor.action.duplicateSelection"],
     ),
     (
         JoinLines,

@@ -365,6 +365,11 @@ impl App {
             MoveLinesDown => editing(self, Command::MoveLines { down: true }),
             CopyLinesUp => editing(self, Command::CopyLines { down: false }),
             CopyLinesDown => editing(self, Command::CopyLines { down: true }),
+            // Vim 的行选择到达末行时不含换行符，按整行复制，副本才另起一行。
+            DuplicateLineOrSelection if self.vim_linewise_caret().is_some() => {
+                editing(self, Command::CopyLines { down: true });
+            }
+            DuplicateLineOrSelection => editing(self, Command::Duplicate),
             JoinLines => editing(self, Command::JoinLines),
             ExpandSelection => editing(self, Command::ExpandSelection),
             ShrinkSelection => editing(self, Command::ShrinkSelection),
