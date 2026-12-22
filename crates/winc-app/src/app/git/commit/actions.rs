@@ -883,6 +883,10 @@ impl App {
         let Some((restore, added, trash)) = self.status_in(&root, sort) else {
             return;
         };
+        // 先等待本机正在进行的后台保存完成，避免回滚或移入废纸篓期间旧的保存晚一步把文件重新写出。
+        if !winc_backend::is_remote(&root) {
+            self.wait_for_saves();
+        }
         let current = self.git.root.as_deref() == Some(root.as_path());
         let count = paths.len() + partial.len();
         let only_trash = restore.is_empty() && added.is_empty() && partial.is_empty();
