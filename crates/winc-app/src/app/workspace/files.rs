@@ -347,10 +347,12 @@ impl App {
         let id = self.editor.documents[index].id;
         let pinned = self.editor.documents[index].is_pinned();
         let added = self.editor.tab_count() > count;
-        if added && let Some(origin) = origin {
-            match origin {
-                OpenOrigin::Lsp(source) => self.record_lsp_origin(id, source),
-                OpenOrigin::Debug => self.debug.record_opened(id),
+        if let Some(origin) = origin {
+            match (added, origin) {
+                (true, OpenOrigin::Lsp(source)) => self.record_lsp_origin(id, source),
+                (false, OpenOrigin::Lsp(source)) => self.rebind_lsp_origin(id, source),
+                (true, OpenOrigin::Debug) => self.debug.record_opened(id),
+                (false, OpenOrigin::Debug) => {}
             }
         }
         // 从别的窗格带入固定标签时，原标签的下标可能已经改变。
@@ -714,8 +716,9 @@ impl App {
                 return;
             }
             if let Some(doc) = self.editor.document_mut(id) {
-                doc.title = Some(name);
+                doc.untitled_name = Some(name.clone());
             }
+            self.editor.redetect_document_language(id, &name);
             self.update_window_title();
             self.relayout();
             self.request_redraw();
@@ -886,9 +889,19 @@ impl App {
         if doc.path.is_some() {
             return doc.name().into_owned();
         }
-        let stem = doc.untitled_name.as_deref().unwrap_or("untitled");
         let language = doc.highlighter.language();
-        (language.file_name(stem)).unwrap_or_else(|| format!("{stem}.txt"))
+        if let Some(name) = doc.untitled_name.as_deref() {
+            if Path::new(name).extension().is_some()
+                || language
+                    .file_names
+                    .iter()
+                    .any(|&exact| exact.eq_ignore_ascii_case(name))
+            {
+                return name.to_owned();
+            }
+            return (language.file_name(name)).unwrap_or_else(|| format!("{name}.txt"));
+        }
+        (language.file_name("untitled")).unwrap_or_else(|| "untitled.txt".to_owned())
     }
 
     /// 新建未命名文档并切换到该文档。

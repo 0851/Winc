@@ -97,7 +97,11 @@ impl App {
                 false => winc_editor::wsl::home_dir(&path),
             };
             let homes = home_spellings(home);
-            let root = winc_lsp::root_for(&path, language, folder.as_deref(), &homes, ROOT_FS);
+            let (root, fallback_root) =
+                match winc_lsp::root_info(&path, language, folder.as_deref(), &homes, ROOT_FS) {
+                    Some((root, fallback)) => (Some(root), fallback),
+                    None => (None, false),
+                };
             let missing = needs.as_deref().and_then(|needs| {
                 let dir = root.as_deref().or(path.parent())?;
                 server_missing(&formatter, dir, needs, bins.as_deref())
@@ -240,6 +244,7 @@ impl App {
                 epoch,
                 start,
                 navigated: false,
+                fallback_root,
                 servers,
                 missing,
                 selection_warning,
@@ -358,6 +363,15 @@ impl App {
                 }
             }
             (None, Startup::Manual) => self.lsp_start_found(id),
+            (_, Startup::Origin(keys)) => {
+                for key in keys {
+                    if self.auto_starts_lsp(&key) {
+                        self.start_lsp(key, None);
+                    } else {
+                        self.offer_lsp(key);
+                    }
+                }
+            }
         }
         self.sync_lsp_documents();
         self.request_redraw();

@@ -132,6 +132,8 @@ pub struct Probe {
     start: bool,
     /// 文件通过根目录外的导航结果打开，复用上级目录的服务器时须核对主机。
     navigated: bool,
+    /// 查找得到的根目录仅为无项目/仓库标记时退回的文件父目录。
+    fallback_root: bool,
     /// 各条命令的查找结果按配置顺序排列，Vue 的配套服务器追加在末尾。
     servers: Vec<Found>,
     /// 提供服务器的插件需要而找不到的程序，这时各条命令都不查找。
@@ -921,7 +923,11 @@ impl App {
         for delivery in mail {
             match delivery {
                 Delivery::Changed(key) => {
-                    redraw |= active.is_some_and(|id| self.lsp.uses(id, &key));
+                    let resolved = self.resolve_waiting_lsp_origins(&key);
+                    redraw |= resolved || active.is_some_and(|id| self.lsp.uses(id, &key));
+                    if resolved {
+                        self.sync_lsp_documents();
+                    }
                     self.workspace_symbols_server_changed(&key);
                 }
                 Delivery::Detached { key, restart } => {

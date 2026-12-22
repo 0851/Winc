@@ -142,6 +142,16 @@ impl App {
             self.cancel_markdown_block_drag();
             return;
         }
+        if matches!(event.logical_key, Key::Named(NamedKey::Escape)) && self.tab_dragging() {
+            self.cancel_tab_drag();
+            return;
+        }
+        if matches!(event.logical_key, Key::Named(NamedKey::Escape))
+            && self.dragged_terminal_id().is_some()
+        {
+            self.cancel_terminal_tab_drag();
+            return;
+        }
 
         // 「⋯」菜单打开时，按任意键（单独按修饰键除外）都会先关闭菜单；按的是 `Esc` 时只关闭
         // 菜单，不再继续处理。

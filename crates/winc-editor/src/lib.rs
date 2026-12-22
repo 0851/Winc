@@ -837,7 +837,13 @@ impl Editor {
         let Some(doc) = self.active.and_then(|index| self.documents.get_mut(index)) else {
             return false;
         };
-        let Some(name) = doc.path.as_deref().and_then(file_name).map(Cow::into_owned) else {
+        let Some(name) = doc
+            .path
+            .as_deref()
+            .and_then(file_name)
+            .map(Cow::into_owned)
+            .or_else(|| doc.untitled_name.clone())
+        else {
             return false;
         };
         doc.reset_detected_language(&name, self.file_associations.as_deref())
