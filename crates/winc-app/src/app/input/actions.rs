@@ -1130,7 +1130,8 @@ impl App {
     /// 打开文件树中选中的条目：目录切换展开状态，文件在编辑区打开，选中了多项时打开其中的
     /// 各个文件。
     ///
-    /// `keep_focus` 为真时焦点保留在文件树，便于继续用方向键选择下一项。
+    /// `keep_focus` 为真时焦点保留在文件树，便于继续用方向键选择下一项；启用预览标签时在
+    /// 预览标签中打开。
     fn open_selected(&mut self, keep_focus: bool) {
         let Some(ws) = &self.editor.workspace else {
             return;
@@ -1149,7 +1150,11 @@ impl App {
         }
         let path = entry.path.clone();
         self.editor.choose_spelling(&path);
-        self.open_path(&path);
+        if keep_focus && self.preview_on_click() {
+            self.preview_path(&path);
+        } else {
+            self.open_path(&path);
+        }
         // 预览后焦点留在文件树；文件树没有显示时（从命令面板执行）焦点留在打开的编辑区。
         if keep_focus
             && self.panels.sidebar.visible
