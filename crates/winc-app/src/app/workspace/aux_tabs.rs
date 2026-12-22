@@ -237,6 +237,38 @@ impl App {
         }
     }
 
+    /// 面板的位置改变之后调用：同一面板中选中的辅助标签多于一个时，只留下标签栏上最后的一个。
+    pub(in crate::app) fn keep_one_aux_tab(&mut self) {
+        let result = AuxTab::Result(self.search_dialog.pinned);
+        for dock in Dock::ALL {
+            let mut kept = false;
+            for tab in self.aux_tabs_in(dock).into_iter().rev() {
+                let selected = match tab {
+                    AuxTab::Outline => &mut self.panels.outline.in_panel,
+                    AuxTab::Debug => &mut self.debug.panel.in_panel,
+                    AuxTab::Problems => &mut self.lsp.panel.in_panel,
+                    AuxTab::Result(_) if tab == result => &mut self.search_dialog.in_panel,
+                    AuxTab::Result(_) => continue,
+                };
+                *selected &= !kept;
+                kept |= *selected;
+            }
+        }
+        self.leave_hidden_aux_tab();
+    }
+
+    /// 焦点所在的辅助标签已不再显示时交还编辑区。
+    fn leave_hidden_aux_tab(&mut self) {
+        let left = match self.focus {
+            Focus::Outline => self.outline_docked() && !self.outline_tab_shown(),
+            Focus::Debug => !self.debug_tab_shown() && !self.problems_tab_shown(),
+            _ => self.focus_in_docked_search() && !self.docked_search_shown(),
+        };
+        if left {
+            self.set_focus(Focus::Editor);
+        }
+    }
+
     /// 关闭辅助标签 `tab`：大纲放回文件树下方，其他标签关掉。
     pub(in crate::app) fn close_aux_tab(&mut self, tab: AuxTab) {
         match tab {
@@ -328,15 +360,7 @@ impl App {
         if let Some(&next) = self.aux_tabs_in(dock).last() {
             return self.show_aux_tab(next);
         }
-        // 焦点所在的辅助标签已不再显示时交还编辑区。
-        let left = match self.focus {
-            Focus::Outline => self.outline_docked() && !self.outline_tab_shown(),
-            Focus::Debug => !self.debug_tab_shown() && !self.problems_tab_shown(),
-            _ => self.focus_in_docked_search() && !self.docked_search_shown(),
-        };
-        if left {
-            self.set_focus(Focus::Editor);
-        }
+        self.leave_hidden_aux_tab();
         self.leave_dock(dock);
         self.relayout();
         self.request_redraw();

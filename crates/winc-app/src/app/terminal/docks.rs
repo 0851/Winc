@@ -508,6 +508,7 @@ impl App {
         self.config.terminal_right = Some(!self.terminal_right());
         self.save_config();
         self.terminal_position_changed();
+        self.keep_one_aux_tab();
         self.relayout();
         self.remember_session();
         self.request_redraw();
