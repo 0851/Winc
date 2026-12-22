@@ -51,6 +51,7 @@ pub(crate) mod running;
 pub(crate) mod save_commands;
 mod scaffold;
 pub(crate) mod secrets;
+pub(crate) mod section_pages;
 mod settings;
 mod shortcuts;
 pub(crate) mod sidebar_pages;

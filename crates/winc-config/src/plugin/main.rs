@@ -96,6 +96,8 @@ pub struct Page {
     pub preview: Option<Preview>,
     /// 是否显示在侧栏。
     pub sidebar: bool,
+    /// 是否作为收缩栏显示在文件视图底部。
+    pub section: bool,
     /// 是否显示在编辑区右边的面板。
     pub panel: bool,
     /// 是否作为标签显示在终端所在的停靠栏中。
@@ -328,6 +330,7 @@ impl Page {
         let opens = read_patterns(item, "opens").map_err(|issue| issue.at("opens"))?;
         let place = optional_choice(item, "where", PAGE_PLACES)?;
         let sidebar = place == Some("sidebar");
+        let section = place == Some("section");
         let panel = place == Some("panel");
         let dock = place == Some("dock");
         let preview = match (place, item.get("preview")) {
@@ -338,7 +341,7 @@ impl Page {
             (_, Some(_)) => return Err(Issue::from(Reason::Exclusive("where")).at("preview")),
             _ => None,
         };
-        if (sidebar || panel || dock || preview.is_some()) && !opens.is_empty() {
+        if (sidebar || section || panel || dock || preview.is_some()) && !opens.is_empty() {
             return Err(Issue::from(Reason::Exclusive("where")).at("opens"));
         }
         let icon = (item.get("icon").map(button_icon).transpose()).map_err(|i| i.at("icon"))?;
@@ -348,6 +351,7 @@ impl Page {
             opens,
             preview,
             sidebar,
+            section,
             panel,
             dock,
             icon,

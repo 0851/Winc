@@ -150,6 +150,7 @@ impl App {
                 | Drag::TerminalGroupSplit { .. }
                 | Drag::TerminalListEdge { .. }
                 | Drag::OutlineDivider { .. }
+                | Drag::SectionDivider { .. }
                 | Drag::CommitDrawerDivider { .. }
         );
         let persist_layout = matches!(
@@ -157,6 +158,7 @@ impl App {
             Drag::TerminalDivider { .. }
                 | Drag::TerminalListEdge { .. }
                 | Drag::OutlineDivider { .. }
+                | Drag::SectionDivider { .. }
         );
         if matches!(self.pointer.drag, Drag::TerminalDivider { .. }) {
             self.terminal_dragging(false);

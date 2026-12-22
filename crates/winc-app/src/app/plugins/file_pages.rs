@@ -263,6 +263,7 @@ impl App {
                 opens: opens.iter().map(|&each| each.to_owned()).collect(),
                 preview: None,
                 sidebar: false,
+                section: false,
                 panel: false,
                 dock: false,
                 icon: None,

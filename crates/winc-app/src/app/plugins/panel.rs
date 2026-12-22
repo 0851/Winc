@@ -164,9 +164,10 @@ impl App {
         self.panel_page_area().contains(x, y).then_some(doc)
     }
 
-    /// 窗口坐标 (`x`, `y`) 落在侧栏、面板或终端停靠栏正在显示的页面内时返回页面的标识。
+    /// 窗口坐标 (`x`, `y`) 落在侧栏、收缩栏、面板或终端停靠栏正在显示的页面内时返回页面的标识。
     pub(in crate::app) fn docked_page_at(&self, x: f32, y: f32) -> Option<DocumentId> {
         self.sidebar_page_at(x, y)
+            .or_else(|| self.section_page_at(x, y))
             .or_else(|| self.panel_page_at(x, y))
             .or_else(|| self.dock_page_at(x, y))
     }

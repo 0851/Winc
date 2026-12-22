@@ -27,6 +27,7 @@ workspace-tree-tool-locate = 定位目前檔案
 workspace-sidebar-files = 檔案
 workspace-sidebar-search = 搜尋
 workspace-outline-title = 大綱
+workspace-outline-show = 顯示大綱
 workspace-aux-move-bottom = 移到下方輔助欄
 workspace-aux-move-right = 移到右側輔助欄
 workspace-aux-show-bottom = 顯示下方輔助欄

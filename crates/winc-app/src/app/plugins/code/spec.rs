@@ -32,6 +32,8 @@ pub(in crate::app) struct CodePage {
     pub(in crate::app) preview: Option<winc_config::plugin::Preview>,
     /// 是否显示在侧栏中。
     pub(in crate::app) sidebar: bool,
+    /// 是否作为收缩栏显示在文件视图底部。
+    pub(in crate::app) section: bool,
     /// 是否显示在编辑区右边的面板中。
     pub(in crate::app) panel: bool,
     /// 是否作为标签显示在终端所在的停靠栏中。
@@ -154,6 +156,7 @@ pub(in crate::app) fn resolve(
                 opens: page.opens.clone(),
                 preview: page.preview.clone(),
                 sidebar: page.sidebar,
+                section: page.section,
                 panel: page.panel,
                 dock: page.dock,
                 icon: page_icon(installed, row, page.icon.as_ref()),

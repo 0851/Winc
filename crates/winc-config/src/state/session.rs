@@ -7,6 +7,7 @@ use super::chosen::{chosen_json, read_chosen};
 use super::file_pages::{page_tabs_json, read_page_tabs};
 use super::places::read_views;
 use super::repositories::read_repositories;
+use super::sections::{read_sections, sections_json};
 use super::terminal::read_terminal_groups;
 use super::{
     Json, Session, Tab, TerminalSession, panes_json, read_panes, repositories_json,
@@ -142,6 +143,9 @@ pub(super) fn session_json(session: &Session) -> Json {
             "outlineHeight",
             Json::Number(f64::from(session.outline_height)),
         ));
+    }
+    if !session.sections.is_empty() {
+        items.push(("sections", sections_json(&session.sections)));
     }
     if let Some(frame) = &session.window {
         items.push(("window", window_json(frame)));
@@ -349,6 +353,7 @@ pub(super) fn read_session(
         outline_height: (s.get("outlineHeight").and_then(Json::as_number))
             .filter(|n| n.is_finite() && *n > 0.0)
             .map_or(0.0, |n| n as f32),
+        sections: read_sections(s.get("sections")),
         window: (s.get("window").and_then(Json::as_object)).and_then(window_frame),
         panes: s.get("panes").and_then(read_panes),
         repositories: read_repositories(s),

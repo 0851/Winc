@@ -90,7 +90,8 @@ impl App {
             | Focus::Terminal
             | Focus::SidebarPage
             | Focus::PanelPage
-            | Focus::DockPage => None,
+            | Focus::DockPage
+            | Focus::SectionPage(_) => None,
         }
     }
 

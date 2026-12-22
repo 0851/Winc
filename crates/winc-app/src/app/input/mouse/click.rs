@@ -965,6 +965,14 @@ impl App {
                 let (start, size) = self.outline_drag_start(y);
                 self.pointer.drag = Drag::OutlineDivider { start, size };
             }
+            Target::SectionDivider(index) => {
+                let size = (self.panels.sections.placed.get(index)).map_or(0.0, |s| s.body().h);
+                self.pointer.drag = Drag::SectionDivider {
+                    index,
+                    start: y,
+                    size,
+                };
+            }
             Target::CommitDrawerDivider(drawer) if self.click_count(x, y) == 2 => {
                 self.reset_commit_drawer_height(drawer);
             }

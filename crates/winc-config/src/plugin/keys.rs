@@ -371,7 +371,7 @@ pub const BINARY_FIELDS: &[&str] = &["url", "sha256", "size"];
 pub const PAGE_FIELDS: &[&str] = &["id", "title", "opens", "where", "icon", "preview"];
 
 /// 页面 `where` 的取值。
-pub const PAGE_PLACES: &[&str] = &["tab", "sidebar", "panel", "dock", "preview"];
+pub const PAGE_PLACES: &[&str] = &["tab", "sidebar", "section", "panel", "dock", "preview"];
 
 /// `platforms` 中的系统名称。
 pub const PLATFORM_NAMES: &[&str] = &["macos", "linux", "windows"];

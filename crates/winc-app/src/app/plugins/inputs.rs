@@ -387,7 +387,8 @@ impl App {
             | Focus::Settings
             | Focus::SidebarPage
             | Focus::PanelPage
-            | Focus::DockPage) => focus,
+            | Focus::DockPage
+            | Focus::SectionPage(_)) => focus,
             _ if self.settings.open => Focus::Settings,
             _ => Focus::Editor,
         };

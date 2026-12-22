@@ -133,4 +133,6 @@ pub(crate) struct Panels {
     pub global: GlobalSearch,
     /// 文件视图底部大纲的状态。
     pub outline: OutlineState,
+    /// 大纲下面的插件收缩栏。
+    pub(crate) sections: crate::app::plugins::section_pages::Sections,
 }

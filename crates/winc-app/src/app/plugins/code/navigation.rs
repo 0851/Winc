@@ -54,6 +54,7 @@ impl App {
                 | Focus::SidebarPage
                 | Focus::PanelPage
                 | Focus::DockPage
+                | Focus::SectionPage(_)
         ) || self.page_covered()
         {
             return None;
@@ -139,6 +140,7 @@ impl App {
             || page.sidebar && (!self.sidebar_open() || self.shown_sidebar_page() != Some(doc))
             || page.panel && self.shown_panel_page() != Some(doc)
             || page.dock && self.shown_dock_page() != Some(doc)
+            || page.section && !self.section_page_shown(doc)
             || tree.visible(&id, &page.view).is_none()
         {
             return Err(Failure::PageDenied);
@@ -278,6 +280,7 @@ impl App {
                 | Focus::SidebarPage
                 | Focus::PanelPage
                 | Focus::DockPage
+                | Focus::SectionPage(_)
         ) {
             return None;
         }

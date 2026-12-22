@@ -33,7 +33,11 @@ impl App {
             && self.plugins.is_some()
             && matches!(
                 self.focus,
-                Focus::Editor | Focus::SidebarPage | Focus::PanelPage | Focus::DockPage
+                Focus::Editor
+                    | Focus::SidebarPage
+                    | Focus::PanelPage
+                    | Focus::DockPage
+                    | Focus::SectionPage(_)
             )
             && let Some(doc) = self.keyboard_page()
         {
@@ -47,7 +51,11 @@ impl App {
             && self.plugins.is_some()
             && matches!(
                 self.focus,
-                Focus::Editor | Focus::SidebarPage | Focus::PanelPage | Focus::DockPage
+                Focus::Editor
+                    | Focus::SidebarPage
+                    | Focus::PanelPage
+                    | Focus::DockPage
+                    | Focus::SectionPage(_)
             )
             && self.ink_history(action == Redo)
         {

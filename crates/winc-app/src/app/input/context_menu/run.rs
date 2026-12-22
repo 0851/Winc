@@ -228,11 +228,11 @@ impl App {
                 MenuCommand::MoveOutline(position) => self.set_outline_position(position),
                 _ => {}
             },
-            MenuTarget::OutlineHeader => {
-                if let MenuCommand::MoveOutline(position) = command {
-                    self.set_outline_position(position);
-                }
-            }
+            MenuTarget::OutlineHeader | MenuTarget::SectionHeader => match command {
+                MenuCommand::MoveOutline(position) => self.set_outline_position(position),
+                MenuCommand::ToggleOutline => self.toggle_outline_setting(),
+                _ => {}
+            },
             MenuTarget::TerminalTab(id) => {
                 let Some(index) = self.activate_terminal_menu_target(id) else {
                     return;

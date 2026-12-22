@@ -1092,14 +1092,7 @@ impl App {
         if changed.is_empty() {
             return;
         }
-        let docked = [
-            self.shown_sidebar_page(),
-            self.shown_panel_page(),
-            self.shown_dock_page(),
-        ];
-        let visible = (docked.into_iter())
-            .flatten()
-            .any(|doc| changed.contains(&doc))
+        let visible = (self.shown_docked_pages().into_iter()).any(|doc| changed.contains(&doc))
             || self.plugins.as_ref().is_some_and(|p| {
                 p.previews
                     .visible(&self.editor)
@@ -1222,6 +1215,7 @@ impl App {
         let saving = self.page_save_tick(now);
         self.code_watch_host();
         self.code_worktrees_tick(now);
+        self.sections_tick();
         self.code_active_tick(now);
         self.code_mode_tick(now);
         self.code_status_tick();

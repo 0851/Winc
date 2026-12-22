@@ -83,6 +83,10 @@ pub enum Hover {
     GitPanel(git::panel::PanelHit),
     /// 文件视图中大纲标题行的上沿（上下拖动可调整大纲的高度）。
     OutlineDivider,
+    /// 文件树下方第几个插件收缩栏的标题行。
+    Section(usize),
+    /// 第几个插件收缩栏的上沿（上下拖动可调整它的高度）。
+    SectionDivider(usize),
     /// 提交视图中工作树或储藏区域的上沿分隔线（上下拖动可调整该区域的高度）。
     CommitDrawerDivider(git::commit::CommitDrawer),
     /// 分栏预览中间的分隔线（左右拖动可调整两侧的宽度）。

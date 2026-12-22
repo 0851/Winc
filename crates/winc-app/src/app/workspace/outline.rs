@@ -31,10 +31,10 @@ pub(crate) const OUTLINE_TOP: f32 = 1.0 + OUTLINE_GAP;
 /// 大纲标题行一栏的高度（逻辑像素）：分隔线和一行 `TREE_ROW`，标题上下各留 [`OUTLINE_GAP`]。
 pub(crate) const OUTLINE_HEADER: f32 = OUTLINE_TOP + TREE_ROW + OUTLINE_GAP;
 /// 第一次展开时符号列表的高度（逻辑像素）：十行。
-const OUTLINE_HEIGHT: f32 = 10.0 * TREE_ROW;
+pub(crate) const OUTLINE_HEIGHT: f32 = 10.0 * TREE_ROW;
 /// 拖动调整高度时，符号列表和上面的文件树各自至少保留的高度（逻辑像素）：三行，仍能看出列表
 /// 里有几项。
-const OUTLINE_MIN: f32 = 3.0 * TREE_ROW;
+pub(crate) const OUTLINE_MIN: f32 = 3.0 * TREE_ROW;
 
 /// 同一文档的内容变化后，到重新提取符号之间的等待时长。
 ///

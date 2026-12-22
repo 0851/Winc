@@ -186,6 +186,8 @@ pub(crate) struct PluginPage {
     pub(super) preview: Option<Box<super::preview_pages::Source>>,
     /// 是否为侧栏页面。
     pub sidebar: bool,
+    /// 是否为文件树下方收缩栏中的页面。
+    pub section: bool,
     /// 是否为面板页面。
     pub panel: bool,
     /// 是否为终端停靠栏中的页面。
@@ -308,6 +310,7 @@ impl PluginPage {
         Self {
             doc,
             sidebar: !panel,
+            section: false,
             panel,
             dock: false,
             size: code::SentSize::default(),
@@ -334,7 +337,7 @@ impl PluginPage {
 
     /// 页面是否停靠在侧栏、面板或终端停靠栏中，而不在编辑区的标签里。
     pub(crate) fn docked(&self) -> bool {
-        self.sidebar || self.panel || self.dock
+        self.sidebar || self.section || self.panel || self.dock
     }
 
     /// 新内容须保留正在组字的输入框、输入类型和可见性。
@@ -748,6 +751,7 @@ impl PluginPages {
             PluginPage {
                 doc,
                 sidebar: false,
+                section: false,
                 panel: false,
                 dock: false,
                 size: code::SentSize::default(),

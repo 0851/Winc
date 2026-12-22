@@ -27,10 +27,15 @@ impl SentSize {
 
 impl App {
     /// 页面 `doc` 正在显示时节点树排版所在一栏的宽和高（逻辑像素），没有显示时为 `None`。
+    /// 收缩栏正在展开时取展开后的高度。
     fn page_content_size(&self, doc: DocumentId) -> Option<[f32; 2]> {
         let page = self.plugin_page(doc)?;
-        let area = self.page_area(doc);
-        if !self.page_visible(doc) || area.w <= 0.0 || area.h <= 0.0 {
+        let area = if page.section {
+            self.section_page_settled(doc)?
+        } else {
+            self.page_area(doc)
+        };
+        if !(page.section || self.page_visible(doc)) || area.w <= 0.0 || area.h <= 0.0 {
             return None;
         }
         let wide = matches!(&page.state, PageState::Ready(tree) if tree.wide);
@@ -51,15 +56,11 @@ impl App {
     /// 时刻。
     pub(super) fn page_size_tick(&mut self, now: Instant) -> Option<Instant> {
         self.plugins.as_ref()?.pages.iter().next()?;
-        let shown = [
-            self.editor.active().map(|doc| doc.id),
-            self.preview_page(),
-            self.shown_sidebar_page(),
-            self.shown_panel_page(),
-            self.shown_dock_page(),
-        ];
+        let mut shown = self.shown_docked_pages();
+        shown.extend(self.editor.active().map(|doc| doc.id));
+        shown.extend(self.preview_page());
         let mut wake: Option<Instant> = None;
-        for doc in shown.into_iter().flatten() {
+        for doc in shown {
             let Some(size) = self.page_content_size(doc) else {
                 continue;
             };

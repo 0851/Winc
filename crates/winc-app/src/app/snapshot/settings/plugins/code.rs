@@ -526,3 +526,31 @@ fn open_folder_needs_unlimited_files_and_an_interaction() {
     delete_for_test(&dir).unwrap();
     delete_for_test(&other).unwrap();
 }
+
+/// 收起收缩栏后键盘离开其中的页面，关闭大纲不影响收缩栏。
+#[test]
+fn collapsing_a_section_takes_the_keyboard_off_its_page() {
+    let dir = sample_folder("settings-plugin-sections");
+    let (mut app, ..) = editor_with_plugin(&dir);
+    app.code_fake_sections("acme.a", &[("calls", "Calls"), ("notes", "Notes")]);
+    app.toggle_outline_setting();
+    paint(&mut app);
+    let header = |app: &App| {
+        let header = app.panels.sections.placed[1].header();
+        (header.x + 60.0, header.y + header.h / 2.0)
+    };
+    let at = header(&app);
+    click(&mut app, at);
+    app.code_message("acme.a", &render("notes", vec![node("divider", &[])]));
+    paint(&mut app);
+    let doc = app.section_page(1).unwrap();
+    let area = app.page_area(doc);
+    assert!(area.h > 0.0 && app.layout.tree.bottom() <= area.y);
+    click(&mut app, (area.x + 40.0, area.bottom() - 10.0));
+    assert_eq!(app.keyboard_page(), Some(doc));
+    let at = header(&app);
+    click(&mut app, at);
+    assert_eq!(app.focus, crate::app::Focus::Tree);
+    assert!(!app.page_visible(doc));
+    delete_for_test(&dir).unwrap();
+}

@@ -176,6 +176,7 @@ impl App {
         let Some(session) = self.current_session() else {
             return;
         };
+        let sections = session.sections.clone();
         let (hidden, outline_open, outline_height) = (
             session.sidebar_hidden,
             session.outline_open,
@@ -186,6 +187,7 @@ impl App {
             self.panels.sidebar.motion = None;
         }
         self.panels.outline.restore(outline_open, outline_height);
+        self.panels.sections.restore(&sections);
     }
 
     /// 焦点是否在侧栏里（文件树、搜索面板、提交视图或插件的侧栏页面）。
@@ -201,10 +203,12 @@ impl App {
                 | Focus::CommitMessage
                 | Focus::CommitList
                 | Focus::SidebarPage
+                | Focus::SectionPage(_)
         ) || (self.focus == Focus::PageField
-            && self
-                .keyboard_page()
-                .is_some_and(|doc| self.page_home_focus(doc) == Focus::SidebarPage))
+            && self.keyboard_page().is_some_and(|doc| {
+                let home = self.page_home_focus(doc);
+                matches!(home, Focus::SidebarPage | Focus::SectionPage(_))
+            }))
     }
 
     /// 展开或收起文件树里第 `index` 行的目录，带动画。

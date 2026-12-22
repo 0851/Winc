@@ -324,6 +324,8 @@ pub struct Session {
     pub outline_open: bool,
     /// 左侧大纲展开时的高度（逻辑像素）；0 表示默认值。
     pub outline_height: f32,
+    /// 文件树下方的插件收缩栏中展开过或调整过高度的各栏。
+    pub sections: Vec<SessionSection>,
     /// 开着这个目录的窗口关闭时的大小和位置；没有记录时用 [`State::window`]。
     pub window: Option<WindowFrame>,
     /// 编辑区拆分成的窗格；没有拆分时为 `None`。
@@ -1554,6 +1556,7 @@ mod plugins;
 mod recent;
 mod rename;
 mod repositories;
+mod sections;
 mod session;
 mod terminal;
 mod widths;
@@ -1567,6 +1570,7 @@ pub use plugin_updates::PluginUpdate;
 pub use plugins::{ApprovalKey, PluginSource};
 pub use repositories::SessionRepositories;
 use repositories::repositories_json;
+pub use sections::SessionSection;
 use session::read_session;
 use terminal::terminal_groups_json;
 pub use terminal::{TerminalEditor, TerminalGroup};

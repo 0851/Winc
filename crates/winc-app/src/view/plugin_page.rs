@@ -464,7 +464,7 @@ fn draw_ready(app: &mut App, frame: &mut Frame<'_>, doc: DocumentId, area: Rect)
     let PageState::Ready(tree) = &page.state else {
         return;
     };
-    let (tree, sidebar) = (Arc::clone(tree), page.sidebar);
+    let (tree, sidebar) = (Arc::clone(tree), page.sidebar || page.section);
     let (left, width, pad) = page_column(area, tree.wide);
     let mut bars = cached
         .as_mut()
