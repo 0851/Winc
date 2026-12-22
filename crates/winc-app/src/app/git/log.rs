@@ -5,6 +5,7 @@
 //! 滚动使用文档的通用逻辑；左侧为提交列表（提交图、说明、作者、时间），右侧为选中提交的详情。
 
 mod arrive;
+mod blamed;
 mod branches;
 pub(crate) mod columns;
 mod compare;
@@ -377,6 +378,8 @@ enum Loaded {
         source: Arc<LogDiffSource>,
         /// 文件在 `source.files` 中的下标。
         file: usize,
+        /// 打开后显示右侧的第几行（从 0 起），`None` 时按 [`App::land_diff_file`]。
+        line: Option<usize>,
         title: String,
         view: Result<Prepared, String>,
     },
@@ -405,6 +408,8 @@ pub(in crate::app) struct LogDiffSource {
     /// 两个父提交都改过的文件打开成三栏审阅，其余文件仍是两栏差异。第二个父提交在后台按
     /// `{提交}^2` 解析：按路径筛选的日志里列表上的父提交是改写过的。
     merge: bool,
+    /// 是否从逐行追溯打开，这样的差异不要求日志开着，见 [`App::log_diff_open`]。
+    blamed: bool,
     /// 标题中显示的版本：提交号，或「旧…新」两个提交号。
     version: String,
     /// 提交说明的第一行；比较两个版本时为空。
@@ -977,6 +982,7 @@ impl App {
                     new: compare.to.clone(),
                     worktree: compare.worktree,
                     merge: false,
+                    blamed: false,
                     version,
                     subject: String::new(),
                     detail: String::new(),
@@ -994,6 +1000,7 @@ impl App {
                 new: commit.oid.clone(),
                 worktree: false,
                 merge: commit.parents.len() == 2,
+                blamed: false,
                 version: short(&commit.oid).to_owned(),
                 subject: commit.subject.clone(),
                 detail: format!("{} · {}", commit.author, commit.local),
@@ -1026,16 +1033,17 @@ impl App {
                 request,
                 source,
                 file: i,
+                line: None,
                 title,
                 view,
             });
         });
     }
 
-    /// 标签 `id` 是否为从仍打开着的日志打开的差异。
+    /// 标签 `id` 是否为从日志或逐行追溯打开、仍可切换文件的差异（见 [`App::log_diff_open`]）。
     pub(in crate::app) fn steps_log_files(&self, id: DocumentId) -> bool {
         self.git.log.preview == Some(id)
-            && (self.git.log.tree.as_ref()).is_some_and(|tree| self.log_open_in(&tree.source.root))
+            && (self.git.log.tree.as_ref()).is_some_and(|tree| self.log_diff_open(&tree.source))
     }
 
     /// 返回按文件树显示顺序排列时，同一提交中的下一个（`forward`）或上一个文件。

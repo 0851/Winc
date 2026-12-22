@@ -229,6 +229,7 @@ impl App {
                     _ => {}
                 }
             }
+            MenuTarget::Blame(line) => self.run_blamed_line_command(command, *line),
             // 「逐行追溯」同时开关两侧。
             MenuTarget::DiffGutter(id) => {
                 if self.editor.active().map(|d| d.id) == Some(id) {

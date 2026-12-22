@@ -171,6 +171,8 @@ impl App {
             MenuTarget::LogCommits(oids)
         } else if let Some(oid) = self.log_context_target(x, y) {
             MenuTarget::LogCommit(oid)
+        } else if let Some(line) = self.blamed_line_at(x, y) {
+            MenuTarget::Blame(Box::new(line))
         } else if let Some(id) = self.diff_gutter_at(x, y) {
             MenuTarget::DiffGutter(id)
         } else if let Some((id, right)) = self.diff_context_target(x, y) {
@@ -757,6 +759,7 @@ impl App {
                     diff_menu(right, self.diff_caret_hunk().is_some(), blame)
                 }
             }
+            MenuTarget::Blame(_) => self.blamed_line_menu(),
             &MenuTarget::DiffGutter(id) => {
                 if self.editor.active().map(|d| d.id) != Some(id) || !self.diff_blamable() {
                     return;

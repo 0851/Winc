@@ -41,6 +41,8 @@ pub enum MenuTarget {
     Diff(DocumentId, bool),
     /// 差异标签中两侧的行号栏、逐行追溯一栏。
     DiffGutter(DocumentId),
+    /// 逐行追溯一栏中已提交的一行。
+    Blame(Box<crate::app::git::blame::BlamedLine>),
     /// 侧栏顶部的项目名。
     Project,
     /// 最近目录或文件的一行。
