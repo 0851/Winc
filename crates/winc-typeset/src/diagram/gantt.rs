@@ -87,10 +87,10 @@ impl Cx<'_, '_> {
 
         // 时间轴：网格竖线和底部的刻度文字。
         let step = self.axis_step(g, t0, t1, width, s, look);
+        let base_format = g.axis.as_deref().unwrap_or_else(|| default_format(step));
         let multi_day = g.axis.is_none()
             && matches!(step, Step::Seconds(n) if n < DAY)
             && t0.div_euclid(DAY) != t1.div_euclid(DAY);
-        let fallback = default_format(step);
         let mut grid = Vec::new();
         let mut t = first_tick(t0, step);
         let mut prev_day = None;
@@ -101,7 +101,12 @@ impl Cx<'_, '_> {
             }
             let x = x_of(t);
             grid.push(Stroke::Line(x, top, x, bottom + s * 0.3));
-            let format = tick_format(g.axis.as_deref(), fallback, multi_day, t, &mut prev_day);
+            let day = t.div_euclid(DAY);
+            let format = if multi_day && prev_day.replace(day) != Some(day) {
+                "%m-%d"
+            } else {
+                base_format
+            };
             let label = self.label(&format_time(t, format), s * 0.75, look.soft_text, s * 10.0);
             self.put_label(&label, x, bottom + s * 0.5 + label.h / 2.0, out);
             t = next_tick(t, step);
@@ -189,28 +194,6 @@ fn default_format(step: Step) -> &'static str {
         Step::Seconds(_) => "%m-%d",
         Step::Months(_) => "%Y-%m",
     }
-}
-
-/// 返回刻度 `t` 应使用的格式：未指定 `axisFormat`、刻度小于一天且跨日时，在首个刻度和换日处显示
-/// 月日（`%m-%d`），其余日内刻度仍显示时刻。
-fn tick_format<'a>(
-    axis: Option<&'a str>,
-    fallback: &'a str,
-    multi_day: bool,
-    t: i64,
-    prev_day: &mut Option<i64>,
-) -> &'a str {
-    if let Some(axis) = axis {
-        return axis;
-    }
-    if multi_day {
-        let day = t.div_euclid(DAY);
-        if *prev_day != Some(day) {
-            *prev_day = Some(day);
-            return "%m-%d";
-        }
-    }
-    fallback
 }
 
 /// 不早于 `t` 的第一个刻度：按天及更短的间隔对齐到整点，按周的对齐到周一，按月的对齐到月初。

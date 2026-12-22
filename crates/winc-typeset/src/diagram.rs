@@ -684,6 +684,20 @@ impl Cx<'_, '_> {
             return None;
         }
 
+        let remap_edges = |map: &[Option<usize>]| -> Vec<Edge> {
+            f.edges
+                .iter()
+                .filter_map(|e| {
+                    let (from, to) = (map[e.from]?, map[e.to]?);
+                    Some(Edge {
+                        from,
+                        to,
+                        ..e.clone()
+                    })
+                })
+                .collect()
+        };
+
         // 先为每个独立子图按其局部方向排版。
         let mut owner = vec![None; f.nodes.len()];
         let mut sub_blocks: Vec<(Vec<Item>, (f32, f32))> = Vec::with_capacity(independent.len());
@@ -697,18 +711,7 @@ impl Cx<'_, '_> {
                 remap[old_i] = Some(new_i);
                 nodes.push(f.nodes[old_i].clone());
             }
-            let edges = f
-                .edges
-                .iter()
-                .filter_map(|e| {
-                    let (from, to) = (remap[e.from]?, remap[e.to]?);
-                    Some(Edge {
-                        from,
-                        to,
-                        ..e.clone()
-                    })
-                })
-                .collect();
+            let edges = remap_edges(&remap);
             let mut groups = Vec::new();
             for (oi, og) in f.groups.iter().enumerate() {
                 if !og.members.is_empty() && og.members.iter().all(|&m| remap[m].is_some()) {
@@ -753,24 +756,13 @@ impl Cx<'_, '_> {
         for (items, size) in sub_blocks {
             let idx = outer_nodes.len();
             outer_nodes.push(Node {
-                id: format!("__winc_sub_{idx}"),
+                id: String::new(),
                 label: String::new(),
                 shape: Shape::Rect,
             });
             embedded.push((idx, items, size));
         }
-        let outer_edges = f
-            .edges
-            .iter()
-            .filter_map(|e| {
-                let (from, to) = (outer_remap[e.from]?, outer_remap[e.to]?);
-                Some(Edge {
-                    from,
-                    to,
-                    ..e.clone()
-                })
-            })
-            .collect();
+        let outer_edges = remap_edges(&outer_remap);
         let outer_groups = f
             .groups
             .iter()

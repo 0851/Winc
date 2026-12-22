@@ -302,7 +302,7 @@ pub(in crate::view) fn draw_rows(
         let _ = write!(number, "{}", place.line + 1);
     };
     let max_label = (list.w * LABEL_SHARE).max(0.0);
-    const ICON_SLOT: f32 = 18.0;
+    let icon_slot = icons::FILE_WIDTH + 6.0;
 
     for (i, place) in rows {
         let row = parts.row(i, scroll);
@@ -321,10 +321,10 @@ pub(in crate::view) fn draw_rows(
         let line = number.as_str();
         let line_w = frame.measure(Font::ui(app.fonts.ui_small), line);
         let gap = if name.is_empty() { 0.0 } else { 6.0 };
-        let name_room = (max_label - ICON_SLOT - line_w - gap).max(0.0);
+        let name_room = (max_label - icon_slot - line_w - gap).max(0.0);
         let name = ellipsize(frame, name, app.fonts.ui, name_room);
         let name_w = frame.measure(Font::ui(app.fonts.ui), &name);
-        let block_w = ICON_SLOT + name_w + gap + line_w;
+        let block_w = icon_slot + name_w + gap + line_w;
         let label_x = (right - block_w).max(row.x + 12.0);
         let label_clip =
             Rect::new(label_x, row.y, (right - label_x).max(0.0), row.h).intersect(clip);
@@ -335,7 +335,7 @@ pub(in crate::view) fn draw_rows(
         ui_text(
             frame,
             app,
-            label_x + ICON_SLOT,
+            label_x + icon_slot,
             row,
             &name,
             color,

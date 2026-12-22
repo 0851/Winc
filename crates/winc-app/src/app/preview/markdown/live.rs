@@ -1331,53 +1331,55 @@ impl App {
         let first_line = rope.char_to_line(from);
         let last_line = rope.char_to_line(to);
         if first_line != last_line {
-            self.live_format_paragraphs(from, to, reversed, mark);
-            return;
-        }
-        let line = first_line;
-        let start = rope.line_to_byte(line);
-        let text = rope.line(line).to_string();
-        let text = text.trim_end_matches(['\n', '\r']);
-        let local = |c: usize| (rope.char_to_byte(c) - start).min(text.len());
-        let t = winc_preview::markdown::format::toggle(text, local(from)..local(to), mark);
-        // 修改只涉及这一行：行首之前的字符数不变，行内的位置按修改之后的文字换算。
-        let first = rope.line_to_char(line);
-        let chars_to = |text: &str, byte: usize| first + text[..byte].chars().count();
-        let (a, b) = (chars_to(text, t.range.start), chars_to(text, t.range.end));
-        let edited = format!(
-            "{}{}{}",
-            &text[..t.range.start],
-            t.text,
-            &text[t.range.end..]
-        );
-        let select = (
-            chars_to(&edited, t.select.start),
-            chars_to(&edited, t.select.end),
-        );
-        let changed = a != b || !t.text.is_empty();
-        let ending = doc.line_ending.as_str().chars().count();
-        let gaps = (changed && !t.text.trim().is_empty())
-            .then(|| self.live_blank_gaps())
-            .flatten();
-        let apply = |app: &mut Self, shift: usize| {
-            let target = winc_core::Selection::new(select.0 + shift, select.1 + shift);
-            if changed {
-                // 按粘贴处理：整段替换，不触发输入单个字符时的括号、引号配对。
-                app.run_in_range(
-                    winc_core::Selection::new(a + shift, b + shift),
-                    winc_editor::Command::Paste(t.text),
-                    |doc| doc.selection = target,
-                );
-            } else if let Some(doc) = app.editor.active_mut() {
-                doc.collapse_selections();
-                doc.selection = target;
+            if !self.live_format_paragraphs(from, to, first_line, last_line, reversed, mark) {
+                return;
             }
-        };
-        if let Some(gaps) = gaps {
-            let shift = usize::from(gaps.leading) * ending;
-            self.with_live_gaps(gaps, |app| apply(app, shift));
         } else {
-            apply(self, 0);
+            let line = first_line;
+            let start = rope.line_to_byte(line);
+            let text = rope.line(line).to_string();
+            let text = text.trim_end_matches(['\n', '\r']);
+            let local = |c: usize| (rope.char_to_byte(c) - start).min(text.len());
+            let t = winc_preview::markdown::format::toggle(text, local(from)..local(to), mark);
+            // 修改只涉及这一行：行首之前的字符数不变，行内的位置按修改之后的文字换算。
+            let first = rope.line_to_char(line);
+            let chars_to = |text: &str, byte: usize| first + text[..byte].chars().count();
+            let (a, b) = (chars_to(text, t.range.start), chars_to(text, t.range.end));
+            let edited = format!(
+                "{}{}{}",
+                &text[..t.range.start],
+                t.text,
+                &text[t.range.end..]
+            );
+            let select = (
+                chars_to(&edited, t.select.start),
+                chars_to(&edited, t.select.end),
+            );
+            let changed = a != b || !t.text.is_empty();
+            let ending = doc.line_ending.as_str().chars().count();
+            let gaps = (changed && !t.text.trim().is_empty())
+                .then(|| self.live_blank_gaps())
+                .flatten();
+            let apply = |app: &mut Self, shift: usize| {
+                let target = winc_core::Selection::new(select.0 + shift, select.1 + shift);
+                if changed {
+                    // 按粘贴处理：整段替换，不触发输入单个字符时的括号、引号配对。
+                    app.run_in_range(
+                        winc_core::Selection::new(a + shift, b + shift),
+                        winc_editor::Command::Paste(t.text),
+                        |doc| doc.selection = target,
+                    );
+                } else if let Some(doc) = app.editor.active_mut() {
+                    doc.collapse_selections();
+                    doc.selection = target;
+                }
+            };
+            if let Some(gaps) = gaps {
+                let shift = usize::from(gaps.leading) * ending;
+                self.with_live_gaps(gaps, |app| apply(app, shift));
+            } else {
+                apply(self, 0);
+            }
         }
         self.preview.markdown.goal = None;
         self.preview.markdown.line_end = None;
@@ -1387,15 +1389,23 @@ impl App {
     }
 
     /// 跨多行选区全部位于普通正文段落时，逐行对选中文字切换行内格式 `mark`，保留空行并在
-    /// 一次撤销中恢复原文和选区方向。
-    fn live_format_paragraphs(&mut self, from: usize, to: usize, reversed: bool, mark: &str) {
+    /// 一次撤销中恢复原文和选区方向；有修改时返回 `true`。
+    fn live_format_paragraphs(
+        &mut self,
+        from: usize,
+        to: usize,
+        first_line: usize,
+        last_line: usize,
+        reversed: bool,
+        mark: &str,
+    ) -> bool {
         let (Some(doc), Some(parsed)) =
             (self.editor.active(), self.preview.markdown.parsed.as_ref())
         else {
-            return;
+            return false;
         };
         let Some(rope) = doc.text().rope() else {
-            return;
+            return false;
         };
         let (from_byte, to_byte) = (rope.char_to_byte(from), rope.char_to_byte(to));
         let plain_only = parsed
@@ -1408,11 +1418,9 @@ impl App {
                     || matches!(block, winc_preview::markdown::Block::Paragraph(_))
             });
         if !plain_only {
-            return;
+            return false;
         }
 
-        let first_line = rope.char_to_line(from);
-        let last_line = rope.char_to_line(to);
         let range_start = rope.line_to_char(first_line);
         let last_line_text = rope.line(last_line).to_string();
         let last_trimmed = last_line_text.trim_end_matches(['\n', '\r']);
@@ -1467,7 +1475,7 @@ impl App {
         }
 
         if !any_changed {
-            return;
+            return false;
         }
         let (s0, s1) = (sel_start.unwrap_or(range_start), sel_end.unwrap_or(cursor));
         let target = if reversed {
@@ -1480,11 +1488,7 @@ impl App {
             winc_editor::Command::Paste(out),
             |doc| doc.selection = target,
         );
-        self.preview.markdown.goal = None;
-        self.preview.markdown.line_end = None;
-        self.start_live_editing();
-        self.reset_blink();
-        self.request_redraw();
+        true
     }
 }
 
