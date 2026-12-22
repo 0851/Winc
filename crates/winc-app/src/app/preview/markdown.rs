@@ -1149,6 +1149,11 @@ impl App {
         }
         if mode == PreviewMode::Preview {
             self.preview.markdown.align = Some(doc.id);
+            // 开始编辑之前预览不画选区：收为选区终点处的光标，输入不会替换看不见的文字。
+            if let Some(doc) = self.editor.active_mut() {
+                doc.collapse_selections();
+                doc.selection = winc_core::Selection::point(doc.selection.head);
+            }
             return None;
         }
         let laid = self.preview.markdown.layout.as_ref()?;

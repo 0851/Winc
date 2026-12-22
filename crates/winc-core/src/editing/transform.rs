@@ -518,7 +518,11 @@ pub fn expand_selection(text: &impl Lines, selection: Selection) -> Option<Selec
         }
         at = open;
     }
-    let (first, last) = (text.line_of(from), text.line_of(to));
+    let (first, mut last) = (text.line_of(from), text.line_of(to));
+    // 选区以换行符结束时，结尾位于下一行行首，该行不在选区内。
+    if to > from && to == text.line_start(last) {
+        last -= 1;
+    }
     let indent = crate::text::leading_whitespace(text.line_content(first).slice());
     candidates.push((text.line_start(first) + indent, text.line_end(last)));
     candidates.push((text.line_start(first), text.line_end(last)));

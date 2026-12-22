@@ -62,13 +62,14 @@ fn draw_dialog(app: &mut App, frame: &mut Frame<'_>) {
     // 标题行：标题、结果统计，右端是范围、「在底部显示」和关闭按钮；标题与输入框的边框左对齐。
     let header = parts.bar;
     let x = card.x + SIDE;
-    let title_room = (parts.track.x - 12.0 - x).max(0.0);
+    let title_room = (parts.stop.x - 12.0 - x).max(0.0);
     let title = ellipsize(frame, t!("cmd-find-in-files"), app.fonts.ui, title_room);
     let end = ui_text(frame, app, x, header, &title, p.text, card);
     let (count, count_color) = summary(app);
-    let room = (parts.track.x - 12.0 - end - 10.0).max(0.0);
+    let room = (parts.stop.x - 12.0 - end - 10.0).max(0.0);
     let count = ellipsize(frame, &count, app.fonts.ui_small, room);
     ui_text_small(frame, app, end + 10.0, header, &count, count_color, card);
+    draw_stop(app, frame, parts.stop, Hover::SearchDialog, card);
     draw_scopes(app, frame, &parts);
     draw_export_buttons(
         app,
@@ -239,7 +240,8 @@ fn draw_scopes(app: &App, frame: &mut Frame<'_>, parts: &DialogParts) {
         let enabled = match i {
             0 => app.editor.workspace.is_some(),
             1 => d.dir.is_some(),
-            _ => d.file_doc.is_some(),
+            2 => d.file_doc.is_some(),
+            _ => true,
         };
         let hover = enabled && app.pointer.hover == Hover::SearchDialog(DialogPart::Scope(i));
         if hover && i != selected {
@@ -298,6 +300,12 @@ pub(in crate::view) fn tooltip(app: &App, frame: &mut Frame<'_>) -> Option<(Rect
             let button = [SearchButton::Case, SearchButton::Word, SearchButton::Regex][i];
             return Some((app.docked_parts()?.options[i], button.label()));
         }
+        Hover::SearchDock(DialogPart::Stop) => {
+            return Some((
+                app.docked_parts()?.stop,
+                t!("workspace-search-tool-stop").to_owned(),
+            ));
+        }
         Hover::SearchDock(DialogPart::CopyAll) => {
             return Some((
                 app.docked_parts()?.copy_all,
@@ -330,6 +338,7 @@ pub(in crate::view) fn tooltip(app: &App, frame: &mut Frame<'_>) -> Option<(Rect
             Some((parts.mask_toggle, label.to_owned()))
         }
         DialogPart::Dock => Some((parts.dock, dock_tip(app))),
+        DialogPart::Stop => Some((parts.stop, t!("workspace-search-tool-stop").to_owned())),
         DialogPart::CopyAll => Some((
             parts.copy_all,
             t!("workspace-search-tool-copy-all").to_owned(),
@@ -465,6 +474,7 @@ fn draw_dock_query(app: &mut App, frame: &mut Frame<'_>, dock: &DockParts) {
     let hovered = |i| app.pointer.hover == Hover::SearchDock(DialogPart::Option(i));
     let toggles = [0, 1, 2].map(|i| (dock.options[i], on[i], hovered(i)));
     draw_search_options(app, frame, toggles, card);
+    draw_stop(app, frame, dock.stop, Hover::SearchDock, card);
     frame.rect_clipped(dock.actions_divider, 0.0, app.palette.separator, card);
     draw_dock_actions(app, frame, dock, card);
 }
@@ -478,6 +488,23 @@ fn draw_dock_actions(app: &App, frame: &mut Frame<'_>, dock: &DockParts, clip: R
         Hover::SearchDock,
         clip,
     );
+}
+
+/// 搜索途中绘制「停止搜索」按钮，供浮动对话框与底部结果标签共用。
+fn draw_stop(
+    app: &App,
+    frame: &mut Frame<'_>,
+    rect: Rect,
+    hover_for: fn(DialogPart) -> Hover,
+    clip: Rect,
+) {
+    if rect.w == 0.0 {
+        return;
+    }
+    let p = &*app.palette;
+    let hovered = app.pointer.hover == hover_for(DialogPart::Stop);
+    draw_button(frame, p, rect, clip, hovered, false);
+    icons::stop(frame, center(rect), p.text_muted, clip);
 }
 
 /// 绘制「复制全部匹配行」和「在编辑器中打开结果」两个按钮，供浮动对话框与底部结果标签共用。
@@ -541,6 +568,8 @@ fn draw_empty(app: &App, frame: &mut Frame<'_>, area: Rect, dialog: bool) {
         t!("workspace-search-empty")
     } else if !searching && !failed && d.engine.remote_failed() {
         t!("workspace-search-remote-failed")
+    } else if !searching && !failed && d.engine.is_truncated() {
+        t!("workspace-search-stopped")
     } else if !searching && !failed {
         t!("editor-places-no-match")
     } else {
@@ -624,7 +653,11 @@ fn summary(app: &App) -> (String, Color) {
     }
     let searching = engine.is_running() || pending;
     if searching && engine.total() == 0 {
-        return (t!("workspace-search-searching").to_owned(), p.text_dim);
+        let text = match engine.scanned() {
+            0 => t!("workspace-search-searching").to_owned(),
+            files => t!("workspace-search-searching-scanned", files = files),
+        };
+        return (text, p.text_dim);
     }
     let more = if engine.is_truncated() || engine.gave_up() || engine.remote_failed() {
         "+"

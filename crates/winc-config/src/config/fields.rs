@@ -1358,8 +1358,10 @@ fn read_extension_languages(
     }
 }
 
-/// 把用户写的语言（id 或名字）转成语言的 id，无法识别时记入 `problems` 并返回 `None`。
+/// 把用户写的语言（id 或名字）转成语言的 id，不是内置语言时记入 `problems`。
 ///
+/// 符合插件语言 id 格式的原样保留：读取设置时插件语言尚未加载，是否有插件提供由窗口判断，见
+/// [`ConfigProblem::language`](crate::ConfigProblem::language)。其他写法返回 `None`。
 /// 文案中用 `name` 指代所在的设置。
 fn language_id(
     language: &str,
@@ -1367,23 +1369,20 @@ fn language_id(
     on_key: bool,
     problems: &mut Problems,
 ) -> Option<String> {
-    let id = winc_syntax::find(language).map(|l| l.id.to_owned());
-    if id.is_none() {
-        let ids = winc_syntax::languages().iter().map(|l| l.id);
-        let message = match crate::plugin::issue::suggestion(language, ids) {
-            Some(suggestion) => t!(
-                "config-language-suggest",
-                language = language,
-                suggestion = suggestion
-            ),
-            None => t!("config-unknown-language", name = name, language = language),
-        };
-        if on_key {
-            problems.on_key(message);
-        } else {
-            problems.with_value(message);
-        }
+    if let Some(found) = winc_syntax::find(language) {
+        return Some(found.id.to_owned());
     }
+    let ids = winc_syntax::languages().iter().map(|l| l.id);
+    let message = match crate::plugin::issue::suggestion(language, ids) {
+        Some(suggestion) => t!(
+            "config-language-suggest",
+            language = language,
+            suggestion = suggestion
+        ),
+        None => t!("config-unknown-language", name = name, language = language),
+    };
+    let id = crate::plugin::valid_language_id(language).then(|| language.to_owned());
+    problems.language(message, on_key, id.clone());
     id
 }
 
