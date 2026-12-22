@@ -184,6 +184,8 @@ pub struct State {
     pub panel_width: Option<f32>,
     /// 插件面板的宽度（逻辑像素），`None` 表示没有调整过。所有窗口共用，下次启动沿用。
     pub plugin_panel_width: Option<f32>,
+    /// 调整过的插件收缩栏高度（逻辑像素）。所有窗口和目录共用，下次启动沿用。
+    pub section_heights: BTreeMap<SessionSection, f32>,
     /// 各类能预览的文件打开时的显示方式：键为种类（`markdown`、`svg`、`table`），值为
     /// `"split"`（分栏）或 `"preview"`（只看预览），没有记录的种类显示源代码。记录用户最近一次
     /// 在标签栏右端为该类文件选择的方式，下次启动沿用。
@@ -324,7 +326,7 @@ pub struct Session {
     pub outline_open: bool,
     /// 左侧大纲展开时的高度（逻辑像素）；0 表示默认值。
     pub outline_height: f32,
-    /// 文件树下方的插件收缩栏中展开过或调整过高度的各栏。
+    /// 文件树下方展开着的插件收缩栏。
     pub sections: Vec<SessionSection>,
     /// 开着这个目录的窗口关闭时的大小和位置；没有记录时用 [`State::window`]。
     pub window: Option<WindowFrame>,
@@ -664,6 +666,7 @@ impl State {
             .unwrap_or(false);
         state.panel_width = widths::read(root, "panelWidth");
         state.plugin_panel_width = widths::read(root, "pluginPanelWidth");
+        state.section_heights = sections::read_heights(root.get("sectionHeights"));
         state.window = root
             .get("window")
             .and_then(Json::as_object)
@@ -900,6 +903,10 @@ impl State {
         }
         fields.extend(widths::json("panelWidth", self.panel_width));
         fields.extend(widths::json("pluginPanelWidth", self.plugin_panel_width));
+        if !self.section_heights.is_empty() {
+            let heights = sections::heights_json(&self.section_heights);
+            fields.push(("sectionHeights", heights));
+        }
         if !self.preview_modes.is_empty() {
             let modes = self.preview_modes.iter();
             let modes = modes.map(|(kind, mode)| (kind.clone(), Json::String(mode.clone())));

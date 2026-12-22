@@ -877,7 +877,11 @@ impl App {
         let recent_changed = alias_changed || state.recent_display_changed(&self.state);
         let system_changed = system_recents_changed(&self.state, &state);
         let plugins_changed = self.plugins_enabled() && self.state.plugin_approvals_changed(&state);
+        let heights_changed = self.state.section_heights != state.section_heights;
         self.state = state;
+        if heights_changed {
+            self.relayout();
+        }
         if plugins_changed {
             self.refresh_plugins();
         }

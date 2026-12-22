@@ -1331,8 +1331,11 @@ impl App {
         self.request_redraw();
     }
 
-    /// 同时结束指针和页面上的滑钮拖动。
+    /// 同时结束指针和页面上的滑钮拖动，记下拖动调整的收缩栏高度。
     fn end_pointer_drag(&mut self) {
+        if matches!(self.pointer.drag, Drag::SectionDivider { .. }) {
+            self.remember_section_heights();
+        }
         if let Drag::PageSlider { doc, .. } = self.pointer.drag
             && let Some(page) = self.plugin_page_mut(doc)
         {

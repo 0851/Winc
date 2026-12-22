@@ -2,7 +2,7 @@
 //! 内容与交互同侧栏中的页面。
 //!
 //! 收缩栏默认收起。第一次展开时登记页面并启动插件进程，收起后页面保留，窗口关闭或插件不再声明
-//! 这个页面时告诉插件页面已关闭。各栏的展开状态和高度随目录的现场保存。
+//! 这个页面时告诉插件页面已关闭。各栏的展开状态随目录的现场保存，高度由所有窗口和目录共用。
 
 use winc_config::SessionSection;
 use winc_editor::DocumentId;
@@ -13,7 +13,7 @@ use crate::app::animation::{Clock, TREE_ANIMATION};
 use crate::app::workspace::outline::{OUTLINE_HEADER, OUTLINE_HEIGHT, OUTLINE_MIN};
 use crate::layout::SidebarView;
 
-/// 一个收缩栏的展开状态和高度。插件停用后仍保留，再次启用时沿用。
+/// 一个收缩栏的展开状态。插件停用后仍保留，再次启用时沿用。
 #[derive(Debug)]
 struct State {
     /// 插件标识。
@@ -22,8 +22,8 @@ struct State {
     page: String,
     /// 是否展开。
     open: bool,
-    /// 展开时页面的高度（逻辑像素），0 表示默认值。
-    height: f32,
+    /// 正在拖动调整的高度（逻辑像素），`None` 时用状态文件里记下的高度。
+    dragged: Option<f32>,
     /// 展开、收起的过渡：起点的高度与时钟。
     motion: Option<(f32, Clock)>,
 }
@@ -80,7 +80,7 @@ impl Sections {
                     plugin: plugin.to_owned(),
                     page: page.to_owned(),
                     open: false,
-                    height: 0.0,
+                    dragged: None,
                     motion: None,
                 });
                 self.states.len() - 1
@@ -88,28 +88,26 @@ impl Sections {
         &mut self.states[found]
     }
 
-    /// 换成目录现场中记录的展开状态与高度，不播过渡动画。
+    /// 换成目录现场中记录的展开状态，不播过渡动画。
     pub(in crate::app) fn restore(&mut self, saved: &[SessionSection]) {
         self.states = (saved.iter())
             .map(|each| State {
                 plugin: each.plugin.clone(),
                 page: each.page.clone(),
-                open: each.open,
-                height: each.height,
+                open: true,
+                dragged: None,
                 motion: None,
             })
             .collect();
     }
 
-    /// 写入目录现场的展开状态与高度，从未展开过的栏不写。
+    /// 写入目录现场的各栏，只有展开着的。
     pub(in crate::app) fn session(&self) -> Vec<SessionSection> {
         (self.states.iter())
-            .filter(|state| state.open || state.height > 0.0)
+            .filter(|state| state.open)
             .map(|state| SessionSection {
                 plugin: state.plugin.clone(),
                 page: state.page.clone(),
-                open: state.open,
-                height: state.height,
             })
             .collect()
     }
@@ -172,11 +170,17 @@ impl App {
         let headers = OUTLINE_HEADER * declared.len() as f32;
         let room = (tree.h - OUTLINE_MIN - outline - headers).max(0.0);
         let sections = &mut self.panels.sections;
+        let saved = &self.state.section_heights;
         let wanted: Vec<f32> = (declared.iter())
             .filter_map(|(plugin, page, _)| sections.state(plugin, page).filter(|s| s.open))
-            .map(|state| match state.height {
-                height if height > 0.0 => height,
-                _ => OUTLINE_HEIGHT,
+            .map(|state| {
+                let key = || SessionSection {
+                    plugin: state.plugin.clone(),
+                    page: state.page.clone(),
+                };
+                (state.dragged)
+                    .or_else(|| saved.get(&key()).copied())
+                    .unwrap_or(OUTLINE_HEIGHT)
             })
             .collect();
         let mut given = share_room(&wanted, room).into_iter();
@@ -252,13 +256,31 @@ impl App {
         };
         let (plugin, page) = (section.plugin.clone(), section.page.clone());
         let wanted = (size - (y - start)).max(1.0);
-        self.panels.sections.state_mut(&plugin, &page).height = wanted;
+        self.panels.sections.state_mut(&plugin, &page).dragged = Some(wanted);
         self.relayout();
         let drawn = (self.panels.sections.placed.get(index)).map_or(0.0, |s| s.body().h);
         if drawn > 0.0 {
-            self.panels.sections.state_mut(&plugin, &page).height = drawn;
+            self.panels.sections.state_mut(&plugin, &page).dragged = Some(drawn);
         }
         self.request_redraw();
+    }
+
+    /// 拖动结束：把高度记进状态文件，其他目录和窗口都用这个高度。
+    pub(in crate::app) fn remember_section_heights(&mut self) {
+        let states = self.panels.sections.states.iter_mut();
+        let dragged: Vec<_> = states
+            .filter_map(|state| {
+                let key = SessionSection {
+                    plugin: state.plugin.clone(),
+                    page: state.page.clone(),
+                };
+                Some((key, state.dragged.take()?.round()))
+            })
+            .collect();
+        if !dragged.is_empty() {
+            self.update_state(move |state| state.section_heights.extend(dragged));
+            self.relayout();
+        }
     }
 
     /// 点击第 `index` 个收缩栏的标题行：展开或收起。

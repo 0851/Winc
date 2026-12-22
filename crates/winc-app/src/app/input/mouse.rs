@@ -158,7 +158,6 @@ impl App {
             Drag::TerminalDivider { .. }
                 | Drag::TerminalListEdge { .. }
                 | Drag::OutlineDivider { .. }
-                | Drag::SectionDivider { .. }
         );
         if matches!(self.pointer.drag, Drag::TerminalDivider { .. }) {
             self.terminal_dragging(false);
