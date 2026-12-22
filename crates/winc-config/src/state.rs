@@ -331,6 +331,8 @@ pub struct Session {
     pub repositories: SessionRepositories,
     /// 辅助栏；没有辅助标签时为 `None`。
     pub aux: Option<AuxSession>,
+    /// 工作区外经 LSP 导航打开的文件及其借用的来源工作区根目录。
+    pub lsp_origins: Vec<(PathBuf, PathBuf)>,
 }
 
 /// 现场里的终端面板：各标签的工作目录（按标签栏中的顺序）、正在看的标签、面板开着没有、大小。

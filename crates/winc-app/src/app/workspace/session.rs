@@ -368,6 +368,9 @@ impl App {
         let session = self.state.session_for(&root).cloned();
         self.restore_group(session.as_ref());
         self.add_idea_modules(&root);
+        if let Some(session) = session.as_ref() {
+            self.restore_lsp_origins(&session.lsp_origins);
+        }
     }
 
     /// 是否正在后台读取备份、还没有恢复打开的目录的标签；这时编辑区显示正在恢复。
@@ -396,6 +399,9 @@ impl App {
         let restored = restore_prepared(&mut self.editor, session.as_ref(), prepared);
         self.reveal_restored();
         self.adopt_restored(restored);
+        if let Some(session) = session.as_ref() {
+            self.restore_lsp_origins(&session.lsp_origins);
+        }
         if session
             .as_ref()
             .is_some_and(|session| session.sidebar_hidden)
@@ -739,6 +745,7 @@ impl App {
         let folds = self.editor.all_folds().into_iter().collect();
         let earlier = self.state.session_for(&folder).and_then(|s| s.window);
         let window = self.window_frame_now().or(earlier);
+        let lsp_origins = self.lsp.session_origins(&self.editor);
         self.update_state(move |state| {
             places::record(state, &places);
             state.remember_files(&files);
@@ -780,6 +787,7 @@ impl App {
                 panes,
                 repositories,
                 aux,
+                lsp_origins,
             });
         });
     }

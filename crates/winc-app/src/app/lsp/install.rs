@@ -480,6 +480,7 @@ fn an_install_notice_does_not_follow_a_renamed_document() {
             epoch: 0,
             start: false,
             navigated: false,
+            fallback_root: false,
             missing: None,
             selection_warning: None,
             servers: vec![Found {

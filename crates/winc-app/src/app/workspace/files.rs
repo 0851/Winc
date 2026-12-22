@@ -347,10 +347,12 @@ impl App {
         let id = self.editor.documents[index].id;
         let pinned = self.editor.documents[index].is_pinned();
         let added = self.editor.tab_count() > count;
-        if added && let Some(origin) = origin {
-            match origin {
-                OpenOrigin::Lsp(source) => self.record_lsp_origin(id, source),
-                OpenOrigin::Debug => self.debug.record_opened(id),
+        if let Some(origin) = origin {
+            match (added, origin) {
+                (true, OpenOrigin::Lsp(source)) => self.record_lsp_origin(id, source),
+                (false, OpenOrigin::Lsp(source)) => self.rebind_lsp_origin(id, source),
+                (true, OpenOrigin::Debug) => self.debug.record_opened(id),
+                (false, OpenOrigin::Debug) => {}
             }
         }
         // 从别的窗格带入固定标签时，原标签的下标可能已经改变。
