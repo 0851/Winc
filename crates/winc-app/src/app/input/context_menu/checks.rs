@@ -137,7 +137,7 @@ impl App {
             return Some(self.panels.open_editors.visible);
         }
         if command == MenuCommand::ToggleOutlineSection {
-            return Some(!self.outline_docked() && self.panels.outline.open);
+            return Some(self.config.outline != Some(false));
         }
         if command == MenuCommand::TerminalMaximize {
             return Some(self.terminal.dock(self.terminal_action_dock()).maximized);

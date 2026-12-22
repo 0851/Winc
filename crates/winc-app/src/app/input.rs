@@ -120,7 +120,7 @@ impl Overlays {
     }
 
     /// 是否有尚未关闭的 macOS 系统菜单。
-    pub(in crate::app) fn has_native_menu(&self) -> bool {
+    pub(crate) fn has_native_menu(&self) -> bool {
         #[cfg(target_os = "macos")]
         {
             self.native_menu.is_some()

@@ -220,6 +220,7 @@ impl App {
     ///
     /// 目标文档已不存在时不弹出。
     pub(in crate::app) fn open_context_menu(&mut self, target: MenuTarget, at: (f32, f32)) {
+        self.dismiss_tooltip();
         // 提交菜单里的操作都在日志所在的仓库里做：先换到这个仓库，菜单按它的分支列出。
         if matches!(target, MenuTarget::LogCommit(_) | MenuTarget::LogCommits(_)) {
             self.follow_log_root();
@@ -1477,7 +1478,8 @@ impl App {
             })
             .collect();
         let mut views = vec![MenuEntry::Item(MenuCommand::ToggleOpenEditors, true)];
-        if !self.outline_docked() {
+        if self.config.outline_position.unwrap_or_default() == winc_config::OutlinePosition::Sidebar
+        {
             views.push(MenuEntry::Item(MenuCommand::ToggleOutlineSection, true));
         }
         if entries.is_empty() {

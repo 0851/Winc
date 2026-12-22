@@ -799,7 +799,9 @@ impl App {
             },
             MenuTarget::TreeTools => match command {
                 MenuCommand::ToggleOpenEditors => self.toggle_open_editors_visible(),
-                MenuCommand::ToggleOutlineSection => self.toggle_outline_section(),
+                MenuCommand::ToggleOutlineSection => {
+                    self.settings_toggle(winc_layout::Setting::Outline);
+                }
                 _ => {
                     if let Some(tool) = tree_tool_of(command) {
                         self.run_tree_tool(tool);
