@@ -18,9 +18,20 @@ type Vars = Vec<(OsString, OsString)>;
 pub fn environment() -> Vec<(OsString, OsString)> {
     static AT_START: OnceLock<Option<Vars>> = OnceLock::new();
     let inherited = std::env::vars_os().collect();
-    let start = AT_START.get_or_init(recorded);
-    match recorded() {
-        Some(now) => merge(inherited, start.as_ref().unwrap_or(&now), &now),
+    let mut initialized = false;
+    let start = AT_START.get_or_init(|| {
+        initialized = true;
+        recorded()
+    });
+    let fresh;
+    let now = if initialized {
+        start.as_ref()
+    } else {
+        fresh = recorded();
+        fresh.as_ref()
+    };
+    match now {
+        Some(now) => merge(inherited, start.as_ref().unwrap_or(now), now),
         None => inherited,
     }
 }
