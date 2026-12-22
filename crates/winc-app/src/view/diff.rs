@@ -1009,8 +1009,9 @@ fn draw_body(
             && *blame_line == line
         {
             let x = axis.x(row_x.end() + 4 * text::SUB);
+            let has_scrollbar = pane.text.right() >= parts.body.right() - 1.0;
             let right = pane.text.right()
-                - if side == RIGHT {
+                - if has_scrollbar {
                     SCROLLBAR_HIT + 4.0
                 } else {
                     4.0

@@ -282,18 +282,18 @@ impl App {
                 return None;
             }
             (side, source.text().line_of(source.selection.head))
-        } else if let Some((side, pos, _)) = self.vim_diff_caret(view) {
-            let text = &view.side(side).text;
-            (side, text.char_to_line(pos.min(text.len_chars())))
-        } else if let Some((side, pos)) = view.read_caret()
-            && view
-                .read_selection
-                .is_some_and(|selection| selection.range.0 == selection.range.1)
-        {
-            let text = &view.side(side).text;
-            (side, text.char_to_line(pos.min(text.len_chars())))
         } else {
-            return None;
+            let (side, pos) = self
+                .vim_diff_caret(view)
+                .map(|(side, pos, _)| (side, pos))
+                .or_else(|| {
+                    view.read_selection
+                        .is_some_and(|selection| selection.range.0 == selection.range.1)
+                        .then(|| view.read_caret())
+                        .flatten()
+                })?;
+            let text = &view.side(side).text;
+            (side, text.char_to_line(pos.min(text.len_chars())))
         };
         view.side(side).blame.is_some().then_some((side, line))
     }
