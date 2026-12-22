@@ -360,8 +360,8 @@ impl App {
         if !hover {
             return None;
         }
-        let range = name_range(self.editor.active()?, at)?;
-        self.request_hover(range.start, Some((range.start, range.end)));
+        let range = name_range(self.editor.active()?, at).filter(|range| range.contains(&at))?;
+        self.request_hover(range.start, Some((range.start, range.end - 1)));
         None
     }
 
@@ -1072,5 +1072,16 @@ mod tests {
         });
         app.cursor_left();
         assert!(app.lsp.hover.anchor.is_none());
+    }
+
+    #[test]
+    fn name_range_filter_excludes_eol_and_trailing_space() {
+        let mut doc = Document::from_text(DocumentId(1), "foo bar\n");
+        doc.set_language("a.rs");
+        // 光标在 "foo" 上（0..3）命中；紧随其后的空格（3）以及行尾（7）不应触发悬停。
+        assert_eq!(name_range(&doc, 2).filter(|r| r.contains(&2)), Some(0..3));
+        assert_eq!(name_range(&doc, 3).filter(|r| r.contains(&3)), None);
+        assert_eq!(name_range(&doc, 6).filter(|r| r.contains(&6)), Some(4..7));
+        assert_eq!(name_range(&doc, 7).filter(|r| r.contains(&7)), None);
     }
 }
