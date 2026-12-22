@@ -829,17 +829,29 @@ impl App {
         self.request_redraw();
     }
 
-    /// 把当前文件记入最近打开列表，供 `⌘P` 面板的「最近打开」使用。
+    /// 把当前文件记入最近打开列表，供 `⌘E` / `⌘P` 面板的「最近打开」使用。
     pub(super) fn note_recent_file(&mut self) {
-        // 最多记录的文件数（个）：取一屏行数 `PICKER_MAX_ROWS` 的 3 倍。
-        const MAX_RECENT_FILES: usize = 30;
-
         let Some(path) = self.editor.active().and_then(|d| d.path.clone()) else {
             return;
         };
         self.history.files.retain(|p| *p != path);
         self.history.files.insert(0, path);
-        self.history.files.truncate(MAX_RECENT_FILES);
+        self.history.files.truncate(winc_config::MAX_RECENT_FILES);
+    }
+
+    /// 恢复目录现场中记下的最近打开文件列表，保留本窗口期间已访问的文件排在最前。
+    pub(super) fn restore_recent_files(&mut self, files: &[PathBuf]) {
+        if !self.records_recent_files() {
+            return;
+        }
+        for path in files {
+            if self.history.files.len() >= winc_config::MAX_RECENT_FILES {
+                break;
+            }
+            if !self.history.files.contains(path) {
+                self.history.files.push(path.clone());
+            }
+        }
     }
 
     /// 上下移动选中项，`down` 为 `true` 时向下；到达两端后停止，不绕回。

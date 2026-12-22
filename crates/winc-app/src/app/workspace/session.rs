@@ -370,6 +370,7 @@ impl App {
         self.add_idea_modules(&root);
         if let Some(session) = session.as_ref() {
             self.restore_lsp_origins(&session.lsp_origins);
+            self.restore_recent_files(&session.recent_files);
         }
     }
 
@@ -401,6 +402,7 @@ impl App {
         self.adopt_restored(restored);
         if let Some(session) = session.as_ref() {
             self.restore_lsp_origins(&session.lsp_origins);
+            self.restore_recent_files(&session.recent_files);
         }
         if session
             .as_ref()
@@ -520,6 +522,7 @@ impl App {
         self.panels.tree.motion = None;
         self.panels.tree.scroll = 0.0;
         self.panels.tree.scroll_x = 0.0;
+        self.history.files.clear();
         self.history.closed.clear();
         self.jumps.navigation.clear();
         // 旧目录的标签都已关闭时立即解除本窗口对旧目录语言服务器的占用，不再等到空闲超时。
@@ -746,6 +749,16 @@ impl App {
         let earlier = self.state.session_for(&folder).and_then(|s| s.window);
         let window = self.window_frame_now().or(earlier);
         let lsp_origins = self.lsp.session_origins(&self.editor);
+        let recent_files = if self.records_recent_files() {
+            self.history
+                .files
+                .iter()
+                .filter(|path| self.folder_root(path).is_some())
+                .cloned()
+                .collect()
+        } else {
+            Vec::new()
+        };
         self.update_state(move |state| {
             places::record(state, &places);
             state.remember_files(&files);
@@ -788,6 +801,7 @@ impl App {
                 repositories,
                 aux,
                 lsp_origins,
+                recent_files,
             });
         });
     }
