@@ -788,8 +788,13 @@ fn output_text(head: &winc_editor::shell::Head) -> Json {
     Json::String(String::from_utf8_lossy(&head.bytes).into_owned())
 }
 
-/// 在工作线程上校验远端 `dir` 位于远端 `root` 内（逐段跟随符号链接不超过 40 层且不逃出 `root`）。
-fn check_remote_dir(root: &Path, dir: &Path) -> Result<PathBuf, Failure> {
+/// 在工作线程上校验远端 `dir` 位于远端 `root` 内（复用 `remote_contained` 并响应取消与超时）。
+fn check_remote_dir(
+    root: &Path,
+    dir: &Path,
+    cancel: &Cancel,
+    deadline: Instant,
+) -> Result<PathBuf, Failure> {
     let base = winc_backend::locate(root).ok_or_else(denied)?;
     let at = winc_backend::locate(dir)
         .filter(|at| at.target == base.target)
@@ -805,50 +810,22 @@ fn check_remote_dir(root: &Path, dir: &Path) -> Result<PathBuf, Failure> {
             .and_then(|s| s.strip_prefix('/'))
             .ok_or_else(denied)?
     };
-    let mut pending: VecDeque<String> = relative.split('/').map(str::to_owned).collect();
-    let mut resolved = root.to_path_buf();
-    let mut links = 0usize;
-    while let Some(segment) = pending.pop_front() {
-        match segment.as_str() {
-            "" | "." => continue,
-            ".." if resolved != root => {
-                resolved.pop();
-                continue;
-            }
-            ".." => return Err(denied()),
-            _ => {}
+    let resolved = super::super::background::remote_contained(root, root_str, relative, &|| {
+        if cancel.is_cancelled() {
+            return Err(std::io::ErrorKind::Interrupted.into());
         }
-        let child = winc_backend::join(&resolved, &segment);
-        let meta = fs::symlink_metadata(&child).map_err(|e| io_failure(&child, &e))?;
-        if !meta.is_symlink() {
-            resolved = child;
-            continue;
+        if Instant::now() >= deadline {
+            return Err(std::io::ErrorKind::TimedOut.into());
         }
-        links += 1;
-        if links > 40 {
-            return Err(denied());
-        }
-        let target = fs::read_link(&child).map_err(|e| io_failure(&child, &e))?;
-        let target = target.to_str().ok_or_else(denied)?;
-        let tail = if target.starts_with('/') {
-            resolved = root.to_path_buf();
-            if root_trim.is_empty() {
-                target
-            } else {
-                let tail = target.strip_prefix(root_trim).ok_or_else(denied)?;
-                if tail.is_empty() || tail.starts_with('/') {
-                    tail
-                } else {
-                    return Err(denied());
-                }
-            }
+        Ok(())
+    })
+    .map_err(|e| {
+        if e.kind() == std::io::ErrorKind::PermissionDenied {
+            denied()
         } else {
-            target
-        };
-        for part in tail.rsplit('/') {
-            pending.push_front(part.to_owned());
+            io_failure(dir, &e)
         }
-    }
+    })?;
     if !fs::metadata(&resolved)
         .map_err(|e| io_failure(&resolved, &e))?
         .is_dir()
@@ -882,7 +859,9 @@ fn run_program(
             }
             (Some(real_dir), None)
         }
-        (Some(root), Place::Remote(dir)) => (None, Some(check_remote_dir(root, dir)?)),
+        (Some(root), Place::Remote(dir)) => {
+            (None, Some(check_remote_dir(root, dir, cancel, deadline)?))
+        }
         _ => (None, None),
     };
     let RunRequest { argv, stdin, .. } = request;
@@ -1063,15 +1042,18 @@ impl App {
                             return self.code_answer(plugin, id, method, Err(denied()));
                         }
                     };
-                    if dir
-                        .components()
-                        .any(|part| part == std::path::Component::ParentDir)
-                        || (!winc_backend::is_remote(dir) && !self.file_in_workspace(dir))
-                        || (winc_backend::is_remote(dir) && !scope::inside(dir, root))
-                    {
+                    let matched_root = if winc_backend::is_remote(dir) {
+                        scope::inside(dir, root).then(|| root.to_path_buf())
+                    } else {
+                        self.workspace_root_for(dir)
+                    };
+                    let Some(matched_root) = matched_root.filter(|_| {
+                        !dir.components()
+                            .any(|part| part == std::path::Component::ParentDir)
+                    }) else {
                         return self.code_answer(plugin, id, method, Err(denied()));
-                    }
-                    Some(root.to_path_buf())
+                    };
+                    Some(matched_root)
                 } else {
                     None
                 };
@@ -1135,8 +1117,8 @@ impl App {
         // 本页读取和持有效保存凭据的写入由页面授权，其他路径按清单核对。
         let mut page_root = None;
         let scope = if let Some(disk) = &page.disk {
-            if !grants.contains(&Permission::AllFiles) && self.file_in_workspace(&path) {
-                page_root = self.editor.root().map(Path::to_owned);
+            if !grants.contains(&Permission::AllFiles) {
+                page_root = self.workspace_root_for(&path);
             }
             if staged && let Some(tab) = tab {
                 return self.stage_content(plugin, id, tab, (path, page_root), disk.clone(), bound);

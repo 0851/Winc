@@ -63,15 +63,19 @@ impl CodeSource {
     }
 }
 
-/// 返回页面标签 `page` 的 `winc/pageOpened` 参数：页面标识、标签编号，文件页面另有文件的
-/// `path` 与 `remote`（见 [`file_fields`]）。
-pub(in crate::app::plugins) fn opened_params(page: &PluginPage) -> Json {
+/// 返回页面标签 `page` 的 `winc/pageOpened` 参数，按 `grants` 和 `roots` 脱敏预览源文档路径。
+pub(in crate::app::plugins) fn opened_params_for(
+    page: &PluginPage,
+    grants: &[Permission],
+    roots: (Option<&Path>, Option<&Path>),
+) -> Json {
     let mut fields = vec![
         ("page", Json::String(page.page.clone())),
         ("tab", Json::Number(page.doc.0 as f64)),
     ];
     if let Some(source) = &page.preview {
-        let (path, remote) = file_fields(source.path.as_deref());
+        let visible = scope::path_visible(grants, roots, source.path.as_deref());
+        let (path, remote) = file_fields(visible);
         fields.extend([
             ("path", path),
             ("remote", remote),
@@ -89,6 +93,12 @@ pub(in crate::app::plugins) fn opened_params(page: &PluginPage) -> Json {
         fields.extend([("path", path), ("remote", remote)]);
     }
     Json::object(fields)
+}
+
+/// 返回页面标签 `page` 的 `winc/pageOpened` 参数：页面标识、标签编号，文件页面另有文件的
+/// `path` 与 `remote`（见 [`file_fields`]）。
+pub(in crate::app::plugins) fn opened_params(page: &PluginPage) -> Json {
+    opened_params_for(page, &[Permission::AllFiles], (None, None))
 }
 
 /// 标签作为动作目标或焦点时共用的页面字段。
@@ -178,7 +188,7 @@ impl App {
                 if page.is_some_and(PluginPage::detached) {
                     return false;
                 }
-                let context = self.code_context(source, at);
+                let context = self.code_context_for(plugin, source, at);
                 let doc = page.map(|p| p.doc);
                 self.run_code_action(plugin, action, context, doc);
             }
@@ -186,12 +196,18 @@ impl App {
         true
     }
 
-    /// 返回 `winc/action` 的 `context`：来源、对象的种类，以及对象的 `path` 与 `remote`（见
-    /// [`file_fields`]）。多个文件时为两个等长的列表 `paths` 与 `remote`。
-    ///
-    /// 没有文件的对象不带这两项，既不是本机绝对路径也不在远端的路径被略去。Git 菜单的对象另带
-    /// 仓库和对象的字段（见 [`git_fields`]）。
-    pub(in crate::app) fn code_context(&self, source: CodeSource, at: PluginTarget<'_>) -> Json {
+    /// 返回面向指定 `plugin` 的 `winc/action` 上下文：对 `Active`/`Tab` 目标按插件文件权限脱敏越界路径。
+    pub(in crate::app) fn code_context_for(
+        &self,
+        plugin: &str,
+        source: CodeSource,
+        at: PluginTarget<'_>,
+    ) -> Json {
+        let grants = self
+            .contributions()
+            .and_then(|all| all.code.get(plugin))
+            .map_or(&[][..], |c| &c.grants);
+        let roots = self.workspace_roots();
         let target = match at {
             PluginTarget::Active => self.editor.active().map(|doc| ("editor", doc.id)),
             PluginTarget::Tab(id) => Some(("tab", id)),
@@ -200,7 +216,18 @@ impl App {
         if let Some((kind, id)) = target
             && let Some(page) = self.plugin_page(id)
         {
-            let mut fields = page_target(page);
+            let Json::Object(mut fields) = opened_params_for(page, grants, roots) else {
+                return Json::Object(BTreeMap::new());
+            };
+            fields.insert("plugin".into(), Json::String(page.plugin.clone()));
+            if page.plugin != plugin
+                && page.preview.is_none()
+                && page.file.is_some()
+                && scope::path_visible(grants, roots, page.file.as_deref()).is_none()
+            {
+                fields.insert("path".into(), Json::Null);
+                fields.insert("remote".into(), Json::Null);
+            }
             fields.insert("source".into(), Json::String(source.name().into()));
             fields.insert("target".into(), Json::String(kind.into()));
             return Json::Object(fields);
@@ -218,6 +245,10 @@ impl App {
             }
             PluginTarget::Multiple(_) => ("files", None),
             PluginTarget::Git(git) => (git.location().name(), git.file()),
+        };
+        let path = match at {
+            PluginTarget::Active | PluginTarget::Tab(_) => scope::path_visible(grants, roots, path),
+            _ => path,
         };
         let mut fields = vec![
             ("source", Json::String(source.name().to_owned())),
@@ -331,7 +362,14 @@ impl App {
         if page.detached() {
             return;
         }
-        let (plugin, params) = (page.plugin.clone(), opened_params(page));
+        let (plugin, params) = {
+            let grants = self
+                .contributions()
+                .and_then(|all| all.code.get(&page.plugin))
+                .map_or(&[][..], |c| &c.grants);
+            let roots = self.workspace_roots();
+            (page.plugin.clone(), opened_params_for(page, grants, roots))
+        };
         if let Some(process) = self
             .plugins
             .as_mut()

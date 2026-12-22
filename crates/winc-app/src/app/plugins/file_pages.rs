@@ -38,6 +38,44 @@ pub(super) fn names_ignore_case(path: &Path) -> bool {
     }
 }
 
+/// 返回编辑器当前工作区的逻辑根目录及已缓存的真实根目录（无阻塞系统调用）。
+pub(in crate::app::plugins) fn editor_roots(
+    editor: &winc_editor::Editor,
+) -> (Option<&Path>, Option<&Path>) {
+    let root = editor.root();
+    let real = root.and_then(|r| {
+        editor
+            .workspace
+            .as_ref()
+            .and_then(|ws| ws.links().real_of(r))
+    });
+    (root, real)
+}
+
+/// 若 `file` 位于编辑器工作区逻辑根或真实根之内，返回命中的根目录。
+pub(in crate::app::plugins) fn editor_workspace_root_for(
+    editor: &winc_editor::Editor,
+    file: &Path,
+) -> Option<PathBuf> {
+    let (root, real) = editor_roots(editor);
+    let root = root?;
+    if winc_backend::fs::path_inside(file, root) {
+        return Some(root.to_path_buf());
+    }
+    if let Some(real) = real
+        && winc_backend::fs::path_inside(file, real)
+    {
+        return Some(real.to_path_buf());
+    }
+    if !winc_backend::is_remote(root)
+        && let Ok(cr) = winc_config::files::canonicalize(root)
+        && winc_backend::fs::path_inside(file, &cr)
+    {
+        return Some(cr);
+    }
+    None
+}
+
 impl App {
     /// 打开文件 `path` 的各个页面：（插件标识，页面标识，页面标题），按 [`Contributions::opens`]
     /// 的顺序。没有页面声明 `opens` 时立即返回空表。
@@ -95,20 +133,19 @@ impl App {
         Some((open.doc, (open.plugin.clone(), open.page.clone())))
     }
 
+    /// 返回当前打开的工作区逻辑根目录及已缓存的真实根目录（无阻塞系统调用）。
+    pub(in crate::app::plugins) fn workspace_roots(&self) -> (Option<&Path>, Option<&Path>) {
+        editor_roots(&self.editor)
+    }
+
+    /// 若 `file` 位于当前打开的工作区逻辑根或真实根之内，返回命中的根目录。
+    pub(in crate::app::plugins) fn workspace_root_for(&self, file: &Path) -> Option<PathBuf> {
+        editor_workspace_root_for(&self.editor, file)
+    }
+
     /// 路径 `file` 是否位于当前打开的工作区根目录之内（兼容经符号链接打开的工作区）。
     pub(in crate::app::plugins) fn file_in_workspace(&self, file: &Path) -> bool {
-        let Some(root) = self.editor.root() else {
-            return false;
-        };
-        file.starts_with(root)
-            || self
-                .editor
-                .workspace
-                .as_ref()
-                .and_then(|ws| ws.links().real_of(root))
-                .is_some_and(|real| file.starts_with(real))
-            || (!winc_backend::is_remote(root)
-                && winc_config::files::canonicalize(root).is_ok_and(|cr| file.starts_with(&cr)))
+        self.workspace_root_for(file).is_some()
     }
 
     /// 文件 `path` 由插件页面打开时在页面中打开它并返回真，否则返回假，由文本编辑器打开。

@@ -155,7 +155,8 @@ impl Anchor {
 pub(super) fn normalized_components(path: &Path) -> Vec<String> {
     use std::path::Prefix;
     let mut out = Vec::new();
-    for component in path.components() {
+    let mut components = path.components().peekable();
+    while let Some(component) = components.next() {
         match component {
             Component::Prefix(prefix) => match prefix.kind() {
                 Prefix::Disk(letter) | Prefix::VerbatimDisk(letter) => {
@@ -167,6 +168,10 @@ pub(super) fn normalized_components(path: &Path) -> Vec<String> {
                         server.to_string_lossy().to_lowercase(),
                         share.to_string_lossy().to_lowercase()
                     ));
+                    // Rust std::path 对 `\\?\UNC\server\share` 共享根目录省略 `RootDir`，补齐以便与子路径对齐。
+                    if !matches!(components.peek(), Some(Component::RootDir)) {
+                        out.push("\\".to_owned());
+                    }
                 }
                 _ => out.push(prefix.as_os_str().to_string_lossy().to_lowercase()),
             },
@@ -213,11 +218,21 @@ pub(in crate::fs) fn strip_root_relative(target: &Path, root: &Path) -> Option<P
         let skip = normalized_components(root).len();
         let mut seen = 0usize;
         let mut rel = PathBuf::new();
-        for component in target.components() {
+        let mut components = target.components().peekable();
+        while let Some(component) = components.next() {
             if component == Component::CurDir {
                 continue;
             }
             seen += 1;
+            if let Component::Prefix(prefix) = component
+                && matches!(
+                    prefix.kind(),
+                    std::path::Prefix::UNC(..) | std::path::Prefix::VerbatimUNC(..)
+                )
+                && !matches!(components.peek(), Some(Component::RootDir))
+            {
+                seen += 1;
+            }
             if seen > skip {
                 rel.push(component.as_os_str());
             }
@@ -238,15 +253,22 @@ pub(in crate::fs) fn check_local_path(path: &Path) -> io::Result<()> {
     #[cfg(windows)]
     {
         use std::path::Prefix;
-        let Some(Component::Prefix(prefix)) = path.components().next() else {
+        let mut components = path.components();
+        let Some(Component::Prefix(prefix)) = components.next() else {
             return Err(io::ErrorKind::PermissionDenied.into());
         };
-        if !matches!(
-            prefix.kind(),
-            Prefix::Disk(_) | Prefix::VerbatimDisk(_) | Prefix::UNC(..) | Prefix::VerbatimUNC(..)
-        ) || path
-            .components()
-            .any(|part| matches!(part, Component::Normal(name) if name.as_encoded_bytes().contains(&b':')))
+        let valid_root = match prefix.kind() {
+            Prefix::Disk(_) | Prefix::VerbatimDisk(_) => {
+                matches!(components.next(), Some(Component::RootDir))
+            }
+            Prefix::UNC(..) => matches!(components.next(), Some(Component::RootDir)),
+            Prefix::VerbatimUNC(..) => matches!(components.next(), Some(Component::RootDir) | None),
+            _ => false,
+        };
+        if !valid_root
+            || path
+                .components()
+                .any(|part| matches!(part, Component::Normal(name) if name.as_encoded_bytes().contains(&b':')))
         {
             return Err(io::ErrorKind::PermissionDenied.into());
         }
@@ -560,11 +582,9 @@ pub(in crate::fs) fn pin(target: &Path, root: &Path) -> io::Result<Anchor> {
     };
 
     let target_parent = target.parent().ok_or(io::ErrorKind::InvalidInput)?;
-    if !starts_with_root(target_parent, root) {
-        return Err(io::ErrorKind::PermissionDenied.into());
-    }
+    let relative =
+        strip_root_relative(target_parent, root).ok_or(io::ErrorKind::PermissionDenied)?;
     let mut parents = Vec::new();
-    let root_count = normalized_components(root).len();
     let mut path = root.to_path_buf();
     let open_dir = |dir: &Path| -> io::Result<File> {
         // 请求 `FILE_LIST_DIRECTORY` 使 NT 内核实际执行共享模式检查；共享读写、仅禁删除。
@@ -581,13 +601,8 @@ pub(in crate::fs) fn pin(target: &Path, root: &Path) -> io::Result<Anchor> {
         Ok(handle)
     };
     parents.push(open_dir(&path)?);
-    let mut seen = 0usize;
-    for component in target_parent.components() {
+    for component in relative.components() {
         if component == Component::CurDir {
-            continue;
-        }
-        seen += 1;
-        if seen <= root_count {
             continue;
         }
         if let Component::Normal(part) = component {

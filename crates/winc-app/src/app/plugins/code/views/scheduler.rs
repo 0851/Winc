@@ -543,17 +543,13 @@ impl Views {
                     .code
                     .get(m.plugin.as_ref())
                     .map_or(&[][..], |c| &c.grants);
-                let in_workspace = app.editor.root().is_some_and(|root| {
-                    file.starts_with(root)
-                        || app
-                            .editor
-                            .workspace
-                            .as_ref()
-                            .and_then(|ws| ws.links().real_of(root))
-                            .is_some_and(|real| file.starts_with(real))
-                });
-                let root = (!grants.contains(&Permission::AllFiles) && in_workspace)
-                    .then(|| app.editor.root().map(Path::to_owned))
+                let root = (!grants.contains(&Permission::AllFiles))
+                    .then(|| {
+                        crate::app::plugins::file_pages::editor_workspace_root_for(
+                            &app.editor,
+                            file,
+                        )
+                    })
                     .flatten();
                 Some(wire::Input {
                     path: file.clone(),

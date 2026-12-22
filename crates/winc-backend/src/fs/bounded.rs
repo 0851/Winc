@@ -105,7 +105,13 @@ impl FileAccess<'_> {
         if self.root.is_some() && relative_touches_git(&target_parent, &base_root) {
             return Err(io::ErrorKind::PermissionDenied.into());
         }
-        ensure_dir_bounded(&target_parent, &base_root, self.root.is_none())
+        ensure_dir_bounded(
+            &target_parent,
+            &dir,
+            &base_root,
+            self.root.is_none(),
+            &|| self.check(),
+        )
     }
 
     /// 在工作线程核对本机写入准备期间新增的保留路径，也检查尚未创建的目标。
@@ -726,15 +732,25 @@ pub(in crate::fs) fn replace_windows_checked(
     }
 }
 
-/// 逐级锁定并按需创建位于 `real_root` 下的目录，拒绝任何符号链接与 `.git` 段。
-fn ensure_dir_bounded(parent: &Path, real_root: &Path, allow_git: bool) -> io::Result<()> {
+/// 逐级锁定并按需创建位于 `real_root` 下的目录（从 `start` 起），拒绝任何符号链接与 `.git` 段。
+fn ensure_dir_bounded(
+    parent: &Path,
+    start: &Path,
+    real_root: &Path,
+    allow_git: bool,
+    check: &dyn Fn() -> io::Result<()>,
+) -> io::Result<()> {
+    if !anchor::starts_with_root(start, real_root) {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
     let relative =
-        anchor::strip_root_relative(parent, real_root).ok_or(io::ErrorKind::PermissionDenied)?;
-    if anchor::same_path(parent, real_root) {
+        anchor::strip_root_relative(parent, start).ok_or(io::ErrorKind::PermissionDenied)?;
+    if anchor::same_path(parent, start) {
         return Ok(());
     }
-    let mut dir = real_root.to_path_buf();
+    let mut dir = start.to_path_buf();
     for component in relative.components() {
+        check()?;
         let Component::Normal(name) = component else {
             return Err(io::ErrorKind::PermissionDenied.into());
         };
@@ -745,7 +761,7 @@ fn ensure_dir_bounded(parent: &Path, real_root: &Path, allow_git: bool) -> io::R
         #[cfg(unix)]
         let pin = anchor::pin(&child)?;
         #[cfg(windows)]
-        let pin = anchor::pin(&child, real_root)?;
+        let pin = anchor::pin(&child, start)?;
         match std::fs::create_dir(&pin.path) {
             Ok(()) => {}
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
@@ -787,7 +803,7 @@ pub fn save_bounded(
     let parent = real
         .parent()
         .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidInput))?;
-    ensure_dir_bounded(parent, &real_root, allow_git)?;
+    ensure_dir_bounded(parent, &real_root, &real_root, allow_git, &|| Ok(()))?;
     #[cfg(unix)]
     let anchor = anchor::pin(&real)?;
     #[cfg(windows)]

@@ -32,7 +32,7 @@ enum Modifier {
     Conditional(Option<String>, Option<String>),
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone, Copy)]
 enum Case {
     Upper,
     Lower,
@@ -88,10 +88,14 @@ impl Transform {
                         let raw = caps
                             .and_then(|caps| caps.get(*group))
                             .map_or("", |m| m.as_str());
-                        let cap = utf8_prefix(raw, room.saturating_mul(4).max(64));
-                        let mut piece_text = String::new();
-                        modifier.write(cap, &mut piece_text);
-                        push_bounded(out, &piece_text, max_bytes)
+                        if let Modifier::Case(case @ (Case::Camel | Case::Pascal)) = modifier {
+                            write_camel_or_pascal(raw, *case, out, max_bytes)
+                        } else {
+                            let cap = utf8_prefix(raw, room.saturating_mul(4).max(64));
+                            let mut piece_text = String::new();
+                            modifier.write(cap, &mut piece_text);
+                            push_bounded(out, &piece_text, max_bytes)
+                        }
                     }
                 };
                 if !ok {
@@ -290,25 +294,37 @@ impl Modifier {
             Self::Case(Case::Lower) => out.push_str(&value.to_lowercase()),
             Self::Case(Case::Capital) => capitalize(value, out),
             Self::Case(case @ (Case::Camel | Case::Pascal)) => {
-                let words = value
-                    .split(|ch: char| !ch.is_alphabetic() && !ch.is_ascii_digit())
-                    .filter(|word| !word.is_empty());
-                let mut words = words.peekable();
-                if words.peek().is_none() {
-                    out.push_str(value);
-                }
-                for (i, word) in words.enumerate() {
-                    if i == 0 && matches!(case, Case::Camel) {
-                        let mut chars = word.chars();
-                        out.extend(chars.next().into_iter().flat_map(char::to_lowercase));
-                        out.push_str(chars.as_str());
-                    } else {
-                        capitalize(word, out);
-                    }
-                }
+                let _ = write_camel_or_pascal(value, *case, out, usize::MAX);
             }
         }
     }
+}
+
+fn write_camel_or_pascal(value: &str, case: Case, out: &mut String, max_bytes: usize) -> bool {
+    let mut words = value
+        .split(|ch: char| !ch.is_alphabetic() && !ch.is_ascii_digit())
+        .filter(|word| !word.is_empty())
+        .peekable();
+    if words.peek().is_none() {
+        return push_bounded(out, value, max_bytes);
+    }
+    let mut head = String::new();
+    for (i, word) in words.enumerate() {
+        let mut chars = word.chars();
+        let Some(first) = chars.next() else {
+            continue;
+        };
+        head.clear();
+        if i == 0 && matches!(case, Case::Camel) {
+            head.extend(first.to_lowercase());
+        } else {
+            head.extend(first.to_uppercase());
+        }
+        if !push_bounded(out, &head, max_bytes) || !push_bounded(out, chars.as_str(), max_bytes) {
+            return false;
+        }
+    }
+    true
 }
 
 fn capitalize(text: &str, out: &mut String) {
@@ -362,4 +378,17 @@ fn apply_bounded_caps_global_expansion_and_handles_zero_len_matches() {
         parts.last(),
         Some(super::parser::Part::Stop(1, None, _, Some(_)))
     ));
+    // PascalCase/CamelCase 不因前导分隔符超过 64 字节而被预截断。
+    let lead = format!("{}_foo", "_".repeat(70));
+    let pascal = Transform::new("(.*)", "${1:/pascalcase}", "").unwrap();
+    assert_eq!(pascal.apply_bounded(&lead, 64), "Foo");
+    // 语法合法但编译失败的 transform 同样计入 MAX_TRANSFORMS 上限。
+    let failing = format!("{}{}", "${1/(a{100}){100}/x/}".repeat(20), "${1/x/y/}");
+    let (parts, _) = super::parser::parse(&failing);
+    assert!(
+        !parts
+            .iter()
+            .any(|p| matches!(p, super::parser::Part::Stop(1, None, _, Some(_)))),
+        "failing transforms should exhaust MAX_TRANSFORMS"
+    );
 }

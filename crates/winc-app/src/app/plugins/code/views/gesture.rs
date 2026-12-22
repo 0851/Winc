@@ -165,19 +165,22 @@ impl App {
         &mut self,
         affects: impl Fn(DocumentId) -> bool,
     ) -> bool {
-        let mut ids = [None; 32];
-        if let Some(v) = self.views() {
-            for (slot, m) in ids.iter_mut().zip(&v.mounts) {
-                if m.edit
-                    .as_ref()
-                    .is_some_and(|e| e.drag.is_some() || e.caption.is_some())
-                    && affects(m.doc)
-                {
-                    *slot = Some(m.doc)
-                }
-            }
-        }
-        for id in ids.into_iter().flatten() {
+        let ids: Vec<DocumentId> = self
+            .views()
+            .map(|v| {
+                v.mounts
+                    .iter()
+                    .filter(|m| {
+                        m.edit
+                            .as_ref()
+                            .is_some_and(|e| e.drag.is_some() || e.caption.is_some())
+                            && affects(m.doc)
+                    })
+                    .map(|m| m.doc)
+                    .collect()
+            })
+            .unwrap_or_default();
+        for id in ids {
             self.ink_move(id, true);
             if !self.finish_caption(id, false) {
                 return false;

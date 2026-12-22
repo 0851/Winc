@@ -115,7 +115,7 @@ impl Check {
     pub(super) fn permitted(
         slot: &mut Option<Box<Self>>,
         grants: &[Permission],
-        folder: Option<&Path>,
+        roots: (Option<&Path>, Option<&Path>),
         doc: &Document,
         receipt: &Receipt,
     ) -> Option<bool> {
@@ -133,7 +133,7 @@ impl Check {
         Self::permitted_file(
             slot,
             grants,
-            folder,
+            roots,
             (doc.id, path, stamp),
             receipt,
             |file| file.matches(doc),
@@ -144,21 +144,23 @@ impl Check {
     pub(super) fn permitted_file(
         slot: &mut Option<Box<Self>>,
         grants: &[Permission],
-        folder: Option<&Path>,
+        roots: (Option<&Path>, Option<&Path>),
         (document, path, stamp): (DocumentId, &Path, (Option<fs::Stamp>, u64)),
         receipt: &Receipt,
         matches: impl FnOnce(&Identity) -> bool,
     ) -> Option<bool> {
-        let dir = match root(grants, folder) {
+        let dir = match root(grants, roots.0) {
             Ok(None) => return Some(true),
             Ok(Some(dir)) => {
-                let real = if winc_backend::is_remote(dir) {
-                    None
-                } else {
-                    winc_config::files::canonicalize(dir).ok()
-                };
-                if inside_roots(path, Some(dir), real.as_deref()) {
-                    dir
+                if inside(path, dir) {
+                    dir.to_owned()
+                } else if let Some(real) = roots.1.filter(|real| inside(path, real)) {
+                    real.to_owned()
+                } else if !winc_backend::is_remote(dir)
+                    && let Ok(real) = winc_config::files::canonicalize(dir)
+                    && inside(path, &real)
+                {
+                    real
                 } else {
                     return Some(false);
                 }
@@ -189,11 +191,11 @@ impl Check {
             document,
             stamp,
             path: path.to_owned(),
-            folder: dir.to_owned(),
+            folder: dir.clone(),
             receipt: receipt.clone(),
             result,
         }));
-        let (path, folder) = (path.to_owned(), dir.to_owned());
+        let (path, folder) = (path.to_owned(), dir);
         let deadline = Instant::now() + host::FILE_TIMEOUT;
         winc_editor::background::spawn_blocking(move || {
             let access = fs::FileAccess {

@@ -34,17 +34,15 @@ impl OutputFile {
         if opened.can_open_in_editor() {
             Self::Editor(path, Box::new(opened))
         } else if fs::is_file(&resolved) {
-            if safe_external_output(&resolved) {
-                let target = if winc_backend::is_remote(&resolved)
-                    || (cfg!(windows)
-                        && resolved.to_str().is_some_and(|s| s.starts_with(r"\\?\"))
-                        && path.to_str().is_none_or(|s| !s.starts_with(r"\\?\")))
-                {
-                    path
-                } else {
-                    resolved
-                };
-                Self::External(target)
+            let safe = if winc_backend::is_remote(&resolved) {
+                safe_external_output(&resolved)
+                    && has_safe_external_extension(&path)
+                    && fs::symlink_metadata(&path).is_ok_and(|m| !m.is_symlink())
+            } else {
+                safe_external_output(&resolved)
+            };
+            if safe {
+                Self::External(shell_external_path(resolved))
             } else {
                 Self::Error(t!(
                     "settings-plugin-command-output-open-failed",
@@ -61,21 +59,38 @@ impl OutputFile {
     }
 }
 
-/// 仅允许由系统默认应用打开非可执行的文档与媒体文件；兼容 exFAT/SMB 默认带执行位的情况。
-fn safe_external_output(resolved: &Path) -> bool {
+/// Windows 上 `ShellExecuteW` 不接受 `\\?\` verbatim 前缀，去掉前缀但仍保留已规范化的目标路径。
+fn shell_external_path(resolved: PathBuf) -> PathBuf {
+    #[cfg(windows)]
+    if let Some(s) = resolved.to_str() {
+        if let Some(rest) = s.strip_prefix(r"\\?\UNC\") {
+            return PathBuf::from(format!(r"\\{rest}"));
+        }
+        if let Some(rest) = s.strip_prefix(r"\\?\") {
+            return PathBuf::from(rest);
+        }
+    }
+    resolved
+}
+
+/// 检查文件名后缀是否属于允许交给系统默认应用打开的非可执行文档与媒体类型。
+fn has_safe_external_extension(path: &Path) -> bool {
     const SAFE_EXTENSIONS: &[&str] = &[
         "pdf", "epub", "rtf", "docx", "xlsx", "pptx", "odt", "ods", "odp", "png", "jpg", "jpeg",
         "gif", "webp", "bmp", "ico", "tif", "tiff", "avif", "heic", "heif", "mp3", "wav", "ogg",
         "flac", "m4a", "aac", "mp4", "mov", "webm", "mkv", "avi", "m4v",
     ];
-    let allowed_ext = resolved
-        .extension()
+    path.extension()
         .and_then(std::ffi::OsStr::to_str)
         .is_some_and(|ext| {
             let lower = ext.to_ascii_lowercase();
             SAFE_EXTENSIONS.contains(&lower.as_str())
-        });
-    if !allowed_ext {
+        })
+}
+
+/// 仅允许由系统默认应用打开非可执行的文档与媒体文件；兼容 exFAT/SMB 默认带执行位的情况。
+fn safe_external_output(resolved: &Path) -> bool {
+    if !has_safe_external_extension(resolved) {
         return false;
     }
     if winc_backend::is_remote(resolved) {
@@ -87,11 +102,14 @@ fn safe_external_output(resolved: &Path) -> bool {
     if !meta.is_file() {
         return false;
     }
-    if meta.unix.is_some_and(|u| u.mode & 0o111 != 0)
-        && let Ok((head, _)) = fs::read_range(resolved, 0, 4)
-        && is_executable_magic(&head)
-    {
-        return false;
+    if meta.unix.is_some_and(|u| u.mode & 0o111 != 0) {
+        // 无法读取头部魔数时按不可信拒绝，避免 `0111` 等不可读可执行文件被放行。
+        let Ok((head, _)) = fs::read_range(resolved, 0, 4) else {
+            return false;
+        };
+        if is_executable_magic(&head) {
+            return false;
+        }
     }
     true
 }
@@ -189,7 +207,7 @@ fn output_path(base: &Path, relative: &str) -> io::Result<PathBuf> {
 fn contained(base: &Path, path: &Path, relative: &str) -> io::Result<PathBuf> {
     if let Some(at) = winc_backend::locate(base) {
         let root = std::str::from_utf8(&at.path).map_err(|_| outside())?;
-        return remote_output_path(base, root, relative);
+        return remote_contained(base, root, relative, &|| Ok(()));
     }
     let resolved = winc_config::files::canonicalize(path)?;
     let base = winc_config::files::canonicalize(base)?;
@@ -219,11 +237,19 @@ fn is_outside(error: &io::Error) -> bool {
     error.get_ref().is_some_and(|inner| inner.is::<Outside>())
 }
 
-fn remote_output_path(base: &Path, root: &str, relative: &str) -> io::Result<PathBuf> {
+/// 逐段解析远端路径 `relative`（跟随符号链接不超过 40 层且不逃出 `base`/`root`），每段调用 `check`。
+pub(in crate::app::plugins) fn remote_contained(
+    base: &Path,
+    root: &str,
+    relative: &str,
+    check: &dyn Fn() -> io::Result<()>,
+) -> io::Result<PathBuf> {
+    let root = root.trim_end_matches('/');
     let mut pending: VecDeque<String> = relative.split('/').map(str::to_owned).collect();
     let mut resolved = base.to_path_buf();
     let mut links = 0;
     while let Some(segment) = pending.pop_front() {
+        check()?;
         match segment.as_str() {
             "" | "." => continue,
             ".." if resolved != base => {
@@ -246,7 +272,7 @@ fn remote_output_path(base: &Path, root: &str, relative: &str) -> io::Result<Pat
         let target = target.to_str().ok_or_else(outside)?;
         let target = if target.starts_with('/') {
             resolved = base.to_path_buf();
-            if root == "/" {
+            if root.is_empty() {
                 target
             } else {
                 let tail = target.strip_prefix(root).ok_or_else(outside)?;
@@ -307,6 +333,25 @@ fn external_output_rejects_executables_and_allows_safe_documents() {
                 matches!(OutputFile::read(dir.path(), name), OutputFile::Error(_)),
                 "{name} should be rejected"
             );
+        }
+        // 指向安全文档的 `.exe` 符号链接不得以 `.exe` 路径打开，只能返回规范化后的目标文件。
+        let link = dir.path().join("alias.exe");
+        std::os::unix::fs::symlink(&doc, &link).unwrap();
+        let canonical_doc = std::fs::canonicalize(&doc).unwrap();
+        match OutputFile::read(dir.path(), "alias.exe") {
+            OutputFile::External(target) => assert_eq!(target, canonical_doc),
+            _ => panic!("expected canonical safe target path"),
+        }
+        assert!(!has_safe_external_extension(&link));
+        // 不可读且带执行位的文件应失败关闭。
+        let unreadable = dir.path().join("blind.pptx");
+        std::fs::write(&unreadable, b"PK\x03\x04\0binary").unwrap();
+        std::fs::set_permissions(&unreadable, std::fs::Permissions::from_mode(0o111)).unwrap();
+        if std::fs::File::open(&unreadable).is_err() {
+            assert!(matches!(
+                OutputFile::read(dir.path(), "blind.pptx"),
+                OutputFile::Error(_)
+            ));
         }
     }
 }

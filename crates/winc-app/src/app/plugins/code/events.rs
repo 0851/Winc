@@ -46,19 +46,8 @@ impl App {
         let Some(index) = self.editor.index_of(id) else {
             return;
         };
+        let roots = super::super::file_pages::editor_roots(&self.editor);
         let doc = &self.editor.documents[index];
-        let folder = self.editor.root();
-        let real_folder = folder
-            .filter(|root| !winc_backend::is_remote(root))
-            .and_then(|root| {
-                self.editor
-                    .workspace
-                    .as_ref()
-                    .and_then(|ws| ws.links().real_of(root))
-                    .map(Path::to_path_buf)
-                    .or_else(|| winc_config::files::canonicalize(root).ok())
-            });
-        let roots = (folder, real_folder.as_deref());
         let make_saved = |shown_path: Option<&Path>| -> Arc<str> {
             let (path, remote) = file_fields(shown_path);
             let params = Json::object([
@@ -125,18 +114,7 @@ impl App {
                 .and_then(|source| source.path.as_deref())
                 .or(p.file.as_deref())
         });
-        let folder = self.editor.root();
-        let real_folder = folder
-            .filter(|root| !winc_backend::is_remote(root))
-            .and_then(|root| {
-                self.editor
-                    .workspace
-                    .as_ref()
-                    .and_then(|ws| ws.links().real_of(root))
-                    .map(Path::to_path_buf)
-                    .or_else(|| winc_config::files::canonicalize(root).ok())
-            });
-        let roots = (folder, real_folder.as_deref());
+        let roots = super::super::file_pages::editor_roots(&self.editor);
         let active_code = &plugins.active.code;
         let running = &mut plugins.code.running;
         let mut full_body: Option<Arc<str>> = None;

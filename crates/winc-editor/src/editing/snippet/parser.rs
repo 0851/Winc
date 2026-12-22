@@ -127,8 +127,8 @@ impl<'a> Parser<'a> {
                 if !self.eat('}') {
                     return None;
                 }
-                let parsed = Transform::new(&regex, &format, flags)?;
                 self.transforms += 1;
+                let parsed = Transform::new(&regex, &format, flags)?;
                 transform = Some(parsed);
             } else {
                 return None;

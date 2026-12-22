@@ -662,7 +662,8 @@ impl App {
                 .map(|_| at)
                 .or_else(|| self.editor.plugin_document_index(item.id))
         });
-        let folder = self.editor.root();
+        let roots = super::super::file_pages::editor_roots(&self.editor);
+        let folder = roots.0;
         let doc = index.and_then(|at| self.editor.documents.get(at));
         let retained = item.sync.as_ref().filter(|saved| {
             doc.is_none_or(|d| d.revision != saved.revision || d.path.as_ref() != Some(&saved.path))
@@ -679,6 +680,7 @@ impl App {
                             .is_some_and(|docs| docs.contains_key(&doc.id))
                 })
         });
+        let mut scope_denied = false;
         if retained.is_none()
             && wanted
             && let Some(doc) = doc
@@ -704,14 +706,16 @@ impl App {
                 if !attached {
                     let receipt = plugins.code.source.capture().bind(Some(path));
                     let Some(allowed) = receipt.as_ref().map_or(Some(false), |receipt| {
-                        scope::Check::permitted(&mut item.check, grants, folder, doc, receipt)
+                        scope::Check::permitted(&mut item.check, grants, roots, doc, receipt)
                     }) else {
                         return Delivery::Checking;
                     };
                     wanted = allowed;
+                    scope_denied = !allowed;
                 }
             } else {
                 wanted = scope::untitled_permitted(grants);
+                scope_denied = !wanted;
             }
         }
         if retained.is_none()
@@ -724,7 +728,7 @@ impl App {
         {
             f.denied = !wanted;
         }
-        let result = if let Some(saved) = retained {
+        let (result, save_allowed) = if let Some(saved) = retained {
             let grants = plugins
                 .active
                 .code
@@ -734,7 +738,7 @@ impl App {
                 scope::Check::permitted_file(
                     &mut item.check,
                     grants,
-                    folder,
+                    roots,
                     (item.id, &saved.path, saved.stamp),
                     &saved.receipt,
                     |file| {
@@ -751,14 +755,15 @@ impl App {
             let Some(allowed) = allowed else {
                 return Delivery::Checking;
             };
-            if allowed && let Some(process) = plugins.code.running.get_mut(plugin) {
+            let delivery = if allowed && let Some(process) = plugins.code.running.get_mut(plugin) {
                 let doc = index.and_then(|at| self.editor.documents.get_mut(at));
                 saved.deliver(process, item.id, doc, budget, now)
             } else {
                 Delivery::Accepted(0)
-            }
+            };
+            (delivery, allowed)
         } else if item.saved.is_some() && doc.is_none() {
-            Delivery::Accepted(0)
+            (Delivery::Accepted(0), true)
         } else {
             let folder = if item.check.is_some() {
                 folder.map(Path::to_owned)
@@ -766,9 +771,11 @@ impl App {
                 None
             };
             let doc = index.and_then(|at| self.editor.documents.get_mut(at));
-            plugins
-                .code
-                .sync_document(plugin, doc, item, (wanted, folder), budget, now)
+            let delivery =
+                plugins
+                    .code
+                    .sync_document(plugin, doc, item, (wanted, folder), budget, now);
+            (delivery, !scope_denied)
         };
         if let Delivery::Accepted(_) = result
             && !plugins
@@ -780,7 +787,7 @@ impl App {
             plugins.code.charge(item.id);
         }
         if let Delivery::Accepted(_) = result
-            && (retained.is_some() || wanted)
+            && save_allowed
             && let Some(body) = &item.saved
             && let Some(process) = plugins.code.running.get_mut(plugin)
         {

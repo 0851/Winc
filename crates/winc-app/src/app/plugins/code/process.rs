@@ -141,6 +141,8 @@ impl Process {
     fn flush_startup(
         &mut self,
         pages: &super::super::pages::PluginPages,
+        grants: &[Permission],
+        roots: (Option<&Path>, Option<&Path>),
         now: Instant,
     ) -> Option<Instant> {
         for _ in 0..BATCH {
@@ -149,7 +151,10 @@ impl Process {
                     self.reopen.pop_front();
                     continue;
                 };
-                messages::notification("winc/pageOpened", targets::opened_params(page))
+                messages::notification(
+                    "winc/pageOpened",
+                    targets::opened_params_for(page, grants, roots),
+                )
             } else {
                 let bytes = self.queue.front()?.bytes;
                 if !self.can_write(bytes) {
@@ -458,7 +463,13 @@ impl App {
                 process.phase = Phase::Running;
                 process.settings = settings;
                 process.activity = now;
-                process.flush_startup(&plugins.pages, now);
+                let grants = plugins
+                    .active
+                    .code
+                    .get(&plugin)
+                    .map_or(&[][..], |c| &c.grants);
+                let roots = super::super::file_pages::editor_roots(&self.editor);
+                process.flush_startup(&plugins.pages, grants, roots, now);
                 process.flush_outgoing();
 
                 if self.plugins.as_ref().is_some_and(|p| {
@@ -730,13 +741,9 @@ impl App {
                     if user_read {
                         parsed.receipt = bound;
                     } else {
-                        match scope::Check::permitted(
-                            &mut parsed.check,
-                            grants,
-                            self.editor.root(),
-                            doc,
-                            &bound,
-                        ) {
+                        let roots = super::super::file_pages::editor_roots(&self.editor);
+                        match scope::Check::permitted(&mut parsed.check, grants, roots, doc, &bound)
+                        {
                             None => {
                                 process.read_ready = process.read_ready.max(now + documents::RETRY);
                                 process.backlog.push_back(parsed);
@@ -1273,10 +1280,12 @@ impl App {
                 }
                 continue;
             }
-            if process.phase == Phase::Running
-                && let Some(at) = process.flush_startup(&plugins.pages, now)
-            {
-                due(at);
+            if process.phase == Phase::Running {
+                let grants = plugins.active.code.get(id).map_or(&[][..], |c| &c.grants);
+                let roots = super::super::file_pages::editor_roots(&self.editor);
+                if let Some(at) = process.flush_startup(&plugins.pages, grants, roots, now) {
+                    due(at);
+                }
             }
             if process.phase == Phase::Running
                 && process.reopen.is_empty()

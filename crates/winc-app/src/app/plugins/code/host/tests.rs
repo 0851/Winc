@@ -698,4 +698,33 @@ fn red_team_hardening_guards() {
     assert!(matches!(&done[1].result, Err((code, _)) if *code == BUSY));
     assert!(done[2].result.is_ok());
     assert!(done[3].result.is_ok());
+
+    // targets::opened_params_for: 对无权限的越界预览源文档脱敏 path/remote。
+    let mut pages = crate::app::plugins::pages::PluginPages::default();
+    let tab = DocumentId(42);
+    pages.register_tab(tab, "demo.plugin", "preview", None);
+    let page = pages.get_mut(tab).unwrap();
+    page.preview = Some(Box::new(crate::app::plugins::preview_pages::Source {
+        doc: DocumentId(7),
+        language: "markdown",
+        path: Some(PathBuf::from("/etc/passwd")),
+        revision: 3,
+    }));
+    let Json::Object(redacted) =
+        targets::opened_params_for(page, &[Permission::WorkspaceFiles], (Some(root), None))
+    else {
+        panic!("expected object");
+    };
+    assert_eq!(redacted.get("path"), Some(&Json::Null));
+    assert_eq!(redacted.get("remote"), Some(&Json::Null));
+    page.preview.as_mut().unwrap().path = Some(PathBuf::from("/work/notes.md"));
+    let Json::Object(visible) =
+        targets::opened_params_for(page, &[Permission::WorkspaceFiles], (Some(root), None))
+    else {
+        panic!("expected object");
+    };
+    assert_eq!(
+        visible.get("path"),
+        Some(&Json::String("/work/notes.md".into()))
+    );
 }

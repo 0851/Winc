@@ -38,7 +38,7 @@ fn a_remote_file_has_no_local_path_and_names_its_host() {
 
     let local = dir.join("short.rs");
     let files = [remote, local.clone()];
-    let context = app.code_context(CodeSource::Menu, PluginTarget::Multiple(&files));
+    let context = app.code_context_for("acme.a", CodeSource::Menu, PluginTarget::Multiple(&files));
     let paths = Json::Array(vec![Json::Null, text(&local.to_string_lossy())]);
     assert_eq!(context.get("paths"), Some(&paths));
     assert_eq!(

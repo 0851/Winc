@@ -246,9 +246,8 @@ impl App {
             .get(plugin)
             .is_some_and(|spec| spec.grants.contains(&Permission::AllFiles));
         let root = (!all_files)
-            .then(|| self.editor.root().filter(|r| path.starts_with(r)))
-            .flatten()
-            .map(Path::to_path_buf);
+            .then(|| self.workspace_root_for(&path))
+            .flatten();
         let protected = host::protected(self, &path, Some(req.tab));
         let order = plugins.code.writes.begin(Instant::now(), &path);
         let current = self.plugin_page_file(req.tab) == Some(&req.file)
