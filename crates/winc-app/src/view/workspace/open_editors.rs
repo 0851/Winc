@@ -6,10 +6,10 @@ use std::f32::consts::FRAC_PI_2;
 use super::*;
 use crate::app::{OUTLINE_GAP, OUTLINE_TOP, OpenEditorTarget};
 
-/// 折叠箭头中心距标题行左边的距离（逻辑像素），与大纲一致。
-const ARROW: f32 = 10.0;
-/// 标题文字距标题行左边的距离（逻辑像素），与大纲一致。
-const TITLE: f32 = 22.0;
+/// 折叠箭头中心距标题行左边的距离（逻辑像素），与文件树一级目录箭头对齐。
+const ARROW: f32 = 18.0;
+/// 标题文字距标题行左边的距离（逻辑像素），与文件树一级目录图标对齐。
+const TITLE: f32 = 28.0;
 
 /// 绘制侧栏文件视图顶部的「已打开的编辑器」面板。
 pub(in crate::view) fn draw_open_editors(app: &mut App, frame: &mut Frame<'_>) {
@@ -66,14 +66,14 @@ fn draw_header(
     } else {
         FRAC_PI_2
     };
-    icons::chevron_turned(frame, (band.x + ARROW, cy), 6.0, turned, p.text_dim, clip);
+    icons::chevron_turned(frame, (header.x + ARROW, cy), 6.0, turned, p.text_dim, clip);
     let title = t!("workspace-open-editors");
     let size = app.fonts.ui_small;
     let end = label(
         frame,
         app,
         size,
-        (band.x + TITLE, band),
+        (header.x + TITLE, band),
         title,
         if hovered { p.text } else { p.text_muted },
         clip,
@@ -134,9 +134,21 @@ fn draw_rows(
             frame.rect_clipped(row, RADIUS_ROW, p.hover, list);
         }
 
-        let cy = row.y + row.h / 2.0;
+        // 在「已打开的编辑器」折叠箭头正下方绘制缩进参考线，与文件树一致。
+        if app.config.tree_show_indent_guides != Some(false) {
+            let guide_x = (list.x + ARROW).round();
+            frame.rect_clipped(
+                Rect::new(guide_x, row.y, 1.0, row.h),
+                0.0,
+                p.indent_guide,
+                clip,
+            );
+        }
+
+        let cy = icon_center_y(app, row, app.fonts.ui);
         let name = doc.name().into_owned();
-        let x = draw_file_icon(frame, p, (row.x + 8.0, cy), &name, clip) + 6.0;
+        let icon_x = list.x + 14.0 + TREE_INDENT + 14.0 + 1.5;
+        let x = draw_file_icon(frame, p, (icon_x, cy), &name, clip) + 6.0;
 
         // 右端区域：悬停显示关闭按钮，未悬停且有未保存修改时显示圆点。
         let close_rect = Rect::new(

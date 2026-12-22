@@ -270,13 +270,14 @@ fn draw_section_header(
     }
     hits.push((rect.intersect(clip), CombinedHit::Header(i)));
     // 「打开文件」和「在差异标签中打开」常驻在统计左侧，静息时淡色、悬停时提亮。
-    let y = rect.y + (rect.h - BUTTON) / 2.0;
+    let y = rect.y + (rect.h - BUTTON_SMALL) / 2.0;
+    right -= 2.0;
     for hit in [CombinedHit::OpenDiff(i), CombinedHit::OpenFile(i)] {
-        if right - BUTTON < x + 48.0 {
+        if right - BUTTON_SMALL < x + 48.0 {
             break;
         }
-        let button = Rect::new(right - BUTTON, y, BUTTON, BUTTON);
-        right = button.x - 2.0;
+        let button = Rect::new(right - BUTTON_SMALL, y, BUTTON_SMALL, BUTTON_SMALL);
+        right = button.x - BUTTON_GAP;
         draw_button(frame, p, button, clip, hovered(hit), false);
         let color = if hovered(hit) {
             p.text
@@ -287,7 +288,7 @@ fn draw_section_header(
         };
         match hit {
             CombinedHit::OpenFile(_) => icons::open_file(frame, center(button), color, clip),
-            _ => icons::external(frame, center(button), color, clip),
+            _ => icons::split(frame, center(button), color, clip),
         }
         hits.push((button.intersect(clip), hit));
     }
