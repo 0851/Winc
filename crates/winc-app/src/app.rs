@@ -698,7 +698,8 @@ enum Drag {
         by_word: bool,
         origin: (usize, usize),
     },
-    /// 无修饰键的单击拖选：按住 `⇧⌥` 时改为从按下处框选一列，松开后回到普通拖选。
+    /// 无修饰键的单击拖选：按住 `⇧⌥`（IDEA 方案中也可以只按 `⌥`）时改为从按下处框选一列，松开后
+    /// 回到普通拖选。
     ///
     /// `origin` 是按下处的字符偏移，`units` 是按下处的（行，显示列），`columns` 表示当前是否
     /// 处于列选择。
@@ -715,7 +716,8 @@ enum Drag {
     Columns {
         anchor: (usize, usize),
     },
-    /// `⇧⌥` 单击已框出列，若继续拖动则转为从按下处 `anchor` 开始框选一列。
+    /// `⇧⌥` 单击已框出列，或 IDEA 方案中 `⌥` 单击已添加光标，若继续拖动则转为从按下处 `anchor`
+    /// 开始框选一列。
     ColumnClick {
         origin: (f32, f32),
         anchor: (usize, usize),
@@ -867,6 +869,11 @@ enum Drag {
     },
     /// 在差异右侧进行列选择（`⇧⌥` 拖动、中键拖动）；`anchor` 是按下处的（行，显示列）。
     DiffColumns {
+        anchor: (usize, usize),
+    },
+    /// 同 [`Drag::ColumnClick`]，在差异右侧按下，继续拖动时转为 [`Drag::DiffColumns`]。
+    DiffColumnClick {
+        origin: (f32, f32),
         anchor: (usize, usize),
     },
     /// 在差异的只读一侧拖选；`unit`、`origin` 的含义同 [`Drag::DiffSelect`]，

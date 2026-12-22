@@ -221,6 +221,13 @@ impl App {
                 self.drag_diff_select(x, y, unit, origin, add);
             }
             Drag::DiffColumns { anchor } => self.drag_diff_columns(x, y, anchor),
+            Drag::DiffColumnClick { origin, anchor } => {
+                let slop = self.repeat_slop();
+                if (x - origin.0).abs() >= slop || (y - origin.1).abs() >= slop {
+                    self.pointer.drag = Drag::DiffColumns { anchor };
+                    self.drag_diff_columns(x, y, anchor);
+                }
+            }
             Drag::DiffSelectRead { side, unit, origin } => {
                 self.drag_diff_select_read(x, y, side, unit, origin);
             }
@@ -703,6 +710,7 @@ impl App {
     }
 
     /// 处理无修饰键的单击拖选：`⇧⌥` 按下时从按下处框选一列，松开时回到从按下处开始的普通选区。
+    /// IDEA 方案中只按 `⌥` 也框选一列。
     ///
     /// `press` 是按下处的字符偏移和（行，显示列），`columns` 为当前是否处于列选择。
     fn drag_select_switch(
@@ -713,7 +721,8 @@ impl App {
         columns: bool,
     ) {
         let (origin, units) = press;
-        let held = self.pointer.modifiers.shift_key() && self.pointer.modifiers.alt_key();
+        let held = self.pointer.modifiers.alt_key()
+            && (self.pointer.modifiers.shift_key() || Self::alt_drag_selects_columns());
         if held != columns {
             self.pointer.drag = Drag::SelectSwitch {
                 origin,
