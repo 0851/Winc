@@ -413,6 +413,10 @@ pub(in crate::app::plugins::code) fn capabilities() -> Json {
                     "winc/getEditor",
                     "text vim vim.mode vim.pending vim.recording",
                 ),
+                (
+                    "winc/getSymbols",
+                    "document revision source truncated symbols.name symbols.kind symbols.line symbols.column symbols.depth symbols.container",
+                ),
                 ("winc/lspServers", "document servers.name servers.encoding"),
                 (
                     "winc/lspRequest",

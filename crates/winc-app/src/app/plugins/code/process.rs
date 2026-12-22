@@ -642,6 +642,12 @@ impl App {
                     request: Ok(Request::Buffers(request)),
                     ..
                 } if request.reads()
+            ) || matches!(
+                &parsed.inbound,
+                Inbound::Call {
+                    request: Ok(Request::Language(request)),
+                    ..
+                } if request.reads()
             );
             if process.building.is_some()
                 || process.broadcast.is_some()

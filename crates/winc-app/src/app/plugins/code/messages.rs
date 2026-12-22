@@ -18,6 +18,7 @@ use super::marks;
 use super::nodes::{MAX_ID, PageIcons, Reader};
 use super::place::{FileRef, read_file_ref};
 use super::status::{self, StatusUpdate};
+use super::symbols;
 use super::terminals;
 use crate::app::lsp::{LineToken, token_kind};
 use crate::app::plugins::pages::{
@@ -142,6 +143,7 @@ const REQUESTS: &[(&str, RequestHandler)] = &[
     ("winc/chooseFile", asks::choose_file),
     ("winc/showDiff", diffs::show_diff),
     ("winc/openFolder", folders::open_folder),
+    ("winc/getSymbols", symbols::get_symbols),
     ("winc/lspServers", language::servers),
     ("winc/lspRequest", language::forward),
     ("winc/runCommand", commands::run_command),

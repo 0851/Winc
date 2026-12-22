@@ -34,13 +34,20 @@ pub(super) struct Params(BTreeMap<String, Json>);
 
 impl Eq for Params {}
 
-/// `winc/lspServers` 与 `winc/lspRequest` 的参数。
+/// `winc/lspServers`、`winc/lspRequest` 与 `winc/getSymbols` 的参数。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum LanguageRequest {
     /// 列出文档关联的服务器。
     Servers {
         /// 文档在本窗口中的标识。
         document: u64,
+    },
+    /// 读取文档的符号。
+    Symbols {
+        /// 文档在本窗口中的标识。
+        document: u64,
+        /// 插件读取文档时的版本号。
+        revision: u64,
     },
     /// 向文档关联的服务器发出请求。
     Forward {
@@ -61,8 +68,15 @@ impl LanguageRequest {
     /// 请求涉及的文档标识。
     pub(super) fn document(&self) -> u64 {
         match self {
-            Self::Servers { document } | Self::Forward { document, .. } => *document,
+            Self::Servers { document }
+            | Self::Symbols { document, .. }
+            | Self::Forward { document, .. } => *document,
         }
+    }
+
+    /// 请求是否读取全文，读取的频率受 [`READ_RATE`] 限制。
+    pub(super) fn reads(&self) -> bool {
+        matches!(self, Self::Symbols { .. })
     }
 }
 
@@ -148,8 +162,8 @@ pub(super) struct Calls {
 }
 
 impl App {
-    /// 应答插件 `plugin` 的 `winc/lspServers` 或交给服务器 `winc/lspRequest`。服务器的应答稍后
-    /// 经 [`App::code_language_answer`] 交还。
+    /// 应答插件 `plugin` 的 `winc/lspServers` 和 `winc/getSymbols`，或把 `winc/lspRequest` 交给
+    /// 服务器。服务器的应答稍后经 [`App::code_language_answer`] 交还。
     pub(super) fn code_language(
         &mut self,
         plugin: &str,
@@ -174,6 +188,9 @@ impl App {
                 let receipt = Some(receipt.clone());
                 self.code_session_answer(plugin, id.clone(), method, Ok(result), receipt);
                 return Ok(());
+            }
+            LanguageRequest::Symbols { revision, .. } => {
+                return self.code_symbols(plugin, id, (document, revision), receipt);
             }
             LanguageRequest::Forward {
                 revision,

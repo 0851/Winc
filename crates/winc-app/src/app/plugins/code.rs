@@ -33,6 +33,7 @@ mod saving;
 mod scope;
 mod spec;
 mod status;
+mod symbols;
 mod targets;
 mod terminals;
 pub(in crate::app::plugins) mod user_files;
@@ -81,7 +82,7 @@ const IGNORED_LIMIT: u32 = 1000;
 const INTERACTION_WINDOW: Duration = Duration::from_secs(5);
 /// 用户操作插件之后，`winc/applyEdit` 在这段时间内有效（30 秒）。
 const EDIT_WINDOW: Duration = Duration::from_secs(30);
-/// `winc/getEditor` 每个插件每秒至多读取的字节数。
+/// `winc/getEditor` 与 `winc/getSymbols` 每个插件每秒至多读取的字节数。
 const READ_RATE: u64 = 32 << 20;
 
 /// 进程所处的阶段。
@@ -157,7 +158,7 @@ struct Process {
     interaction: Option<Instant>,
     /// 最近一次操作的时刻与当时可编辑的文档，成功修改后清空。
     edit_grant: Option<(Instant, Vec<DocumentId>)>,
-    /// 下一次`winc/getEditor` 可以处理的时刻，见 [`READ_RATE`]。
+    /// 下一次读取文档的请求可以处理的时刻，见 [`READ_RATE`]。
     read_ready: Instant,
     /// 等待 `read_ready` 的消息，按收到的顺序排列。不为空时后来的消息也排在这里。
     backlog: VecDeque<messages::Parsed>,
