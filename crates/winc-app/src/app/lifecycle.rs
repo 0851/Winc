@@ -177,7 +177,7 @@ pub(crate) struct Opening {
     #[cfg(all(unix, not(target_os = "macos")))]
     activation: Option<winit::window::ActivationToken>,
     /// 向合成器申请的激活令牌的编号，和令牌发来后要切到前台的窗口（见
-    /// [`App::focus_window_with`]）。
+    /// [`App::request_focus`]）。
     #[cfg(all(unix, not(target_os = "macos")))]
     pub(crate) handoff: Option<(
         winit::event_loop::AsyncRequestSerial,
