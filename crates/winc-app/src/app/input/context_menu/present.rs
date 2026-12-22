@@ -1459,6 +1459,9 @@ impl App {
     }
 
     /// 文件树工具栏「⋯」的菜单：列出收起的各个工具，以及「已打开的编辑器」「大纲」等视图开关。
+    ///
+    /// 有收起的工具时把视图开关收进「视图」子菜单，避免顶层菜单把不可勾选的操作项与可勾选的视图
+    /// 开关混排在一起；工具全部展开时直接列出视图开关。
     pub(super) fn tree_tools_menu(&self) -> Vec<MenuEntry> {
         let mut entries: Vec<MenuEntry> = winc_layout::folded_tools(self.hits.tree_tools.len())
             .iter()
@@ -1473,14 +1476,17 @@ impl App {
                 MenuEntry::Item(command, true)
             })
             .collect();
-        if !entries.is_empty() {
-            entries.push(MenuEntry::Separator);
-        }
-        entries.push(MenuEntry::Item(MenuCommand::ToggleOpenEditors, true));
+        let mut views = vec![MenuEntry::Item(MenuCommand::ToggleOpenEditors, true)];
         if !self.outline_docked() {
-            entries.push(MenuEntry::Item(MenuCommand::ToggleOutlineSection, true));
+            views.push(MenuEntry::Item(MenuCommand::ToggleOutlineSection, true));
         }
-        entries
+        if entries.is_empty() {
+            views
+        } else {
+            entries.push(MenuEntry::Separator);
+            entries.push(MenuEntry::Submenu(t!("menu-view").to_owned(), views));
+            entries
+        }
     }
 
     /// 处理对项目名的点击：在项目名下方弹出最近项目菜单。
