@@ -64,6 +64,8 @@ pub(in crate::app) struct CodePlugin {
     pub(in crate::app) pages: Vec<CodePage>,
     /// 非机密设置的当前值，键为设置标识。
     pub(in crate::app) settings: Json,
+    /// 清单声明的机密设置的标识。
+    pub(in crate::app::plugins) secrets: Vec<String>,
     /// 主进程跟踪的文本文档的语言标识，`*` 表示所有语言。包括主进程格式化的语言。
     pub(in crate::app) documents: Vec<String>,
     /// 主进程参与补全列表的声明。
@@ -163,6 +165,10 @@ pub(in crate::app) fn resolve(
             })
             .collect(),
         settings: Json::object(settings),
+        secrets: (plugin.settings.iter())
+            .filter(|setting| setting.is_secret())
+            .map(|setting| setting.key.clone())
+            .collect(),
         documents: documents(main),
         completion: main.completion.clone(),
         formatting: main.formatting.clone(),

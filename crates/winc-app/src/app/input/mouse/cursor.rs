@@ -165,7 +165,10 @@ impl App {
         let in_text = (self.active_shows_text() && self.layout.text.contains(x, y)
             || self.over_diff_text(x, y))
             && x < self.layout.editor.right() - SCROLLBAR_HIT
-            && matches!(target, Target::Editor | Target::InlineBlame(_));
+            && matches!(
+                target,
+                Target::Editor | Target::InlineBlame(_) | Target::PluginNote(_)
+            );
         // 日志详情中可选择的文字上（不含可点击的提交号和文件）显示文本光标。
         let in_field = self.field_at(x, y).is_some()
             || matches!(target, Target::PluginPage(at) if self.page_hit_is_field(at))
@@ -287,6 +290,7 @@ impl App {
                 )
         ) || matches!(target, Target::BlameOpen(_))
             || matches!(target, Target::InlineBlame(_)) && self.command_held()
+            || matches!(target, Target::PluginNote(key) if self.plugin_note_clickable(key))
             || self.terminal.link.is_some()
             || self.pointer.link.is_some()
             || self.page_link_hovered()

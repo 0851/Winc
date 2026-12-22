@@ -123,7 +123,8 @@ impl SecretCache {
     }
 }
 
-/// 凭据线程送回界面线程的结果。不含任何机密值，运行请求除外（见 [`SecretRun`]）。
+/// 凭据线程送回界面线程的结果。不含任何机密值，运行请求（见 [`SecretRun`]）
+/// 和代码插件的读取除外。
 pub(crate) struct SecretsDone(Done);
 
 enum Done {
@@ -141,6 +142,8 @@ enum Done {
     },
     /// 已读取命令所需的机密设置并填入环境变量。
     Run(Box<SecretRun>),
+    /// 已读取代码插件的进程请求的机密设置。
+    Read(code::SecretRead),
     /// 查找、写入或删除了 GitHub 令牌：凭据存储是否可用、此后是否已保存、写入是否失败。
     Github {
         available: bool,
@@ -150,6 +153,11 @@ enum Done {
 }
 
 impl SecretsDone {
+    /// 代码插件的进程请求的机密设置，见 [`Done::Read`]。
+    pub(super) fn read(read: code::SecretRead) -> Self {
+        Self(Done::Read(read))
+    }
+
     /// GitHub 令牌的读写结果，见 [`Done::Github`]。
     pub(super) fn github(available: bool, stored: bool, failed: bool) -> Self {
         Self(Done::Github {
@@ -166,6 +174,7 @@ impl std::fmt::Debug for SecretsDone {
             Done::Listed { .. } => "Listed",
             Done::Changed { .. } => "Changed",
             Done::Run(_) => "Run",
+            Done::Read(_) => "Read",
             Done::Github { .. } => "Github",
         };
         f.debug_tuple("SecretsDone").field(&kind).finish()
@@ -568,6 +577,7 @@ impl App {
                 } = *run;
                 self.dispatch_plugin_run(entry, background);
             }
+            Done::Read(read) => self.code_secret_read(read),
             Done::Github {
                 available,
                 stored,

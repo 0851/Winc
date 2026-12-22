@@ -269,6 +269,7 @@ impl App {
                 icon: None,
             }],
             settings: winc_config::Json::Object(std::collections::BTreeMap::new()),
+            secrets: Vec::new(),
             documents: Vec::new(),
             completion: None,
             formatting: None,

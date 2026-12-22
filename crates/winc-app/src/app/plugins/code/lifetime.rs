@@ -182,6 +182,7 @@ impl App {
         let generation = process.generation;
         let terminals: Vec<u16> = process.terminals.alive().collect();
         let followed = std::mem::take(&mut process.followed);
+        let problems = (!process.problems.is_empty()).then(|| process.take_problems());
         self.detach_pages(Some(plugin));
         let Some(plugins) = &mut self.plugins else {
             return;
@@ -208,6 +209,7 @@ impl App {
         } else if repaint {
             self.request_redraw();
         }
+        self.clear_plugin_problem_sources(problems.as_slice());
         self.code_terminals_stop(terminals);
         self.code_asks_tick();
     }
@@ -215,6 +217,7 @@ impl App {
     /// 关闭窗口或停用模块时撤销所有启动、任务及文档订阅。
     pub(crate) fn stop_code_plugins(&mut self) {
         self.code_language_stop(None);
+        self.code_forget_problems();
         let Some(plugins) = &mut self.plugins else {
             return;
         };
@@ -230,6 +233,7 @@ impl App {
         if !code.running.is_empty()
             || !code.colors.is_empty()
             || !code.line_marks.is_empty()
+            || !code.notes.is_empty()
             || !code.documents.retired.is_empty()
         {
             winc_editor::background::spawn(move || drop((code, usage)));

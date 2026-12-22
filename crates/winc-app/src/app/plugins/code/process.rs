@@ -259,7 +259,11 @@ impl App {
             process.reopen.push_back(page.doc);
         }
         plugins.pages.release_states(plugin, old);
-        plugins.code.begin(self.editor.root(), plugin, process);
+        let folders = (self.editor.workspace.as_ref())
+            .map_or_else(Vec::new, |ws| ws.extra_folders().to_vec());
+        plugins
+            .code
+            .begin((self.editor.root(), folders), plugin, process);
         plugins.watch_keys();
         let source = plugins.code.source.clone();
         let started = t!("plugin-log-code-started", command = command);
@@ -404,6 +408,7 @@ impl App {
         let name = self.plugin_display_name(&plugin);
         let root = self.editor.root();
         let workspace = place::place(root);
+        let folders = workspace::folder_list(&self.extra_folders());
         // 工作区所在主机的连接不正常时，紧接着 `winc/initialize` 告知进程。
         let link = (root.and_then(winc_backend::locate))
             .map(|at| (workspace::Link::of(&at.target), at.target))
@@ -428,6 +433,7 @@ impl App {
                     ),
                     ("settings", settings.clone()),
                     ("workspace", workspace),
+                    ("folders", folders),
                 ]);
                 let hello = messages::notification("winc/initialize", hello);
                 let ready = peer.send(hello)
@@ -851,8 +857,12 @@ impl App {
                 }
             }
             Inbound::SetStatus(update) => self.code_set_status(plugin, update),
+            Inbound::SetBadge(update) => self.code_set_badge(plugin, update),
+            Inbound::WatchSelection(enabled) => self.code_watch_selection(plugin, enabled),
             Inbound::SetFileMarks(update) => self.code_set_file_marks(plugin, update),
             Inbound::SetLineMarks(update) => self.code_set_line_marks(plugin, update),
+            Inbound::SetDecorations(update) => self.code_set_decorations(plugin, update),
+            Inbound::SetDiagnostics(update) => self.code_set_diagnostics(plugin, update),
             Inbound::SetColors {
                 document,
                 revision,
@@ -1219,6 +1229,7 @@ impl App {
         self.code_active_tick(now);
         self.code_mode_tick(now);
         self.code_status_tick();
+        let selected = self.code_selection_tick(now);
         let resized = self.page_size_tick(now);
         let composing = self.composing_page();
         let plugins: &mut Plugins = self.plugins.as_mut()?;
@@ -1229,6 +1240,7 @@ impl App {
             .chain(saving)
             .chain(cleanup)
             .chain(resized)
+            .chain(selected)
             .min();
         let mut failed = Vec::new();
         let mut actions = Vec::new();

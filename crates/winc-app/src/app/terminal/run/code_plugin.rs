@@ -252,4 +252,28 @@ impl App {
     pub(in crate::app) fn plugin_terminal_spawned(&self, tab: u16) -> bool {
         self.terminal.group_of(tab).is_some()
     }
+
+    /// 切到编号是 `tab` 的终端并把焦点交给它，所在的面板收起时先展开。
+    pub(in crate::app) fn show_plugin_terminal(&mut self, tab: u16) {
+        let Some(at) = self.terminal.group_of(tab) else {
+            return;
+        };
+        if let Some(document) = self.terminal.editor_at(at) {
+            self.focus_editor_terminal_document(document);
+            self.select_terminal_id(tab);
+            return;
+        }
+        self.finish_terminal_rename(true);
+        self.focus_terminal_group(at);
+        let dock = self.terminal.group_dock(at);
+        self.hide_aux_tab(dock);
+        if !self.terminal.dock_visible(dock) {
+            self.reveal_terminal_dock(dock);
+            self.set_dock_open(dock, true);
+        }
+        self.select_terminal_id(tab);
+        self.relayout();
+        self.reset_blink();
+        self.request_redraw();
+    }
 }

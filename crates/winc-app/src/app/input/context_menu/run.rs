@@ -938,19 +938,7 @@ impl App {
     pub(super) fn activate_terminal_menu_target(&mut self, id: u16) -> Option<usize> {
         let group = self.terminal.group_of(id)?;
         self.focus_terminal_group(group);
-        let index = self
-            .terminal
-            .tabs
-            .iter()
-            .position(|tab| tab.panes().any(|pane| pane.id == id))?;
-        let tab = &self.terminal.tabs[index];
-        let offset = tab.panes().position(|pane| pane.id == id)?;
-        let pane = match offset {
-            0 => tab.pane_at(),
-            n => n - 1 + usize::from(n > tab.pane_at()),
-        };
-        self.select_terminal_pane(index, pane);
-        Some(index)
+        self.select_terminal_id(id)
     }
 
     fn run_terminal_command(&mut self, command: MenuCommand, block: Option<u32>) {

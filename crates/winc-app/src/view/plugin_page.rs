@@ -1190,7 +1190,7 @@ fn push_link(app: &mut App, (rect, area): (Rect, Rect), doc: DocumentId, target:
 }
 
 /// 色调 `tone` 所用的颜色。
-fn tone_color(app: &App, tone: Tone) -> Color {
+pub(super) fn tone_color(app: &App, tone: Tone) -> Color {
     let p = &app.palette;
     match tone {
         Tone::Info => p.accent,

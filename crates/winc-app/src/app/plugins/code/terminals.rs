@@ -1,5 +1,6 @@
 //! 插件打开和控制的终端：`winc/openTerminal`、`winc/terminalOutput`、`winc/waitTerminal`、
-//! `winc/killTerminal`、`winc/releaseTerminal` 与通知 `winc/terminalExited`。
+//! `winc/killTerminal`、`winc/releaseTerminal`、`winc/showTerminal`、`winc/closeTerminal` 与通知
+//! `winc/terminalExited`。
 //!
 //! 终端标签由终端模块建立，这里只登记哪个标签属于哪个进程。标识在进程内从 1 起编号，不重复
 //! 使用，别的进程给出的标识一律按不存在处理。进程停止时仍在运行的程序被结束，标签留给用户
@@ -25,6 +26,8 @@ const MAX_ENV_NAME: usize = 256;
 const MAX_ENV_VALUE: usize = 32 << 10;
 /// `winc/terminalOutput` 返回的字节数上限，也是没有给出 `limit` 时的值（1 MiB）。
 pub(super) const MAX_OUTPUT: usize = 1 << 20;
+
+const SHOW: &str = "winc/showTerminal";
 
 /// 请求失败的错误码和说明。
 type Failed = (i32, String);
@@ -57,6 +60,10 @@ pub(super) enum TerminalRequest {
     Kill(u64),
     /// `winc/releaseTerminal`。
     Release(u64),
+    /// `winc/showTerminal`。
+    Show(u64),
+    /// `winc/closeTerminal`。
+    Close(u64),
 }
 
 /// 终端中程序的结束状态。被用户关掉标签或辅助进程中止时没有退出码。
@@ -341,6 +348,18 @@ pub(super) fn release(params: &Json) -> Result<Request, Reason> {
     Ok(Request::Terminal(TerminalRequest::Release(id)))
 }
 
+/// 读取 `winc/showTerminal` 的参数。
+pub(super) fn show(params: &Json) -> Result<Request, Reason> {
+    let id = terminal_id(params, SHOW)?;
+    Ok(Request::Terminal(TerminalRequest::Show(id)))
+}
+
+/// 读取 `winc/closeTerminal` 的参数。
+pub(super) fn close(params: &Json) -> Result<Request, Reason> {
+    let id = terminal_id(params, "winc/closeTerminal")?;
+    Ok(Request::Terminal(TerminalRequest::Close(id)))
+}
+
 fn empty() -> Json {
     Json::Object(BTreeMap::new())
 }
@@ -354,6 +373,7 @@ impl App {
         id: Json,
         method: &'static str,
         request: TerminalRequest,
+        received: Instant,
     ) {
         let result = match request {
             TerminalRequest::Open(open) => self.code_terminal_start(plugin, open),
@@ -363,6 +383,8 @@ impl App {
             TerminalRequest::Wait(n) => return self.terminal_wait(plugin, (id, method), n),
             TerminalRequest::Kill(n) => self.terminal_kill(plugin, n),
             TerminalRequest::Release(n) => self.terminal_release(plugin, n),
+            TerminalRequest::Show(n) => self.terminal_show(plugin, n, received),
+            TerminalRequest::Close(n) => self.terminal_close(plugin, n),
         };
         self.code_answer(plugin, id, method, result);
     }
@@ -536,6 +558,31 @@ impl App {
         for rpc in reads {
             self.code_answer(plugin, rpc, "winc/terminalOutput", Err(released()));
         }
+        Ok(empty())
+    }
+
+    /// 切到终端 `n` 的标签并把焦点交给它，只在用户操作插件之后的短时间内有效。
+    fn terminal_show(&mut self, plugin: &str, n: u64, received: Instant) -> Result<Json, Failed> {
+        let terminals = self.terminals_of(plugin).ok_or_else(host::lost)?;
+        let tab = terminals.entry(n)?.tab;
+        if !self.plugin_terminal_spawned(tab) {
+            let text = t!("plugin-log-code-terminal-closed").to_owned();
+            return Err((host::FAILED, text));
+        }
+        if !self.code_allowed(plugin, SHOW, received) {
+            let text = Reason::NoInteraction(SHOW).text();
+            return Err((diffs::NOT_ALLOWED, text));
+        }
+        self.show_plugin_terminal(tab);
+        Ok(empty())
+    }
+
+    /// 结束终端 `n` 中的程序，关掉它的标签并释放它。
+    fn terminal_close(&mut self, plugin: &str, n: u64) -> Result<Json, Failed> {
+        let terminals = self.terminals_of(plugin).ok_or_else(host::lost)?;
+        let tab = terminals.entry(n)?.tab;
+        self.terminal_release(plugin, n)?;
+        self.confirmed_terminal_close(tab, false);
         Ok(empty())
     }
 

@@ -4,6 +4,7 @@ use winc_editor::shell::PLUGIN_TEXT_LIMIT;
 use winc_editor::{Document, DocumentId};
 use winc_lsp::{Change, DocumentChanges};
 
+use super::annotations::forget_notes;
 use super::colors::forget_colors;
 use super::decorations::Refresh;
 use super::editor::{describe, text_document};
@@ -363,6 +364,7 @@ impl App {
             {
                 forget_colors(&mut code.colors, id, plugin);
                 forget_line_marks(&mut code.line_marks, id, plugin);
+                forget_notes(&mut code.notes, id, plugin);
                 code.charge(id);
             }
         }
@@ -845,6 +847,7 @@ impl CodeProcesses {
             process.followed.remove(&id);
             forget_colors(&mut self.colors, id, plugin);
             forget_line_marks(&mut self.line_marks, id, plugin);
+            forget_notes(&mut self.notes, id, plugin);
         }
         let Some(doc) = doc.filter(|_| wanted) else {
             return Delivery::Accepted(0);
@@ -874,6 +877,7 @@ impl CodeProcesses {
             doc.follow_plugin(link, &process.owner);
             forget_colors(&mut self.colors, id, plugin);
             forget_line_marks(&mut self.line_marks, id, plugin);
+            forget_notes(&mut self.notes, id, plugin);
             process.followed.insert(
                 id,
                 Followed {
@@ -884,6 +888,7 @@ impl CodeProcesses {
                     source: work.check.as_deref().and_then(scope::Check::identity),
                     sent: VecDeque::from([sent]),
                     marked: None,
+                    annotated: None,
                     refresh: Refresh::Current,
                 },
             );

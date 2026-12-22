@@ -66,11 +66,17 @@ impl App {
         Some((plugin, page))
     }
 
-    /// 视图切换中序号为 `id` 的插件页面的悬停提示：页面标题。
+    /// 视图切换中序号为 `id` 的插件页面的悬停提示：页面标题和提示点的说明。
     pub(crate) fn plugin_view_title(&self, id: u32) -> String {
         self.plugin_view_page(id)
-            .map(|(_, page)| page.title.clone())
+            .map(|(plugin, page)| self.badge_title(plugin, &page.id, &page.title))
             .unwrap_or_default()
+    }
+
+    /// 视图切换中序号为 `id` 的插件页面的图标上是否有提示点。
+    pub(crate) fn plugin_view_badge(&self, id: u32) -> bool {
+        self.plugin_view_page(id)
+            .is_some_and(|(plugin, page)| self.code_badge(plugin, &page.id))
     }
 
     /// 在视图切换中以 `center` 为中心、颜色 `color` 绘制序号为 `id` 的插件页面的图标，裁剪到

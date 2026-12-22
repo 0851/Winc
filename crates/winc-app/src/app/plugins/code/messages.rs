@@ -7,16 +7,22 @@ use std::sync::Arc;
 use winc_config::Json;
 use winc_editor::shell::PLUGIN_TEXT_LIMIT;
 
+use super::annotations::{self, NotesUpdate};
 use super::asks::{self, Ask};
 use super::assets::{self, MAX_ASSETS};
+use super::badges::{self, BadgeUpdate};
 use super::commands;
+use super::diagnostics::{self, DiagnosticsUpdate};
 use super::diffs;
+use super::files;
 use super::folders;
 use super::host::{self, HostRequest};
 use super::language::{self, LanguageRequest};
 use super::marks;
 use super::nodes::{MAX_ID, PageIcons, Reader};
 use super::place::{FileRef, read_file_ref};
+use super::secrets;
+use super::selection;
 use super::status::{self, StatusUpdate};
 use super::symbols;
 use super::terminals;
@@ -113,8 +119,12 @@ const NOTIFICATIONS: &[(&str, Handler)] = &[
     ("winc/setInput", set_input),
     ("winc/setColors", set_colors),
     ("winc/setStatus", status::set_status),
+    ("winc/setBadge", badges::set_badge),
+    ("winc/watchSelection", selection::watch_selection),
     ("winc/setFileMarks", marks::set_file_marks),
     ("winc/setLineMarks", marks::set_line_marks),
+    ("winc/setDecorations", annotations::set_decorations),
+    ("winc/setDiagnostics", diagnostics::set_diagnostics),
 ];
 
 /// 读取一条插件发来的请求的参数的函数。
@@ -132,6 +142,8 @@ const REQUESTS: &[(&str, RequestHandler)] = &[
     ("winc/waitTerminal", terminals::wait),
     ("winc/killTerminal", terminals::kill),
     ("winc/releaseTerminal", terminals::release),
+    ("winc/showTerminal", terminals::show),
+    ("winc/closeTerminal", terminals::close),
     ("winc/readFile", host::read_file),
     ("winc/writeFile", host::write_file),
     ("winc/getBaseline", super::buffers::get_baseline),
@@ -144,6 +156,8 @@ const REQUESTS: &[(&str, RequestHandler)] = &[
     ("winc/showDiff", diffs::show_diff),
     ("winc/openFolder", folders::open_folder),
     ("winc/getSymbols", symbols::get_symbols),
+    ("winc/getSecret", secrets::get_secret),
+    ("winc/watchFiles", files::watch_files),
     ("winc/lspServers", language::servers),
     ("winc/lspRequest", language::forward),
     ("winc/runCommand", commands::run_command),
@@ -343,6 +357,10 @@ pub(super) enum Inbound {
     },
     /// 设置或移去状态栏上的一个文字项。
     SetStatus(StatusUpdate),
+    /// 设置或去掉侧栏页面图标上的提示点。
+    SetBadge(BadgeUpdate),
+    /// 开启或关闭 `winc/selectionChanged`。
+    WatchSelection(bool),
     /// 文件页面的修改状态。
     Dirty {
         page: String,
@@ -362,6 +380,10 @@ pub(super) enum Inbound {
     SetFileMarks(marks::FileMarksUpdate),
     /// 文档中各行的改动标记。
     SetLineMarks(marks::LineMarksUpdate),
+    /// 文档中各行的标注。
+    SetDecorations(NotesUpdate),
+    /// 各文件的问题。
+    SetDiagnostics(DiagnosticsUpdate),
     /// 方法不在 [`REQUESTS`] 中的请求。
     Request {
         /// 请求的标识。
@@ -856,6 +878,10 @@ pub(super) enum Request {
         /// 是否在新窗口打开。
         new_window: bool,
     },
+    /// `winc/getSecret`：读取这个标识的机密设置。
+    Secret(String),
+    /// `winc/watchFiles`：按这些模式告知文件变化，`None` 时停止。
+    WatchFiles(Option<Vec<String>>),
     /// 在工作线程上执行的请求。
     Host(HostRequest),
     /// 请用户选择或输入。

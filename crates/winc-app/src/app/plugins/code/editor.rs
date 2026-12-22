@@ -131,7 +131,10 @@ struct Snapshot {
     with_text: bool,
 }
 
-fn selection_fields(content: &Content, selections: impl Iterator<Item = Selection>) -> Json {
+pub(super) fn selection_fields(
+    content: &Content,
+    selections: impl Iterator<Item = Selection>,
+) -> Json {
     Json::Array(
         selections
             .map(|selection| {
@@ -215,7 +218,12 @@ impl App {
                 return self.code_buffers(plugin, id, method, request, received, receipt);
             }
             Ok(Request::Terminal(request)) => {
-                return self.code_terminal(plugin, id, method, request);
+                return self.code_terminal(plugin, id, method, request, received);
+            }
+            Ok(Request::Secret(key)) => return self.code_get_secret(plugin, id, key),
+            Ok(Request::WatchFiles(patterns)) => {
+                let result = self.code_watch_files(plugin, patterns);
+                return self.code_answer(plugin, id, method, result);
             }
             Ok(Request::Commands(request)) => {
                 return self.code_commands(plugin, id, method, request);

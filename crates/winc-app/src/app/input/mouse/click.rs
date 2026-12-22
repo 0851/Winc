@@ -808,6 +808,11 @@ impl App {
             Target::HttpRun(line) => {
                 self.send_http_request(Some(line));
             }
+            Target::PluginNote(key) => {
+                if !self.plugin_note_clicked(key) {
+                    self.click_editor(x, y);
+                }
+            }
             Target::LongLine(line) => {
                 self.set_focus(Focus::Editor);
                 self.show_whole_line(line);

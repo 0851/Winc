@@ -3,20 +3,24 @@
 //! 每个窗口对每个插件至多运行一个进程。进程在第一次使用页面或主进程动作时才启动，没有使用
 //! 过代码插件的窗口不创建线程，也不占用额外的内存。
 
+mod annotations;
 mod argv;
 mod asks;
 pub(super) mod assets;
+mod badges;
 mod base64;
 mod buffers;
 mod colors;
 mod commands;
 pub(in crate::app) mod completion;
 mod decorations;
+mod diagnostics;
 mod diffs;
 mod documents;
 mod editor;
 mod editor_keys;
 mod events;
+mod files;
 mod folders;
 pub(in crate::app) mod format;
 mod host;
@@ -31,6 +35,8 @@ mod place;
 mod process;
 mod saving;
 mod scope;
+mod secrets;
+mod selection;
 mod spec;
 mod status;
 mod symbols;
@@ -49,9 +55,11 @@ use winc_lsp::Peer;
 use super::pages::{PageEvent, PageNode, PageState, PageTree};
 use super::*;
 
+pub(crate) use annotations::{Note, NoteKey, ShownNotes};
 pub(crate) use asks::{FilesAsk, PluginPick};
 pub(in crate::app::plugins) use page_size::SentSize;
 pub(crate) use process::{CodeStarted, launching_plugins};
+pub(in crate::app::plugins) use secrets::SecretRead;
 pub(in crate::app::plugins) use spec::PageIcon;
 pub(in crate::app) use spec::{Blocked, CodeLaunch, CodePage, CodePlugin, CodeTarget, resolve};
 pub(super) use targets::opened_params;
@@ -112,6 +120,8 @@ struct Followed {
     sent: VecDeque<(u64, usize)>,
     /// 清空行标记后仍保留已接收的版本。
     marked: Option<u64>,
+    /// 清空标注后仍保留已接收的版本。
+    annotated: Option<u64>,
     /// 缓存被回收后，在文档再次显示时发送完整快照。
     refresh: decorations::Refresh,
 }
@@ -187,6 +197,16 @@ struct Process {
     transfers: host::Transfers,
     /// 进程在状态栏上显示的文字项。
     status: Vec<status::StatusEntry>,
+    /// 侧栏页面图标上的提示点，键为页面标识。
+    badges: BTreeMap<String, badges::Badge>,
+    /// 开启了 `winc/selectionChanged` 时的发送记录。
+    selection: Option<selection::Watch>,
+    /// 开启了 `winc/filesChanged` 时要告知的文件。
+    watching: Option<winc_editor::PathFilter>,
+    /// 进程为各文件报告的问题。
+    problems: diagnostics::Reported,
+    /// 正在等待结果的 `winc/getSecret` 请求数。
+    secrets: usize,
     /// 正在等待用户选择或输入的请求。
     asking: Option<asks::Asking>,
     /// 用户放下或选中的、进程可以读取的文件。
@@ -254,6 +274,11 @@ impl Process {
             reply_wait: false,
             transfers: host::Transfers::default(),
             status: Vec::new(),
+            badges: BTreeMap::new(),
+            selection: None,
+            watching: None,
+            problems: diagnostics::Reported::default(),
+            secrets: 0,
             asking: None,
             files: user_files::UserFiles::default(),
             active: None,
@@ -312,6 +337,10 @@ impl Process {
         self.followed.is_empty()
             && self.deliveries.is_empty()
             && self.status.is_empty()
+            && self.badges.is_empty()
+            && self.problems.is_empty()
+            && self.selection.is_none()
+            && self.watching.is_none()
             && self.jobs.is_empty()
             && self.opening.is_empty()
             && self.writing.is_empty()
@@ -474,6 +503,10 @@ pub(crate) struct CodeProcesses {
     colors: HashMap<DocumentId, Vec<colors::Colors>>,
     /// 插件为跟踪的文档给出的行标记，每个插件各自更新。
     line_marks: HashMap<DocumentId, marks::LineMarks>,
+    /// 插件为跟踪的文档给出的行尾文字与行号栏图标。
+    notes: HashMap<DocumentId, annotations::Notes>,
+    /// 已经用过的标注序号。
+    note_serial: u64,
     /// 进程退出后使已合并的行标记失效。
     mark_epoch: u64,
     decorations: decorations::Budget,
@@ -483,13 +516,15 @@ pub(crate) struct CodeProcesses {
     worktrees: Vec<Json>,
     /// 最近告知进程的工作区目录。
     workspace: Option<PathBuf>,
+    /// 最近告知进程的附加目录。
+    folders: Vec<PathBuf>,
     source: workspace::Workspace,
     /// 最近告知进程的工作区所在远端主机及其连接状况。
     connection: Option<(winc_backend::Target, workspace::Link)>,
     connection_epoch: u64,
     /// 已经用过的状态栏文字项序号。
     status_serial: u64,
-    /// 最近一次检查时各进程的状态栏文字项总数，变化时重绘状态栏。
+    /// 最近一次检查时各进程的状态栏文字项和侧栏提示点的总数，变化时重绘。
     status_count: usize,
     /// 是否有获准读取按键的插件的进程，按键路径只检查这一项。
     keys: bool,
@@ -739,7 +774,11 @@ impl App {
     fn code_fake_entry(&mut self, plugin: &str) -> Option<&mut Process> {
         let code = &mut self.plugins.as_mut()?.code;
         if !code.running.contains_key(plugin) {
-            code.begin(self.editor.root(), plugin, Process::new(Instant::now()));
+            code.begin(
+                (self.editor.root(), Vec::new()),
+                plugin,
+                Process::new(Instant::now()),
+            );
         }
         code.running.get_mut(plugin)
     }
@@ -755,6 +794,7 @@ impl App {
             },
             pages: Vec::new(),
             settings: Json::Object(BTreeMap::new()),
+            secrets: Vec::new(),
             documents: documents.iter().map(|&each| each.to_owned()).collect(),
             completion: None,
             formatting: None,
