@@ -59,8 +59,15 @@ impl Winc {
     pub(crate) fn run_in_editor(&mut self, key: WindowKey, request: EditorRequest) {
         if let Some(app) = self.by_key(key) {
             app.run_editor_request(request);
-            app.raise();
-            self.activate(key);
+            self.focus_from_active(key);
+        }
+    }
+
+    /// 由当前窗口请求把窗口 `key` 切到前台（见 [`crate::app::App::request_focus`]）。
+    fn focus_from_active(&mut self, key: WindowKey) {
+        let source = self.active_key().unwrap_or(key);
+        if let Some(app) = self.by_key(source) {
+            app.request_focus(key);
         }
     }
 
@@ -167,16 +174,11 @@ impl Winc {
             .find(|slot| slot.app.is_settings_window() && !slot.app.window.hidden)
             .map(|slot| slot.key)
         {
-            let source = self.active_key().unwrap_or(key);
             if let Some(app) = self.by_key(key) {
                 app.set_lsp_settings_context(context);
-                if !app.settings.open || target != SettingsTarget::Default {
-                    app.open_settings_local(target);
-                }
+                app.open_settings_local(target);
             }
-            if let Some(app) = self.by_key(source) {
-                app.request_focus(key);
-            }
+            self.focus_from_active(key);
             return Some(key);
         }
         let Some(template) = self.template.clone() else {
