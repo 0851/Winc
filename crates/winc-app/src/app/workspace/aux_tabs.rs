@@ -55,7 +55,9 @@ impl App {
     pub(crate) fn result_tab_right(&self, tab: ResultTab) -> bool {
         let sides = &self.search_dialog.sides;
         let side = sides.iter().find(|(t, _)| *t == tab).or(sides.last());
-        side.map_or_else(|| self.terminal_right(), |&(_, right)| right)
+        side.map(|&(_, right)| right)
+            .or(self.state.search_panel_right)
+            .unwrap_or_else(|| self.terminal_right())
     }
 
     /// 辅助标签 `tab` 是否在右侧的辅助栏。
@@ -287,6 +289,7 @@ impl App {
                 let sides = &mut self.search_dialog.sides;
                 sides.retain(|(t, _)| *t != result);
                 sides.push((result, right));
+                self.update_state(move |state| state.search_panel_right = Some(right));
             }
         }
         if shown {
