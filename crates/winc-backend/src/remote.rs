@@ -14,6 +14,7 @@ mod forward;
 mod host;
 mod running;
 mod server;
+mod terminal;
 #[cfg(test)]
 mod tests;
 mod wire;
@@ -40,6 +41,9 @@ pub use running::{Feed, Running, Stopper, spawn};
 #[cfg(feature = "test-support")]
 pub use server::{Builtin, register_builtin};
 pub use server::{answer_from_server, serve};
+#[cfg(unix)]
+pub use terminal::serve_terminal;
+pub use terminal::{TerminalInput, TerminalSize, open_terminal};
 pub(crate) use wire::MAX_READ;
 use wire::{Frame, Reader, Writer, kind};
 
