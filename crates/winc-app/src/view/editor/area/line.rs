@@ -32,6 +32,44 @@ const SWATCH_SCALE: f32 = 0.6;
 /// 不只剩一个「…」。
 const INLINE_BLAME_MIN: f32 = 48.0;
 
+/// 在行尾绘制当前行追溯标注（普通编辑器与差异视图共用），返回可悬停的命中矩形与行号。
+///
+/// 空间不足 [`INLINE_BLAME_MIN`] 或起点超出可视左边缘时不绘制。
+#[allow(clippy::too_many_arguments)]
+pub(in crate::view) fn draw_inline_blame_tail(
+    app: &App,
+    frame: &mut Frame<'_>,
+    text_rect: Rect,
+    right: f32,
+    x: f32,
+    y: f32,
+    baseline: f32,
+    line: usize,
+    text: &str,
+) -> Option<(Rect, usize)> {
+    if x < text_rect.x || right - x < INLINE_BLAME_MIN {
+        return None;
+    }
+    let p = &*app.palette;
+    let size = app.fonts.ui_small;
+    let shown = crate::view::truncate_end(frame, text, size, right - x);
+    let hovered = app.pointer.hover == Hover::InlineBlame(line);
+    let color = match hovered {
+        true if app.command_held() => p.accent,
+        true => p.text_muted,
+        false => p.text_dim,
+    };
+    let clip = Rect::new(
+        text_rect.x,
+        text_rect.y,
+        (right - text_rect.x).max(0.0),
+        text_rect.h,
+    );
+    let end = frame.text(Font::ui(size), (x, baseline), &shown, color, clip);
+    let hit = Rect::new(x, y, (end - x).max(0.0), app.fonts.line_height).intersect(clip);
+    (hit.w > 0.0 && hit.h > 0.0).then_some((hit, line))
+}
+
 impl Screen<'_> {
     /// 绘制第 `line` 行。
     ///
@@ -1021,22 +1059,18 @@ impl Screen<'_> {
         {
             let x = app.metrics.text_x(origin_x).x(units + 4 * text::SUB);
             let x = message_end.map_or(x, |end| x.max(end + 4.0 * self.cell));
-            let right = self.tail_right();
-            if x >= text_rect.x && right - x >= INLINE_BLAME_MIN {
-                let size = app.fonts.ui_small;
-                let shown = crate::view::truncate_end(frame, text, size, right - x);
-                let hovered = app.pointer.hover == Hover::InlineBlame(row.line);
-                let color = match hovered {
-                    true if app.command_held() => p.accent,
-                    true => p.text_muted,
-                    false => p.text_dim,
-                };
-                let clip = Rect::new(text_rect.x, text_rect.y, right - text_rect.x, text_rect.h);
-                let end = frame.text(Font::ui(size), (x, tail_baseline), &shown, color, clip);
-                let hit = Rect::new(x, tail_y, (end - x).max(0.0), self.lh).intersect(clip);
-                if hit.w > 0.0 && hit.h > 0.0 {
-                    *inline_blame_hit = Some((hit, row.line));
-                }
+            if let Some(hit) = draw_inline_blame_tail(
+                app,
+                frame,
+                text_rect,
+                self.tail_right(),
+                x,
+                tail_y,
+                tail_baseline,
+                row.line,
+                text,
+            ) {
+                *inline_blame_hit = Some(hit);
             }
         }
 
