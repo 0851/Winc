@@ -2,6 +2,7 @@
 
 use std::path::PathBuf;
 
+use super::channel::uses_connection;
 use super::host_env;
 use crate::app::terminal::python::TermPython;
 
@@ -115,6 +116,9 @@ pub(in crate::app::terminal) struct Launch {
     pub(in crate::app::terminal) args: Vec<Vec<u8>>,
     pub(in crate::app::terminal) login: bool,
     pub(in crate::app::terminal) cwd: Vec<u8>,
+    /// 不启动 `program`，经编辑器的连接在这台远端主机上运行 `args` 中唯一的一项，见
+    /// [`uses_connection`]。
+    pub(in crate::app::terminal) remote: Option<winc_backend::Target>,
 }
 
 /// 返回在目录 `cwd` 新建终端时的启动方式。
@@ -167,6 +171,7 @@ pub(in crate::app::terminal) fn launch(
             args: words.map(String::into_bytes).collect(),
             login: !windows,
             cwd,
+            remote: None,
         };
     }
     let dir = String::from_utf8_lossy(&cwd);
@@ -179,6 +184,7 @@ pub(in crate::app::terminal) fn launch(
             args: Vec::new(),
             login: true,
             cwd,
+            remote: None,
         };
     };
     let args = ["-d", place.distro.as_str(), "--cd", place.path.as_str()];
@@ -187,6 +193,7 @@ pub(in crate::app::terminal) fn launch(
         args: args.iter().map(|arg| arg.as_bytes().to_vec()).collect(),
         login: false,
         cwd: Vec::new(),
+        remote: None,
     }
 }
 
@@ -292,16 +299,32 @@ pub(super) fn windows_launch(
         args: args.into_iter().map(String::into_bytes).collect(),
         login: false,
         cwd: Vec::new(),
+        remote: None,
     }
 }
 
 /// 返回在远端目标 `at`（SSH 主机、本机 Docker 容器或远端 Docker 容器）上执行 `command` 的启动方式；
 /// `tty` 为真时分配伪终端（`ssh -t` / `docker exec -it`），为假时按非交互管道运行（`ssh -T` / `docker exec -i`）。
+/// 分配伪终端时可能改为经编辑器的连接运行，见 [`uses_connection`]。
 pub(in crate::app::terminal) fn remote_command_launch(
     at: &winc_backend::Location,
     command: String,
     tty: bool,
 ) -> Launch {
+    if tty && uses_connection(&at.target) {
+        // 到容器的连接的对端已在容器中，与 `docker exec` 一样由 `sh` 解释命令。
+        let command = match at.target.is_container() {
+            true => format!("exec sh -c {}", winc_pty::scripts::single_quoted(&command)),
+            false => command,
+        };
+        return Launch {
+            program: None,
+            args: vec![command.into_bytes()],
+            login: false,
+            cwd: Vec::new(),
+            remote: Some(at.target.clone()),
+        };
+    }
     let docker_flags = if tty { "-it" } else { "-i" };
     if let Some((container, host)) = at.target.container() {
         return match host {
@@ -317,6 +340,7 @@ pub(in crate::app::terminal) fn remote_command_launch(
                     args: args.into_iter().map(String::into_bytes).collect(),
                     login: false,
                     cwd: Vec::new(),
+                    remote: None,
                 }
             }
             None => Launch {
@@ -327,6 +351,7 @@ pub(in crate::app::terminal) fn remote_command_launch(
                     .collect(),
                 login: false,
                 cwd: Vec::new(),
+                remote: None,
             },
         };
     }
@@ -337,6 +362,7 @@ pub(in crate::app::terminal) fn remote_command_launch(
         args: args.into_iter().map(String::into_bytes).collect(),
         login: false,
         cwd: Vec::new(),
+        remote: None,
     }
 }
 

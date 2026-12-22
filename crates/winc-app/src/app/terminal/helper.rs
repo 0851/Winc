@@ -1,5 +1,6 @@
 //! 辅助进程 `winc-pty`：启动、重启和停止，同步面板尺寸和配色，收它发来的帧和回滚缓冲。
 
+mod channel;
 pub(super) mod host_env;
 mod launch;
 
@@ -660,7 +661,7 @@ impl App {
                 });
                 let mut env = environment(base.clone(), prompt, &python, git_editor);
                 apply_agent(&mut env);
-                client.send(&ToHelper::Spawn {
+                let spawn = ToHelper::Spawn {
                     tab: id,
                     program: launch.program,
                     args: launch.args,
@@ -673,7 +674,8 @@ impl App {
                     banner: Vec::new(),
                     replay,
                     record,
-                });
+                };
+                channel::start(client, launch.remote, spawn);
                 let mut typed = false;
                 if t.tab_count() == target
                     && let Some(bytes) = t.pending_input.take()
@@ -759,7 +761,7 @@ impl App {
                 }
                 t.next_id = t.next_id.wrapping_add(1);
                 let id = t.next_id;
-                client.send(&ToHelper::Spawn {
+                let spawn = ToHelper::Spawn {
                     tab: id,
                     program: start.launch.program,
                     args: start.launch.args,
@@ -772,7 +774,8 @@ impl App {
                     banner: start.banner,
                     replay: Vec::new(),
                     record: None,
-                });
+                };
+                channel::start(client, start.launch.remote, spawn);
                 let mut tab = TermTab::new(id, size);
                 tab.slack = slack;
                 tab.name = start.label;
@@ -1079,6 +1082,8 @@ impl App {
                 }
                 self.notify(NoticeKind::Error, message);
             }
+            // 读线程已交给 `channel` 处理。
+            FromHelper::Remote { .. } => {}
         }
     }
 }
@@ -1110,6 +1115,7 @@ fn message_tab(message: &FromHelper) -> Option<u16> {
         | FromHelper::Process { tab, .. }
         | FromHelper::Exited { tab, .. }
         | FromHelper::Disconnected { tab }
-        | FromHelper::Failed { tab, .. } => Some(*tab),
+        | FromHelper::Failed { tab, .. }
+        | FromHelper::Remote { tab, .. } => Some(*tab),
     }
 }
