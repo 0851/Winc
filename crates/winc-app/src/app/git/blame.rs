@@ -847,7 +847,9 @@ fn shifted(blame: &Blame, old: &Rope, new: &Rope) -> Blame {
 }
 
 mod diff;
+mod menu;
 mod preview;
 
+pub use menu::BlamedLine;
 pub(crate) use preview::BlameCardHit;
 use preview::PreviewCache;

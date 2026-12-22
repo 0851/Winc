@@ -266,6 +266,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     }
     app.scroll_to_pending_target();
     app.scroll_to_pending_anchor();
+    app.scroll_to_pending_reading();
     app.hold_book_place();
     // 拖动的状态在取出 `layout` 之前推进：列表项的形状按当前排版计算。
     let dragging = drag_view::prepare(app);
@@ -826,7 +827,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     }
     let small = app.fonts.ui_small;
     resize::draw_image_resize(md, &app.hits.markdown_images, p, small, frame, area);
-    // 跳转到的脚注或脚注引用铺一层强调色的底色，慢慢淡出（同标题列表点过的标题）。
+    // 跳转到的标题、脚注或脚注引用铺一层强调色的底色，慢慢淡出（同标题列表点过的标题）。
     if let Some(((y, h), clock)) = md.anchor_flash {
         let alpha = 0.14 * (1.0 - clock.linear());
         let band = Rect::new(left, origin_y + y, key.width, h);

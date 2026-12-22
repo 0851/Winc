@@ -247,14 +247,12 @@ fn draw_picker_card(app: &mut App, frame: &mut Frame<'_>) {
     } else if app.overlays.picker.remote.is_some() {
         if app.remote_picker_containers() {
             t!("workspace-picker-remote-containers-placeholder")
+        } else if app.remote_picker_browsing() {
+            t!("workspace-picker-remote-folders-placeholder")
+        } else if app.remote_picker_for_terminal() {
+            t!("workspace-picker-remote-terminal-placeholder")
         } else {
-            match app.remote_picker_host() {
-                Some(_) => t!("workspace-picker-remote-folders-placeholder"),
-                None if app.remote_picker_for_terminal() => {
-                    t!("workspace-picker-remote-terminal-placeholder")
-                }
-                None => t!("workspace-picker-remote-hosts-placeholder"),
-            }
+            t!("workspace-picker-remote-hosts-placeholder")
         }
     } else if let Some(list) = &app.overlays.picker.vim_list {
         match list.kind {
@@ -370,6 +368,7 @@ fn draw_picker_card(app: &mut App, frame: &mut Frame<'_>) {
                 }
             }
             _ if app.overlays.picker.index.failed() => t!("workspace-picker-unlisted").to_owned(),
+            _ if app.index_deferred() => t!("workspace-picker-no-folder").to_owned(),
             _ if app.overlays.picker.index.quick_open_len() == 0 => {
                 t!("workspace-picker-folder-empty").to_owned()
             }
@@ -483,7 +482,7 @@ fn draw_remote_rows(
         match item.icon {
             RowIcon::Host => icons::server(frame, (middle, cy), p.text_muted, clip),
             RowIcon::Config => icons::gear(frame, (middle, cy), p.text_muted, clip),
-            RowIcon::Project => {
+            RowIcon::File => {
                 draw_file_icon(frame, p, (row.x + PICKER_ICON_X, cy), &item.title, clip);
             }
             RowIcon::Folder | RowIcon::Open => {

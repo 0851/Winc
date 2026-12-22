@@ -640,6 +640,18 @@ impl App {
             self.overlays.picker.hits.clear();
             return;
         }
+        // 远端目录的索引延迟到实际输入模糊查询时再建立：刚打开面板（空输入）或正在输入绝对路径
+        // （以 `/` 开头）时不触发远端全量遍历。
+        let query_raw = path.trim();
+        if self.index_deferred()
+            && !self.overlays.picker.recent_files
+            && (query_raw.is_empty() || query_raw.starts_with('/'))
+        {
+            self.overlays.picker.hits.clear();
+            self.overlays.picker.query.clear();
+            self.overlays.picker.recent = 0;
+            return;
+        }
         self.prepare_index();
         let query = self.file_query(&path);
 
@@ -723,10 +735,18 @@ impl App {
     /// 目录处于监视状态时，文件表建好后随变化增量更新，不需要重新遍历。建表耗时：大目录约
     /// 1 至 2 秒，整个主目录约 3 秒以上。基准测试模式和没有事件循环时不建立，
     /// 避免干扰启动耗时和内存的测量。
+    ///
+    /// 远端的目录要由那台主机遍历并传回全部路径，等到首次用到文件表时再建立。
     pub(super) fn index_folder(&mut self) {
-        if !self.frame.bench.silent() && self.link.proxy.is_some() {
+        if !self.frame.bench.silent() && self.link.proxy.is_some() && !self.index_deferred() {
             self.prepare_index();
         }
+    }
+
+    /// 打开的是远端的目录，且还没有用到文件表。
+    pub(crate) fn index_deferred(&self) -> bool {
+        self.overlays.picker.index.root().is_none()
+            && self.editor.root().is_some_and(winc_backend::is_remote)
     }
 
     /// 在列出文件之前确保文件表可用。

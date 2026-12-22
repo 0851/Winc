@@ -365,6 +365,11 @@ impl App {
             MoveLinesDown => editing(self, Command::MoveLines { down: true }),
             CopyLinesUp => editing(self, Command::CopyLines { down: false }),
             CopyLinesDown => editing(self, Command::CopyLines { down: true }),
+            // Vim 的行选择到达末行时不含换行符，按整行复制，副本才另起一行。
+            DuplicateLineOrSelection if self.vim_linewise_caret().is_some() => {
+                editing(self, Command::CopyLines { down: true });
+            }
+            DuplicateLineOrSelection => editing(self, Command::Duplicate),
             JoinLines => editing(self, Command::JoinLines),
             ExpandSelection => editing(self, Command::ExpandSelection),
             ShrinkSelection => editing(self, Command::ShrinkSelection),
@@ -697,9 +702,9 @@ impl App {
             GitSwitchWorktree => self.switch_location(false),
             GitNewWorktree => self.open_worktree_dialog(),
             // 这几个命令要在仓库里：不在时说明，不弹空的选择器、不跑注定失败的 `git`。
-            GitSwitchBranch | GitNewBranch | GitStash | GitSync | GitFetch | GitPull
-            | GitPullRebase | GitPullFrom | GitPush | GitPushTo | GitStageAll | GitUnstageAll
-            | GitStageFile
+            GitSwitchBranch | GitNewBranch | GitMergeBranch | GitStash | GitSync | GitFetch
+            | GitPull | GitPullRebase | GitPullFrom | GitPush | GitPushTo | GitStageAll
+            | GitUnstageAll | GitStageFile
                 if self.git.root.is_none() =>
             {
                 self.flash(winc_i18n::t!("git-not-a-repository"));
@@ -710,6 +715,7 @@ impl App {
             }
             GitSwitchBranch => self.switch_branch_from_command(),
             GitNewBranch => self.open_branch_dialog(None, None),
+            GitMergeBranch => self.open_merge_branch_picker(),
             GitStash => self.open_stash_prompt(),
             GitSync => self.git_sync(),
             GitPullFrom => self.open_pull_dialog(),

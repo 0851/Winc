@@ -189,6 +189,7 @@ pub(super) fn lay_block(
         out = Out::default();
         cx.text.clear();
         cx.chars = 0;
+        cx.toggles.clear();
         flow = cx.raw_with_preview(block, 0.0, 0.0, width, env, &mut out);
     }
     cx.raw = None;

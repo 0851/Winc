@@ -216,8 +216,12 @@ pub(crate) struct MarkdownPreview {
     pub toggled: HashSet<u64>,
     /// 刚点击的折叠块标题的地址：只重排其所在的块。
     pub toggled_now: Option<String>,
-    /// 点击 `其他.md#标题` 打开的文档与目标标题：该文档排版完成后滚动到该标题。
-    pub pending_anchor: Option<(DocumentId, String)>,
+    /// 点击 `其他.md#标题` 打开的文档与目标标题：该文档排版完成后滚动到该标题。在同一文档内跳转
+    /// 时另有跳转前的阅读位置（见 [`App::markdown_top_line`]）。
+    pub pending_anchor: Option<(DocumentId, String, Option<f32>)>,
+    /// 后退、前进要回到的文档和阅读位置：排版完成后预览滚动到该处，见
+    /// [`App::scroll_to_pending_reading`]。
+    reading: Option<(DocumentId, f32)>,
     /// 最近一次横向滚动的表格：（顶层块序号，块中表格的序号），见 `view::markdown` 的
     /// `Laid::hscroll`。
     pub last_table: Option<(usize, usize)>,
@@ -258,8 +262,8 @@ pub(crate) struct MarkdownPreview {
     pub catch_up: scroll::CatchUp,
     /// 点击过的标题在正文中的底色：标题的序号与淡出的时钟。
     pub toc_flash: Option<(usize, crate::app::animation::Clock)>,
-    /// 跳转到的脚注或脚注引用在正文中的底色：范围（上边缘和高度，相对内容顶部，逻辑像素）与
-    /// 淡出的时钟。
+    /// 跳转到的标题、脚注或脚注引用在正文中的底色：范围（上边缘和高度，相对内容顶部，逻辑像素）
+    /// 与淡出的时钟。
     pub anchor_flash: Option<((f32, f32), crate::app::animation::Clock)>,
     /// 全屏查看中的图；未打开全屏查看时为 `None`。
     pub diagram: Option<DiagramView>,
@@ -448,6 +452,7 @@ impl Default for MarkdownPreview {
             toggled: HashSet::new(),
             toggled_now: None,
             pending_anchor: None,
+            reading: None,
             toc_fade: None,
             toc_rest: None,
             copied: None,
@@ -719,7 +724,7 @@ impl App {
                     let fresh = !self.preview.markdown.scrolls.contains_key(&id)
                         && !matches!(
                             self.preview.markdown.pending_anchor,
-                            Some((target, _)) if target == id
+                            Some((target, ..)) if target == id
                         );
                     self.begin_book(path, fresh);
                 }
@@ -964,6 +969,7 @@ impl App {
     /// 滚动到该标题。
     fn open_markdown_file(&mut self, path: &Path, url: &str, lsp_source: Option<LspSource>) {
         let source = self.editor.active().map(|d| (d.id, d.preview_mode()));
+        let from = self.markdown_top_line();
         let count = self.editor.documents.len();
         let anchor = url
             .split_once('#')
@@ -982,7 +988,10 @@ impl App {
             }
             match anchor {
                 Some(anchor) if shown_area(app).is_none() => drop(app.go_to_heading(&anchor)),
-                Some(anchor) => app.preview.markdown.pending_anchor = Some((id, anchor)),
+                Some(anchor) => {
+                    let from = from.filter(|_| source.is_some_and(|(source, _)| source == id));
+                    app.preview.markdown.pending_anchor = Some((id, anchor, from));
+                }
                 None => {}
             }
         });
@@ -1144,6 +1153,7 @@ impl App {
         let old = doc.preview_mode();
         self.preview.markdown.followed = None;
         self.preview.markdown.editing = None;
+        self.preview.markdown.reading = None;
         if old == mode || !doc.preview_kind().is_some_and(PreviewKind::typeset) {
             return None;
         }
@@ -1156,14 +1166,8 @@ impl App {
             }
             return None;
         }
-        let laid = self.preview.markdown.layout.as_ref()?;
-        (old == PreviewMode::Preview && self.preview.markdown.doc == Some(doc.id)).then(|| {
-            let (scroll, lines) = (self.preview.markdown.scroll(), &self.preview.markdown.lines);
-            match lines {
-                Some(map) => map.source_of(f64::from(laid.line_of_y(scroll, map.count))) as f32,
-                None => laid.line_of_y(scroll, doc.text().line_count()),
-            }
-        })
+        self.markdown_top_line()
+            .filter(|_| old == PreviewMode::Preview)
     }
 }
 

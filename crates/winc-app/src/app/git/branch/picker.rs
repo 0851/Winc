@@ -8,6 +8,7 @@
 //! 表单的起点选择器沿用分支树和搜索，只将选中的引用填入表单。
 //! 拉取表单只列出所选远程的分支，保留分支名中的目录。
 
+mod merge;
 mod rows;
 
 pub use rows::branch_rows;
@@ -50,6 +51,8 @@ pub enum GitAnchor {
     FormBase,
     /// 与分支比较时居于窗口上方中央的分支或标签选择器。
     Compare,
+    /// 选择要合并到当前分支的分支时，位置与比较时相同。
+    Merge,
 }
 
 /// 选择面板里除了各行以外可以点的地方。
@@ -446,7 +449,10 @@ impl App {
             self.layout.picker = Rect::new(x, y, w, h);
             return;
         }
-        if self.overlays.picker.anchor == GitAnchor::Compare {
+        if matches!(
+            self.overlays.picker.anchor,
+            GitAnchor::Compare | GitAnchor::Merge
+        ) {
             let y = winc_theme::TOP_BAR_END + 16.0;
             let room = (window.bottom() - 16.0 - y).max(chrome + PICKER_ROW);
             let w = GIT_PICKER_WIDTH.1.min(most);
@@ -667,7 +673,9 @@ impl App {
 
     /// 是否提供行尾分支和标签菜单。
     pub(crate) fn picker_has_branch_menus(&self) -> bool {
-        !self.picker_compares_branch() && !self.picker_chooses_form_base()
+        !self.picker_compares_branch()
+            && !self.picker_merges_branch()
+            && !self.picker_chooses_form_base()
     }
 
     /// 返回选择面板底栏的高度（逻辑像素）：工作树与日志筛选有底栏。
@@ -991,6 +999,9 @@ impl App {
             }
             return rows;
         }
+        if self.picker_merges_branch() {
+            return merge::merge_rows(&list);
+        }
         let rows = branch_rows(&list);
         if self.picker_compares_branch() {
             return without_recent(rows)
@@ -1096,6 +1107,11 @@ impl App {
             if matches!(row, Some(BranchRow::Create(_))) {
                 return;
             }
+        }
+        if self.picker_merges_branch()
+            && let Some(BranchRow::Branch { index, .. }) = row
+        {
+            return self.merge_picked_branch(index);
         }
         // 行历史始终只选择一个起点，组和目录仍然展开或收起。
         if self.picker_filters_log() {

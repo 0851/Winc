@@ -612,8 +612,10 @@ pub enum MenuCommand {
     GitSkip,
     /// 对分支列表里第几个分支做的事。
     GitBranch(crate::app::git::branch::BranchOp, usize),
-    /// 提交视图里的文件：打开它和 `HEAD` 的差异。
+    /// 提交视图里的文件：打开它和 `HEAD` 的差异。逐行追溯中的一行：打开所属提交对文件的改动。
     GitShowDiff,
+    /// 逐行追溯中的一行：在日志中选中所属的提交。
+    BlameShowCommit,
     /// 提交视图里的文件：在编辑区打开文件本身。
     GitOpenFile,
     /// 提交视图里的文件：回滚这一个文件（先确认）。

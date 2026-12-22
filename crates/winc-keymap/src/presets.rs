@@ -418,7 +418,7 @@ pub(super) const IDEA: &[PresetRow] = &[
         &["shift+alt+down"],
         &["shift+alt+down"],
     ),
-    row(CopyLinesDown, Editor, &["cmd+d"], &["ctrl+d"]),
+    row(DuplicateLineOrSelection, Editor, &["cmd+d"], &["ctrl+d"]),
     row(JoinLines, Editor, &["ctrl+shift+j"], &["ctrl+shift+j"]),
     row(ExpandSelection, Editor, &["alt+up"], &["ctrl+w"]),
     row(ShrinkSelection, Editor, &["alt+down"], &["ctrl+shift+w"]),

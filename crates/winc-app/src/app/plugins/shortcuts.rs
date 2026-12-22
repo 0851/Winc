@@ -23,6 +23,9 @@ pub(in crate::app) enum PluginKey {
     Chord,
 }
 
+/// 用户指定的键在 [`Binding::plugin`] 中的值。
+const USER: usize = usize::MAX;
+
 /// 按第一段按键查到的一个绑定。
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Binding {
@@ -364,7 +367,7 @@ impl Shortcuts {
                 let entry = Binding {
                     second: keys.1,
                     target,
-                    plugin: usize::MAX,
+                    plugin: USER,
                     when: None,
                 };
                 let bindings = self.keys.entry(keys.0).or_default();
@@ -496,6 +499,24 @@ impl App {
             }
         }
         None
+    }
+
+    /// 返回用户为插件目标指定、此时可用的按键：`pending` 为 `None` 时是第一段，否则是可与它组合的
+    /// 第二段。
+    #[cfg(target_os = "macos")]
+    pub(in crate::app) fn plugin_user_strokes(&self, pending: Option<Stroke>) -> Vec<Stroke> {
+        let Some(active) = self.contributions() else {
+            return Vec::new();
+        };
+        (active.shortcuts.keys.iter())
+            .flat_map(|(&first, bindings)| bindings.global.iter().map(move |b| (first, b)))
+            .filter(|(_, b)| b.plugin == USER)
+            .filter_map(|(first, b)| match pending {
+                None => Some(first),
+                Some(pending) => b.second.filter(|_| first == pending),
+            })
+            .filter(|&stroke| self.plugin_key(stroke, pending).is_some())
+            .collect()
     }
 
     /// 判断快捷键 `when` 时当前文档与项目的情况。焦点不在编辑区时没有目标文件。

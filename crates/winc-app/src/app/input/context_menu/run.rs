@@ -229,6 +229,7 @@ impl App {
                     _ => {}
                 }
             }
+            MenuTarget::Blame(line) => self.run_blamed_line_command(command, *line),
             // 「逐行追溯」同时开关两侧。
             MenuTarget::DiffGutter(id) => {
                 if self.editor.active().map(|d| d.id) == Some(id) {
@@ -1163,7 +1164,7 @@ impl App {
 
     /// 固定预览标签时使其成为普通标签。
     pub(in crate::app) fn pin_tabs(&mut self, indices: &[usize], pinned: bool) {
-        if pinned && self.preview_on_click() {
+        if pinned {
             for &index in indices {
                 self.keep_tab(index);
             }

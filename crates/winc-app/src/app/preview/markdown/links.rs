@@ -83,14 +83,20 @@ impl App {
         }
         let broken = match url.strip_prefix('#') {
             Some(anchor) if anchor.starts_with("fn-") || anchor.starts_with("fnref-") => None,
-            // 收起的一节中的块没有排版，同时按解析结果中的标题查找。
+            // 收起的一节和折叠块中的块没有排版，排版结果中没有时按解析结果查找。
             Some(anchor) => {
-                let key = percent_decode(anchor).to_lowercase();
-                let parsed = self.preview.markdown.parsed.as_ref();
-                let titled = parsed.is_some_and(|p| p.heading_keys().contains(&Some(key)));
-                (laid::anchor_box(self, anchor).is_none() && !titled).then_some(Broken::Heading)
+                let hidden = || {
+                    let parsed = self.preview.markdown.parsed.as_ref()?;
+                    folds::anchor_block(parsed, &percent_decode(anchor).to_lowercase())
+                };
+                (laid::anchor_box(self, anchor).is_none() && hidden().is_none())
+                    .then_some(Broken::Heading)
             }
             None if url.starts_with(WIKI) => {
+                // 远端的目录此时才建立查找所用的文件表。
+                if self.index_deferred() {
+                    self.prepare_index();
+                }
                 (self.wiki_target(&url[WIKI.len()..]).is_none()).then_some(Broken::File)
             }
             None => (doc.path.as_deref())
@@ -211,7 +217,16 @@ impl App {
             self.preview.markdown.toggled_now = Some(url);
             return;
         }
+        self.track_navigation();
+        let from = self.editor.active().map(|d| d.id);
+        let line = self.markdown_top_line();
         self.open_link(&url);
+        // 打开了其他文档：后退时回到链接所在的阅读位置。
+        if let (Some(id), Some(line)) = (from, line)
+            && self.editor.active().is_some_and(|d| d.id != id)
+        {
+            self.jumps.navigation.set_view(id, line);
+        }
     }
 
     /// 打开地址 `url`：维基链接按名字查找文件，`#标题` 跳到该标题，本地文件在编辑器中打开，
@@ -223,6 +238,11 @@ impl App {
     /// 打开链接，文件链接沿用提供说明的服务器。
     pub(in crate::app) fn open_link_from(&mut self, url: &str, source: Option<LspSource>) {
         if let Some(name) = url.strip_prefix(WIKI) {
+            if self.index_deferred() {
+                self.prepare_index();
+                self.flash(t!("workspace-picker-indexing"));
+                return;
+            }
             match self.wiki_target(name) {
                 Some(path) => self.open_markdown_file(&path, name, None),
                 None => self.flash(t!("preview-markdown-link-file-not-found")),

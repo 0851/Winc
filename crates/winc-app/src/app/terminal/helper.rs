@@ -598,6 +598,8 @@ impl App {
             let target = t
                 .want_active
                 .unwrap_or(t.tab_count() + t.want.len().saturating_sub(1));
+            // 同时新建的标签共用一次读取的结果。
+            let base = winc_backend::local::environment();
             for (i, want) in std::mem::take(&mut t.want).into_iter().enumerate() {
                 t.next_id = t.next_id.wrapping_add(1);
                 let id = t.next_id;
@@ -656,7 +658,7 @@ impl App {
                 let (output, replay, record) = output.map_or((None, Vec::new(), None), |o| {
                     (Some(o.name), o.replay, Some(o.record))
                 });
-                let mut env = environment(prompt, &python, git_editor);
+                let mut env = environment(base.clone(), prompt, &python, git_editor);
                 apply_agent(&mut env);
                 client.send(&ToHelper::Spawn {
                     tab: id,

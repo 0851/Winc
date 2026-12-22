@@ -518,6 +518,7 @@ git-operation-abort = 中止
 git-commit-message-placeholder = 提交信息（{ $key } 提交）
 git-commit-message-amend-placeholder = 修改后的提交信息
 git-branch-picker-placeholder = 搜索或新建分支
+git-merge-branch-picker-placeholder = 选择要合并到「{ $branch }」的分支
 git-branch-picker-new = 新建分支
 git-branch-picker-new-worktree = 新建工作树
 git-branch-picker-create-row = 新建分支「{ $name }」

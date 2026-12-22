@@ -237,6 +237,8 @@ pub enum Action {
     MoveLinesDown,
     CopyLinesUp,
     CopyLinesDown,
+    /// 重复选中的文字，没有选区时向下复制整行。
+    DuplicateLineOrSelection,
     JoinLines,
     ExpandSelection,
     ShrinkSelection,
@@ -451,6 +453,8 @@ pub enum Action {
     GitSwitchBranch,
     /// 打开新建分支的对话框（从当前分支）。
     GitNewBranch,
+    /// 选择一个分支合并到当前分支。
+    GitMergeBranch,
     /// 获取远程仓库的更新。
     GitFetch,
     /// 拉取当前分支的上游。

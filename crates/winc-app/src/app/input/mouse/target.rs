@@ -595,7 +595,7 @@ impl App {
         if self.outline_divider().contains(x, y) {
             return Target::OutlineDivider;
         }
-        // 提交视图中工作树与储藏区域的上沿分隔线，先于标题行和相邻列表判定。
+        // 提交视图中提交历史、工作树与储藏区域的上沿分隔线，先于标题行和相邻列表判定。
         if let Some(drawer) = self.commit_drawer_divider_at(x, y) {
             return Target::CommitDrawerDivider(drawer);
         }
@@ -981,7 +981,7 @@ impl App {
             && x >= rows.right() - SCROLLBAR_HIT
         {
             let content = self.history_max_scroll() + rows.h;
-            let thumb = scrollbar_thumb(rows, self.git.commit.history.scroll, content)?;
+            let thumb = scrollbar_thumb(rows, self.git.commit.history.drawer.scroll, content)?;
             return Some((Scrollbar::CommitHistory, grab(y, thumb.y, thumb.h)));
         }
         // Git 侧栏里正在显示的改动列表。
@@ -1178,8 +1178,14 @@ impl App {
     /// 列表、在文件中查找的对话框和辅助栏的「搜索」标签，以及输入条。右键点在这些部件上时
     /// 不弹出下方部件的菜单。
     pub(in crate::app) fn blocks_context_menu(&self, x: f32, y: f32) -> bool {
+        use crate::app::git::merge::MergeTarget;
+        let target = self.target_at(x, y);
+        // 三栏审阅两侧的逐行追溯在已提交的行上有自己的菜单。
+        if matches!(target, Target::Merge(MergeTarget::BlameCell(..))) {
+            return self.blamed_line_at(x, y).is_none();
+        }
         matches!(
-            self.target_at(x, y),
+            target,
             Target::Blocked
                 | Target::Notice(_)
                 | Target::NoticeButton(..)
@@ -1336,7 +1342,7 @@ pub(super) enum Target {
     GitPanel(crate::app::git::panel::PanelHit),
     /// 文件视图中大纲标题行的上沿。
     OutlineDivider,
-    /// 提交视图中工作树或储藏区域的上沿分隔线。
+    /// 提交视图中提交历史、工作树或储藏区域的上沿分隔线。
     CommitDrawerDivider(crate::app::git::commit::CommitDrawer),
     /// 分栏预览中间的分隔线。
     SplitDivider,

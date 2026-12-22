@@ -83,7 +83,7 @@ pub enum Hover {
     Problem(usize),
     /// 行号栏左侧设置断点的位置，参数是行（从 0 起）。
     Breakpoint(usize),
-    /// 提交视图中工作树或储藏区域的上沿分隔线（上下拖动可调整该区域的高度）。
+    /// 提交视图中提交历史、工作树或储藏区域的上沿分隔线（上下拖动可调整该区域的高度）。
     CommitDrawerDivider(git::commit::CommitDrawer),
     /// 分栏预览中间的分隔线（左右拖动可调整两侧的宽度）。
     SplitDivider,

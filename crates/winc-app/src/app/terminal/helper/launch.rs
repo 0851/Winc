@@ -373,10 +373,13 @@ fn terminal_ssh_args_for(target: &winc_backend::Target, tty: bool) -> Vec<String
 /// 应用里打开文件。
 pub(crate) const TERMINAL_ENV: &str = "WINC_TERMINAL";
 
-/// 返回给终端的环境变量；`prompt` 为假时加上 `WINC_PROMPT=0`，`python` 不加载环境时加上
+/// 在 `base`（见 [`winc_backend::local::environment`]）的基础上返回给终端的环境变量。
+///
+/// `prompt` 为假时加上 `WINC_PROMPT=0`，`python` 不加载环境时加上
 /// `WINC_PYTHON=0`，加载用户选择的环境时用 `WINC_PYTHON_ENV` 写明环境的目录；集成脚本据此决定
 /// 是否替换默认提示符、加载哪个 Python 环境。`git_editor` 为真时 `GIT_EDITOR` 指向本应用。
 pub(in crate::app::terminal) fn environment(
+    base: Vec<(std::ffi::OsString, std::ffi::OsString)>,
     prompt: bool,
     python: &TermPython,
     git_editor: bool,
@@ -389,10 +392,15 @@ pub(in crate::app::terminal) fn environment(
         // 辅助进程不去掉这个变量，从其他调试器的终端中启动时在这里去掉。
         "VSCODE_INSPECTOR_OPTIONS",
     ];
+    // Windows 的环境变量名不分大小写。
+    let same = |k: &std::ffi::OsStr, name: &str| match cfg!(windows) {
+        true => k.eq_ignore_ascii_case(name),
+        false => k == name,
+    };
     let editor = git_editor.then(editor_command).flatten();
-    let mut env: Vec<_> = std::env::vars_os()
-        .filter(|(k, _)| !ours.iter().any(|name| k == name))
-        .filter(|(k, _)| editor.is_none() || k != "GIT_EDITOR")
+    let mut env: Vec<_> = (base.into_iter())
+        .filter(|(k, _)| !ours.iter().any(|name| same(k, name)))
+        .filter(|(k, _)| editor.is_none() || !same(k, "GIT_EDITOR"))
         .map(|(k, v)| (os_bytes(&k), os_bytes(&v)))
         .collect();
     if let Some(address) = crate::instance::own_address() {

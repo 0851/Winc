@@ -135,6 +135,11 @@ impl Pick {
         self.mode() == PickMode::OpenFolder
     }
 
+    /// 是否选一个文件或项目文件直接打开。
+    pub(in crate::app) fn opens_file(&self) -> bool {
+        matches!(self, Pick::Open | Pick::OpenProject)
+    }
+
     /// 对话框标题（Linux 桌面门户与 Windows 系统对话框共用，末尾省略号由调用方去除）。
     #[cfg(not(target_os = "macos"))]
     fn title(&self) -> &'static str {
@@ -381,8 +386,9 @@ impl App {
     #[cfg(all(unix, not(target_os = "macos")))]
     pub(in crate::app) fn pick_failed(&mut self, kind: Pick, error: Option<&str>) {
         self.window.file_dialog = None;
-        // 选目录时系统的面板不可用：在应用内的面板中选（见 `App::browse_local_folders`）。
-        if error.is_none() && kind.chooses_folder() {
+        // 选目录、打开文件或项目时系统的面板不可用：在应用内的面板中选（见
+        // `App::browse_local_folders`）。
+        if error.is_none() && (kind.chooses_folder() || kind.opens_file()) {
             self.browse_local_folders(kind);
             return;
         }

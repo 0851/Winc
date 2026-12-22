@@ -328,11 +328,12 @@ impl App {
                     }
                 }
                 Loaded::Diff { request, .. } if request != self.git.log.diff_request => {}
-                // 等待结果期间关掉了那个仓库的日志：不在此处打开标签。
-                Loaded::Diff { source, .. } if !self.log_open_in(&source.root) => {}
+                // 等待结果期间关掉了那个仓库的日志或更换了目录：不在此处打开标签。
+                Loaded::Diff { source, .. } if !self.log_diff_open(&source) => {}
                 Loaded::Diff {
                     source,
                     file,
+                    line,
                     title,
                     view,
                     ..
@@ -368,7 +369,10 @@ impl App {
                         self.reveal_log_files_selected();
                         self.relayout();
                         self.clamp_scroll();
-                        self.land_diff_file();
+                        match line {
+                            Some(line) => self.land_diff_line(line),
+                            None => self.land_diff_file(),
+                        }
                     }
                     Err(e) => {
                         self.diff.land = None;
