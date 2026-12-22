@@ -167,7 +167,7 @@ impl App {
             return;
         }
         let dock = self.aux_tab_dock(AuxTab::Outline);
-        self.hide_aux_tab(dock);
+        self.clear_aux_panel(dock);
         self.panels.outline.in_panel = true;
         self.reveal_aux_panel(dock);
         self.set_focus(Focus::Outline);
@@ -202,7 +202,7 @@ impl App {
                 focus => focus,
             }
         };
-        self.hide_aux_tab(dock);
+        self.clear_aux_panel(dock);
         if tab == AuxTab::Problems {
             self.lsp.panel.in_panel = true;
         } else {
@@ -224,6 +224,16 @@ impl App {
         }
         if self.aux_tab_dock(AuxTab::Problems) == dock {
             self.lsp.panel.in_panel = false;
+        }
+    }
+
+    /// 面板 `dock` 中的辅助标签都换下来，让给大纲、调试面板或问题面板。
+    ///
+    /// 面板收着时也换下来，否则再打开面板时，原来的标签与新的标签会同时显示。
+    fn clear_aux_panel(&mut self, dock: Dock) {
+        self.yield_aux_panel(dock);
+        if self.aux_tab_dock(AuxTab::Result(self.search_dialog.pinned)) == dock {
+            self.search_dialog.in_panel = false;
         }
     }
 
