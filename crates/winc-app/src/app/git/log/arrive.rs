@@ -368,7 +368,7 @@ impl App {
                         self.sync_log_files_panel();
                         self.reveal_log_files_selected();
                         self.relayout();
-                        self.clamp_scroll();
+                        self.show_first_hunk(index);
                         match line {
                             Some(line) => self.land_diff_line(line),
                             None => self.land_diff_file(),
