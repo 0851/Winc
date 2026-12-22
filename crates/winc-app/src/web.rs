@@ -321,12 +321,9 @@ fn request_inner(
     }
     let streaming = compressed || on_progress.is_some();
     let (output, wget) = match run_command(&mut curl, limit, streaming, &mut on_progress) {
-        Err(e) if e.kind() == io::ErrorKind::NotFound => {
+        Err(e) if e.kind() == io::ErrorKind::NotFound && !https_only => {
             let mut wget = wget();
             wget.args(["-q", "-T", &timeout.to_string(), "-O", "-"]);
-            if https_only {
-                wget.args(["--https-only", "--max-redirect=5"]);
-            }
             if streaming || limit.is_some() {
                 // 静默模式下也输出 HTTP 状态行，以区分文件缺失与服务错误。
                 wget.arg("-S");

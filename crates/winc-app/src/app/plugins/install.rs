@@ -300,13 +300,19 @@ fn settle_interrupted(root: &Path, stage: &Path) -> bool {
 
 /// 读出压缩包中目录前缀 `prefix` 下的清单，并按界面语言解析。
 fn inspect_zip(zip: &Archive<'_>, prefix: &str) -> Result<Plugin, String> {
-    let manifest = zip
-        .read_exact(&format!("{prefix}plugin.json"))
-        .ok_or_else(invalid)?
-        .map_err(|_| invalid())?;
-    if manifest.len() > super::MAX_MANIFEST_BYTES {
+    let manifest_name = format!("{prefix}plugin.json");
+    let index = zip
+        .names()
+        .position(|name| name == manifest_name)
+        .ok_or_else(invalid)?;
+    let size = zip.regular_size(index).ok_or_else(invalid)?;
+    if size > super::MAX_MANIFEST_BYTES {
         return Err(t!("settings-plugin-manifest-too-large").to_owned());
     }
+    let manifest = zip
+        .read_at(index)
+        .ok_or_else(invalid)?
+        .map_err(|_| invalid())?;
     let manifest = std::str::from_utf8(&manifest).map_err(|_| invalid())?;
     let mut plugin = Plugin::parse(manifest, winc_version::VERSION)?;
     let locales = locales::load_locales_from_zip(zip, prefix);
@@ -429,7 +435,7 @@ fn folder_label(source: &Path, folder: &str) -> String {
 fn prepare_source(source: PathBuf, root: PathBuf, archive: bool) -> Result<PluginFound, String> {
     let source = canonicalize(&source).map_err(path_problem(&source))?;
     let items = if archive {
-        let bytes = fs::read(&source).map_err(path_problem(&source))?;
+        let bytes = read_bounded_zip(&source)?;
         let zip = Archive::open(&bytes).map_err(|_| invalid())?;
         sources::zip_plugins(&zip)?
             .into_iter()
@@ -569,15 +575,20 @@ fn same_content(from: &Path, installed: &Path, downloaded: bool) -> bool {
     true
 }
 
-/// 把压缩包中目录前缀 `prefix` 之下的条目解压到 `into`，其他插件、来源中的其他文件和
-/// [`sources::zip_metadata`] 不解压。
-fn unpack(source: &Path, into: &Path, prefix: &str) -> Result<(), String> {
+/// 读取本地插件压缩包，先核对为普通文件且不超过大小上限。
+fn read_bounded_zip(source: &Path) -> Result<Vec<u8>, String> {
     const MAX_ZIP_BYTES: u64 = 260 * 1024 * 1024;
     let meta = fs::symlink_metadata(source).map_err(path_problem(source))?;
     if !meta.is_file() || meta.len > MAX_ZIP_BYTES {
         return Err(invalid());
     }
-    let bytes = fs::read(source).map_err(path_problem(source))?;
+    fs::read(source).map_err(path_problem(source))
+}
+
+/// 把压缩包中目录前缀 `prefix` 之下的条目解压到 `into`，其他插件、来源中的其他文件和
+/// [`sources::zip_metadata`] 不解压。
+fn unpack(source: &Path, into: &Path, prefix: &str) -> Result<(), String> {
+    let bytes = read_bounded_zip(source)?;
     unpack_bytes(&bytes, into, prefix)
 }
 
@@ -952,13 +963,21 @@ impl App {
             Ok(plugin) if plugin.binary.is_some() => {
                 let message = plugin.name.clone();
                 let detail = plugin.download_line().unwrap_or_default();
+                let sequenced = self.plugin_update_confirming(&plugin.id);
                 let buttons = vec![
                     AlertButton::new(t!("settings-plugin-install")),
                     AlertButton::cancel(t!("common-cancel")),
                 ];
-                self.show_alert(&message, &detail, buttons, None, move |index, _| {
-                    (index == 0).then(|| UserEvent::PluginReplace(Box::new(plugin.clone())))
+                let shown = self.show_alert(&message, &detail, buttons, None, move |index, _| {
+                    if index == 0 {
+                        Some(UserEvent::PluginReplace(Box::new(plugin.clone())))
+                    } else {
+                        sequenced.then_some(UserEvent::PluginUpdateNext)
+                    }
                 });
+                if sequenced && !shown {
+                    self.next_plugin_update();
+                }
             }
             Ok(plugin) => self.install_plugin(plugin),
             Err(error) => self.plugin_operation(Err(error)),

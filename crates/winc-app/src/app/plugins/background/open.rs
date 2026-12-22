@@ -35,7 +35,16 @@ impl OutputFile {
             Self::Editor(path, Box::new(opened))
         } else if fs::is_file(&resolved) {
             if safe_external_output(&resolved) {
-                Self::External(resolved)
+                let target = if winc_backend::is_remote(&resolved)
+                    || (cfg!(windows)
+                        && resolved.to_str().is_some_and(|s| s.starts_with(r"\\?\"))
+                        && path.to_str().is_none_or(|s| !s.starts_with(r"\\?\")))
+                {
+                    path
+                } else {
+                    resolved
+                };
+                Self::External(target)
             } else {
                 Self::Error(t!(
                     "settings-plugin-command-output-open-failed",
@@ -52,29 +61,54 @@ impl OutputFile {
     }
 }
 
-/// 仅允许由系统默认应用打开非可执行的文档与媒体文件。
+/// 仅允许由系统默认应用打开非可执行的文档与媒体文件；兼容 exFAT/SMB 默认带执行位的情况。
 fn safe_external_output(resolved: &Path) -> bool {
     const SAFE_EXTENSIONS: &[&str] = &[
         "pdf", "epub", "rtf", "docx", "xlsx", "pptx", "odt", "ods", "odp", "png", "jpg", "jpeg",
         "gif", "webp", "bmp", "ico", "tif", "tiff", "avif", "heic", "heif", "mp3", "wav", "ogg",
         "flac", "m4a", "aac", "mp4", "mov", "webm", "mkv", "avi", "m4v",
     ];
-    if winc_backend::is_remote(resolved) {
-        return false;
-    }
-    let Ok(meta) = fs::symlink_metadata(resolved) else {
-        return false;
-    };
-    if !meta.is_file() || meta.unix.is_some_and(|u| u.mode & 0o111 != 0) {
-        return false;
-    }
-    resolved
+    let allowed_ext = resolved
         .extension()
         .and_then(std::ffi::OsStr::to_str)
         .is_some_and(|ext| {
             let lower = ext.to_ascii_lowercase();
             SAFE_EXTENSIONS.contains(&lower.as_str())
-        })
+        });
+    if !allowed_ext {
+        return false;
+    }
+    if winc_backend::is_remote(resolved) {
+        return true;
+    }
+    let Ok(meta) = fs::symlink_metadata(resolved) else {
+        return false;
+    };
+    if !meta.is_file() {
+        return false;
+    }
+    if meta.unix.is_some_and(|u| u.mode & 0o111 != 0)
+        && let Ok((head, _)) = fs::read_range(resolved, 0, 4)
+        && is_executable_magic(&head)
+    {
+        return false;
+    }
+    true
+}
+
+fn is_executable_magic(head: &[u8]) -> bool {
+    head.starts_with(b"#!")
+        || head.starts_with(b"\x7fELF")
+        || head.starts_with(b"MZ")
+        || matches!(
+            head,
+            [0xfe, 0xed, 0xfa, 0xce]
+                | [0xce, 0xfa, 0xed, 0xfe]
+                | [0xfe, 0xed, 0xfa, 0xcf]
+                | [0xcf, 0xfa, 0xed, 0xfe]
+                | [0xca, 0xfe, 0xba, 0xbe]
+                | [0xbe, 0xba, 0xfe, 0xca]
+        )
 }
 
 /// 返回命令输出的最后一个非空行所指的文件夹，该文件夹须在工作目录 `dir` 以内。不能打开时返回
@@ -255,10 +289,24 @@ fn external_output_rejects_executables_and_allows_safe_documents() {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
+        // exFAT/SMB 卷可能为所有文件带上执行位：非可执行魔数的 `.pptx` 应放行。
         std::fs::set_permissions(&doc, std::fs::Permissions::from_mode(0o755)).unwrap();
         assert!(matches!(
             OutputFile::read(dir.path(), "slide.pptx"),
-            OutputFile::Error(_)
+            OutputFile::External(_)
         ));
+        // 带执行位且头部为脚本/ELF 魔数的伪装文件必须拒绝。
+        for (name, bytes) in [
+            ("sh.pptx", &b"#!/bin/sh\n\0binary"[..]),
+            ("elf.pptx", &b"\x7fELF\0\x01\x02"[..]),
+        ] {
+            let evil = dir.path().join(name);
+            std::fs::write(&evil, bytes).unwrap();
+            std::fs::set_permissions(&evil, std::fs::Permissions::from_mode(0o755)).unwrap();
+            assert!(
+                matches!(OutputFile::read(dir.path(), name), OutputFile::Error(_)),
+                "{name} should be rejected"
+            );
+        }
     }
 }

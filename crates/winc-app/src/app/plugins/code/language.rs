@@ -240,15 +240,9 @@ impl App {
         let granted = process.edit_grant.as_ref().is_some_and(|(at, documents)| {
             *at <= received && at.elapsed() <= EDIT_WINDOW && documents.contains(&document)
         });
-        if method_name == "workspace/executeCommand" {
-            if !granted {
-                return Err(Failure::NoInteraction);
-            }
-            if let Some(process) =
-                (self.plugins.as_mut()).and_then(|p| p.code.running.get_mut(plugin))
-            {
-                process.edit_grant = None;
-            }
+        let is_exec = method_name == "workspace/executeCommand";
+        if is_exec && !granted {
+            return Err(Failure::NoInteraction);
         }
         let servers = self.lsp_attached(document);
         let chosen = match &server {
@@ -290,6 +284,11 @@ impl App {
             );
             let receipt = Some(receipt.clone());
             self.code_session_answer(plugin, id.clone(), method, Err(failure), receipt);
+        } else if is_exec
+            && let Some(process) =
+                (self.plugins.as_mut()).and_then(|p| p.code.running.get_mut(plugin))
+        {
+            process.edit_grant = None;
         }
         Ok(())
     }
@@ -511,13 +510,22 @@ fn with_document_uri(Params(mut fields): Params, method: &str, uri: &str) -> Opt
     Some(value)
 }
 
+fn is_foreign_file_uri(s: &str, allowed_uri: &str) -> bool {
+    s.as_bytes()
+        .get(..5)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case(b"file:"))
+        && s != allowed_uri
+}
+
 pub(super) fn has_foreign_file_uri(value: &Json, allowed_uri: &str) -> bool {
     match value {
-        Json::String(s) => s.len() >= 5 && s[..5].eq_ignore_ascii_case("file:") && s != allowed_uri,
+        Json::String(s) => is_foreign_file_uri(s, allowed_uri),
         Json::Array(items) => items
             .iter()
             .any(|item| has_foreign_file_uri(item, allowed_uri)),
-        Json::Object(map) => map.values().any(|v| has_foreign_file_uri(v, allowed_uri)),
+        Json::Object(map) => map.iter().any(|(k, v)| {
+            is_foreign_file_uri(k, allowed_uri) || has_foreign_file_uri(v, allowed_uri)
+        }),
         _ => false,
     }
 }

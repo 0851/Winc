@@ -91,7 +91,7 @@ impl FileAccess<'_> {
         }
         let ancestor = removed.parent().ok_or(io::ErrorKind::InvalidInput)?;
         // 只创建被删条目下的目录，不跟随后来出现的链接。
-        let mut dir = canonical(ancestor)?;
+        let dir = canonical(ancestor)?;
         let base_root = match self.root {
             Some(root) => canonical(root)?,
             None => dir.clone(),
@@ -99,45 +99,13 @@ impl FileAccess<'_> {
         if !anchor::starts_with_root(&dir, &base_root) {
             return Err(io::ErrorKind::PermissionDenied.into());
         }
-        if self.root.is_some()
-            && let Ok(relative) = parent.strip_prefix(&base_root)
-            && touches_git(relative)
-        {
+        let tail =
+            anchor::strip_root_relative(parent, ancestor).ok_or(io::ErrorKind::PermissionDenied)?;
+        let target_parent = dir.join(tail);
+        if self.root.is_some() && relative_touches_git(&target_parent, &base_root) {
             return Err(io::ErrorKind::PermissionDenied.into());
         }
-        for component in parent
-            .strip_prefix(ancestor)
-            .map_err(io::Error::other)?
-            .components()
-        {
-            self.check()?;
-            let std::path::Component::Normal(name) = component else {
-                return Err(io::ErrorKind::PermissionDenied.into());
-            };
-            let child = dir.join(name);
-            #[cfg(unix)]
-            let pin = anchor::pin(&child)?;
-            #[cfg(windows)]
-            let pin = anchor::pin(&child, &base_root)?;
-            let candidate = &pin.path;
-            match std::fs::create_dir(candidate) {
-                Ok(()) => {}
-                Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {}
-                Err(err) => return Err(err),
-            }
-            #[cfg(windows)]
-            let _pin = anchor::pin(
-                &child.join(path.file_name().ok_or(io::ErrorKind::InvalidInput)?),
-                &base_root,
-            )?;
-            // 重新打开这个层级，并拒绝链接或重解析点。
-            let dir_info = std::fs::symlink_metadata(candidate)?;
-            if !dir_info.is_dir() || !anchor::same_path(&canonical(&child)?, &child) {
-                return Err(io::ErrorKind::PermissionDenied.into());
-            }
-            dir = child;
-        }
-        Ok(())
+        ensure_dir_bounded(&target_parent, &base_root, self.root.is_none())
     }
 
     /// 在工作线程核对本机写入准备期间新增的保留路径，也检查尚未创建的目标。
@@ -171,8 +139,13 @@ impl FileAccess<'_> {
     pub fn remove_file_checked(&self, path: &Path, expected: Option<Metadata>) -> io::Result<()> {
         self.check()?;
         crate::ensure_local(path)?;
-        if path.components().any(|part| part == Component::ParentDir) {
-            return Err(io::ErrorKind::PermissionDenied.into());
+        anchor::check_local_path(path)?;
+        // 先检查原始路径本身，拒绝符号链接（含悬空链接），绝不误删链接目标。
+        match std::fs::symlink_metadata(path) {
+            Ok(meta) if meta.is_symlink() => return Err(io::ErrorKind::PermissionDenied.into()),
+            Ok(_) => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Err(error) => return Err(error),
         }
         let real = match canonical(path) {
             Ok(real) => real,
@@ -285,9 +258,8 @@ impl FileAccess<'_> {
         self.check()?;
         if let Some(root) = self.root {
             let base = canonical(root)?;
-            let relative = target
-                .strip_prefix(base)
-                .map_err(|_| io::ErrorKind::PermissionDenied)?;
+            let relative = anchor::strip_root_relative(&target, &base)
+                .ok_or(io::ErrorKind::PermissionDenied)?;
             return Ok(root.join(relative));
         }
         #[cfg(windows)]
@@ -313,10 +285,7 @@ impl FileAccess<'_> {
         if !anchor::starts_with_root(&target, &dir) || anchor::same_path(&target, &dir) {
             return Err(io::ErrorKind::PermissionDenied.into());
         }
-        if create
-            && let Ok(relative) = target.strip_prefix(&dir)
-            && touches_git(relative)
-        {
+        if create && relative_touches_git(&target, &dir) {
             return Err(io::ErrorKind::PermissionDenied.into());
         }
         #[cfg(unix)]
@@ -690,32 +659,30 @@ fn component_is_git(name: &OsStr) -> bool {
     }
 }
 
-fn touches_git(relative: &Path) -> bool {
+/// 判断 `path` 是否位于 `root` 内且不含 `..`，兼容 Windows 盘符大小写与 verbatim 前缀。
+pub fn path_inside(path: &Path, root: &Path) -> bool {
+    !path.components().any(|part| part == Component::ParentDir)
+        && anchor::starts_with_root(path, root)
+}
+
+/// 判断相对路径 `relative` 是否经过 `.git` 目录；Windows 上裁剪尾部点号与空格并忽略大小写。
+pub fn touches_git(relative: &Path) -> bool {
     relative
         .components()
         .any(|part| component_is_git(part.as_os_str()))
 }
 
-fn relative_touches_git(target: &Path, real_root: &Path) -> bool {
-    #[cfg(windows)]
-    {
-        let p = anchor::normalized_components(target);
-        let r = anchor::normalized_components(real_root);
-        p.len() >= r.len()
-            && p[..r.len()] == r[..]
-            && p[r.len()..].iter().any(|part| {
-                part.trim_end_matches(['.', ' '])
-                    .eq_ignore_ascii_case(".git")
-            })
-    }
-    #[cfg(not(windows))]
-    {
-        target.strip_prefix(real_root).is_ok_and(touches_git)
-    }
+/// 判断 `target` 相对于 `root` 的子路径是否经过 `.git` 目录。
+pub fn relative_touches_git(target: &Path, real_root: &Path) -> bool {
+    anchor::strip_root_relative(target, real_root).is_some_and(|relative| touches_git(&relative))
 }
 
 /// 解析 `path` 中已有的部分，不存在的部分原样接在后面；悬空符号链接会被拒绝。
-fn resolve_nested(path: &Path) -> io::Result<PathBuf> {
+///
+/// # Errors
+///
+/// 路径遇到悬空符号链接或无法规范化时返回错误。
+pub fn resolve_nested(path: &Path) -> io::Result<PathBuf> {
     let mut tail: Vec<&OsStr> = Vec::new();
     let mut head = path;
     loop {
@@ -736,38 +703,38 @@ fn resolve_nested(path: &Path) -> io::Result<PathBuf> {
     }
 }
 
+/// Windows 下按 `expected` 版本循环重试原子替换，不退回跳过版本校验的 `replace_aside`。
+#[cfg(windows)]
+pub(in crate::fs) fn replace_windows_checked(
+    tmp: &Path,
+    dest: &Path,
+    expected: Option<&Option<Metadata>>,
+) -> io::Result<()> {
+    let mut tries = 0u64;
+    loop {
+        match std::fs::rename(tmp, dest) {
+            Err(e) if e.kind() == io::ErrorKind::PermissionDenied => {
+                if dest.is_dir() || tries >= 20 {
+                    return Err(e);
+                }
+                tries += 1;
+                std::thread::sleep(std::time::Duration::from_millis(5 * tries));
+                save::check_version(dest, expected)?;
+            }
+            result => return result,
+        }
+    }
+}
+
 /// 逐级锁定并按需创建位于 `real_root` 下的目录，拒绝任何符号链接与 `.git` 段。
 fn ensure_dir_bounded(parent: &Path, real_root: &Path, allow_git: bool) -> io::Result<()> {
-    if !anchor::starts_with_root(parent, real_root) {
-        return Err(io::ErrorKind::PermissionDenied.into());
-    }
+    let relative =
+        anchor::strip_root_relative(parent, real_root).ok_or(io::ErrorKind::PermissionDenied)?;
     if anchor::same_path(parent, real_root) {
         return Ok(());
     }
     let mut dir = real_root.to_path_buf();
-    let mut parts: Vec<std::path::Component<'_>> = Vec::new();
-    #[cfg(windows)]
-    {
-        let root_count = anchor::normalized_components(real_root).len();
-        let mut seen = 0usize;
-        for component in parent.components() {
-            if component == Component::CurDir {
-                continue;
-            }
-            seen += 1;
-            if seen > root_count {
-                parts.push(component);
-            }
-        }
-    }
-    #[cfg(not(windows))]
-    {
-        let relative = parent
-            .strip_prefix(real_root)
-            .map_err(|_| io::ErrorKind::PermissionDenied)?;
-        parts.extend(relative.components());
-    }
-    for component in parts {
+    for component in relative.components() {
         let Component::Normal(name) = component else {
             return Err(io::ErrorKind::PermissionDenied.into());
         };
@@ -807,9 +774,8 @@ pub fn save_bounded(
 ) -> Result<Metadata, SaveError> {
     crate::ensure_local(path)?;
     crate::ensure_local(root)?;
-    if path.components().any(|part| part == Component::ParentDir) {
-        return Err(io::Error::from(io::ErrorKind::PermissionDenied).into());
-    }
+    anchor::check_local_path(path)?;
+    anchor::check_local_path(root)?;
     let real_root = canonical(root)?;
     let real = resolve_nested(path)?;
     if !anchor::starts_with_root(&real, &real_root) || anchor::same_path(&real, &real_root) {
@@ -841,7 +807,9 @@ pub fn save_bounded(
         }
         #[cfg(unix)]
         return anchor.replace(tmp);
-        #[cfg(not(unix))]
+        #[cfg(windows)]
+        return replace_windows_checked(tmp, dest, options.expected);
+        #[cfg(not(any(unix, windows)))]
         return crate::local::replace_file(tmp, dest);
     })
 }

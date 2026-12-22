@@ -780,6 +780,7 @@ impl App {
             plugins.code.charge(item.id);
         }
         if let Delivery::Accepted(_) = result
+            && (retained.is_some() || wanted)
             && let Some(body) = &item.saved
             && let Some(process) = plugins.code.running.get_mut(plugin)
         {

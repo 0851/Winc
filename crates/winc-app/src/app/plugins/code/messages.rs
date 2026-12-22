@@ -641,18 +641,18 @@ pub(super) fn openable(url: &str) -> bool {
 
 /// 读取 `winc/notify` 的参数。
 fn notify(params: &Json) -> Result<Inbound, Reason> {
-    let message = (params.get("message").and_then(Json::as_str))
-        .map(str::trim)
+    let message = params
+        .get("message")
+        .and_then(Json::as_str)
+        .map(|raw| plain(raw, MAX_NOTICE, false))
+        .map(|cleaned| cleaned.trim().to_owned())
         .filter(|message| !message.is_empty())
         .ok_or(Reason::BadParams {
             method: "winc/notify",
             field: "message",
         })?;
     let error = params.get("level").and_then(Json::as_str) == Some("error");
-    Ok(Inbound::Notify {
-        message: plain(message, MAX_NOTICE, false),
-        error,
-    })
+    Ok(Inbound::Notify { message, error })
 }
 
 /// 读取 `winc/setTitle` 的参数。
@@ -664,14 +664,11 @@ fn set_title(params: &Json) -> Result<Inbound, Reason> {
     let page = (params.get("page").and_then(Json::as_str)).ok_or_else(|| bad("page"))?;
     let tab = read_tab(params).ok_or_else(|| bad("tab"))?;
     let title = (params.get("title").and_then(Json::as_str)).ok_or_else(|| bad("title"))?;
-    let title: String = title
-        .chars()
-        .map(|c| if c.is_control() { ' ' } else { c })
-        .collect();
+    let title = plain(title, MAX_TITLE, false);
     Ok(Inbound::SetTitle {
         page: page.to_owned(),
         tab,
-        title: clip(title.trim(), MAX_TITLE),
+        title: title.trim().to_owned(),
     })
 }
 

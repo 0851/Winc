@@ -203,45 +203,15 @@ pub struct StagedSave {
     temporary: PathBuf,
     expected: Metadata,
     written: Metadata,
-    anchor: Option<super::bounded::anchor::Anchor>,
+    anchor: super::bounded::anchor::Anchor,
 }
 
 impl StagedSave {
-    /// 在工作线程上准备对现有文件的替换，沿用保存的权限、属性和落盘规则。
-    ///
-    /// # Errors
-    ///
-    /// 仅接受已解析的本机路径和已知版本，不允许原地写入。
-    pub fn prepare(
-        target: &Path,
-        options: &SaveOptions<'_>,
-        write: impl FnOnce(&mut dyn Write) -> io::Result<()>,
-    ) -> Result<Self, SaveError> {
-        let Some(&Some(expected)) = options.expected else {
-            return Err(io::Error::from(io::ErrorKind::InvalidInput).into());
-        };
-        if crate::is_remote(target) || !target.is_absolute() {
-            return Err(io::Error::from(io::ErrorKind::InvalidInput).into());
-        }
-        let mut temporary = PathBuf::new();
-        let written = write_local(target, options, false, write, |tmp, _| {
-            temporary = tmp.to_owned();
-            Ok(())
-        })?;
-        Ok(Self {
-            target: target.to_owned(),
-            temporary,
-            expected,
-            written,
-            anchor: None,
-        })
-    }
-
     /// 在工作区 `root` 内锁定父目录后准备替换，发布时复用同一目录句柄。
     ///
     /// # Errors
     ///
-    /// 目标不在 `root` 内、遇到符号链接、版本不符或写入失败时返回保存错误。
+    /// 目标不在 `root` 内、经过 `.git`、遇到符号链接、版本不符或写入失败时返回保存错误。
     pub fn prepare_bounded(
         target: &Path,
         root: &Path,
@@ -251,13 +221,10 @@ impl StagedSave {
         let Some(&Some(expected)) = options.expected else {
             return Err(io::Error::from(io::ErrorKind::InvalidInput).into());
         };
-        if crate::is_remote(target)
-            || crate::is_remote(root)
-            || !target.is_absolute()
-            || !root.is_absolute()
-        {
-            return Err(io::Error::from(io::ErrorKind::InvalidInput).into());
-        }
+        crate::ensure_local(target)?;
+        crate::ensure_local(root)?;
+        super::bounded::anchor::check_local_path(target)?;
+        super::bounded::anchor::check_local_path(root)?;
         #[allow(
             clippy::disallowed_methods,
             reason = "根目录与目标统一使用系统返回的绝对路径"
@@ -270,6 +237,7 @@ impl StagedSave {
         let real = std::fs::canonicalize(target)?;
         if !super::bounded::anchor::starts_with_root(&real, &real_root)
             || super::bounded::anchor::same_path(&real, &real_root)
+            || super::bounded::relative_touches_git(&real, &real_root)
         {
             return Err(io::Error::from(io::ErrorKind::PermissionDenied).into());
         }
@@ -287,7 +255,7 @@ impl StagedSave {
             temporary,
             expected,
             written,
-            anchor: Some(anchor),
+            anchor,
         })
     }
 
@@ -297,26 +265,24 @@ impl StagedSave {
     ///
     /// 临时文件或目标已变化、改名失败时返回错误。
     pub fn publish(mut self) -> io::Result<()> {
-        if let Some(anchor) = &self.anchor {
-            let _guard = super::bounded::publication(&self.target)
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            check_version(&self.temporary, Some(&Some(self.written)))?;
-            check_version(&anchor.path, Some(&Some(self.expected)))?;
-            #[cfg(unix)]
-            {
-                anchor.check_parent(&self.target)?;
-                anchor.replace(&self.temporary)?;
-            }
-            #[cfg(not(unix))]
-            replace_file(&self.temporary, &anchor.path)?;
-            self.temporary.clear();
-            sync_dir(self.target.parent().unwrap_or(Path::new(".")));
-            return Ok(());
-        }
+        let _guard = super::bounded::publication(&self.target)
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         check_version(&self.temporary, Some(&Some(self.written)))?;
-        check_version(&self.target, Some(&Some(self.expected)))?;
-        replace_file(&self.temporary, &self.target)?;
+        check_version(&self.anchor.path, Some(&Some(self.expected)))?;
+        #[cfg(unix)]
+        {
+            self.anchor.check_parent(&self.target)?;
+            self.anchor.replace(&self.temporary)?;
+        }
+        #[cfg(windows)]
+        super::bounded::replace_windows_checked(
+            &self.temporary,
+            &self.anchor.path,
+            Some(&Some(self.expected)),
+        )?;
+        #[cfg(not(any(unix, windows)))]
+        replace_file(&self.temporary, &self.anchor.path)?;
         self.temporary.clear();
         sync_dir(self.target.parent().unwrap_or(Path::new(".")));
         Ok(())
@@ -326,6 +292,9 @@ impl StagedSave {
 impl Drop for StagedSave {
     fn drop(&mut self) {
         if !self.temporary.as_os_str().is_empty() {
+            #[cfg(unix)]
+            let _ = self.anchor.unlink_temp(&self.temporary);
+            #[cfg(not(unix))]
             let _ = std::fs::remove_file(&self.temporary);
         }
     }
@@ -362,9 +331,12 @@ fn write_local(
     {
         return Err(SaveError::ReadOnly);
     }
-    // 原地写入会先截断文件，无法在发布前再次核对版本。
-    let in_place =
-        options.expected.is_none() && !private && options.in_memory && existing.is_some();
+    // 原地写入会先截断文件，无法在发布前再次核对版本或锁住父目录句柄。
+    let in_place = !bounded
+        && options.expected.is_none()
+        && !private
+        && options.in_memory
+        && existing.is_some();
     // 桌面上图标的位置按目录项记录：改名替换删除原有的目录项，图标会移到第一个空位。
     if in_place && (options.prefer_in_place || is_desktop(dir)) {
         return Ok(write_in_place(path, options.bom, write)?);

@@ -59,8 +59,9 @@ fn checked_save_preserves_a_later_write() {
     }
     // 即使写入已经完成，等待界面线程复核时发生的外部保存仍优先。
     let version = super::super::metadata(&file).ok();
-    let staged = StagedSave::prepare(
+    let staged = StagedSave::prepare_bounded(
         &file,
+        &dir,
         &SaveOptions {
             expected: Some(&version),
             ..in_memory()

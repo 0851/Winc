@@ -132,6 +132,7 @@ impl ReplyQueue {
         let mut size = reply.bytes();
         let current = self.bytes.load(Ordering::Acquire);
         if !reply.page_save
+            && reply.method != "winc/writeFile"
             && reply.result.is_ok()
             && current > 0
             && current.saturating_add(size) > REPLY_BYTES
@@ -787,6 +788,76 @@ fn output_text(head: &winc_editor::shell::Head) -> Json {
     Json::String(String::from_utf8_lossy(&head.bytes).into_owned())
 }
 
+/// 在工作线程上校验远端 `dir` 位于远端 `root` 内（逐段跟随符号链接不超过 40 层且不逃出 `root`）。
+fn check_remote_dir(root: &Path, dir: &Path) -> Result<PathBuf, Failure> {
+    let base = winc_backend::locate(root).ok_or_else(denied)?;
+    let at = winc_backend::locate(dir)
+        .filter(|at| at.target == base.target)
+        .ok_or_else(denied)?;
+    let root_str = std::str::from_utf8(&base.path).map_err(|_| denied())?;
+    let root_trim = root_str.trim_end_matches('/');
+    let dir_str = std::str::from_utf8(&at.path).map_err(|_| denied())?;
+    let relative = if dir_str == root_trim {
+        ""
+    } else {
+        dir_str
+            .strip_prefix(root_trim)
+            .and_then(|s| s.strip_prefix('/'))
+            .ok_or_else(denied)?
+    };
+    let mut pending: VecDeque<String> = relative.split('/').map(str::to_owned).collect();
+    let mut resolved = root.to_path_buf();
+    let mut links = 0usize;
+    while let Some(segment) = pending.pop_front() {
+        match segment.as_str() {
+            "" | "." => continue,
+            ".." if resolved != root => {
+                resolved.pop();
+                continue;
+            }
+            ".." => return Err(denied()),
+            _ => {}
+        }
+        let child = winc_backend::join(&resolved, &segment);
+        let meta = fs::symlink_metadata(&child).map_err(|e| io_failure(&child, &e))?;
+        if !meta.is_symlink() {
+            resolved = child;
+            continue;
+        }
+        links += 1;
+        if links > 40 {
+            return Err(denied());
+        }
+        let target = fs::read_link(&child).map_err(|e| io_failure(&child, &e))?;
+        let target = target.to_str().ok_or_else(denied)?;
+        let tail = if target.starts_with('/') {
+            resolved = root.to_path_buf();
+            if root_trim.is_empty() {
+                target
+            } else {
+                let tail = target.strip_prefix(root_trim).ok_or_else(denied)?;
+                if tail.is_empty() || tail.starts_with('/') {
+                    tail
+                } else {
+                    return Err(denied());
+                }
+            }
+        } else {
+            target
+        };
+        for part in tail.rsplit('/') {
+            pending.push_front(part.to_owned());
+        }
+    }
+    if !fs::metadata(&resolved)
+        .map_err(|e| io_failure(&resolved, &e))?
+        .is_dir()
+    {
+        return Err(denied());
+    }
+    Ok(resolved)
+}
+
 /// 在 `place` 运行 `request`，本机的程序在用户 shell 的环境 `shell` 中查找。要等程序结束，
 /// 在工作线程上调用。
 fn run_program(
@@ -798,17 +869,22 @@ fn run_program(
     grants: &[Permission],
     deadline: Instant,
 ) -> Result<Payload, Failure> {
-    if let (Some(root), Place::Local(Some(dir))) = (cwd_root, place) {
-        let Ok(real_root) = winc_config::files::canonicalize(root) else {
-            return Err(denied());
-        };
-        let Ok(real_dir) = winc_config::files::canonicalize(dir) else {
-            return Err(denied());
-        };
-        if !scope::inside(&real_dir, &real_root) {
-            return Err(denied());
+    let (local_cwd, remote_cwd) = match (cwd_root, place) {
+        (Some(root), Place::Local(Some(dir))) => {
+            let Ok(real_root) = winc_config::files::canonicalize(root) else {
+                return Err(denied());
+            };
+            let Ok(real_dir) = winc_config::files::canonicalize(dir) else {
+                return Err(denied());
+            };
+            if !winc_backend::fs::path_inside(&real_dir, &real_root) {
+                return Err(denied());
+            }
+            (Some(real_dir), None)
         }
-    }
+        (Some(root), Place::Remote(dir)) => (None, Some(check_remote_dir(root, dir)?)),
+        _ => (None, None),
+    };
     let RunRequest { argv, stdin, .. } = request;
     let windows = session.map_or(cfg!(windows), |session| session.host().is_windows());
     let program = &argv[0];
@@ -837,7 +913,7 @@ fn run_program(
         Place::Local(dir) => {
             let path = process::program_path(shell, program).map_err(failed)?;
             let mut command = shell.command(&path);
-            if let Some(dir) = dir {
+            if let Some(dir) = local_cwd.as_deref().or(dir.as_deref()) {
                 command.current_dir(dir);
             }
             command
@@ -849,7 +925,7 @@ fn run_program(
                 std::borrow::Cow::Borrowed(program.as_str())
             };
             let mut command = std::process::Command::new(program.as_ref());
-            command.current_dir(dir);
+            command.current_dir(remote_cwd.as_deref().unwrap_or(dir.as_path()));
             command
         }
     };
@@ -987,7 +1063,12 @@ impl App {
                             return self.code_answer(plugin, id, method, Err(denied()));
                         }
                     };
-                    if !scope::inside(dir, root) {
+                    if dir
+                        .components()
+                        .any(|part| part == std::path::Component::ParentDir)
+                        || (!winc_backend::is_remote(dir) && !self.file_in_workspace(dir))
+                        || (winc_backend::is_remote(dir) && !scope::inside(dir, root))
+                    {
                         return self.code_answer(plugin, id, method, Err(denied()));
                     }
                     Some(root.to_path_buf())
@@ -1151,11 +1232,12 @@ impl App {
         else {
             return;
         };
-        if process
-            .replies
-            .bytes()
-            .saturating_add(process.deferred_bytes)
-            >= REPLY_BYTES
+        if !page_save
+            && process
+                .replies
+                .bytes()
+                .saturating_add(process.deferred_bytes)
+                >= REPLY_BYTES
         {
             let text = t!("plugin-log-code-reply-full").to_owned();
             return self.code_answer(plugin, id, method, Err((BUSY, text)));

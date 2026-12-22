@@ -1,6 +1,6 @@
 //! 文件授权与已打开文档的异步范围核对。
 
-use std::path::{Component, Path};
+use std::path::Path;
 use std::sync::OnceLock;
 
 use winc_editor::Document;
@@ -26,9 +26,14 @@ pub(super) fn root<'a>(
     Err(host::denied())
 }
 
-/// 在解析前排除其他目录和上级路径。
+/// 在解析前排除其他目录和上级路径，兼容 Windows 盘符大小写与 verbatim 前缀。
 pub(super) fn inside(path: &Path, dir: &Path) -> bool {
-    path.starts_with(dir) && !path.components().any(|part| part == Component::ParentDir)
+    winc_backend::fs::path_inside(path, dir)
+}
+
+/// 路径是否位于工作区的逻辑根目录或其规范化真实根目录之内。
+pub(super) fn inside_roots(path: &Path, root: Option<&Path>, real_root: Option<&Path>) -> bool {
+    root.is_some_and(|dir| inside(path, dir)) || real_root.is_some_and(|dir| inside(path, dir))
 }
 
 /// 仅拥有文件访问权限的插件可以读取未命名缓冲区。
@@ -39,13 +44,12 @@ pub(super) fn untitled_permitted(grants: &[Permission]) -> bool {
 /// 按插件已批准的文件权限决定路径是否可见。
 pub(super) fn path_visible<'a>(
     grants: &[Permission],
-    folder: Option<&Path>,
+    (root, real_root): (Option<&Path>, Option<&Path>),
     path: Option<&'a Path>,
 ) -> Option<&'a Path> {
     let path = path?;
     if grants.contains(&Permission::AllFiles)
-        || (grants.contains(&Permission::WorkspaceFiles)
-            && folder.is_some_and(|dir| inside(path, dir)))
+        || (grants.contains(&Permission::WorkspaceFiles) && inside_roots(path, root, real_root))
     {
         Some(path)
     } else {
@@ -147,7 +151,18 @@ impl Check {
     ) -> Option<bool> {
         let dir = match root(grants, folder) {
             Ok(None) => return Some(true),
-            Ok(Some(dir)) if inside(path, dir) => dir,
+            Ok(Some(dir)) => {
+                let real = if winc_backend::is_remote(dir) {
+                    None
+                } else {
+                    winc_config::files::canonicalize(dir).ok()
+                };
+                if inside_roots(path, Some(dir), real.as_deref()) {
+                    dir
+                } else {
+                    return Some(false);
+                }
+            }
             _ => return Some(false),
         };
         if let Some(check) = slot {

@@ -130,6 +130,24 @@ impl Anchor {
             Err(io::Error::last_os_error())
         }
     }
+
+    /// 在已固定的父目录描述符内清理临时文件。
+    #[allow(unsafe_code)]
+    pub(in crate::fs) fn unlink_temp(&self, tmp: &Path) -> io::Result<()> {
+        use std::ffi::CString;
+        use std::os::fd::AsRawFd;
+        use std::os::unix::ffi::OsStrExt;
+        let name = tmp.file_name().ok_or(io::ErrorKind::InvalidInput)?;
+        let cname = CString::new(name.as_bytes()).map_err(|_| io::ErrorKind::InvalidInput)?;
+        let dir_fd = self.parent.as_raw_fd();
+        // SAFETY: `dir_fd` 是有效的目录描述符，`cname` 是以 NUL 结尾的有效 C 字符串。
+        let rc = unsafe { libc::unlinkat(dir_fd, cname.as_ptr(), 0) };
+        if rc == 0 {
+            Ok(())
+        } else {
+            Err(io::Error::last_os_error())
+        }
+    }
 }
 
 /// 比较路径前缀；Windows 上统一普通盘符/UNC 与 verbatim 前缀并忽略普通段大小写。
@@ -185,16 +203,36 @@ pub(in crate::fs) fn same_path(a: &Path, b: &Path) -> bool {
     }
 }
 
-/// 在访问文件系统前排除其他主机、盘符和父目录跳转。
-///
-/// # Errors
-///
-/// 路径不是授权目录下的绝对路径时拒绝访问。
-pub(super) fn check_path(path: &Path, root: &Path) -> io::Result<()> {
-    if !path.is_absolute()
-        || !starts_with_root(path, root)
-        || path.components().any(|part| part == Component::ParentDir)
+/// 返回 `target` 相对于 `root` 的子路径，兼容 Windows 盘符大小写与 verbatim 前缀。
+pub(in crate::fs) fn strip_root_relative(target: &Path, root: &Path) -> Option<PathBuf> {
+    if !starts_with_root(target, root) {
+        return None;
+    }
+    #[cfg(windows)]
     {
+        let skip = normalized_components(root).len();
+        let mut seen = 0usize;
+        let mut rel = PathBuf::new();
+        for component in target.components() {
+            if component == Component::CurDir {
+                continue;
+            }
+            seen += 1;
+            if seen > skip {
+                rel.push(component.as_os_str());
+            }
+        }
+        Some(rel)
+    }
+    #[cfg(not(windows))]
+    {
+        target.strip_prefix(root).ok().map(Path::to_path_buf)
+    }
+}
+
+/// 校验本机绝对路径不含 `..` 且（Windows 上）不含非 Disk/UNC 前缀与 NTFS 数据流 `:`。
+pub(in crate::fs) fn check_local_path(path: &Path) -> io::Result<()> {
+    if !path.is_absolute() || path.components().any(|part| part == Component::ParentDir) {
         return Err(io::ErrorKind::PermissionDenied.into());
     }
     #[cfg(windows)]
@@ -203,11 +241,28 @@ pub(super) fn check_path(path: &Path, root: &Path) -> io::Result<()> {
         let Some(Component::Prefix(prefix)) = path.components().next() else {
             return Err(io::ErrorKind::PermissionDenied.into());
         };
-        if !matches!(prefix.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_) | Prefix::UNC(..) | Prefix::VerbatimUNC(..))
-            || path.components().any(|part| matches!(part, Component::Normal(name) if name.as_encoded_bytes().contains(&b':')))
+        if !matches!(
+            prefix.kind(),
+            Prefix::Disk(_) | Prefix::VerbatimDisk(_) | Prefix::UNC(..) | Prefix::VerbatimUNC(..)
+        ) || path
+            .components()
+            .any(|part| matches!(part, Component::Normal(name) if name.as_encoded_bytes().contains(&b':')))
         {
             return Err(io::ErrorKind::PermissionDenied.into());
         }
+    }
+    Ok(())
+}
+
+/// 在访问文件系统前排除其他主机、盘符和父目录跳转。
+///
+/// # Errors
+///
+/// 路径不是授权目录下的绝对路径时拒绝访问。
+pub(super) fn check_path(path: &Path, root: &Path) -> io::Result<()> {
+    check_local_path(path)?;
+    if !starts_with_root(path, root) {
+        return Err(io::ErrorKind::PermissionDenied.into());
     }
     Ok(())
 }
@@ -467,6 +522,26 @@ fn publish_new_file_preserves_existing_and_rejects_dangling_write() {
     assert!(nested.exists());
     access.remove_file_checked(&nested, Some(created)).unwrap();
     assert!(!nested.exists());
+    // remove_file_checked 拒绝工作区内符号链接与悬空链接，不得误删链接目标。
+    let real_target = base.join("target.txt");
+    std::fs::write(&real_target, b"keep").unwrap();
+    let inner_link = base.join("inner_link");
+    std::os::unix::fs::symlink(&real_target, &inner_link).unwrap();
+    assert_eq!(
+        access
+            .remove_file_checked(&inner_link, None)
+            .unwrap_err()
+            .kind(),
+        io::ErrorKind::PermissionDenied
+    );
+    assert_eq!(
+        access
+            .remove_file_checked(&dangling, None)
+            .unwrap_err()
+            .kind(),
+        io::ErrorKind::PermissionDenied
+    );
+    assert!(real_target.exists());
     std::fs::remove_dir_all(&outside).unwrap();
     std::fs::remove_dir_all(base).unwrap();
 }

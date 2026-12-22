@@ -176,7 +176,8 @@ pub(in crate::app) fn parse_reply(
 /// 读取一个候选，无效时返回有问题的字段名。
 fn entry(item: &Json, text: &Rope, (head, word): (usize, &Word)) -> Result<Entry, &'static str> {
     let label = (item.get("label").and_then(Json::as_str))
-        .filter(|label| !label.is_empty())
+        .map(|raw| messages::plain(raw, 256, false))
+        .filter(|label| !label.trim().is_empty())
         .ok_or("label")?;
     let kind = match item.get("kind") {
         None | Some(Json::Null) => None,
@@ -216,7 +217,7 @@ fn entry(item: &Json, text: &Rope, (head, word): (usize, &Word)) -> Result<Entry
         return Err("insertText");
     }
     Ok(Entry {
-        label: messages::plain(label, 256, false),
+        label,
         kind,
         detail: optional_text(item, "detail")?.map(|s| messages::plain(&s, 256, false)),
         documentation,

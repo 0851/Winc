@@ -72,7 +72,10 @@ impl App {
     pub(in crate::app) fn on_key(&mut self, event: &KeyEvent) {
         self.key_pressed(event);
         self.settle_tree();
-        if self.plugins.is_some() && event.state == ElementState::Pressed {
+        if self.plugins.is_some()
+            && event.state == ElementState::Pressed
+            && !matches!(event.logical_key, Key::Named(NamedKey::Escape))
+        {
             self.keyboard_page_interaction();
         }
     }

@@ -48,6 +48,17 @@ impl App {
         };
         let doc = &self.editor.documents[index];
         let folder = self.editor.root();
+        let real_folder = folder
+            .filter(|root| !winc_backend::is_remote(root))
+            .and_then(|root| {
+                self.editor
+                    .workspace
+                    .as_ref()
+                    .and_then(|ws| ws.links().real_of(root))
+                    .map(Path::to_path_buf)
+                    .or_else(|| winc_config::files::canonicalize(root).ok())
+            });
+        let roots = (folder, real_folder.as_deref());
         let make_saved = |shown_path: Option<&Path>| -> Arc<str> {
             let (path, remote) = file_fields(shown_path);
             let params = Json::object([
@@ -73,7 +84,7 @@ impl App {
             let grants = active_code
                 .get(plugin.as_str())
                 .map_or(&[][..], |c| &c.grants);
-            let visible = scope::path_visible(grants, folder, doc.path.as_deref());
+            let visible = scope::path_visible(grants, roots, doc.path.as_deref());
             if doc.path.is_some() && visible.is_none() && !process.followed.contains_key(&id) {
                 continue;
             }
@@ -115,6 +126,17 @@ impl App {
                 .or(p.file.as_deref())
         });
         let folder = self.editor.root();
+        let real_folder = folder
+            .filter(|root| !winc_backend::is_remote(root))
+            .and_then(|root| {
+                self.editor
+                    .workspace
+                    .as_ref()
+                    .and_then(|ws| ws.links().real_of(root))
+                    .map(Path::to_path_buf)
+                    .or_else(|| winc_config::files::canonicalize(root).ok())
+            });
+        let roots = (folder, real_folder.as_deref());
         let active_code = &plugins.active.code;
         let running = &mut plugins.code.running;
         let mut full_body: Option<Arc<str>> = None;
@@ -124,12 +146,12 @@ impl App {
                 .get(plugin.as_str())
                 .map_or(&[][..], |c| &c.grants);
             let visible = if let Some(doc) = doc {
-                scope::path_visible(grants, folder, doc.path.as_deref())
+                scope::path_visible(grants, roots, doc.path.as_deref())
             } else if let Some(page) = page {
                 if page.plugin == *plugin {
                     page_path
                 } else {
-                    scope::path_visible(grants, folder, page_path)
+                    scope::path_visible(grants, roots, page_path)
                 }
             } else {
                 None

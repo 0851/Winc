@@ -615,8 +615,18 @@ fn hardened_main_manifest_and_activation() {
         "https://user:pass@github.com/a.zip",
         "https:///missing-host",
         "https://127.0.0.1/a.zip",
+        "https://127.0.0.1./a.zip",
+        "https://2130706433/a.zip",
+        "https://0x7f000001/a.zip",
+        "https://0177.0.0.1/a.zip",
+        "https://127.1/a.zip",
         "https://[::1]/a.zip",
+        "https://[::127.0.0.1]/a.zip",
+        "https://[64:ff9b::127.0.0.1]/a.zip",
+        "https://[::ffff:127.0.0.1]/a.zip",
+        "https://[:::]/a.zip",
         "https://localhost/a.zip",
+        "https://sub.localhost/a.zip",
         "https://169.254.169.254/a.zip",
     ] {
         let bin = format!(

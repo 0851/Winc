@@ -914,7 +914,7 @@ fn exec(frame: &Frame, job: &Arc<Job>, output: &Output) -> io::Result<Vec<u8>> {
     } else {
         let name = host_path::os_string(program)?;
         #[cfg(windows)]
-        let name = program_path(name, &env, cwd.as_deref())?;
+        let name = program_path(name, &env)?;
         Command::new(name)
     };
     if let Some(cwd) = cwd {
@@ -1093,7 +1093,6 @@ fn exec(frame: &Frame, job: &Arc<Job>, output: &Output) -> io::Result<Vec<u8>> {
 fn program_path(
     program: std::ffi::OsString,
     env: &[(std::ffi::OsString, std::ffi::OsString)],
-    _cwd: Option<&Path>,
 ) -> io::Result<std::ffi::OsString> {
     let named = Path::new(&program);
     if named.components().count() != 1 || named.has_root() {

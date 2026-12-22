@@ -5,9 +5,8 @@
 //! 作为一个撤销单元应用到文档，保存之后才应答。
 
 use std::borrow::Cow;
-use std::ffi::OsStr;
 use std::io::{self, Read};
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 
@@ -102,10 +101,10 @@ fn disk_digest(path: &Path) -> io::Result<[u8; 32]> {
 }
 
 fn write_error(path: &Path, error: &io::Error) -> Failure {
-    if error.kind() == io::ErrorKind::AlreadyExists {
-        changed()
-    } else {
-        host::io_failure(path, error)
+    match error.kind() {
+        io::ErrorKind::AlreadyExists => changed(),
+        io::ErrorKind::PermissionDenied => host::denied(),
+        _ => host::io_failure(path, error),
     }
 }
 
@@ -137,7 +136,7 @@ impl Resolved {
 
     pub(super) fn check_version(&self, key: &Path) -> Result<(), Failure> {
         // 工作区可以通过符号链接打开。请求路径和标签路径必须仍指向后台核对过的同一文件。
-        let same = |path: &Path| resolve(path).is_ok_and(|real| real == self.path);
+        let same = |path: &Path| fs::resolve_nested(path).is_ok_and(|real| real == self.path);
         if !same(&self.requested) || (key != self.requested && !same(key)) {
             return Err(changed());
         }
@@ -273,49 +272,10 @@ fn in_git_folder(path: &Path) -> Failure {
     )
 }
 
-/// 工作区内的相对路径 `relative` 是否有名为 `.git` 的部分。macOS 与 Windows 的文件系统默认
-/// 不区分大小写，在这两个平台上忽略大小写。
-fn touches_git(relative: &Path) -> bool {
-    let folded = cfg!(any(target_os = "macos", windows));
-    relative.components().any(|part| {
-        let name = part.as_os_str();
-        if cfg!(windows) {
-            name.to_string_lossy()
-                .trim_end_matches(['.', ' '])
-                .eq_ignore_ascii_case(".git")
-        } else {
-            name == ".git" || (folded && name.eq_ignore_ascii_case(".git"))
-        }
-    })
-}
-
 /// 文件不是可以编辑的文本文件时的说明。
 fn not_text(path: &Path) -> Failure {
     let target = shown(path);
     (NOT_TEXT, t!("plugin-log-code-not-text", target = target))
-}
-
-/// 解析 `path` 中已有的部分，不存在的部分原样接在后面。已有的部分经过符号链接解析，悬空的
-/// 符号链接不接受。
-fn resolve(path: &Path) -> io::Result<PathBuf> {
-    let mut tail: Vec<&OsStr> = Vec::new();
-    let mut head = path;
-    loop {
-        match winc_config::files::canonicalize(head) {
-            Ok(mut real) => {
-                real.extend(tail.iter().rev());
-                return Ok(real);
-            }
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                if winc_backend::fs::symlink_metadata(head).is_ok() {
-                    return Err(io::ErrorKind::PermissionDenied.into());
-                }
-                tail.push(head.file_name().ok_or(error)?);
-                head = head.parent().ok_or(io::ErrorKind::NotFound)?;
-            }
-            Err(error) => return Err(error),
-        }
-    }
 }
 
 /// 工作线程核对工作区内的文件，按需解码正文或只计算摘要。
@@ -328,18 +288,21 @@ fn prepare(
     snapshot: Option<&Snapshot>,
 ) -> Result<Resolved, Failure> {
     let opened = snapshot.map(|s| s.version);
-    if path.components().any(|part| part == Component::ParentDir) {
+    if path
+        .components()
+        .any(|part| part == std::path::Component::ParentDir)
+    {
         return Err(outside(path));
     }
-    let root = winc_config::files::canonicalize(root).map_err(|_| outside(path))?;
-    let real = resolve(path).map_err(|error| match error.kind() {
+    let real_root = winc_config::files::canonicalize(root).map_err(|_| outside(path))?;
+    let real = fs::resolve_nested(path).map_err(|error| match error.kind() {
         io::ErrorKind::PermissionDenied => outside(path),
         _ => host::io_failure(path, &error),
     })?;
-    if real == root || !real.starts_with(&root) {
+    if real == real_root || !fs::path_inside(&real, &real_root) {
         return Err(outside(path));
     }
-    if matches!(mode, Mode::Write) && real.strip_prefix(&root).is_ok_and(touches_git) {
+    if matches!(mode, Mode::Write) && fs::relative_touches_git(&real, &real_root) {
         return Err(in_git_folder(path));
     }
     let known = saved
@@ -949,15 +912,16 @@ impl App {
                 }
             },
         )
-        .map_err(|error| {
-            if error.kind() == io::ErrorKind::AlreadyExists {
-                return changed();
+        .map_err(|error| match error.kind() {
+            io::ErrorKind::AlreadyExists => changed(),
+            io::ErrorKind::PermissionDenied => host::denied(),
+            _ => {
+                let target = shown(&key);
+                (
+                    host::FAILED,
+                    t!("plugin-log-code-save-failed", target = target),
+                )
             }
-            let target = shown(&key);
-            (
-                host::FAILED,
-                t!("plugin-log-code-save-failed", target = target),
-            )
         })?;
         if let Some(written) = written {
             let text_digest = if written.ending == ending {

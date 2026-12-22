@@ -40,7 +40,7 @@ pub fn reveal_label() -> &'static str {
 pub fn open_with_default_app(path: &Path) -> io::Result<()> {
     // 交给本机的程序，只接受本机路径：远端主机上的文件无法由本机的程序打开。
     winc_backend::ensure_local(path)?;
-    let safe = if !path.is_absolute() && path.to_str().is_some_and(|s| s.starts_with('-')) {
+    let safe = if !path.is_absolute() && path.as_os_str().as_encoded_bytes().starts_with(b"-") {
         std::borrow::Cow::Owned(std::path::PathBuf::from(".").join(path))
     } else {
         std::borrow::Cow::Borrowed(path)
@@ -117,7 +117,7 @@ pub fn openable_url(url: &str) -> bool {
     if url.is_empty()
         || url
             .chars()
-            .any(|c| c.is_control() || c.is_whitespace() || matches!(c, '"' | '\'' | '\\'))
+            .any(|c| c.is_control() || c.is_whitespace() || matches!(c, '"' | '\\'))
     {
         return false;
     }
@@ -130,7 +130,8 @@ pub fn openable_url(url: &str) -> bool {
     if scheme.eq_ignore_ascii_case("mailto") {
         if let Some((_, query)) = rest.split_once('?') {
             for pair in query.split('&') {
-                let key = pair.split_once('=').map_or(pair, |(k, _)| k);
+                let raw_key = pair.split_once('=').map_or(pair, |(k, _)| k);
+                let key = percent_decode_ascii(raw_key);
                 if key.eq_ignore_ascii_case("attach") || key.eq_ignore_ascii_case("attachment") {
                     return false;
                 }
@@ -142,6 +143,34 @@ pub fn openable_url(url: &str) -> bool {
         let end = after.find(['/', '?', '#']).unwrap_or(after.len());
         !after[..end].is_empty()
     })
+}
+
+fn percent_decode_ascii(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out = String::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%'
+            && i + 2 < bytes.len()
+            && let (Some(hi), Some(lo)) = (hex_nibble(bytes[i + 1]), hex_nibble(bytes[i + 2]))
+        {
+            out.push(((hi << 4) | lo) as char);
+            i += 3;
+        } else {
+            out.push(bytes[i] as char);
+            i += 1;
+        }
+    }
+    out
+}
+
+fn hex_nibble(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
 }
 
 /// 用系统的默认应用打开链接 `url`，只打开 [`URL_SCHEMES`] 中的协议。

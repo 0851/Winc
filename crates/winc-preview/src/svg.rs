@@ -471,7 +471,7 @@ impl Drawing {
         Self::parse_with_images(text, base, glyphs, true, BLACK, None)
     }
 
-    /// 解析只允许引用内嵌位图的 SVG 图标。
+    /// 解析禁止嵌入和引用位图的 SVG 图标。
     ///
     /// # Errors
     ///

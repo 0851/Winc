@@ -34,7 +34,10 @@ impl Page {
                     || a.value().split("url(").skip(1).any(|s| !s.starts_with('#'))
                     || a.name().eq_ignore_ascii_case("filter")
                     || (a.name().eq_ignore_ascii_case("style")
-                        && a.value().to_ascii_lowercase().contains("filter"))
+                        && a.value().split(';').any(|decl| {
+                            decl.split_once(':')
+                                .is_some_and(|(prop, _)| prop.trim().eq_ignore_ascii_case("filter"))
+                        }))
                 {
                     return None;
                 }
@@ -85,4 +88,6 @@ fn rejects_css_filter_attributes() {
         let params = Json::object([("svg", Json::String(svg.into()))]);
         assert!(Page::parse(&params).is_none(), "{svg}");
     }
+    let allowed = r#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><g style="color-interpolation-filters:sRGB"/></svg>"#;
+    assert!(Page::parse(&Json::object([("svg", Json::String(allowed.into()))])).is_some());
 }

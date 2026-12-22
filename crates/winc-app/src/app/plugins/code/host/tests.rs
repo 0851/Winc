@@ -575,6 +575,12 @@ fn red_team_hardening_guards() {
     assert!(!crate::system::openable_url(
         "mailto:a@b.com?attach=/etc/passwd"
     ));
+    assert!(!crate::system::openable_url(
+        "mailto:a@b.com?%61ttach=/etc/passwd"
+    ));
+    assert!(crate::system::openable_url(
+        "https://en.wikipedia.org/wiki/Murphy's_law"
+    ));
 
     let bad_method = Json::object([
         ("document", Json::Number(1.0)),
@@ -589,6 +595,20 @@ fn red_team_hardening_guards() {
     )]);
     assert!(language::has_foreign_file_uri(
         &foreign,
+        "file:///work/a.rs"
+    ));
+    // 多字节中文字符串不得触发 UTF-8 切片 panic。
+    assert!(!language::has_foreign_file_uri(
+        &Json::object([("newName", Json::String("中文".into()))]),
+        "file:///work/a.rs"
+    ));
+    // WorkspaceEdit.changes 对象 key 中的越界 file: URI 同样必须拒绝。
+    let foreign_key = Json::object([(
+        "changes",
+        Json::object([("file:///etc/passwd", Json::Array(Vec::new()))]),
+    )]);
+    assert!(language::has_foreign_file_uri(
+        &foreign_key,
         "file:///work/a.rs"
     ));
     assert!(!language::has_foreign_file_uri(
@@ -613,18 +633,35 @@ fn red_team_hardening_guards() {
     assert_eq!(parsed.reply.items.len(), 0);
     assert_eq!(parsed.field, Some("additionalEdits"));
 
+    // 纯 BiDi 控制符经过清洗后应视为空并拒绝。
+    let bidi_label = r#"{"result":{"items":[{"label":"\u202E"}]}}"#;
+    let parsed = completion::parse_reply(bidi_label, &doc, (0, 0..0)).unwrap();
+    assert_eq!(parsed.reply.items.len(), 0);
+    assert_eq!(parsed.field, Some("label"));
+    let bidi_notify = Json::object([
+        ("method", Json::String("winc/notify".into())),
+        (
+            "params",
+            Json::object([("message", Json::String("\u{202E}".into()))]),
+        ),
+    ]);
+    assert!(matches!(
+        messages::decode(bidi_notify.compact(), &workspace::Workspace::default()).inbound,
+        messages::Inbound::Invalid(_)
+    ));
+
     // scope: 无文件权限的插件不可见未命名缓冲区和外部路径。
     let root = Path::new("/work");
     assert!(!scope::untitled_permitted(&[]));
     assert!(scope::untitled_permitted(&[Permission::WorkspaceFiles]));
     assert_eq!(
-        scope::path_visible(&[], Some(root), Some(Path::new("/work/a.rs"))),
+        scope::path_visible(&[], (Some(root), None), Some(Path::new("/work/a.rs"))),
         None
     );
     assert_eq!(
         scope::path_visible(
             &[Permission::WorkspaceFiles],
-            Some(root),
+            (Some(root), None),
             Some(Path::new("/work/a.rs"))
         ),
         Some(Path::new("/work/a.rs"))
@@ -632,31 +669,33 @@ fn red_team_hardening_guards() {
     assert_eq!(
         scope::path_visible(
             &[Permission::WorkspaceFiles],
-            Some(root),
+            (Some(root), None),
             Some(Path::new("/etc/passwd"))
         ),
         None
     );
 
-    // ReplyQueue: 超过 REPLY_BYTES 的后续普通 Ok 应答被降级为 BUSY，page_save 与首条保留。
+    // ReplyQueue: 超过 REPLY_BYTES 的后续普通 Ok 应答被降级为 BUSY，page_save、writeFile 与首条保留。
     let queue = ReplyQueue::default();
-    let make = |token, page_save, len| Reply {
+    let make = |token, page_save, method, len| Reply {
         page_save,
         token,
         generation: 1,
         receipt: Receipt::default(),
         id: Json::Number(token as f64),
-        method: "winc/readFile",
+        method,
         result: Ok(Payload::File(Json::object([(
             "text",
             Json::String("a".repeat(len)),
         )]))),
     };
-    queue.push(make(1, false, REPLY_BYTES / 2));
-    queue.push(make(2, false, REPLY_BYTES));
-    queue.push(make(3, true, REPLY_BYTES));
+    queue.push(make(1, false, "winc/readFile", REPLY_BYTES / 2));
+    queue.push(make(2, false, "winc/readFile", REPLY_BYTES));
+    queue.push(make(3, true, "winc/readFile", REPLY_BYTES));
+    queue.push(make(4, false, "winc/writeFile", 16));
     let done = queue.queue.lock().unwrap();
     assert!(done[0].result.is_ok());
     assert!(matches!(&done[1].result, Err((code, _)) if *code == BUSY));
     assert!(done[2].result.is_ok());
+    assert!(done[3].result.is_ok());
 }

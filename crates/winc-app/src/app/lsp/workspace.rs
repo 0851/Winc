@@ -154,17 +154,24 @@ impl App {
         for item in edit.documents {
             let given = winc_editor::shell::lsp_path(&key.root, &item.uri)?;
             let path = self.editor.document_path(&given);
-            let touches_git = path.components().any(|part| {
-                let name = part.as_os_str();
-                if cfg!(windows) {
-                    name.to_string_lossy()
-                        .trim_end_matches(['.', ' '])
-                        .eq_ignore_ascii_case(".git")
-                } else {
-                    name.eq_ignore_ascii_case(std::ffi::OsStr::new(".git"))
-                }
-            });
-            if !path.starts_with(&key.root) || touches_git {
+            let allowed = if winc_backend::is_remote(&key.root) {
+                winc_backend::locate(&path).map(|at| at.target)
+                    == winc_backend::locate(&key.root).map(|at| at.target)
+                    && winc_backend::fs::path_inside(&given, &key.root)
+                    && winc_backend::fs::path_inside(&path, &key.root)
+                    && !winc_backend::fs::relative_touches_git(&path, &key.root)
+            } else {
+                let real_root = winc_config::files::canonicalize(&key.root)
+                    .unwrap_or_else(|_| key.root.clone());
+                let inside = winc_backend::fs::path_inside(&given, &key.root)
+                    || winc_backend::fs::path_inside(&given, &real_root);
+                inside
+                    && (winc_backend::fs::path_inside(&path, &real_root)
+                        || winc_backend::fs::path_inside(&path, &key.root))
+                    && !winc_backend::fs::relative_touches_git(&path, &real_root)
+                    && !winc_backend::fs::relative_touches_git(&path, &key.root)
+            };
+            if !allowed {
                 return None;
             }
             // 另一个窗口中打开的文件可能有未保存的修改，在本窗口中修改会产生两份不同的副本。

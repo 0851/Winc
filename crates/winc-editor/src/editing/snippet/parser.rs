@@ -121,14 +121,15 @@ impl<'a> Parser<'a> {
                 if self.transforms >= MAX_TRANSFORMS {
                     return None;
                 }
-                self.transforms += 1;
                 let regex = self.regex()?;
                 let format = self.format()?;
                 let flags = self.prefix(|ch| matches!(ch, 'g' | 'i' | 'm' | 's'));
                 if !self.eat('}') {
                     return None;
                 }
-                transform = Some(Transform::new(&regex, &format, flags)?);
+                let parsed = Transform::new(&regex, &format, flags)?;
+                self.transforms += 1;
+                transform = Some(parsed);
             } else {
                 return None;
             }

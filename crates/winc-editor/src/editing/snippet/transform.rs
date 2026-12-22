@@ -76,40 +76,55 @@ impl Transform {
             format,
             global,
         } = &*self.0;
-        let render = |caps: Option<&Captures<'_, str>>| {
-            let mut text = String::new();
+        let render_into = |out: &mut String, caps: Option<&Captures<'_, str>>| -> bool {
             for piece in format {
-                if text.len() >= max_bytes {
-                    break;
+                let room = max_bytes.saturating_sub(out.len());
+                if room == 0 {
+                    return false;
                 }
-                match piece {
-                    Format::Text(s) => push_bounded(&mut text, s, max_bytes),
+                let ok = match piece {
+                    Format::Text(s) => push_bounded(out, s, max_bytes),
                     Format::Capture(group, modifier) => {
-                        let value = caps
+                        let raw = caps
                             .and_then(|caps| caps.get(*group))
                             .map_or("", |m| m.as_str());
+                        let cap = utf8_prefix(raw, room.saturating_mul(4).max(64));
                         let mut piece_text = String::new();
-                        modifier.write(value, &mut piece_text);
-                        push_bounded(&mut text, &piece_text, max_bytes);
+                        modifier.write(cap, &mut piece_text);
+                        push_bounded(out, &piece_text, max_bytes)
                     }
+                };
+                if !ok {
+                    return false;
                 }
             }
-            text
+            true
         };
         let mut out = String::new();
         let mut pos = 0;
         let mut matched = false;
+        let mut truncated = false;
         while pos <= value.len() && out.len() < max_bytes {
-            let Ok(Some(caps)) = regex.captures_from_pos(value, pos) else {
-                break;
+            let caps = match regex.captures_from_pos(value, pos) {
+                Ok(Some(caps)) => caps,
+                Ok(None) => break,
+                Err(_) => {
+                    out.clear();
+                    push_bounded(&mut out, value, max_bytes);
+                    return out;
+                }
             };
             let Some(m) = caps.get(0) else {
                 break;
             };
             matched = true;
-            push_bounded(&mut out, &value[pos..m.start()], max_bytes);
-            if out.len() < max_bytes {
-                push_bounded(&mut out, &render(Some(&caps)), max_bytes);
+            if !push_bounded(&mut out, &value[pos..m.start()], max_bytes) {
+                truncated = true;
+                break;
+            }
+            if !render_into(&mut out, Some(&caps)) {
+                truncated = true;
+                break;
             }
             if !*global {
                 pos = m.end();
@@ -120,11 +135,14 @@ impl Transform {
                     pos = value.len();
                     break;
                 };
-                push_bounded(
+                if !push_bounded(
                     &mut out,
                     &value[m.end()..m.end() + ch.len_utf8()],
                     max_bytes,
-                );
+                ) {
+                    truncated = true;
+                    break;
+                }
                 pos = m.end() + ch.len_utf8();
             } else {
                 pos = m.end();
@@ -134,32 +152,45 @@ impl Transform {
             if format.iter().any(|part| {
                 matches!(part, Format::Capture(_, Modifier::Conditional(_, Some(s))) if !s.is_empty())
             }) {
-                return render(None);
+                render_into(&mut out, None);
+                return out;
             }
             push_bounded(&mut out, value, max_bytes);
             return out;
         }
-        if pos < value.len() && out.len() < max_bytes {
+        if !truncated && pos < value.len() {
             push_bounded(&mut out, &value[pos..], max_bytes);
         }
         out
     }
 }
 
-fn push_bounded(out: &mut String, slice: &str, max_bytes: usize) {
-    let room = max_bytes.saturating_sub(out.len());
-    if room == 0 {
-        return;
+fn utf8_prefix(slice: &str, max_bytes: usize) -> &str {
+    if slice.len() <= max_bytes {
+        return slice;
     }
-    if slice.len() <= room {
-        out.push_str(slice);
-        return;
-    }
-    let mut end = room;
+    let mut end = max_bytes;
     while !slice.is_char_boundary(end) {
         end -= 1;
     }
-    out.push_str(&slice[..end]);
+    &slice[..end]
+}
+
+/// 向 `out` 追加不超过 `max_bytes` 的 UTF-8 前缀；发生截断时返回 `false`。
+fn push_bounded(out: &mut String, slice: &str, max_bytes: usize) -> bool {
+    if slice.is_empty() {
+        return true;
+    }
+    let room = max_bytes.saturating_sub(out.len());
+    if room == 0 {
+        return false;
+    }
+    if slice.len() <= room {
+        out.push_str(slice);
+        return true;
+    }
+    out.push_str(utf8_prefix(slice, room));
+    false
 }
 
 impl Format {
@@ -317,4 +348,18 @@ fn apply_bounded_caps_global_expansion_and_handles_zero_len_matches() {
     let zero = Transform::new("", "y", "g").unwrap();
     let out = zero.apply_bounded("abc", 5);
     assert!(out.len() <= 5);
+    // 多字节字符截断后不得继续拼接后面的字符。
+    assert_eq!(zero.apply_bounded("中", 2), "y");
+    // 回溯超限时保留原文，不误走条件兜底分支（在量词内部放前瞻以强制进入回溯引擎）。
+    let evil = Transform::new("(a+(?=a))+!", "${1:-fallback}", "").unwrap();
+    let bad = "a".repeat(30);
+    assert!(evil.0.regex.captures_from_pos(&bad, 0).is_err());
+    assert_eq!(evil.apply_bounded(&bad, 1024), bad);
+    // 失败回退的字面量 `${a/b}` 不消耗 transform 计数上限。
+    let src = format!("{}{}", "${a/b}".repeat(20), "${1/x/y/}");
+    let (parts, _) = super::parser::parse(&src);
+    assert!(matches!(
+        parts.last(),
+        Some(super::parser::Part::Stop(1, None, _, Some(_)))
+    ));
 }

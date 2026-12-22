@@ -81,6 +81,9 @@ impl App {
         };
         match removed {
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => Err(changed()),
+            Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {
+                Err(host::denied())
+            }
             Err(error) if !winc_backend::fs::is_absent(&error) => {
                 Err(host::io_failure(key, &error))
             }
