@@ -145,7 +145,11 @@ impl FileAccess<'_> {
     pub fn remove_file_checked(&self, path: &Path, expected: Option<Metadata>) -> io::Result<()> {
         self.check()?;
         crate::ensure_local(path)?;
-        anchor::check_local_path(path)?;
+        if let Some(root) = self.root {
+            anchor::check_path(path, root)?;
+        } else {
+            anchor::check_local_path(path)?;
+        }
         // 先检查原始路径本身，拒绝符号链接（含悬空链接），绝不误删链接目标。
         match std::fs::symlink_metadata(path) {
             Ok(meta) if meta.is_symlink() => return Err(io::ErrorKind::PermissionDenied.into()),
@@ -153,11 +157,15 @@ impl FileAccess<'_> {
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
             Err(error) => return Err(error),
         }
-        let real = match canonical(path) {
+        // 仅规范化父目录并拼回叶子名称，避免在检查与规范化之间跟随被替换的叶子符号链接。
+        let name = path.file_name().ok_or(io::ErrorKind::InvalidInput)?;
+        let parent = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
+        let real_parent = match canonical(parent) {
             Ok(real) => real,
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
             Err(error) => return Err(error),
         };
+        let real = real_parent.join(name);
         #[cfg_attr(not(windows), allow(unused_variables))]
         let real_root = match self.root {
             Some(root) => {
@@ -178,19 +186,21 @@ impl FileAccess<'_> {
         let anchor = {
             let base = match real_root.as_deref() {
                 Some(root) => root,
-                None => real.parent().ok_or(io::ErrorKind::InvalidInput)?,
+                None => real_parent.as_path(),
             };
             anchor::pin(&real, base)?
         };
         let _guard = publication(&real)
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
+        #[cfg(unix)]
+        anchor.check_parent(&real)?;
         let meta = match std::fs::symlink_metadata(&anchor.path) {
             Ok(meta) => meta,
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
             Err(error) => return Err(error),
         };
-        if !meta.is_file() {
+        if meta.is_symlink() || !meta.is_file() {
             return Err(io::ErrorKind::PermissionDenied.into());
         }
         if expected.is_some_and(|exp| Metadata::from(&meta) != exp) {
@@ -198,7 +208,6 @@ impl FileAccess<'_> {
         }
         #[cfg(unix)]
         {
-            anchor.check_parent(&real)?;
             anchor.unlink()
         }
         #[cfg(windows)]
@@ -761,7 +770,7 @@ fn ensure_dir_bounded(
         #[cfg(unix)]
         let pin = anchor::pin(&child)?;
         #[cfg(windows)]
-        let pin = anchor::pin(&child, start)?;
+        let pin = anchor::pin(&child, real_root)?;
         match std::fs::create_dir(&pin.path) {
             Ok(()) => {}
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}

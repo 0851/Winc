@@ -1312,6 +1312,38 @@ pub(in crate::app) fn effective_lsp_commands<'a>(
     })
 }
 
+/// 单个插件语言包允许加载的最大 `.ftl` 文件数与合计字节数。
+const MAX_LOCALIZATION_FILES: usize = 64;
+const MAX_LOCALIZATION_BYTES: u64 = 1024 * 1024;
+
+#[allow(clippy::disallowed_methods, reason = "插件目录只位于本机")]
+fn read_localization_file(path: &Path, remaining: &mut u64, label: &str) -> Result<String, String> {
+    let meta = std::fs::symlink_metadata(path)
+        .map_err(|e| format!("contributes.localizations ({label}): {e}"))?;
+    if meta.file_type().is_symlink() || !meta.is_file() {
+        return Err(format!(
+            "contributes.localizations ({label}): symlinks and special files are not allowed"
+        ));
+    }
+    if meta.len() > *remaining {
+        return Err(format!(
+            "contributes.localizations ({label}): localization exceeds size limit"
+        ));
+    }
+    let file = std::fs::File::open(path)
+        .map_err(|e| format!("contributes.localizations ({label}): {e}"))?;
+    let mut bytes = Vec::new();
+    std::io::Read::read_to_end(&mut std::io::Read::take(file, *remaining + 1), &mut bytes)
+        .map_err(|e| format!("contributes.localizations ({label}): {e}"))?;
+    if bytes.len() as u64 > *remaining {
+        return Err(format!(
+            "contributes.localizations ({label}): localization exceeds size limit"
+        ));
+    }
+    *remaining -= bytes.len() as u64;
+    String::from_utf8(bytes).map_err(|e| format!("contributes.localizations ({label}): {e}"))
+}
+
 /// 从插件目录加载一个声明式界面语言包（单个 `.ftl` 文件或包含 `.ftl` 文件的目录）。
 #[allow(clippy::disallowed_methods, reason = "插件目录只位于本机")]
 pub(super) fn load_plugin_localization(
@@ -1327,36 +1359,76 @@ pub(super) fn load_plugin_localization(
             loc.id
         ));
     }
-    let target = folder.join(&loc.path);
+    let mut target = folder.to_path_buf();
+    for component in loc.path.components() {
+        let std::path::Component::Normal(part) = component else {
+            return Err(format!(
+                "contributes.localizations ({}): invalid path",
+                loc.path.display()
+            ));
+        };
+        target.push(part);
+        let meta = std::fs::symlink_metadata(&target)
+            .map_err(|e| format!("contributes.localizations ({}): {e}", loc.path.display()))?;
+        if meta.file_type().is_symlink() {
+            return Err(format!(
+                "contributes.localizations ({}): symlinks are not allowed",
+                loc.path.display()
+            ));
+        }
+    }
+    let target_meta = std::fs::symlink_metadata(&target)
+        .map_err(|e| format!("contributes.localizations ({}): {e}", loc.path.display()))?;
+    let mut remaining = MAX_LOCALIZATION_BYTES;
     let mut sources = Vec::new();
-    if target.is_file() {
+    if target_meta.is_file() {
         let name = target
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_else(|| loc.path.display().to_string());
-        let text = std::fs::read_to_string(&target)
-            .map_err(|e| format!("contributes.localizations ({}): {e}", loc.path.display()))?;
+        let label = loc.path.display().to_string();
+        let text = read_localization_file(&target, &mut remaining, &label)?;
         sources.push((name, text));
-    } else if target.is_dir() {
-        let mut files: Vec<_> = std::fs::read_dir(&target)
-            .map_err(|e| format!("contributes.localizations ({}): {e}", loc.path.display()))?
-            .filter_map(Result::ok)
-            .map(|entry| entry.path())
-            .filter(|path| {
-                path.is_file()
-                    && path
-                        .extension()
-                        .is_some_and(|ext| ext.eq_ignore_ascii_case("ftl"))
-            })
-            .collect();
+    } else if target_meta.is_dir() {
+        let mut files = Vec::new();
+        let entries = std::fs::read_dir(&target)
+            .map_err(|e| format!("contributes.localizations ({}): {e}", loc.path.display()))?;
+        for entry in entries {
+            let entry = entry
+                .map_err(|e| format!("contributes.localizations ({}): {e}", loc.path.display()))?;
+            let path = entry.path();
+            if !path
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("ftl"))
+            {
+                continue;
+            }
+            let meta = std::fs::symlink_metadata(&path)
+                .map_err(|e| format!("contributes.localizations ({}): {e}", path.display()))?;
+            if meta.file_type().is_symlink() {
+                return Err(format!(
+                    "contributes.localizations ({}): symlinks are not allowed",
+                    path.display()
+                ));
+            }
+            if !meta.is_file() {
+                continue;
+            }
+            if files.len() >= MAX_LOCALIZATION_FILES {
+                return Err(format!(
+                    "contributes.localizations ({}): too many .ftl files",
+                    loc.path.display()
+                ));
+            }
+            files.push(path);
+        }
         files.sort();
         for file in files {
             let name = file
                 .file_name()
                 .map(|n| n.to_string_lossy().into_owned())
                 .unwrap_or_default();
-            let text = std::fs::read_to_string(&file)
-                .map_err(|e| format!("contributes.localizations ({name}): {e}"))?;
+            let text = read_localization_file(&file, &mut remaining, &name)?;
             sources.push((name, text));
         }
         if sources.is_empty() {

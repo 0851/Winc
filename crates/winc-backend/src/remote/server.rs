@@ -168,6 +168,13 @@ pub(super) enum InputSender {
     Bounded(mpsc::SyncSender<Vec<u8>>),
 }
 
+/// 命令尚未答复的提问；任务结束后置 `closed` 以防并发连接永久阻塞。
+#[derive(Default)]
+struct Asks {
+    closed: bool,
+    waiting: HashMap<u32, mpsc::Sender<Option<Vec<u8>>>>,
+}
+
 /// 一条运行中的命令。
 #[derive(Default)]
 pub(super) struct Job {
@@ -184,7 +191,7 @@ pub(super) struct Job {
     /// 等待对端读走输出的线程数。
     starved: AtomicUsize,
     /// 命令提出、尚未得到答复的输入请求：编号对应等待答复的一方。
-    asks: Mutex<HashMap<u32, mpsc::Sender<Option<Vec<u8>>>>>,
+    asks: Mutex<Asks>,
     /// 写入标准输入或隧道的通道：随任务登记时建立，启动之前到达的输入在其中排队；关闭输入、
     /// 命令不保持输入打开或任务结束时取走。
     input: Mutex<Option<InputSender>>,
@@ -355,6 +362,7 @@ pub fn serve(mut input: impl Read, output: impl Write + Send + 'static) -> io::R
                 if let (Some(job), Ok((ticket, reply))) = (job, read_answer(&frame.payload)) {
                     let waiting = (job.asks.lock())
                         .unwrap_or_else(PoisonError::into_inner)
+                        .waiting
                         .remove(&ticket);
                     if let Some(waiting) = waiting {
                         let _ = waiting.send(reply);
@@ -485,10 +493,12 @@ fn start(
         } else {
             exec(&frame, &job, &output)
         };
-        // 还在等答复的输入请求不会再有答复：丢弃发送端，等待的一方按没有答复处理。
-        (job.asks.lock())
-            .unwrap_or_else(PoisonError::into_inner)
-            .clear();
+        // 还在等答复的输入请求不会再有答复：置关闭并丢弃发送端，阻止后续并发插入永久阻塞。
+        {
+            let mut asks = job.asks.lock().unwrap_or_else(PoisonError::into_inner);
+            asks.closed = true;
+            asks.waiting.clear();
+        }
         running
             .lock()
             .unwrap_or_else(PoisonError::into_inner)

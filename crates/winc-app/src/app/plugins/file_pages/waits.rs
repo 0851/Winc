@@ -74,10 +74,7 @@ impl App {
                 .opened_path
                 .as_deref()
                 .unwrap_or(&path);
-            let from_workspace = self
-                .editor
-                .root()
-                .is_some_and(|r| opened.starts_with(r) || path.starts_with(r));
+            let from_workspace = self.file_in_workspace(opened) || self.file_in_workspace(&path);
             let file = self.editor.document_path(&path);
             let page = pages.remove(&id).flatten();
             let chosen = match page {

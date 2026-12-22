@@ -274,14 +274,13 @@ pub(super) fn valid_name(name: &str) -> bool {
 
 /// 检查权限中的文字只引用 `${plugin:dir}`。
 fn plugin_dir_only(text: &str) -> Result<(), Issue> {
-    for (before, reference) in references(text) {
+    for (_, reference) in references(text) {
         match reference {
             None | Some(Reference::Context(ContextVariable::PluginDir)) => {}
-            Some(_) => {
-                let rest = &text[before.len()..];
-                let written = &rest[..rest.find('}').map_or(rest.len(), |end| end + 1)];
-                let reason = Reason::PermissionVariable(written.to_owned());
-                return Err(Issue::from(reason).marking(written));
+            Some(reference) => {
+                let written = super::variables::written(reference);
+                let reason = Reason::PermissionVariable(written.clone());
+                return Err(Issue::from(reason).marking(&written));
             }
         }
     }
@@ -467,4 +466,11 @@ fn covered(
             program == *name
         }
     })
+}
+
+#[cfg(test)]
+#[test]
+fn plugin_dir_only_reports_disallowed_variable_after_multibyte_prefix() {
+    let err = plugin_dir_only("中${plugin:dir}/${file:path}").unwrap_err();
+    assert!(matches!(err.reason, Reason::PermissionVariable(ref v) if v == "${file:path}"));
 }

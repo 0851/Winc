@@ -271,12 +271,13 @@ struct Entry {
     when: Conditions,
 }
 
-/// 按钮的稳定标识：提供按钮的插件 id 与清单中按钮目标的标识。插件重新载入后按钮在栏上的序号
-/// 可能改变，标识不变。
+/// 按钮的稳定标识：提供按钮的插件 id、目标标识以及按钮在清单中的序号。插件重新载入后
+/// 按钮在栏上的全局序号可能改变，但同一目标的不同按钮不会在溢出菜单中冲突。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct ButtonKey {
     plugin: String,
     target: String,
+    row: usize,
 }
 
 #[derive(Debug, PartialEq)]
@@ -430,6 +431,7 @@ impl Interface {
                     key: ButtonKey {
                         plugin: plugin.id.clone(),
                         target: button.target.id().to_owned(),
+                        row,
                     },
                     svg: installed.assets.icons.get(row).cloned().flatten(),
                 });

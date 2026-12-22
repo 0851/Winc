@@ -150,11 +150,12 @@ impl Anchor {
     }
 }
 
-/// 比较路径前缀；Windows 上统一普通盘符/UNC 与 verbatim 前缀并忽略普通段大小写。
+/// 比较路径前缀；Windows 上统一普通盘符/UNC 与 verbatim 前缀并忽略普通段大小写（WSL 保持大小写敏感）。
 #[cfg(windows)]
 pub(super) fn normalized_components(path: &Path) -> Vec<String> {
     use std::path::Prefix;
     let mut out = Vec::new();
+    let mut case_sensitive = false;
     let mut components = path.components().peekable();
     while let Some(component) = components.next() {
         match component {
@@ -163,6 +164,8 @@ pub(super) fn normalized_components(path: &Path) -> Vec<String> {
                     out.push(format!("{}:", letter.to_ascii_uppercase() as char));
                 }
                 Prefix::UNC(server, share) | Prefix::VerbatimUNC(server, share) => {
+                    case_sensitive = server.eq_ignore_ascii_case("wsl.localhost")
+                        || server.eq_ignore_ascii_case("wsl$");
                     out.push(format!(
                         "\\\\{}\\{}",
                         server.to_string_lossy().to_lowercase(),
@@ -178,7 +181,11 @@ pub(super) fn normalized_components(path: &Path) -> Vec<String> {
             Component::RootDir => out.push("\\".to_owned()),
             Component::CurDir => {}
             Component::ParentDir => out.push("..".to_owned()),
-            Component::Normal(part) => out.push(part.to_string_lossy().to_lowercase()),
+            Component::Normal(part) => out.push(if case_sensitive {
+                part.to_string_lossy().into_owned()
+            } else {
+                part.to_string_lossy().to_lowercase()
+            }),
         }
     }
     out
@@ -186,26 +193,20 @@ pub(super) fn normalized_components(path: &Path) -> Vec<String> {
 
 pub(in crate::fs) fn starts_with_root(path: &Path, root: &Path) -> bool {
     #[cfg(windows)]
-    {
+    if !crate::is_remote(path) && !crate::is_remote(root) {
         let p = normalized_components(path);
         let r = normalized_components(root);
-        p.len() >= r.len() && p[..r.len()] == r[..]
+        return p.len() >= r.len() && p[..r.len()] == r[..];
     }
-    #[cfg(not(windows))]
-    {
-        path.starts_with(root)
-    }
+    path.starts_with(root)
 }
 
 pub(in crate::fs) fn same_path(a: &Path, b: &Path) -> bool {
     #[cfg(windows)]
-    {
-        normalized_components(a) == normalized_components(b)
+    if !crate::is_remote(a) && !crate::is_remote(b) {
+        return normalized_components(a) == normalized_components(b);
     }
-    #[cfg(not(windows))]
-    {
-        a == b
-    }
+    a == b
 }
 
 /// 返回 `target` 相对于 `root` 的子路径，兼容 Windows 盘符大小写与 verbatim 前缀。
@@ -214,7 +215,7 @@ pub(in crate::fs) fn strip_root_relative(target: &Path, root: &Path) -> Option<P
         return None;
     }
     #[cfg(windows)]
-    {
+    if !crate::is_remote(target) && !crate::is_remote(root) {
         let skip = normalized_components(root).len();
         let mut seen = 0usize;
         let mut rel = PathBuf::new();
@@ -237,12 +238,9 @@ pub(in crate::fs) fn strip_root_relative(target: &Path, root: &Path) -> Option<P
                 rel.push(component.as_os_str());
             }
         }
-        Some(rel)
+        return Some(rel);
     }
-    #[cfg(not(windows))]
-    {
-        target.strip_prefix(root).ok().map(Path::to_path_buf)
-    }
+    target.strip_prefix(root).ok().map(Path::to_path_buf)
 }
 
 /// 校验本机绝对路径不含 `..` 且（Windows 上）不含非 Disk/UNC 前缀与 NTFS 数据流 `:`。

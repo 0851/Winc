@@ -68,11 +68,12 @@ impl std::ops::DerefMut for Slot {
 }
 
 impl PluginPage {
-    /// 核对输入类型，保留同类输入框的当前文字和未访问的初值。
-    pub(in crate::app::plugins) fn sync_fields(&mut self) {
+    /// 核对输入类型，保留同类输入框的当前文字和未访问的初值；返回密码框清空所释放的字符数。
+    pub(in crate::app::plugins) fn sync_fields(&mut self) -> usize {
         let PageState::Ready(tree) = &self.state else {
-            return;
+            return 0;
         };
+        let mut dropped = 0usize;
         self.inputs.retain_mut(|slot| {
             if let Some(NodeKind::Input {
                 kind,
@@ -87,8 +88,10 @@ impl PluginPage {
                 slot.language.clone_from(language);
                 if slot.multiline != *multiline || slot.kind != *kind {
                     let was_password = slot.kind == InputKind::Password;
+                    let clear_password = was_password && *kind != InputKind::Password;
+                    let prev_chars = slot.count();
                     let input = &mut **slot;
-                    let text = if was_password && *kind != InputKind::Password {
+                    let text = if clear_password {
                         Arc::new(String::new())
                     } else if *multiline {
                         input.field.snapshot()
@@ -98,6 +101,11 @@ impl PluginPage {
                     input.kind = *kind;
                     input.field = new_field(text, *multiline, *kind);
                     input.edited();
+                    if clear_password {
+                        input.chars = 0;
+                        slot.chars = 0;
+                        dropped += prev_chars;
+                    }
                     slot.kind = *kind;
                     slot.multiline = *multiline;
                 }
@@ -112,6 +120,7 @@ impl PluginPage {
             }
             false
         });
+        self.live = self.live.saturating_sub(dropped);
         let mut existing = std::mem::take(&mut self.inputs);
         let ids: HashSet<_> = existing.iter().map(|s| s.id.as_str()).collect();
         let mut added = Vec::new();
@@ -143,6 +152,7 @@ impl PluginPage {
         existing.append(&mut added);
         existing.shrink_to_fit();
         self.inputs = existing;
+        dropped
     }
 
     /// 只访问已经创建的输入框。

@@ -702,7 +702,7 @@ impl App {
                 }
             }
         }
-        if self.plugins.is_none() {
+        if self.plugins.is_none() || !self.plugins_enabled() {
             self.resume_page_close();
         }
         self.carry_development_approvals();

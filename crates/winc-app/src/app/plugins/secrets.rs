@@ -262,11 +262,27 @@ pub(in crate::app) fn input_secrets(
 /// 后台命令失败时附带的标准错误输出末尾的最大字节数。
 const TAIL: usize = 4096;
 
+fn mask_tail_prefix(text: &mut String, start: usize, secrets: &[&str]) {
+    let Some(slice) = text.get(start..) else {
+        return;
+    };
+    let start = start + slice.len() - slice.trim_start_matches('\u{FFFD}').len();
+    let rest = &text[start..];
+    let len = (secrets.iter())
+        .flat_map(|secret| secret.char_indices().skip(1).map(|(at, _)| &secret[at..]))
+        .filter(|part| rest.starts_with(part))
+        .map(str::len)
+        .max();
+    if let Some(len) = len {
+        text.replace_range(start..start + len, DOTS);
+    }
+}
+
 /// 把 `text` 中每一处机密值换成 [`DOTS`]。
 ///
 /// 较长的值先替换，避免一个值是另一个值的一部分时留下较长值的其余部分。`tail` 为真时 `text`
-/// 是失败原因加上输出的末尾。输出末尾长到可能被截断时，开头可能是机密值的后半段，这一段同样
-/// 遮盖。截断处落在字符中间时开头是替换字符，跳过后再比较。
+/// 是可能从中间截断的输出末尾（或带单行状态头的失败文本）。长度达到可能被截断时，检查行首与
+/// 首行换行后的位置是否为机密值后半段，跳过因截断产生的替换字符后一并遮盖。
 pub(in crate::app) fn mask(text: &mut String, secrets: &[String], tail: bool) {
     let mut secrets: Vec<&str> = (secrets.iter())
         .map(String::as_str)
@@ -276,26 +292,25 @@ pub(in crate::app) fn mask(text: &mut String, secrets: &[String], tail: bool) {
         return;
     }
     secrets.sort_by_key(|secret| std::cmp::Reverse(secret.len()));
-    // 失败原因单独占第一行，输出的末尾从第二行开始。
-    let start = text.find('\n').map(|at| at + 1);
-    let cut = tail && start.is_some_and(|start| text.len() - start + secrets[0].len() >= TAIL);
+    let original_len = text.len();
+    let original_after_nl = text.find('\n').map(|at| original_len - (at + 1));
+    let longest = secrets[0].len();
     for secret in &secrets {
         if text.contains(secret) {
             *text = text.replace(secret, DOTS);
         }
     }
-    let Some(start) = start.filter(|_| cut) else {
+    if !tail {
         return;
-    };
-    let start = start + text[start..].len() - text[start..].trim_start_matches('\u{FFFD}').len();
-    let rest = &text[start..];
-    let len = (secrets.iter())
-        .flat_map(|secret| secret.char_indices().skip(1).map(|(at, _)| &secret[at..]))
-        .filter(|part| rest.starts_with(part))
-        .map(str::len)
-        .max();
-    if let Some(len) = len {
-        text.replace_range(start..start + len, DOTS);
+    }
+    if original_len + longest >= TAIL {
+        mask_tail_prefix(text, 0, &secrets);
+    }
+    // 替换后字节偏移可能已改变，须重新定位首行换行符。
+    if original_after_nl.is_some_and(|n| n + longest >= TAIL)
+        && let Some(after_nl) = text.find('\n').map(|at| at + 1)
+    {
+        mask_tail_prefix(text, after_nl, &secrets);
     }
 }
 

@@ -148,6 +148,15 @@ impl App {
         self.workspace_root_for(file).is_some()
     }
 
+    /// 无 `AllFiles` 权限的插件不得通过工作区内的符号链接打开工作区外文件。
+    pub(super) fn blocks_workspace_escape(&self, plugin: &str, raw: &Path, file: &Path) -> bool {
+        let has_all = self
+            .contributions()
+            .and_then(|c| c.code.get(plugin))
+            .is_some_and(|c| c.grants.contains(&Permission::AllFiles));
+        !has_all && self.file_in_workspace(raw) && !self.file_in_workspace(file)
+    }
+
     /// 文件 `path` 由插件页面打开时在页面中打开它并返回真，否则返回假，由文本编辑器打开。
     ///
     /// 文件已在某个页面标签中时切换到那个标签。没有页面标签而已在文本标签中时由文本编辑器切换
@@ -162,7 +171,7 @@ impl App {
         if self.contributions().is_none_or(|c| c.opens.is_empty()) {
             return false;
         }
-        let from_workspace = self.editor.root().is_some_and(|r| path.starts_with(r));
+        let from_workspace = self.file_in_workspace(path);
         let file = if origin == OpenOrigin::Checked {
             path.to_owned()
         } else {
@@ -268,6 +277,7 @@ impl App {
             None => self.matching_file_page(&file, page),
         };
         if let Some((plugin, page)) = target
+            && !self.blocks_workspace_escape(&plugin, path, &file)
             && self
                 .show_file_page(&plugin, &page, &file, OpenOrigin::User)
                 .is_some()

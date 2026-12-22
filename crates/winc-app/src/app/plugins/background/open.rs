@@ -93,9 +93,6 @@ fn safe_external_output(resolved: &Path) -> bool {
     if !has_safe_external_extension(resolved) {
         return false;
     }
-    if winc_backend::is_remote(resolved) {
-        return true;
-    }
     let Ok(meta) = fs::symlink_metadata(resolved) else {
         return false;
     };
@@ -211,7 +208,7 @@ fn contained(base: &Path, path: &Path, relative: &str) -> io::Result<PathBuf> {
     }
     let resolved = winc_config::files::canonicalize(path)?;
     let base = winc_config::files::canonicalize(base)?;
-    if !resolved.starts_with(base) {
+    if !winc_backend::fs::path_inside(&resolved, &base) {
         return Err(outside());
     }
     Ok(resolved)

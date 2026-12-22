@@ -251,13 +251,23 @@ impl App {
                     || e.source.path != d.path)
                     .then_some(id);
             }
-            (!self
+            if !self
                 .editor
                 .panes
                 .others
                 .iter()
-                .any(|pane| pane.active == Some(DocumentId(id))))
-            .then_some(id)
+                .any(|pane| pane.active == Some(DocumentId(id)))
+            {
+                return Some(id);
+            }
+            self.editor
+                .document(DocumentId(id))
+                .is_none_or(|d| {
+                    !eligible(d)
+                        || e.source.language != d.highlighter.language().id
+                        || e.source.path != d.path
+                })
+                .then_some(id)
         });
         if let Some(id) = obsolete {
             self.close_preview(id);
