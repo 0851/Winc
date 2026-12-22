@@ -79,6 +79,8 @@ fn manifest(id: &str) -> String {
     format!(
         r#"{{
   "$schema": "{SCHEMA_URL}",
+  "manifestVersion": 1,
+  "type": "code",
   "id": "{id}",
   "name": "%plugin.name%",
   "description": "%plugin.description%",

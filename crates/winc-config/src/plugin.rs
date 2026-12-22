@@ -296,7 +296,7 @@ impl Plugin {
                 Issue::from(Reason::NotOneOf(version.compact(), &["1"])).at("manifestVersion"),
             ));
         }
-        issue::optional_choice(root, "type", &["declarative"]).map_err(fatal)?;
+        issue::optional_choice(root, "type", &["declarative", "code"]).map_err(fatal)?;
         issue::optional_text(root, "license").map_err(fatal)?;
         let id = text_field(root, "id").map_err(fatal)?;
         if !valid_id(&id) {
