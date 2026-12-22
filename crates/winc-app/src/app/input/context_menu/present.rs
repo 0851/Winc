@@ -3,6 +3,7 @@
 use winc_editor::git::Ref;
 use winc_i18n::t;
 
+use crate::app::editor::compare::comparable;
 use crate::app::preview::images::is_picture_file;
 
 #[cfg(target_os = "macos")]
@@ -806,9 +807,12 @@ impl App {
                     self.link.shared.others(),
                     doc.is_pinned(),
                 );
-                // 与当前标签、其他标签比较：这个标签不能比较时都没有；右键的就是当前标签时前一项
-                // 不可用，其他标签列在子菜单中。
-                if crate::app::editor::compare::comparable(doc) {
+                if targets.len() == 2 && selected().all(comparable) {
+                    menu.extend([
+                        MenuEntry::Separator,
+                        MenuEntry::Item(MenuCommand::CompareFiles, true),
+                    ]);
+                } else if comparable(doc) {
                     menu.extend(self.compare_tab_entries(*id));
                 }
                 if path.is_some_and(|path| self.can_run_script(path)) {

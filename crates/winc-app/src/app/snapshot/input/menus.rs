@@ -504,3 +504,33 @@ fn the_tab_limit_closes_the_least_recently_used_tabs() {
     assert_eq!(names(&app).len(), 2);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn compare_selected_tabs_uses_unsaved_text_in_tab_order() {
+    let dir = sample_folder("tab-selection-compare");
+    let mut app = app_with(&dir.join("a.txt"), false);
+    let left = app.editor.active().unwrap().id;
+    app.run(Command::Insert("left edit\n".into()));
+    app.open_path(&dir.join("short.rs"));
+    let right = app.editor.active().unwrap().id;
+    app.run(Command::Insert("right edit\n".into()));
+    app.open_context_menu(MenuTarget::Tab(left), (350.0, 24.0));
+    let commands = menu_commands(&app);
+    assert!(commands.contains(&(MenuCommand::CompareWithActive, true)));
+    assert!(
+        !commands
+            .iter()
+            .any(|(cmd, _)| *cmd == MenuCommand::CompareFiles)
+    );
+    app.tabs.marked = vec![right, left];
+    for id in [left, right] {
+        app.open_context_menu(MenuTarget::Tab(id), (350.0, 24.0));
+        assert!(menu_commands(&app).contains(&(MenuCommand::CompareFiles, true)));
+    }
+    app.run_menu_command(MenuCommand::CompareFiles);
+    app.poll_file_compares();
+    let diff = app.editor.active().unwrap().diff.as_ref().unwrap();
+    assert!(diff.old.text.to_string().starts_with("left edit"));
+    assert!(diff.new.text.to_string().starts_with("right edit"));
+    std::fs::remove_dir_all(dir).unwrap();
+}
