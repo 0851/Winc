@@ -1426,7 +1426,7 @@ impl App {
     }
 
     fn reset_blink(&mut self) {
-        self.ime.clear_empty_wait();
+        self.clear_ime_empty_wait();
         self.blink.epoch = Instant::now();
         self.blink.visible = true;
     }

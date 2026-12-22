@@ -421,6 +421,7 @@ impl App {
                 entries: Vec::new(),
                 branches: Vec::new(),
                 stashes: Vec::new(),
+                tags: Vec::new(),
                 recent: Vec::new(),
                 popup: Some(popup),
             });

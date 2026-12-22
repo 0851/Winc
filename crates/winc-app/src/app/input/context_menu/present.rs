@@ -1371,6 +1371,11 @@ impl App {
             }
             _ => Default::default(),
         };
+        let tags = if matches!(target, MenuTarget::TagOps(_)) {
+            self.git.tags.clone()
+        } else {
+            Vec::new()
+        };
         let recent = if target == MenuTarget::Project {
             self.state
                 .recent
@@ -1396,6 +1401,7 @@ impl App {
             entries: entries.clone(),
             branches,
             stashes,
+            tags,
             recent,
             popup: None,
         });

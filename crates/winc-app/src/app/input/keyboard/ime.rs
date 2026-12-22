@@ -23,6 +23,18 @@ enum Recipient {
 }
 
 impl App {
+    /// 组字文字已清空时，若后续按键或点击仍发生在原组字位置，说明先前的空 `Preedit` 为取消，
+    /// 立即结束本次会话；若已切到其他位置，则保留 `empty_since` 让宽限期自然过期，既拦截原位置
+    /// 迟到的 `Commit`，又避免宽限期过后永久丢弃新位置的直接上屏 `Commit`（如 X11）。
+    pub(in crate::app) fn clear_ime_empty_wait(&mut self) {
+        if !self.ime.preedit.is_empty() || !self.ime.field_preedit.is_empty() {
+            return;
+        }
+        if self.ime.recipient.as_ref() == Some(&self.ime_recipient()) {
+            self.ime.reset_session();
+        }
+    }
+
     fn ime_recipient(&self) -> Recipient {
         match self.focus {
             Focus::Editor if self.combined_active() => {
@@ -487,11 +499,59 @@ impl ImeState {
         self.recipient = None;
         self.empty_since = None;
     }
+}
 
-    /// 组字文字已清空时，后续按键或点击表明此前的空 `Preedit` 为取消而非待提交。
-    pub(in crate::app) fn clear_empty_wait(&mut self) {
-        if self.preedit.is_empty() && self.field_preedit.is_empty() {
-            self.empty_since = None;
-        }
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clear_empty_wait_resets_same_recipient_and_lets_cross_recipient_expire() {
+        let mut app = App::for_test(
+            winc_editor::Editor::default(),
+            winc_config::Config::default(),
+        );
+        app.set_focus(Focus::Search);
+        app.on_ime(Ime::Preedit("a".into(), None));
+        app.on_ime(Ime::Preedit(String::new(), None));
+        app.clear_ime_empty_wait();
+        assert!(app.ime.recipient.is_none());
+        assert!(app.ime.empty_since.is_none());
+
+        let doc = winc_editor::Document::from_text(winc_editor::DocumentId(1), "");
+        app.editor.insert_document(doc);
+        app.set_focus(Focus::Editor);
+        app.on_ime(Ime::Commit("x".into()));
+        assert_eq!(
+            app.editor
+                .active()
+                .unwrap()
+                .text()
+                .rope()
+                .unwrap()
+                .to_string(),
+            "x"
+        );
+
+        app.set_focus(Focus::Search);
+        app.on_ime(Ime::Preedit("b".into(), None));
+        app.on_ime(Ime::Preedit(String::new(), None));
+        app.set_focus(Focus::Editor);
+        app.clear_ime_empty_wait();
+        assert!(app.ime.recipient.is_some());
+        assert!(app.ime.empty_since.is_some());
+
+        app.ime.empty_since = Some(Instant::now() - EMPTY_PREEDIT_GRACE);
+        app.on_ime(Ime::Commit("y".into()));
+        assert_eq!(
+            app.editor
+                .active()
+                .unwrap()
+                .text()
+                .rope()
+                .unwrap()
+                .to_string(),
+            "xy"
+        );
     }
 }

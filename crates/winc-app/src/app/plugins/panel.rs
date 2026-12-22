@@ -117,10 +117,12 @@ impl App {
         l.plugin_panel = Rect::default();
         l.plugin_panel_divider = Rect::default();
         if shown <= 0.0 {
+            self.blur_panel_page();
             return;
         }
         let room = l.editor.w - crate::app::terminal::EDITOR_MIN_WIDTH - ISLAND_GAP;
         if room < MIN_WIDTH {
+            self.blur_panel_page();
             return;
         }
         let w = width.clamp(MIN_WIDTH, room);
@@ -272,7 +274,11 @@ impl App {
             plugins.pages.panel.page = Some((plugin.to_owned(), page.to_owned()));
         }
         self.set_plugin_panel_open(true);
-        self.set_focus(Focus::PanelPage);
+        if self.layout.plugin_panel.w > 0.0 {
+            self.set_focus(Focus::PanelPage);
+        } else {
+            self.blur_panel_page();
+        }
         self.activate_page(plugin, doc, opened);
         self.code_interacted(plugin);
         self.request_redraw();
@@ -403,5 +409,24 @@ mod tests {
         app.layout = compute(700.0);
         app.place_plugin_panel();
         assert_eq!(app.layout.plugin_panel, Rect::default());
+    }
+
+    #[test]
+    fn narrow_window_does_not_focus_invisible_panel() {
+        let mut app = app_with_panel_page();
+        app.layout = Layout::compute(
+            700.0,
+            800.0,
+            260.0,
+            1.0,
+            (0.0, 0.0),
+            40.0,
+            STATUS_HEIGHT,
+            (0.0, 3),
+        );
+        app.set_focus(Focus::Editor);
+        app.show_plugin_panel_page(ID, "chat");
+        assert_eq!(app.layout.plugin_panel, Rect::default());
+        assert_eq!(app.focus, Focus::Editor);
     }
 }

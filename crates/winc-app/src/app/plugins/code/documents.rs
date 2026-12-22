@@ -286,6 +286,11 @@ impl Subscriptions {
         }
     }
 
+    #[cfg(test)]
+    pub(super) fn activation_scheduled(&self) -> bool {
+        self.activation.is_some()
+    }
+
     /// 转交已结束进程的文档索引，供后续分批释放。
     pub(super) fn retire(
         &mut self,
@@ -557,6 +562,7 @@ impl App {
             let plugins = self.plugins.as_ref()?;
             let process = plugins.code.running.get(&*plugin);
             if process.is_none_or(|p| matches!(p.phase, Phase::Exiting(_)))
+                && !plugins.code.missing_programs.contains(&*plugin)
                 && index
                     .and_then(|at| self.editor.documents.get(at))
                     .is_some_and(|d| {

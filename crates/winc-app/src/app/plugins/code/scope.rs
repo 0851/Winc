@@ -186,8 +186,12 @@ impl Check {
             Ok(Some(dir)) => {
                 if inside(path, dir) {
                     dir.to_owned()
-                } else if let Some(real) = roots.1.filter(|real| inside(path, real)) {
-                    real.to_owned()
+                } else if let Some(real) = roots.1 {
+                    if inside(path, real) {
+                        real.to_owned()
+                    } else {
+                        return Some(false);
+                    }
                 } else if !winc_backend::is_remote(dir)
                     && let Ok(real) = winc_config::files::canonicalize(dir)
                     && inside(path, &real)
@@ -398,4 +402,49 @@ pub(super) struct Opening {
     position: (Option<usize>, Option<usize>),
     text: bool,
     result: std::sync::mpsc::Receiver<std::io::Result<(PathBuf, winc_editor::Opened)>>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cached_real_root_rejects_outside_path_without_canonicalizing() {
+        let missing = Path::new("/nonexistent-winc-root-for-scope-test");
+        let real = Path::new("/real-winc-root-for-scope-test");
+        let outside = Path::new("/outside/file.txt");
+        let ws = super::super::workspace::Workspace::default();
+        let receipt = ws.capture().bind(Some(outside)).unwrap();
+        let grants = [Permission::WorkspaceFiles];
+        let mut slot = None;
+        let allowed = Check::permitted_file(
+            &mut slot,
+            &grants,
+            (Some(missing), Some(real)),
+            (DocumentId(1), outside, (None, 0)),
+            &receipt,
+            |_| true,
+        );
+        assert_eq!(allowed, Some(false));
+        #[cfg(unix)]
+        {
+            let dir = tempfile::tempdir().unwrap();
+            let link = dir.path().join("link");
+            std::os::unix::fs::symlink(dir.path(), &link).unwrap();
+            let inside_file = dir.path().join("ok.txt");
+            std::fs::write(&inside_file, "ok").unwrap();
+            let ws2 = super::super::workspace::Workspace::default();
+            let r2 = ws2.capture().bind(Some(&inside_file)).unwrap();
+            let mut slot2 = None;
+            let allowed2 = Check::permitted_file(
+                &mut slot2,
+                &grants,
+                (Some(link.as_path()), Some(real)),
+                (DocumentId(2), &inside_file, (None, 0)),
+                &r2,
+                |_| true,
+            );
+            assert_eq!(allowed2, Some(false));
+        }
+    }
 }

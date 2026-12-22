@@ -480,8 +480,12 @@ impl App {
             self.open_snippet_completion(cursor, cursor);
             return;
         }
-        let initial = !matches!(trigger, CompletionTrigger::Incomplete)
-            || (self.lsp.completion.list.as_ref()).is_none_or(|list| !list.has_lsp);
+        let initial = self
+            .lsp
+            .completion
+            .list
+            .as_ref()
+            .is_none_or(|list| !list.has_lsp);
         let snapshot = initial
             .then(|| {
                 (self.editor.active())

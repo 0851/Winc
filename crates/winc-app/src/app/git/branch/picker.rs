@@ -1281,9 +1281,13 @@ impl App {
 
     /// 对第 `index` 个标签执行 `op`：`None` 是签出它指向的提交（先确认），其余见 [`TagOp`]。
     pub(in crate::app) fn run_picker_tag(&mut self, op: Option<TagOp>, index: usize) {
-        let Some(name) = self.git.tags.get(index).cloned() else {
-            return;
-        };
+        if let Some(name) = self.git.tags.get(index).cloned() {
+            self.run_picker_tag_named(op, name);
+        }
+    }
+
+    /// 对指定名称的标签执行 `op`：`None` 是签出它指向的提交（先确认），其余见 [`TagOp`]。
+    pub(in crate::app) fn run_picker_tag_named(&mut self, op: Option<TagOp>, name: String) {
         self.close_picker();
         match op {
             Some(op) => self.run_tag_op(op, name),

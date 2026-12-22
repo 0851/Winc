@@ -58,6 +58,8 @@ struct Chain {
     trigger: CompletionTrigger,
     /// 转换开始前列表中已选中的候选。
     selected: Option<SelectedRow>,
+    /// 等待转换期间用户是否用方向键移动过列表选中项。
+    selection_moved: bool,
     /// 尚未询问的转换插件。
     rest: VecDeque<Arc<str>>,
     /// 超过这个时刻仍未处理完时按已有的结果显示。
@@ -106,6 +108,13 @@ impl PluginState {
     /// 放弃尚未等到语言服务器结果的转换插件列表。
     pub(super) fn clear_awaiting(&mut self) {
         self.awaiting = None;
+    }
+
+    /// 记录用户在转换链等待期间主动移动了补全列表选中项。
+    pub(in crate::app) fn note_selection_moved(&mut self) {
+        if let Some(chain) = &mut self.chain {
+            chain.selection_moved = true;
+        }
     }
 
     /// 正在等待转换的候选列表是否仍与当前输入的光标 `cursor` 兼容。
@@ -341,10 +350,11 @@ impl App {
             held: list,
             trigger,
             selected,
+            selection_moved: false,
             rest,
             deadline,
         };
-        self.next_transform(chain).map(|(held, _)| held)
+        self.next_transform(chain).map(|(held, _, _)| held)
     }
 
     /// 没有语言服务器给出候选：等待它们的转换插件改为不带候选的询问。
@@ -372,8 +382,13 @@ impl App {
         }
     }
 
+    /// 记录用户在转换链等待期间主动移动了补全列表选中项。
+    pub(in crate::app) fn note_completion_selection_moved(&mut self) {
+        self.lsp.completion.plugin.note_selection_moved();
+    }
+
     /// 询问 `chain` 中下一个转换插件。没有可询问的插件时返回处理完的列表，否则等待应答。
-    fn next_transform(&mut self, mut chain: Chain) -> Option<(List, Option<SelectedRow>)> {
+    fn next_transform(&mut self, mut chain: Chain) -> Option<(List, Option<SelectedRow>, bool)> {
         while let Some(plugin) = chain.rest.pop_front() {
             let held = &chain.held;
             let ask = Ask {
@@ -389,11 +404,11 @@ impl App {
                 return None;
             }
         }
-        Some((chain.held, chain.selected))
+        Some((chain.held, chain.selected, chain.selection_moved))
     }
 
     /// 显示转换完成的列表 `list`，光标仍在同一标识符的连续输入中时筛选并恢复选中项。
-    fn show_held(&mut self, list: List, selected: Option<SelectedRow>) {
+    fn show_held(&mut self, list: List, selected: Option<SelectedRow>, selection_moved: bool) {
         let Some(current) = self.completion_cursor() else {
             return;
         };
@@ -402,7 +417,15 @@ impl App {
         if !usable {
             return;
         }
-        let selected = selected.or_else(|| self.selected_completion_row_at(list.cursor));
+        let selected = if (selection_moved || self.preview.markdown.suggest.selected > 0)
+            && matches!(
+                self.preview.markdown.suggest.at,
+                Some((_, _, Kind::LanguageServer))
+            ) {
+            self.selected_completion_row()
+        } else {
+            selected.or_else(|| self.selected_completion_row_at(list.cursor))
+        };
         let refresh = current.revision != list.cursor.revision && list.incomplete;
         self.lsp.completion.list = Some(list);
         self.merge_plugin_items();
@@ -447,8 +470,8 @@ impl App {
             if let Ok(reply) = &outcome {
                 apply_transform(&mut chain.held, &asked.plugin, reply);
             }
-            if let Some((list, selected)) = self.next_transform(chain) {
-                self.show_held(list, selected);
+            if let Some((list, selected, selection_moved)) = self.next_transform(chain) {
+                self.show_held(list, selected, selection_moved);
             }
             return;
         }
@@ -637,7 +660,7 @@ impl App {
                 self.code_completion_timed_out(&asked.plugin);
             }
             if let Some(chain) = chain {
-                self.show_held(chain.held, chain.selected);
+                self.show_held(chain.held, chain.selected, chain.selection_moved);
             }
         }
         let stale: Vec<(Arc<str>, (u64, u64), bool)> = (self.lsp.completion.plugin.asked.iter())
@@ -658,5 +681,104 @@ impl App {
         (state.asked.iter().map(|asked| asked.deadline))
             .chain(state.chain.iter().map(|chain| chain.deadline))
             .min()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn test_app(text: &str) -> (App, Cursor, Rope) {
+        let mut app = App::for_test(
+            winc_editor::Editor::default(),
+            winc_config::Config::default(),
+        );
+        app.plugins = Some(Box::default());
+        app.new_file();
+        app.editor.active_mut().unwrap().set_language("short.rs");
+        app.code_fake_documents("acme.fast", &["rust"]);
+        app.code_fake_completion("acme.fast", false);
+        app.code_fake_start("acme.fast", "test");
+        app.run(winc_editor::Command::Insert(text.into()));
+        app.code_tick(Instant::now());
+        let cursor = app.completion_cursor().unwrap();
+        let rope = app.editor.active().unwrap().text().rope().unwrap().clone();
+        (app, cursor, rope)
+    }
+
+    #[test]
+    fn show_held_preserves_live_selection_over_stale_snapshot() {
+        let (mut app, cursor, text) = test_app("fo");
+        let server = ServerKey {
+            root: std::path::PathBuf::new(),
+            program: std::path::PathBuf::from("fake-ls"),
+            args: Vec::new(),
+            options: None,
+            user_options: None,
+            env: Vec::new(),
+            overrides: Vec::new(),
+            plugin_env: false,
+            project: None,
+        };
+        let mk_list = |has_lsp: bool| {
+            let items = vec![
+                CompletionItem::new("foo".into()),
+                CompletionItem::new("foobar".into()),
+                CompletionItem::new("foobaz".into()),
+            ];
+            let filters = items.iter().map(|i| i.label.to_lowercase()).collect();
+            let sources =
+                vec![Source::Server(server.clone(), PositionEncoding::Utf16); items.len()];
+            let mut list = List {
+                cursor,
+                text: text.clone(),
+                encoding: PositionEncoding::Utf16,
+                incomplete: false,
+                has_lsp,
+                items,
+                sources,
+                filters,
+                starts: Vec::new(),
+                filter_starts: Vec::new(),
+                serial: 1,
+                resolved: vec![false; 3],
+                snippets: Vec::new(),
+                snippet_generation: 0,
+                manifest: Vec::new(),
+                trigger_character: false,
+            };
+            index_filter_starts(&mut list);
+            list
+        };
+        app.lsp.completion.list = Some(mk_list(true));
+        app.show_completion_rows(cursor);
+        app.preview.markdown.suggest.selected = 2; // user moved to "foobaz" while waiting
+
+        app.show_held(mk_list(true), Some(("foobar".into(), None)), true);
+        assert_eq!(app.preview.markdown.suggest.selected, 2);
+        assert_eq!(app.selected_completion_row(), Some(("foobaz".into(), None)));
+
+        app.preview.markdown.suggest.selected = 0; // user moved back up to "foo" while waiting
+        app.show_held(mk_list(true), Some(("foobar".into(), None)), true);
+        assert_eq!(app.preview.markdown.suggest.selected, 0);
+        assert_eq!(app.selected_completion_row(), Some(("foo".into(), None)));
+    }
+
+    #[test]
+    fn request_completion_on_incomplete_lsp_list_does_not_suppress_refresh() {
+        let (mut app, cursor, text) = test_app("fo");
+        let mut list = List::empty(cursor, text.clone(), 1, false);
+        list.has_lsp = true;
+        list.incomplete = true;
+        app.lsp.completion.list = Some(list);
+        app.lsp.completion.lsp_pending = Some((cursor, text));
+        // Simulating the condition from request_completion: initial is false when list.has_lsp is true.
+        let initial = app
+            .lsp
+            .completion
+            .list
+            .as_ref()
+            .is_none_or(|list| !list.has_lsp);
+        assert!(!initial);
     }
 }

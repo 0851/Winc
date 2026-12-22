@@ -1,4 +1,5 @@
-//! 取回网络上的文件：运行系统的 `curl`，未安装时运行 `wget`，本程序不链接网络库。
+//! 取回网络上的文件：运行系统的 `curl`，未安装时普通请求改用 `wget`（HTTPS 专用请求仅使用
+//! `curl`），本程序不链接网络库。
 //!
 //! 应用内更新、更新日志和 Markdown 网络图片都经过这里，跟随系统的代理设置。
 
@@ -250,6 +251,8 @@ pub(crate) fn fetch_with(
 }
 
 /// 仅允许 HTTPS 且限制跳转，防止插件二进制下载被重定向降级到 HTTP 或其他协议。
+///
+/// 该请求必须使用 `curl`（以支持 `--proto =https --proto-redir =https`），不会回退到 `wget`。
 pub(crate) fn fetch_https(url: &str, timeout: u64, limit: Option<u64>) -> Result<Vec<u8>, Failure> {
     if !url.starts_with("https://") {
         return Err(Failure::Invalid);

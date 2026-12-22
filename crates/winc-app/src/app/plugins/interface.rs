@@ -753,7 +753,11 @@ impl App {
         menu: &MenuTarget,
         entries: &mut Vec<MenuEntry>,
     ) {
-        let lists = (self.git.branches.as_slice(), self.git.stashes.as_slice());
+        let lists = (
+            self.git.branches.as_slice(),
+            self.git.stashes.as_slice(),
+            self.git.tags.as_slice(),
+        );
         self.with_plugin_menu_target(all, menu, lists, |at, location| {
             self.add_plugin_menu_at(all, at, location, entries);
         });
@@ -820,7 +824,11 @@ impl App {
                 Target::Action(action) | Target::ShellAction(action, _) => action.title(),
                 Target::Command(index) => (self.overlays.context_menu.as_ref())
                     .and_then(|menu| {
-                        let lists = (menu.branches.as_slice(), menu.stashes.as_slice());
+                        let lists = (
+                            menu.branches.as_slice(),
+                            menu.stashes.as_slice(),
+                            menu.tags.as_slice(),
+                        );
                         self.with_plugin_menu_target(all, &menu.target, lists, |at, _| {
                             self.interface_command(*index, at)
                         })
@@ -836,12 +844,16 @@ impl App {
             })
     }
 
-    /// 执行菜单 `menu` 中第 `index` 个插件菜单项。`lists` 为弹出菜单时的分支和储藏列表。
+    /// 执行菜单 `menu` 中第 `index` 个插件菜单项。`lists` 为弹出菜单时的分支、储藏和标签列表。
     pub(in crate::app) fn run_plugin_menu(
         &mut self,
         menu: MenuTarget,
         index: usize,
-        lists: (&[winc_editor::git::Branch], &[winc_editor::git::Stash]),
+        lists: (
+            &[winc_editor::git::Branch],
+            &[winc_editor::git::Stash],
+            &[String],
+        ),
     ) {
         if let Some(workspace) = self.multiple_plugin_menu_workspace(&menu) {
             if let Some(targets) = TreeTargets::read(workspace) {
@@ -859,7 +871,8 @@ impl App {
         let force = self.alt_held();
         let source = code::CodeSource::Menu;
         let all = self.contributions();
-        if let Some(git) = all.and_then(|all| self.plugin_git_target(all, &menu, lists.0, lists.1))
+        if let Some(git) =
+            all.and_then(|all| self.plugin_git_target(all, &menu, lists.0, lists.1, lists.2))
         {
             return self.run_interface_target(target, PluginTarget::Git(&git), source, force);
         }

@@ -1099,6 +1099,8 @@ pub struct ContextMenu {
     pub branches: Vec<winc_editor::git::Branch>,
     /// 弹出菜单时的储藏列表：菜单项中的储藏下标按此列表解释，记录规则同 `branches`。
     pub stashes: Vec<winc_editor::git::Stash>,
+    /// 弹出菜单时的标签列表：菜单项中的标签下标按此列表解释，记录规则同 `branches`。
+    pub tags: Vec<String>,
     /// 没有系统菜单时在窗口里画出来的菜单；用系统菜单时为 `None`。
     pub popup: Option<PopupMenu>,
 }

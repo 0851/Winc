@@ -123,14 +123,12 @@ pub(crate) fn launching_plugins() -> bool {
 fn launch_command(
     shell: &winc_editor::shell::Shell,
     launch: &CodeLaunch,
-) -> Result<std::process::Command, String> {
-    let (program, args) = (launch.words.split_first())
-        .ok_or_else(|| t!("settings-plugin-code-program-missing", program = ""))?;
-    let path = program_path(
-        shell,
-        Some(&launch.folder),
-        &expand(program, &launch.folder),
-    )?;
+) -> Result<std::process::Command, LaunchFailure> {
+    let (program, args) = launch.words.split_first().ok_or_else(|| {
+        LaunchFailure::Missing(t!("settings-plugin-code-program-missing", program = ""))
+    })?;
+    let prog = expand(program, &launch.folder);
+    let path = program_path(shell, Some(&launch.folder), &prog).map_err(LaunchFailure::Missing)?;
     let mut command = shell.command(&path);
     command
         .args(args.iter().map(|arg| expand(arg, &launch.folder)))
@@ -244,6 +242,7 @@ impl App {
         let crashes = &mut plugins.code.crashes;
         if force {
             crashes.retain(|(id, _)| id != plugin);
+            plugins.code.missing_programs.remove(plugin);
         } else if crashes
             .iter()
             .filter(|(id, at)| id == plugin && now.saturating_duration_since(*at) < EXIT_WINDOW)
@@ -322,7 +321,10 @@ impl App {
                         move |body| messages::decode_with_icons(body, &source, &icons),
                         wake,
                     )
-                    .map_err(|error| error.to_string())
+                    .map_err(|error| match error.kind() {
+                        std::io::ErrorKind::NotFound => LaunchFailure::Missing(error.to_string()),
+                        _ => LaunchFailure::Other(error.to_string()),
+                    })
                 });
                 if let Some(slot) = weak.upgrade() {
                     let _ = slot.set(result);
@@ -448,7 +450,10 @@ impl App {
         let Some(process) = plugins.code.running.get_mut(&plugin) else {
             return;
         };
-        let failed = result.is_err();
+        let failed = matches!(result, Err(LaunchFailure::Other(_)));
+        if matches!(result, Err(LaunchFailure::Missing(_))) {
+            plugins.code.missing_programs.insert(plugin.clone());
+        }
         let message = match (result, settings) {
             (Ok(peer), Some(settings)) => {
                 let hello = Json::object([
@@ -501,7 +506,7 @@ impl App {
             (Ok(_), None) => {
                 t!("settings-plugin-code-unavailable", name = name)
             }
-            (Err(reason), _) => {
+            (Err(LaunchFailure::Missing(reason) | LaunchFailure::Other(reason)), _) => {
                 t!(
                     "settings-plugin-code-start-failed",
                     name = name,

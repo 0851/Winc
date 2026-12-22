@@ -477,10 +477,10 @@ impl App {
 
     /// 执行插件模块负责的菜单项：插件贡献的菜单命令、片段的自定义和文件的打开方式。
     pub(in crate::app) fn run_plugin_menu_item(&mut self, menu: ContextMenu, command: MenuCommand) {
-        let lists = (menu.branches, menu.stashes);
+        let lists = (menu.branches, menu.stashes, menu.tags);
         match (command, menu.target) {
             (MenuCommand::PluginContribution(index), menu) => {
-                self.run_plugin_menu(menu, index, (&lists.0, &lists.1))
+                self.run_plugin_menu(menu, index, (&lists.0, &lists.1, &lists.2))
             }
             (MenuCommand::PluginButton(slot), _) => self.run_plugin_overflow_entry(slot),
             (MenuCommand::OpenWith(index), target) => {

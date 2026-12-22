@@ -195,6 +195,14 @@ impl State {
         self.file_page_defaults.truncate(MAX_DEFAULTS);
     }
 
+    /// 清除指定插件在默认打开方式与默认预览方式中的记录。
+    pub fn forget_plugin_defaults(&mut self, plugin: &str) {
+        self.file_page_defaults
+            .retain(|d| d.provider.as_ref().is_none_or(|(p, _)| p != plugin));
+        self.preview_defaults
+            .retain(|d| d.provider.as_ref().is_none_or(|(p, _)| p != plugin));
+    }
+
     /// 插件 `plugin` 的文件页面 `page` 是否用来打开文件，默认是。
     pub fn file_page_on(&self, plugin: &str, page: &str) -> bool {
         !self.file_pages_off.contains(&key(plugin, page))
@@ -208,5 +216,42 @@ impl State {
         } else if self.file_pages_off.len() < MAX_OFF {
             self.file_pages_off.insert(key);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn forget_plugin_defaults_removes_only_matching_plugin() {
+        let mut state = State::default();
+        state.set_file_page_default("*.csv".into(), Some(("acme.gone".into(), "grid".into())));
+        state.set_file_page_default("*.pdf".into(), Some(("acme.keep".into(), "view".into())));
+        state.set_file_page_default("*.txt".into(), None);
+        state.set_preview_default(
+            "*.md".into(),
+            Some(("acme.gone".into(), "preview".into())),
+            "preview",
+        );
+        state.set_preview_default(
+            "*.rst".into(),
+            Some(("acme.keep".into(), "preview".into())),
+            "preview",
+        );
+
+        state.forget_plugin_defaults("acme.gone");
+
+        assert_eq!(state.file_page_default("a.csv", false), None);
+        assert_eq!(
+            state.file_page_default("a.pdf", false),
+            Some(Some(("acme.keep", "view")))
+        );
+        assert_eq!(state.file_page_default("a.txt", false), Some(None));
+        assert_eq!(state.preview_default("*.md"), None);
+        assert_eq!(
+            state.preview_default("*.rst"),
+            Some((Some(("acme.keep", "preview")), "preview"))
+        );
     }
 }

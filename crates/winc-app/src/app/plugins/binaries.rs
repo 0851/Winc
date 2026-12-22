@@ -47,7 +47,7 @@ pub(super) fn for_machine(plugin: &Plugin) -> Result<Option<Binary>, String> {
     }
 }
 
-/// 下载 `binary` 并核对字节数和 SHA-256，`name` 是插件名称。
+/// 使用 `curl`（仅限 HTTPS，不回退到 `wget`）下载 `binary` 并核对字节数和 SHA-256，`name` 是插件名称。
 pub(super) fn download(name: &str, binary: &Binary) -> Result<Vec<u8>, String> {
     let bytes = crate::web::fetch_https(&binary.url, DOWNLOAD_TIMEOUT, Some(binary.size)).map_err(
         |failure| {

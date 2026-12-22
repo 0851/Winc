@@ -272,7 +272,7 @@ impl App {
     /// `⌘↩`（macOS 以外为 `Ctrl+↩`）提交。回车提交的多行输入框中，回车提交，`⇧↩` 换行，
     /// 输入法正在组字时回车不做任何事。
     pub(in crate::app) fn page_field_key(&mut self, key: &Key, cmd: bool) -> bool {
-        self.ime.clear_empty_wait();
+        self.clear_ime_empty_wait();
         let Some(doc) = self.keyboard_page() else {
             return false;
         };

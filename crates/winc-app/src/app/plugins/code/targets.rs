@@ -188,12 +188,54 @@ impl App {
                 if page.is_some_and(PluginPage::detached) {
                     return false;
                 }
+                let omitted = self.action_path_omitted(plugin, at);
                 let context = self.code_context_for(plugin, source, at);
                 let doc = page.map(|p| p.doc);
                 self.run_code_action(plugin, action, context, doc);
+                if omitted {
+                    let message = t!("plugin-log-code-path-omitted");
+                    self.code_log(plugin, &stamped(message));
+                }
             }
         }
         true
+    }
+
+    fn action_path_omitted(&self, plugin: &str, at: PluginTarget<'_>) -> bool {
+        let grants = self
+            .contributions()
+            .and_then(|all| all.code.get(plugin))
+            .map_or(&[][..], |c| &c.grants);
+        let roots = self.workspace_roots();
+        let (raw, page_id) = match at {
+            PluginTarget::Active => {
+                let doc = self.editor.active();
+                let path = doc
+                    .filter(|d| !d.is_new_file() && !d.is_pending())
+                    .and_then(|d| d.path.as_deref());
+                (path, doc.map(|d| d.id))
+            }
+            PluginTarget::Tab(id) => {
+                let path = self
+                    .editor
+                    .document(id)
+                    .filter(|d| !d.is_new_file())
+                    .and_then(|_| self.document_file_target(id));
+                (path, Some(id))
+            }
+            _ => return false,
+        };
+        if let Some(page) = page_id.and_then(|id| self.plugin_page(id)) {
+            return page.plugin != plugin
+                && page.preview.is_none()
+                && page
+                    .file
+                    .as_deref()
+                    .filter(|path| locatable(path))
+                    .is_some_and(|path| scope::path_visible(grants, roots, Some(path)).is_none());
+        }
+        raw.filter(|path| locatable(path))
+            .is_some_and(|path| scope::path_visible(grants, roots, Some(path)).is_none())
     }
 
     /// 返回面向指定 `plugin` 的 `winc/action` 上下文：对 `Active`/`Tab` 目标按插件文件权限脱敏越界路径。

@@ -1,7 +1,7 @@
 //! 批注与纸张共用裁剪区。缓存已完成的绘制，只追加笔迹尾部。
 
 use super::*;
-use cpui_render::{Capture, Color, Font, Frame, Stroke};
+use cpui_render::{Capture, Color, Font, Frame, LineCap, LineJoin, Path, Stroke, StrokeStyle};
 use objects::Point;
 mod ink;
 
@@ -137,25 +137,35 @@ impl Canvas<'_, '_> {
                 return;
             }
             if m.stroke() {
-                let mut groups = [[Line(0., 0., 0., 0.); 64]; 10];
-                let mut counts = [0; 10];
+                let mut path = Path::new();
+                let mut prev_bucket = None;
+                let flush = |frame: &mut Frame<'_>, path: &mut Path, bucket: usize| {
+                    let w = width * (bucket + 1) as f32 / 10.;
+                    let style = StrokeStyle::new(w)
+                        .cap(LineCap::Round)
+                        .join(LineJoin::Round);
+                    frame.stroke_path(path, style, c, clip);
+                    *path = Path::new();
+                };
                 for &(x, y, p) in &samples[1..] {
                     let (u, v) = self.pos((x + delta.0, y + delta.1));
-                    let i = (p.unwrap_or(1.) * 10.).round().clamp(1., 10.) as usize - 1;
-                    groups[i][counts[i]] = Line(last.0, last.1, u, v);
-                    counts[i] += 1;
-                    if counts[i] == 64 {
-                        self.frame
-                            .stroke(&groups[i], width * (i + 1) as f32 / 10., c, clip);
-                        counts[i] = 0;
+                    let i = if m.kind == "highlighter" {
+                        9
+                    } else {
+                        (p.unwrap_or(1.) * 10.).round().clamp(1., 10.) as usize - 1
+                    };
+                    if prev_bucket != Some(i) {
+                        if let Some(old) = prev_bucket {
+                            flush(self.frame, &mut path, old);
+                        }
+                        path.move_to(last.0, last.1);
+                        prev_bucket = Some(i);
                     }
+                    path.line_to(u, v);
                     last = (u, v);
                 }
-                for (i, n) in counts.into_iter().enumerate() {
-                    if n != 0 {
-                        self.frame
-                            .stroke(&groups[i][..n], width * (i + 1) as f32 / 10., c, clip)
-                    }
+                if let Some(old) = prev_bucket {
+                    flush(self.frame, &mut path, old);
                 }
                 return;
             }
@@ -256,6 +266,7 @@ impl App {
         let density = port.dpr.min(v.density);
         let keep = count >= 65
             && !tiled
+            && stroke.is_none_or(|d| d.mark.opacity >= 1.0)
             && clip.w * clip.h * port.dpr * port.dpr <= 6_000_000.
             && m.text.query.is_none()
             && m.text.selection.is_none()

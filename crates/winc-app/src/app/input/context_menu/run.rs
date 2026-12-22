@@ -701,8 +701,10 @@ impl App {
                 }
             }
             MenuTarget::TagOps(_) => {
-                if let MenuCommand::PickerTag(op, i) = command {
-                    self.run_picker_tag(op, i);
+                if let MenuCommand::PickerTag(op, i) = command
+                    && let Some(name) = menu.tags.get(i).cloned()
+                {
+                    self.run_picker_tag_named(op, name);
                 }
             }
             MenuTarget::Location(path, worktree) => match command {

@@ -62,10 +62,8 @@ pub(in crate::app::plugins) fn editor_workspace_root_for(
     if winc_backend::fs::path_inside(file, root) {
         return Some(root.to_path_buf());
     }
-    if let Some(real) = real
-        && winc_backend::fs::path_inside(file, real)
-    {
-        return Some(real.to_path_buf());
+    if let Some(real) = real {
+        return winc_backend::fs::path_inside(file, real).then(|| real.to_path_buf());
     }
     if !winc_backend::is_remote(root)
         && let Ok(cr) = winc_config::files::canonicalize(root)
@@ -114,7 +112,22 @@ impl App {
             Some(Some((p, id))) => {
                 let chosen = pages.find(|(plugin, page)| plugin == p && page == id);
                 if chosen.is_none() {
-                    self.notify(NoticeKind::Info, t!("plugin-view-fallback"))
+                    let missing_id = p.to_owned();
+                    let installed = self
+                        .plugins
+                        .as_ref()
+                        .and_then(|plugins| plugins.catalog.as_ref())
+                        .is_some_and(|catalog| {
+                            catalog.plugins.iter().any(|item| {
+                                item.manifest
+                                    .as_ref()
+                                    .is_ok_and(|manifest| manifest.id == missing_id)
+                            })
+                        });
+                    self.notify(NoticeKind::Info, t!("plugin-view-fallback"));
+                    if !installed {
+                        self.update_state(move |state| state.forget_plugin_defaults(&missing_id));
+                    }
                 }
                 chosen
             }
@@ -157,6 +170,14 @@ impl App {
         !has_all && self.file_in_workspace(raw) && !self.file_in_workspace(file)
     }
 
+    /// 配置文件与已安装/开发插件清单始终由文本编辑器打开，避免异常插件接管后无法修复。
+    fn is_protected_config_or_manifest(&self, path: &Path) -> bool {
+        self.config_kind(path).is_some()
+            || self.store.config_path.as_deref() == Some(path)
+            || self.store.state_path.as_deref() == Some(path)
+            || (crate::app::lsp::manifest::named_manifest(path) && self.manifest_location(path))
+    }
+
     /// 文件 `path` 由插件页面打开时在页面中打开它并返回真，否则返回假，由文本编辑器打开。
     ///
     /// 文件已在某个页面标签中时切换到那个标签。没有页面标签而已在文本标签中时由文本编辑器切换
@@ -168,7 +189,9 @@ impl App {
         preview: bool,
         origin: OpenOrigin,
     ) -> bool {
-        if self.contributions().is_none_or(|c| c.opens.is_empty()) {
+        if self.contributions().is_none_or(|c| c.opens.is_empty())
+            || self.is_protected_config_or_manifest(path)
+        {
             return false;
         }
         let from_workspace = self.file_in_workspace(path);
@@ -180,6 +203,9 @@ impl App {
             }
             self.editor.document_path(path)
         };
+        if self.is_protected_config_or_manifest(&file) {
+            return false;
+        }
         let picked = self.file_page_for(&file);
         if picked.is_none()
             && self
@@ -498,5 +524,48 @@ impl App {
         self.composing_page() != Some(doc)
             && !self.page_request_pending(doc)
             && self.editor.document(doc).is_some_and(|d| !d.is_dirty())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn uninstalled_default_plugin_is_cleared_after_single_fallback_notice() {
+        let mut app = App::for_test(winc_editor::Editor::default(), Config::default());
+        app.plugins = Some(Box::default());
+        app.code_fake_file_page("acme.other", "view", &["*.csv"]);
+        app.state
+            .set_file_page_default("*.csv".into(), Some(("acme.deleted".into(), "grid".into())));
+        let path = Path::new("/tmp/data.csv");
+        assert!(app.file_page_for(path).is_none());
+        assert_eq!(app.notices.cards().len(), 1);
+        assert_eq!(app.state.file_page_default("data.csv", false), None);
+
+        assert_eq!(
+            app.file_page_for(path),
+            Some(("acme.other".into(), "view".into()))
+        );
+        assert_eq!(app.notices.cards().len(), 1);
+    }
+
+    #[test]
+    fn config_and_plugin_manifests_are_protected_from_file_pages() {
+        let mut app = App::for_test(winc_editor::Editor::default(), Config::default());
+        app.plugins = Some(Box::default());
+        app.code_fake_file_page("acme.json", "view", &["*.json"]);
+        let dir = tempfile::tempdir().unwrap();
+        let config_path = dir.path().join("config.json");
+        std::fs::write(&config_path, "{}").unwrap();
+        app.store.config_path = Some(config_path.clone());
+        let dev_dir = dir.path().join("dev-plugin");
+        std::fs::create_dir(&dev_dir).unwrap();
+        let manifest_path = dev_dir.join(winc_config::plugin::authoring::MANIFEST_FILE);
+        std::fs::write(&manifest_path, "{}").unwrap();
+        app.config.plugins_dev.push(dev_dir);
+
+        assert!(!app.open_in_file_page(&config_path, false, OpenOrigin::User));
+        assert!(!app.open_in_file_page(&manifest_path, false, OpenOrigin::User));
     }
 }

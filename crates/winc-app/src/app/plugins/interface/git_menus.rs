@@ -108,13 +108,14 @@ fn git_location(menu: &MenuTarget) -> Option<MenuLocation> {
 impl App {
     /// 菜单 `menu` 所指的 Git 对象。菜单不在 Git 视图中，或没有插件菜单项位于该处时为 `None`。
     ///
-    /// `branches` 与 `stashes` 为弹出菜单时的分支和储藏列表，菜单中的下标按它们解释。
+    /// `branches`、`stashes` 与 `tags` 为弹出菜单时的分支、储藏和标签列表，菜单中的下标按它们解释。
     pub(super) fn plugin_git_target(
         &self,
         all: &Contributions,
         menu: &MenuTarget,
         branches: &[Branch],
         stashes: &[Stash],
+        tags: &[String],
     ) -> Option<GitMenuTarget> {
         let location = git_location(menu)?;
         if all.interface.menu_locations[location as usize].is_empty() {
@@ -178,9 +179,7 @@ impl App {
                 let (name, remote) = (branch.name.clone(), branch.remote);
                 (root()?, GitObject::Branch { name, remote })
             }
-            MenuTarget::TagOps(index) => {
-                (root()?, GitObject::Tag(self.git.tags.get(*index)?.clone()))
-            }
+            MenuTarget::TagOps(index) => (root()?, GitObject::Tag(tags.get(*index)?.clone())),
             MenuTarget::StashRow(index) => {
                 let stash = stashes.get(*index)?;
                 let (name, subject) = (stash.name.clone(), stash.message.clone());
@@ -198,13 +197,32 @@ impl App {
         &self,
         all: &Contributions,
         menu: &MenuTarget,
-        (branches, stashes): (&[Branch], &[Stash]),
+        (branches, stashes, tags): (&[Branch], &[Stash], &[String]),
         f: impl FnOnce(PluginTarget<'_>, MenuLocation) -> R,
     ) -> Option<R> {
-        if let Some(git) = self.plugin_git_target(all, menu, branches, stashes) {
+        if let Some(git) = self.plugin_git_target(all, menu, branches, stashes, tags) {
             return Some(f(PluginTarget::Git(&git), git.location()));
         }
         let (at, location) = self.plugin_menu_target(menu)?;
         Some(f(at, location))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tag_menu_uses_snapshotted_tags_after_live_refresh() {
+        let mut app = App::for_test(winc_editor::Editor::default(), Config::default());
+        app.git.root = Some(PathBuf::from("/repo"));
+        app.git.tags = vec!["v2.0".into(), "v1.0".into()];
+        let mut all = Contributions::default();
+        all.interface.menu_locations[MenuLocation::Tag as usize].push(0);
+        let snapshot = vec!["v1.0".into()];
+        let target = app
+            .plugin_git_target(&all, &MenuTarget::TagOps(0), &[], &[], &snapshot)
+            .unwrap();
+        assert!(matches!(target.object, GitObject::Tag(ref name) if name == "v1.0"));
     }
 }

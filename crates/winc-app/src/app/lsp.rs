@@ -16,7 +16,7 @@ pub(crate) mod hover;
 mod hub;
 mod inlays;
 mod install;
-mod manifest;
+pub(in crate::app) mod manifest;
 mod navigation;
 mod policy;
 mod probe;

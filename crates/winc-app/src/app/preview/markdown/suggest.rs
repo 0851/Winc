@@ -300,7 +300,7 @@ impl App {
             }
         }
         let suggest = &mut self.preview.markdown.suggest;
-        let Some((id, start, _)) = suggest.at else {
+        let Some((id, start, kind)) = suggest.at else {
             return false;
         };
         let n = suggest.hits.len();
@@ -378,6 +378,10 @@ impl App {
         // 关掉以后到下一次绘制之前，画过的列表不再接管按键。
         if self.preview.markdown.suggest.at.is_none() {
             self.hits.suggest_card = None;
+        } else if kind == Kind::LanguageServer
+            && matches!(key, Key::Named(NamedKey::ArrowDown | NamedKey::ArrowUp))
+        {
+            self.note_completion_selection_moved();
         }
         self.request_redraw();
         true

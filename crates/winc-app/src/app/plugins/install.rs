@@ -1350,6 +1350,7 @@ impl App {
                         state.forget_plugin_approval(&approved);
                         state.forget_all_plugin_inputs(&approved);
                         state.forget_plugin_source(&approved);
+                        state.forget_plugin_defaults(&approved);
                     });
                     self.link
                         .shared

@@ -872,6 +872,7 @@ plugin-log-code-run-unknown = 无法确认 SSH 命令是否已执行。请先检
 plugin-log-code-write-unknown = SSH 写入中断，无法确定写入结果。请先检查文件再重试。
 plugin-log-code-reply-full = 等待发送的应答过多，请稍后重试。
 plugin-log-code-stale-diff = 差异标签已关闭或比较请求已被替换。
+plugin-log-code-path-omitted = 插件缺少该文件的文件权限，动作上下文中已省略文件路径。
 settings-plugin-permission-process = 启动程序
 settings-plugin-permission-program = 启动 { $name }
 settings-plugin-permission-invocation = 启动 { $line }

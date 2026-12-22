@@ -112,20 +112,26 @@ pub(crate) fn no_browser() -> io::Error {
 /// 应用。因此只放行网页和邮件，本地文件由调用方在编辑区中打开。
 const URL_SCHEMES: &[&str] = &["http", "https", "mailto"];
 
-/// 链接 `url` 的协议是否在 [`URL_SCHEMES`] 中（不区分大小写）且格式合法。
-pub fn openable_url(url: &str) -> bool {
-    if url.is_empty()
-        || url
-            .chars()
-            .any(|c| c.is_control() || c.is_whitespace() || matches!(c, '"' | '\\'))
-    {
-        return false;
+enum UrlError {
+    UnsupportedScheme,
+    Invalid,
+}
+
+fn check_openable_url(url: &str) -> Result<(), UrlError> {
+    if url.is_empty() {
+        return Err(UrlError::Invalid);
     }
     let Some((scheme, rest)) = url.split_once(':') else {
-        return false;
+        return Err(UrlError::Invalid);
     };
     if !URL_SCHEMES.iter().any(|s| s.eq_ignore_ascii_case(scheme)) {
-        return false;
+        return Err(UrlError::UnsupportedScheme);
+    }
+    if url
+        .chars()
+        .any(|c| c.is_control() || c.is_whitespace() || matches!(c, '"' | '\\'))
+    {
+        return Err(UrlError::Invalid);
     }
     if scheme.eq_ignore_ascii_case("mailto") {
         if let Some((_, query)) = rest.split_once('?') {
@@ -133,16 +139,29 @@ pub fn openable_url(url: &str) -> bool {
                 let raw_key = pair.split_once('=').map_or(pair, |(k, _)| k);
                 let key = percent_decode_ascii(raw_key);
                 if key.eq_ignore_ascii_case("attach") || key.eq_ignore_ascii_case("attachment") {
-                    return false;
+                    return Err(UrlError::Invalid);
                 }
             }
         }
-        return !rest.is_empty();
+        return if rest.is_empty() {
+            Err(UrlError::Invalid)
+        } else {
+            Ok(())
+        };
     }
-    rest.strip_prefix("//").is_some_and(|after| {
+    if rest.strip_prefix("//").is_some_and(|after| {
         let end = after.find(['/', '?', '#']).unwrap_or(after.len());
         !after[..end].is_empty()
-    })
+    }) {
+        Ok(())
+    } else {
+        Err(UrlError::Invalid)
+    }
+}
+
+/// 链接 `url` 的协议是否在 [`URL_SCHEMES`] 中（不区分大小写）且格式合法。
+pub fn openable_url(url: &str) -> bool {
+    check_openable_url(url).is_ok()
 }
 
 fn percent_decode_ascii(input: &str) -> String {
@@ -180,13 +199,17 @@ fn hex_nibble(b: u8) -> Option<u8> {
 /// - 协议不在 [`URL_SCHEMES`] 中时返回 `io::ErrorKind::PermissionDenied`。
 /// - 无法启动系统的打开命令时返回 `io::Error`。
 pub fn open_url(url: &str) -> io::Result<()> {
-    if !openable_url(url) {
-        return Err(io::Error::new(
+    match check_openable_url(url) {
+        Ok(()) => open_with_default_app(Path::new(url)),
+        Err(UrlError::UnsupportedScheme) => Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
             winc_i18n::t!("common-link-scheme-not-allowed"),
-        ));
+        )),
+        Err(UrlError::Invalid) => Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            winc_i18n::t!("common-link-invalid"),
+        )),
     }
-    open_with_default_app(Path::new(url))
 }
 
 /// 已注册的 WSL 发行版名称，默认发行版在最前，其余按注册表中的顺序；未安装 WSL 时为空。

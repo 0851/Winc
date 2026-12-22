@@ -289,6 +289,12 @@ impl App {
         let Some(plugins) = &mut self.plugins else {
             return;
         };
+        plugins.code.missing_programs.retain(|id| {
+            old.code
+                .get(id)
+                .zip(plugins.active.code.get(id))
+                .is_some_and(|(a, b)| a.launch == b.launch)
+        });
         let loading = plugins.project.as_ref().is_some_and(|p| !p.loaded);
         let mut removed = Vec::new();
         let now = Instant::now();
@@ -360,5 +366,49 @@ impl App {
                 self.code_fail_pages(&id, &reason);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn missing_program_is_not_retried_until_launch_changes() {
+        let mut app = App::for_test(winc_editor::Editor::default(), Config::default());
+        app.plugins = Some(Box::default());
+        let old = Contributions::default();
+        app.plugins
+            .as_mut()
+            .unwrap()
+            .code
+            .missing_programs
+            .insert("acme.missing".into());
+        app.code_remove("acme.missing", false);
+        assert!(
+            !app.plugins
+                .as_ref()
+                .unwrap()
+                .code
+                .documents
+                .activation_scheduled()
+        );
+        assert!(
+            app.plugins
+                .as_ref()
+                .unwrap()
+                .code
+                .missing_programs
+                .contains("acme.missing")
+        );
+        app.code_contributions_changed(&old);
+        assert!(
+            !app.plugins
+                .as_ref()
+                .unwrap()
+                .code
+                .missing_programs
+                .contains("acme.missing")
+        );
     }
 }

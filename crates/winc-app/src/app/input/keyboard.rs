@@ -86,7 +86,7 @@ impl App {
         if event.state != ElementState::Pressed {
             return;
         }
-        self.ime.clear_empty_wait();
+        self.clear_ime_empty_wait();
         // 模态提示框先于下层的筛选、取色和拖动处理按键。
         let cmd = self.command_held();
         if self.alert_key(&event.logical_key, cmd) || self.lsp_tip_key(event) {

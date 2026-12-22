@@ -108,7 +108,12 @@ struct Followed {
     refresh: decorations::Refresh,
 }
 
-type LaunchResult = std::sync::OnceLock<Result<Peer<messages::Parsed>, String>>;
+enum LaunchFailure {
+    Missing(String),
+    Other(String),
+}
+
+type LaunchResult = std::sync::OnceLock<Result<Peer<messages::Parsed>, LaunchFailure>>;
 
 /// 受写入容量限制而暂缓发送的消息。
 struct Outgoing {
@@ -494,6 +499,8 @@ pub(crate) struct CodeProcesses {
     writes: host::Writes,
     /// 只记录近期的意外退出，按发生顺序淘汰。
     crashes: VecDeque<(String, Instant)>,
+    /// 已确认可执行文件缺失的插件，避免自动激活每分钟重复弹通知。
+    missing_programs: std::collections::HashSet<String>,
     /// 等待项目设置生效后再打开的页面所属插件。
     suspended: Vec<String>,
     documents: documents::Subscriptions,

@@ -136,13 +136,14 @@ pub(super) fn draw_status_buttons(
     bar: Rect,
     right: &mut f32,
     gap: f32,
+    min_x: f32,
     hits: &mut Vec<(Rect, usize)>,
 ) -> bool {
     let location = ButtonLocation::StatusBar;
     let mut changed = false;
     let mut count = 0;
     for button in app.visible_plugin_buttons(location) {
-        if *right - button.width < bar.x + super::status::MIN_RIGHT_X {
+        if *right - button.width < min_x {
             break;
         }
         let rect = Rect::new(
@@ -170,12 +171,14 @@ pub(super) fn draw_status_buttons(
 
 /// 在 `right` 左边依次绘制代码插件的状态栏文字项，样式与只有文字的插件按钮相同，记录各项的
 /// 范围。`left` 为真时绘制排在右侧一组开头的项，否则绘制排在插件按钮旁边的项。
+#[allow(clippy::too_many_arguments)]
 pub(super) fn draw_status_texts(
     app: &App,
     frame: &mut Frame<'_>,
     bar: Rect,
     right: &mut f32,
     gap: f32,
+    min_x: f32,
     left: bool,
     hits: &mut Vec<(Rect, StatusItem)>,
 ) {
@@ -183,7 +186,7 @@ pub(super) fn draw_status_texts(
     let size = app.fonts.ui_small;
     for (serial, text) in app.code_status_items(left).rev() {
         let width = (frame.measure(Font::ui(size), text) + TAB_GAP * 2.0).max(BUTTON);
-        if *right - width < bar.x + super::status::MIN_RIGHT_X {
+        if *right - width < min_x {
             break;
         }
         let rect = Rect::new(*right - width, bar.y + 4.0, width, bar.h - 8.0);
