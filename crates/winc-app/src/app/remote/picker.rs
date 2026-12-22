@@ -14,7 +14,8 @@
 //! 目录内容在后台读取并按目录缓存，选中的子目录提前读取，进入时通常不必等待。
 //!
 //! 目录阶段也用来选本机的目录（[`App::browse_local_folders`]）：系统的选择面板不能选目录时
-//! （没有桌面门户，或门户太旧），「打开目录」等在这里选，选定后交回原来的流程。
+//! （没有桌面门户，或门户太旧），「打开目录」等在这里选，选定后交回原来的流程。「打开文件」和
+//! 「打开项目」同样改在这里选：另外列出文件，目录只能进入。
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -30,6 +31,9 @@ use crate::app::workspace::files::{Pick, PickField};
 use crate::app::workspace::project::opens_on_host;
 use crate::app::{App, Focus, UserEvent};
 use crate::field::TextField;
+
+/// 一个目录最多列出的文件数（个），其余的输入名字筛选后列出。
+const MAX_FILE_ROWS: usize = 5_000;
 
 /// 面板的内容。
 pub(crate) struct RemoteList {
@@ -51,7 +55,7 @@ enum Purpose {
     Open,
     /// 把远端的目录加入项目（见 [`App::browse_remote_to_add`]）。
     Add,
-    /// 选本机的目录，交给面板种类 `Pick` 原来的流程（见 [`App::browse_local_folders`]）。
+    /// 选本机的目录或文件，交给面板种类 `Pick` 原来的流程（见 [`App::browse_local_folders`]）。
     #[cfg_attr(not(all(unix, not(target_os = "macos"))), allow(dead_code))]
     Pick(Pick),
     /// 选主机，在其上新建终端：只有主机阶段（见 [`App::open_terminal_host_picker`]）。
@@ -77,6 +81,11 @@ impl Purpose {
             ) => Verb::Select,
             Purpose::Pick(_) => Verb::Open,
         }
+    }
+
+    /// 是否选文件：目录只能进入，不能选定。
+    fn picks_file(&self) -> bool {
+        matches!(self, Purpose::Pick(kind) if kind.opens_file())
     }
 }
 
@@ -113,8 +122,8 @@ enum Listing {
 struct Entries {
     /// 子目录名，已排序。
     folders: Vec<String>,
-    /// 可以在远端打开的项目文件名（见 [`opens_on_host`]），已排序。
-    projects: Vec<String>,
+    /// 文件名，已排序：本机的全部文件，远端只有可以在远端打开的项目文件（见 [`opens_on_host`]）。
+    files: Vec<String>,
 }
 
 /// 面板中的一行。
@@ -149,8 +158,8 @@ fn shorten(dir: &str, home: &str) -> String {
 pub(crate) enum RowIcon {
     Host,
     Folder,
-    /// 项目文件，按文件名绘制图标。
-    Project,
+    /// 文件，按文件名绘制图标。
+    File,
     /// 打开着的目录：「打开此目录」一行。
     Open,
     /// 「编辑 SSH 配置文件」一行。
@@ -176,8 +185,8 @@ enum RowAction {
     Here,
     /// 进入名为该值的子目录。
     Enter(String),
-    /// 打开名为该值的项目文件。
-    Project(String),
+    /// 打开名为该值的文件。
+    File(String),
     /// 回到上级目录。
     Up,
     /// 改用系统面板选本机的目录打开。
@@ -273,25 +282,25 @@ fn matching<'a>(names: &'a [String], typed: &str) -> Vec<&'a str> {
     leading
 }
 
-/// 读取主机 `target`（本机为 `None`）上目录 `dir` 中的子目录和项目文件，各自按文件树的顺序
-/// 排列（在后台线程上调用）。
+/// 读取主机 `target`（本机为 `None`）上目录 `dir` 中的子目录和文件（见 [`Entries`]），各自按
+/// 文件树的顺序排列（在后台线程上调用）。
 ///
-/// 指向目录或项目文件的符号链接也列出；名字不是有效 UTF-8 的项无法在输入框中表示，不列出。
+/// 指向目录或文件的符号链接也列出。名字不是有效 UTF-8 的项无法在输入框中表示，不列出。
 fn entries(target: Option<&Target>, dir: &str) -> Result<Entries, String> {
     let path = located(target, dir);
     let listed = winc_backend::fs::read_dir(&path).map_err(|e| e.to_string())?;
     let mut found = Entries {
         folders: Vec::new(),
-        projects: Vec::new(),
+        files: Vec::new(),
     };
     for entry in listed.flatten() {
         let link = entry.kind.is_symlink();
         let names = if entry.kind.is_dir() || link && winc_backend::fs::is_dir(entry.path()) {
             &mut found.folders
-        } else if opens_on_host(Path::new(&entry.name))
+        } else if (target.is_none() || opens_on_host(Path::new(&entry.name)))
             && (entry.kind.is_file() || link && winc_backend::fs::is_file(entry.path()))
         {
-            &mut found.projects
+            &mut found.files
         } else {
             continue;
         };
@@ -305,7 +314,7 @@ fn entries(target: Option<&Target>, dir: &str) -> Result<Entries, String> {
             names.push(name);
         }
     }
-    for names in [&mut found.folders, &mut found.projects] {
+    for names in [&mut found.folders, &mut found.files] {
         names.sort_by(|a, b| winc_editor::natural_cmp(a, b));
     }
     Ok(found)
@@ -409,8 +418,8 @@ impl App {
         );
     }
 
-    /// 在面板中选本机的目录，选定后交给面板种类 `kind` 原来的流程（`App::on_picked`），代替
-    /// 不能选目录的系统面板。从 `kind` 指定的目录开始，没有指定时从主目录开始。
+    /// 在面板中选本机的目录或文件，选定后交给面板种类 `kind` 原来的流程（`App::on_picked`），
+    /// 代替不可用的系统面板。从 `kind` 指定的目录开始，没有指定时从主目录开始。
     ///
     /// 对话框（新建工作树、克隆）是模态的，会挡住面板：选目录期间先收起，面板关闭时放回，
     /// 选定的目录随后填入（见 `App::close_picker`）。
@@ -742,8 +751,10 @@ impl App {
     /// 匹配的子目录和项目文件。目录尚未读好或读取失败时只有前两行，原因见
     /// [`App::remote_picker_message`]。
     ///
-    /// 第一行按 `purpose` 写作「打开此目录」「添加此目录」或「选择此目录」；只有打开远端目录时
-    /// 列出项目文件，其余选的都是目录。打开远端目录且没有输入时，最后一行是「打开本机目录…」。
+    /// 第一行按 `purpose` 写作「打开此目录」「添加此目录」或「选择此目录」，选目录时只有打开
+    /// 远端目录才列出项目文件。打开远端目录且没有输入时，最后一行是「打开本机目录…」。
+    ///
+    /// 选本机的文件时没有第一行，打开文件时列出全部文件，打开项目时只列出项目文件。
     fn folder_rows(
         &self,
         target: Option<&Target>,
@@ -777,10 +788,13 @@ impl App {
             hint,
             action,
         };
+        let picks_file = purpose.picks_file();
         let mut rows = Vec::new();
         if typed.is_empty() {
             // 输入框里就是这个目录，不再重复写出。
-            rows.push(row(here, RowIcon::Open, Some(here_hint), RowAction::Here));
+            if !picks_file {
+                rows.push(row(here, RowIcon::Open, Some(here_hint), RowAction::Here));
+            }
             if dir != "/" {
                 rows.push(Row {
                     detail: shorten(&parent(dir), home),
@@ -796,16 +810,21 @@ impl App {
             let folders = matching(&entries.folders, typed).into_iter();
             let enter = |name: &str| {
                 let action = RowAction::Enter(name.into());
-                row(name, RowIcon::Folder, Some(enter_hint), action)
+                let hint = (!picks_file).then_some(enter_hint);
+                row(name, RowIcon::Folder, hint, action)
             };
             rows.extend(folders.map(enter));
-            if opening {
-                let projects = matching(&entries.projects, typed).into_iter();
-                let open = |name: &str| {
-                    let action = RowAction::Project(name.into());
-                    row(name, RowIcon::Project, Some(here_hint), action)
-                };
-                rows.extend(projects.map(open));
+            if opening || picks_file {
+                let any = !matches!(purpose, Purpose::Pick(Pick::OpenProject));
+                let files = (matching(&entries.files, typed).into_iter())
+                    .filter(|name| any || winc_config::project_kind(Path::new(name)).is_some());
+                for name in files.take(MAX_FILE_ROWS) {
+                    // 写出完整名字的文件排在最前：输入或粘贴路径后按 `↩` 打开的就是它。
+                    let exact = picks_file && name == typed;
+                    let at = if exact { 0 } else { rows.len() };
+                    let action = RowAction::File(name.into());
+                    rows.insert(at, row(name, RowIcon::File, Some(here_hint), action));
+                }
             }
         }
         // 打开远端目录时最后一行改从本机选：远端的窗口同样可以打开本机的目录。
@@ -853,10 +872,14 @@ impl App {
                     Some(Listing::Failed(error)) => {
                         Some(t!("workspace-picker-remote-failed", error = error.as_str()))
                     }
-                    Some(Listing::Ready(_)) => list
-                        .rows
-                        .is_empty()
-                        .then(|| t!("workspace-picker-remote-no-folders").to_owned()),
+                    Some(Listing::Ready(_)) => list.rows.is_empty().then(|| {
+                        if list.purpose.picks_file() {
+                            t!("workspace-picker-no-matching-folders")
+                        } else {
+                            t!("workspace-picker-remote-no-folders")
+                        }
+                        .to_owned()
+                    }),
                 }
             }
         }
@@ -869,6 +892,12 @@ impl App {
             Stage::Containers { host } => host.as_ref().map(Target::as_str),
             Stage::Hosts => None,
         }
+    }
+
+    /// 面板是否处于浏览目录的阶段（远端主机或本机）。
+    pub(crate) fn remote_picker_browsing(&self) -> bool {
+        (self.overlays.picker.remote.as_ref())
+            .is_some_and(|list| matches!(list.stage, Stage::Browse { .. }))
     }
 
     /// 面板是否处于容器选择阶段。
@@ -927,11 +956,11 @@ impl App {
                 self.remote_open(target, folder, After::Open);
             }
             (RowAction::Here, Some((target, dir))) => self.choose_folder(target, dir, purpose),
-            (RowAction::Enter(name), Some((target, dir))) if directly => {
+            (RowAction::Enter(name), Some((target, dir))) if directly && !purpose.picks_file() => {
                 self.choose_folder(target, child(&dir, &name), purpose);
             }
             (RowAction::Enter(name), Some((_, dir))) => self.remote_picker_go(child(&dir, &name)),
-            (RowAction::Project(name), Some((target, dir))) => {
+            (RowAction::File(name), Some((target, dir))) => {
                 self.choose_folder(target, child(&dir, &name), purpose);
             }
             (RowAction::Up, Some((_, dir))) => self.remote_picker_go(parent(&dir)),
@@ -939,10 +968,7 @@ impl App {
                 self.close_picker();
                 self.pick(Pick::OpenFolder);
             }
-            (
-                RowAction::Here | RowAction::Enter(_) | RowAction::Project(_) | RowAction::Up,
-                None,
-            ) => {}
+            (RowAction::Here | RowAction::Enter(_) | RowAction::File(_) | RowAction::Up, None) => {}
         }
     }
 
@@ -1271,7 +1297,7 @@ mod tests {
                 (Some(target.clone()), dir.into()),
                 Listing::Ready(Entries {
                     folders: names.into_iter().map(String::from).collect(),
-                    projects: Vec::new(),
+                    files: Vec::new(),
                 }),
             );
         }
