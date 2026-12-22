@@ -368,11 +368,17 @@ impl App {
         let session = self.state.session_for(&root).cloned();
         self.restore_group(session.as_ref());
         self.add_idea_modules(&root);
-        if let Some(session) = session.as_ref() {
-            self.restore_lsp_origins(&session.lsp_origins);
-            self.restore_recent_files(&session.recent_files);
-            self.panels.open_editors.visible = session.open_editors;
-        }
+        self.restore_session_extras(session.as_ref());
+    }
+
+    /// 恢复会话里的附加状态：LSP 来源映射、工作区最近文件与「已打开的编辑器」面板开关。
+    fn restore_session_extras(&mut self, session: Option<&winc_config::Session>) {
+        let Some(session) = session else {
+            return;
+        };
+        self.restore_lsp_origins(&session.lsp_origins);
+        self.restore_recent_files(&session.recent_files);
+        self.panels.open_editors.visible = session.open_editors;
     }
 
     /// 是否正在后台读取备份、还没有恢复打开的目录的标签；这时编辑区显示正在恢复。
@@ -401,11 +407,7 @@ impl App {
         let restored = restore_prepared(&mut self.editor, session.as_ref(), prepared);
         self.reveal_restored();
         self.adopt_restored(restored);
-        if let Some(session) = session.as_ref() {
-            self.restore_lsp_origins(&session.lsp_origins);
-            self.restore_recent_files(&session.recent_files);
-            self.panels.open_editors.visible = session.open_editors;
-        }
+        self.restore_session_extras(session.as_ref());
         if session
             .as_ref()
             .is_some_and(|session| session.sidebar_hidden)

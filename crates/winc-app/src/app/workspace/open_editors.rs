@@ -4,6 +4,9 @@
 use super::outline::OUTLINE_HEADER;
 use super::*;
 
+/// 列表底端与底部分隔线之间的留白（逻辑像素）。
+const BOTTOM_PAD: f32 = 6.0;
+
 /// 「已打开的编辑器」面板的界面状态。
 #[derive(Default)]
 pub(crate) struct OpenEditorsState {
@@ -46,7 +49,7 @@ impl App {
             let room = (l.tree.h - header - winc_theme::TREE_ROW * 3.0).max(0.0);
             let cap = (l.tree.h * 0.4).max(winc_theme::TREE_ROW * 3.0).min(room);
             let list = (count as f32 * winc_theme::TREE_ROW).min(cap);
-            if list > 0.0 { list + 6.0 } else { 0.0 }
+            if list > 0.0 { list + BOTTOM_PAD } else { 0.0 }
         };
         let total = (header + body).min(l.tree.h);
         l.open_editors = Rect::new(l.tree.x, l.tree.y, l.tree.w, total);
@@ -69,7 +72,7 @@ impl App {
     pub(crate) fn open_editors_list(&self) -> Rect {
         let r = self.layout.open_editors;
         let h = self.open_editors_header().h;
-        Rect::new(r.x, r.y + h, r.w, (r.h - h - 6.0).max(0.0))
+        Rect::new(r.x, r.y + h, r.w, (r.h - h - BOTTOM_PAD).max(0.0))
     }
 
     /// 「已打开的编辑器」列表的最大滚动量（逻辑像素）。
@@ -89,17 +92,14 @@ impl App {
         self.request_redraw();
     }
 
-    /// 点击面板标题行：折叠或展开列表。
-    pub(in crate::app) fn toggle_open_editors_collapsed(&mut self) {
-        self.panels.open_editors.collapsed = !self.panels.open_editors.collapsed;
-        self.relayout();
-        self.request_redraw();
-    }
-
     /// 响应「已打开的编辑器」面板上的点击。
     pub(in crate::app) fn press_open_editors(&mut self, target: OpenEditorTarget) {
         match target {
-            OpenEditorTarget::Header => self.toggle_open_editors_collapsed(),
+            OpenEditorTarget::Header => {
+                self.panels.open_editors.collapsed = !self.panels.open_editors.collapsed;
+                self.relayout();
+                self.request_redraw();
+            }
             OpenEditorTarget::Row(id) => {
                 if let Some(index) = self.tab_index(id) {
                     self.activate_tab(index);
