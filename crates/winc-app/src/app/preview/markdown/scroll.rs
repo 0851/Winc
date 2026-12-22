@@ -201,7 +201,7 @@ impl App {
         else {
             return;
         };
-        let Some(y) = crate::app::preview::markdown::laid::anchor_top(self, &anchor) else {
+        let Some((y, height)) = laid::anchor_box(self, &anchor) else {
             if self.preview.markdown.catch_up.pending || self.open_around_anchor(id, &anchor) {
                 self.preview.markdown.pending_anchor = Some((id, anchor, from));
             } else {
@@ -211,6 +211,7 @@ impl App {
         };
         let to = self.anchor_scroll(&anchor, y);
         self.jump_markdown_from(from, y, |app| app.land_markdown_at(to));
+        self.flash_anchor(y, height);
         // 从其他文档打开：目标标题就是该文档在位置历史中的阅读位置。
         if from.is_none() {
             self.track_navigation();
@@ -366,13 +367,14 @@ impl App {
         self.preview.markdown.toc_picked = Some((i, self.preview.markdown.scroll()));
         let clock = self.clock(crate::app::animation::TOC_FLASH);
         self.preview.markdown.toc_flash = clock.map(|clock| (i, clock));
+        self.preview.markdown.anchor_flash = None;
     }
 
     /// 跳转到预览中的锚点 `anchor`（标题、脚注、脚注引用）；找不到时提示。
     ///
-    /// 标题滚动到预览顶部。脚注和脚注引用滚动到预览上部三分之一处，上方保留一段上下文，并像
-    /// 点击标题列表一样铺一层逐渐淡出的底色，标示跳转的目标：脚注集中在文末，滚动到底之后
-    /// 仅凭位置看不出是哪一条。
+    /// 标题滚动到预览顶部。脚注和脚注引用滚动到预览上部三分之一处，上方保留一段上下文。目标像
+    /// 点击标题列表一样铺一层逐渐淡出的底色：文末的标题和脚注在滚动到底之后仅凭位置看不出是
+    /// 哪一条。
     pub(in crate::app) fn jump_to_anchor(&mut self, anchor: &str) {
         let Some((top, height)) = crate::app::preview::markdown::laid::anchor_box(self, anchor)
         else {
@@ -381,6 +383,7 @@ impl App {
             }
             return;
         };
+        self.flash_anchor(top, height);
         if !is_footnote(anchor) {
             self.jump_markdown(top, |app| {
                 // 书中不用过渡：过渡中的滚动会被当成用户滚动，不再对齐。
@@ -395,8 +398,14 @@ impl App {
         }
         let to = self.anchor_scroll(anchor, top);
         self.jump_markdown(top, |app| app.glide_pane_to(ScrollTarget::Markdown, to));
+    }
+
+    /// 在跳转的目标上铺一层逐渐淡出的底色，`top`、`height` 是其上边缘（相对内容顶部）和高度。
+    /// 标题列表点过的标题不再标示。
+    fn flash_anchor(&mut self, top: f32, height: f32) {
         let clock = self.clock(crate::app::animation::TOC_FLASH);
         self.preview.markdown.anchor_flash = clock.map(|clock| ((top, height), clock));
+        self.preview.markdown.toc_flash = None;
     }
 
     /// 返回跳转到上边缘为 `top` 的锚点 `anchor` 时的滚动位置（见 [`App::jump_to_anchor`]）。

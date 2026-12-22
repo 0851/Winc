@@ -30,7 +30,6 @@ impl Cx<'_, '_> {
             line: 1.25,
             align: Align::None,
         };
-        out.anchors.push((slug(&inline.text), y));
         let mut flow = match self.heading_number.take() {
             Some(number) => self.numbered_heading(&number, inline, x, y, width, para, out),
             None => self.flow(inline, x, y, width, para, &mut out.items),
@@ -44,6 +43,7 @@ impl Cx<'_, '_> {
             });
             flow.height += size * 0.3 + 1.0;
         }
+        out.anchors.push((slug(&inline.text), y, flow.height));
         flow
     }
 

@@ -262,8 +262,8 @@ pub(crate) struct MarkdownPreview {
     pub catch_up: scroll::CatchUp,
     /// 点击过的标题在正文中的底色：标题的序号与淡出的时钟。
     pub toc_flash: Option<(usize, crate::app::animation::Clock)>,
-    /// 跳转到的脚注或脚注引用在正文中的底色：范围（上边缘和高度，相对内容顶部，逻辑像素）与
-    /// 淡出的时钟。
+    /// 跳转到的标题、脚注或脚注引用在正文中的底色：范围（上边缘和高度，相对内容顶部，逻辑像素）
+    /// 与淡出的时钟。
     pub anchor_flash: Option<((f32, f32), crate::app::animation::Clock)>,
     /// 全屏查看中的图；未打开全屏查看时为 `None`。
     pub diagram: Option<DiagramView>,

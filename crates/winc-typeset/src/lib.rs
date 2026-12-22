@@ -62,8 +62,8 @@ pub struct LaidBlock {
     pub height: f32,
     /// 要画的项，按绘制先后排列。
     pub items: Vec<Item>,
-    /// 标题的锚点（小写、空格换成 `-`、去掉标点）和所在高度，`[跳转](#标题)` 用。
-    pub anchors: Vec<(String, f32)>,
+    /// 标题的锚点（小写、空格换成 `-`、去掉标点）、上边缘和高度，`[跳转](#标题)` 用。
+    pub anchors: Vec<(String, f32, f32)>,
     /// 块里能选中的文字连起来：段落、单元格、代码行之间是换行，折行处不加。
     ///
     /// 选中、复制、查找都按它，位置是字符偏移。
@@ -154,7 +154,7 @@ impl LaidBlock {
     pub fn new(
         height: f32,
         items: Vec<Item>,
-        anchors: Vec<(String, f32)>,
+        anchors: Vec<(String, f32, f32)>,
         text: Box<str>,
         chars: usize,
         memo: Box<[u64]>,
@@ -1061,10 +1061,6 @@ impl Cx<'_, '_> {
             _ => self.drift(),
         };
         let first_item = out.items.len();
-        if let Block::Paragraph(inline) | Block::Heading(_, inline) = block {
-            out.anchors
-                .extend(inline.ids.iter().map(|id| (id.clone(), y)));
-        }
         let flow = match block {
             Block::Paragraph(inline) => self.flow(inline, x, y, width, para, &mut out.items),
             Block::Heading(level, inline) => self.heading(*level, inline, x, y, width, env, out),
@@ -1125,11 +1121,11 @@ impl Cx<'_, '_> {
                     ..env
                 };
                 let indent = base * 2.0;
-                // 正文里的编号链到这里（见 `winc_preview::markdown` 的脚注引用）。
-                out.anchors.push((format!("fn-{label}"), y));
                 // 列比缩进还窄时宽度不能为负：其中的图表按宽度缩放字号。
                 let width = (width - indent).max(1.0);
                 let flow = self.blocks(blocks, x + indent, y, width, env, out);
+                // 正文里的编号链到这里（见 `winc_preview::markdown` 的脚注引用）。
+                out.anchors.push((format!("fn-{label}"), y, flow.height));
                 let marker = format!("{label}.");
                 self.marker(
                     &marker,
@@ -1150,6 +1146,11 @@ impl Cx<'_, '_> {
                 self.details(id, *open, summary, blocks, x, y, width, env, out)
             }
         };
+        if let Block::Paragraph(inline) | Block::Heading(_, inline) = block {
+            let ids = inline.ids.iter();
+            out.anchors
+                .extend(ids.map(|id| (id.clone(), y, flow.height)));
+        }
         if drift != Drift::NONE {
             for item in &mut out.items[first_item..] {
                 item.shift_source(drift);
@@ -1339,8 +1340,9 @@ impl Cx<'_, '_> {
 pub struct Out {
     /// 要画的项，按绘制先后排列。
     pub items: Vec<Item>,
-    /// 锚点（标题、脚注和 HTML 写的锚点）和所在高度（逻辑像素，相对块的左上角）。
-    pub anchors: Vec<(String, f32)>,
+    /// 锚点（标题、脚注和 HTML 写的锚点）和所在标题、脚注、段落的上边缘与高度（逻辑像素，相对
+    /// 块的左上角）。
+    pub anchors: Vec<(String, f32, f32)>,
     /// 比正文宽、可以横向滚动的表格。
     pub scrolls: Vec<Scroller>,
     /// 显示原文的块中渲染结果的第一项和上边缘（相对块的左上角）。
