@@ -121,25 +121,32 @@ impl NavigationOrigin {
             }
             return Vec::new();
         }
-        self.retained = probe
-            .servers
-            .iter()
-            .filter_map(|found| {
-                let selected = hub.running_key(found.selected()?)?;
-                Some((found.server.as_ref().ok()?.clone(), selected))
-            })
-            .collect();
+        let ignore_fallback = self.only_if_fallback && probe.fallback_root;
+        self.retained = if ignore_fallback {
+            Vec::new()
+        } else {
+            probe
+                .servers
+                .iter()
+                .filter_map(|found| {
+                    let selected = hub.running_key(found.selected()?)?;
+                    Some((found.server.as_ref().ok()?.clone(), selected))
+                })
+                .collect()
+        };
         match &self.source {
             OriginSource::Server(key) => {
                 let available = hub.navigation_available(key, owner);
-                // 已运行的同类项目进程优先，但不会因此允许其他命令自行启动。
+                // 已运行的同类项目进程优先，但不会因此允许其他命令自行启动；
+                // 重绑无项目标记的回退目录标签时，不让孤立回退进程阻止借用来源服务器。
                 let borrow = available
                     && probe.servers.iter().any(|found| {
                         allowed
                             && found.compatible_origin(key)
-                            && !found
-                                .selected()
-                                .is_some_and(|k| hub.get(k).is_some_and(Server::live))
+                            && (ignore_fallback
+                                || !found
+                                    .selected()
+                                    .is_some_and(|k| hub.get(k).is_some_and(Server::live)))
                     });
                 self.phase = if borrow {
                     Phase::Borrowed(Arc::clone(key))

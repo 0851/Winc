@@ -238,6 +238,7 @@ impl PopupMenu {
     ///
     /// 第一次筛选时把菜单固定在当前的位置和宽度：列出的行变少时菜单不移动、不变窄。
     fn set_query(&mut self, query: String) {
+        self.pressed = None;
         if self.all.is_none() {
             let rect = self.levels[0].rect;
             if rect.w > 0.0 {
