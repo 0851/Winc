@@ -53,13 +53,10 @@ pub(super) fn session_json(session: &Session) -> Json {
         items.push(("outline", Json::Object(files.collect())));
     }
     if let Some(t) = &session.terminal {
-        let number = |n: f32| Json::Number(f64::from(n));
         let mut fields = vec![
             ("tabs", Json::Array(t.tabs.iter().map(path).collect())),
             ("active", Json::Number(t.active as f64)),
             ("open", Json::Bool(t.open)),
-            ("height", number(t.height)),
-            ("width", number(t.width)),
         ];
         // 没有最大化时不写。
         if t.maximized {
@@ -70,10 +67,6 @@ pub(super) fn session_json(session: &Session) -> Json {
         }
         if t.other_maximized {
             fields.push(("otherMaximized", Json::Bool(true)));
-        }
-        // 竖向列表没有拖过时不写。
-        if t.list_width > 0.0 {
-            fields.push(("listWidth", number(t.list_width)));
         }
         if let Some(right) = t.right {
             fields.push(("right", Json::Bool(right)));
@@ -137,12 +130,6 @@ pub(super) fn session_json(session: &Session) -> Json {
     }
     if session.outline_open {
         items.push(("outlineOpen", Json::Bool(true)));
-    }
-    if session.outline_height > 0.0 {
-        items.push((
-            "outlineHeight",
-            Json::Number(f64::from(session.outline_height)),
-        ));
     }
     if !session.sections.is_empty() {
         items.push(("sections", sections_json(&session.sections)));
@@ -293,9 +280,6 @@ pub(super) fn read_session(
             shells: shells.unwrap_or_default(),
             outputs: outputs.unwrap_or_default(),
             open: t.get("open").and_then(Json::as_bool).unwrap_or(false),
-            height: number("height").unwrap_or(0.0) as f32,
-            width: number("width").unwrap_or(0.0) as f32,
-            list_width: number("listWidth").unwrap_or(0.0) as f32,
             maximized: t.get("maximized").and_then(Json::as_bool).unwrap_or(false),
             other_open: t.get("otherOpen").and_then(Json::as_bool).unwrap_or(false),
             other_maximized: t
@@ -350,9 +334,6 @@ pub(super) fn read_session(
         project: s.get("project").and_then(Json::as_str).map(PathBuf::from),
         sidebar_hidden: (s.get("sidebarHidden").and_then(Json::as_bool)).unwrap_or(false),
         outline_open: (s.get("outlineOpen").and_then(Json::as_bool)).unwrap_or(false),
-        outline_height: (s.get("outlineHeight").and_then(Json::as_number))
-            .filter(|n| n.is_finite() && *n > 0.0)
-            .map_or(0.0, |n| n as f32),
         sections: read_sections(s.get("sections")),
         window: (s.get("window").and_then(Json::as_object)).and_then(window_frame),
         panes: s.get("panes").and_then(read_panes),

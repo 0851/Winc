@@ -369,10 +369,7 @@ impl App {
         // 恢复的面板直接到位，没有打开动画。
         self.terminal.primary.motion = None;
         self.terminal.other.motion = None;
-        self.panels.outline.restore(
-            session.as_ref().is_some_and(|s| s.outline_open),
-            session.as_ref().map_or(0.0, |s| s.outline_height),
-        );
+        (self.panels.outline).restore(session.as_ref().is_some_and(|s| s.outline_open));
         let sections = session.as_ref().map(|s| s.sections.as_slice());
         self.panels.sections.restore(sections.unwrap_or_default());
         self.restore_aux_session(session.as_ref().and_then(|s| s.aux.as_ref()));
@@ -675,7 +672,6 @@ impl App {
         }
         let sidebar_hidden = !self.panels.sidebar.visible;
         let outline_open = self.panels.outline.open;
-        let outline_height = self.panels.outline.height;
         let sections = self.panels.sections.session();
         let locked = (self.editor.documents.iter()).filter(|doc| doc.is_locked());
         let readonly = locked.filter_map(|doc| doc.path.clone()).collect();
@@ -734,7 +730,6 @@ impl App {
                 readonly_all,
                 sidebar_hidden,
                 outline_open,
-                outline_height,
                 sections,
                 window,
                 panes,
@@ -877,15 +872,7 @@ impl App {
         let recent_changed = alias_changed || state.recent_display_changed(&self.state);
         let system_changed = system_recents_changed(&self.state, &state);
         let plugins_changed = self.plugins_enabled() && self.state.plugin_approvals_changed(&state);
-        let panel_changed = self.state.plugin_panel_width != state.plugin_panel_width;
-        let resized = panel_changed || self.state.section_heights != state.section_heights;
-        self.state = state;
-        if panel_changed {
-            self.forget_dragged_plugin_panel();
-        }
-        if resized {
-            self.relayout();
-        }
+        self.adopt_state(state);
         if plugins_changed {
             self.refresh_plugins();
         }

@@ -181,13 +181,10 @@ impl Default for OutlineState {
 }
 
 impl OutlineState {
-    /// 恢复目录现场中记录的大纲展开状态与高度，不播过渡动画。
-    pub(in crate::app) fn restore(&mut self, open: bool, height: f32) {
+    /// 恢复目录现场中记录的大纲展开状态，不播过渡动画。
+    pub(in crate::app) fn restore(&mut self, open: bool) {
         self.open = open;
         self.motion = None;
-        if height > 0.0 {
-            self.height = height;
-        }
     }
 }
 

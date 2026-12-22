@@ -186,6 +186,8 @@ pub struct State {
     pub plugin_panel_width: Option<f32>,
     /// 调整过的插件收缩栏高度（逻辑像素）。所有窗口和目录共用，下次启动沿用。
     pub section_heights: BTreeMap<SessionSection, f32>,
+    /// 大纲和终端面板的大小。
+    pub panel_sizes: PanelSizes,
     /// 各类能预览的文件打开时的显示方式：键为种类（`markdown`、`svg`、`table`），值为
     /// `"split"`（分栏）或 `"preview"`（只看预览），没有记录的种类显示源代码。记录用户最近一次
     /// 在标签栏右端为该类文件选择的方式，下次启动沿用。
@@ -324,8 +326,6 @@ pub struct Session {
     pub sidebar_hidden: bool,
     /// 左侧文件树下方的大纲是否展开；没有记录过的目录为 `false`。
     pub outline_open: bool,
-    /// 左侧大纲展开时的高度（逻辑像素）；0 表示默认值。
-    pub outline_height: f32,
     /// 文件树下方展开着的插件收缩栏。
     pub sections: Vec<SessionSection>,
     /// 开着这个目录的窗口关闭时的大小和位置；没有记录时用 [`State::window`]。
@@ -340,7 +340,7 @@ pub struct Session {
     pub page_tabs: Vec<file_pages::PageTab>,
 }
 
-/// 现场里的终端面板：各标签的工作目录（按标签栏中的顺序）、正在看的标签、面板开着没有、大小。
+/// 现场里的终端面板：各标签的工作目录（按标签栏中的顺序）、正在看的标签、面板开着没有。
 ///
 /// 恢复标签、目录和最近的输出，里面的程序不恢复。
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -359,12 +359,6 @@ pub struct TerminalSession {
     pub active: usize,
     /// 面板是否展开。
     pub open: bool,
-    /// 面板在编辑区下面时的高度（逻辑像素），0 表示默认值。
-    pub height: f32,
-    /// 面板在编辑区右边时的宽度（逻辑像素），0 表示默认值。
-    pub width: f32,
-    /// 终端标签排在右侧时竖向列表的宽度（逻辑像素），0 表示默认值。
-    pub list_width: f32,
     /// 面板是否最大化（铺满编辑区）。
     pub maximized: bool,
     /// 另一侧面板的展开状态。
@@ -667,6 +661,7 @@ impl State {
         state.panel_width = widths::read(root, "panelWidth");
         state.plugin_panel_width = widths::read(root, "pluginPanelWidth");
         state.section_heights = sections::read_heights(root.get("sectionHeights"));
+        state.panel_sizes = PanelSizes::read(root);
         state.window = root
             .get("window")
             .and_then(Json::as_object)
@@ -907,6 +902,7 @@ impl State {
             let heights = sections::heights_json(&self.section_heights);
             fields.push(("sectionHeights", heights));
         }
+        fields.extend((self.panel_sizes.json()).map(|sizes| ("panelSizes", sizes)));
         if !self.preview_modes.is_empty() {
             let modes = self.preview_modes.iter();
             let modes = modes.map(|(kind, mode)| (kind.clone(), Json::String(mode.clone())));
@@ -1565,6 +1561,7 @@ mod rename;
 mod repositories;
 mod sections;
 mod session;
+mod sizes;
 mod terminal;
 mod widths;
 pub mod writer;
@@ -1579,6 +1576,7 @@ pub use repositories::SessionRepositories;
 use repositories::repositories_json;
 pub use sections::SessionSection;
 use session::read_session;
+pub use sizes::PanelSizes;
 use terminal::terminal_groups_json;
 pub use terminal::{TerminalEditor, TerminalGroup};
 

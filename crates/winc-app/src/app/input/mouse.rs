@@ -153,22 +153,8 @@ impl App {
                 | Drag::SectionDivider { .. }
                 | Drag::CommitDrawerDivider { .. }
         );
-        let persist_layout = matches!(
-            self.pointer.drag,
-            Drag::TerminalDivider { .. }
-                | Drag::TerminalListEdge { .. }
-                | Drag::OutlineDivider { .. }
-        );
         if matches!(self.pointer.drag, Drag::TerminalDivider { .. }) {
             self.terminal_dragging(false);
-        }
-        if matches!(self.pointer.drag, Drag::Splitter { .. }) {
-            self.remember_panel_width();
-        }
-        if matches!(self.pointer.drag, Drag::PluginPanelDivider { .. }) {
-            self.remember_plugin_panel_width();
-        }
-        if persist_layout {
             self.remember_session();
         }
         if matches!(self.pointer.drag, Drag::ImageResize) {

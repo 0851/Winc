@@ -63,8 +63,6 @@ impl App {
             bookmarks: bookmarks.then(|| self.pinned_bookmarks_file()).flatten(),
             bottom: panel(false),
             right: panel(true),
-            height: self.terminal.height,
-            width: self.terminal.width,
             tabs,
         })
     }
@@ -128,14 +126,6 @@ impl App {
             self.terminal.dock_mut(dock).maximized = panel.maximized;
             self.set_dock_open(dock, panel.open);
             self.terminal.dock_mut(dock).motion = None;
-        }
-        if let Some(session) = session {
-            if session.height > 0.0 {
-                self.terminal.height = session.height;
-            }
-            if session.width > 0.0 {
-                self.terminal.width = session.width;
-            }
         }
         // 现场里记成开着的空面板不打开；上一个目录的辅助标签关掉后空了的面板收起。
         self.collapse_empty_docks(false);

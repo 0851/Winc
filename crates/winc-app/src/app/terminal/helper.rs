@@ -366,7 +366,7 @@ impl App {
 
     /// 关掉终端模块：辅助进程连同里面的 shell 一起结束，面板收起。
     ///
-    /// 保留面板高度和检测到的 shell；后者与面板无关，设置中的「默认 Shell」菜单仍需列出。
+    /// 保留面板大小和检测到的 shell；后者与面板无关，设置中的「默认 Shell」菜单仍需列出。
     pub(crate) fn stop_terminal(&mut self) {
         self.clear_run_problems();
         let documents: Vec<_> = self
@@ -377,6 +377,8 @@ impl App {
             .collect();
         self.terminal = TerminalPanel {
             height: self.terminal.height,
+            width: self.terminal.width,
+            list_width: self.terminal.list_width,
             shells: std::mem::take(&mut self.terminal.shells),
             shells_detected: self.terminal.shells_detected,
             ..TerminalPanel::default()

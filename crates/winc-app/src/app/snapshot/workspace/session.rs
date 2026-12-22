@@ -604,3 +604,37 @@ fn switching_folders_recovers_file_edits_and_untitled_drafts() {
         std::fs::remove_dir_all(path).unwrap();
     }
 }
+
+/// 拖动调整的大纲和终端面板大小在切换目录后沿用，其他窗口读到新的状态时跟着改变。
+#[test]
+fn dragged_panel_sizes_apply_to_every_folder_and_window() {
+    let (dir, other) = (search_folder("panel-sizes"), search_folder("panel-sizes-2"));
+    let mut app = app_with(&dir.join("src/main.rs"), false);
+    let mut second = app_with(&dir.join("src/main.rs"), false);
+    app.panels.outline.open = true;
+    app.relayout();
+    let size = app.panels.outline.height;
+    app.pointer.drag = Drag::OutlineDivider { start: 0.0, size };
+    app.drag_outline_divider(0.0, size, 40.0);
+    app.drop_drags();
+    app.terminal.height = 222.0;
+    app.pointer.drag = Drag::TerminalDivider {
+        dock: crate::app::terminal::Dock::Primary,
+        start: 0.0,
+        size: 222.0,
+    };
+    app.drop_drags();
+    let sizes = app.state.panel_sizes;
+    assert_eq!((sizes.outline, sizes.terminal_height), (size - 40.0, 222.0));
+
+    app.switch_folder(&other);
+    assert_eq!(app.panels.outline.height, size - 40.0);
+    assert_eq!(app.terminal.height, 222.0);
+
+    second.adopt_state(app.state.clone());
+    assert_eq!(second.panels.outline.height, size - 40.0);
+    assert_eq!(second.terminal.height, 222.0);
+    for path in [dir, other] {
+        std::fs::remove_dir_all(path).unwrap();
+    }
+}

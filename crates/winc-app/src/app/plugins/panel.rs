@@ -101,13 +101,9 @@ impl App {
         self.update_state(move |state| state.plugin_panel_width = Some(width));
     }
 
-    /// 改用状态文件里记下的宽度，正在拖动时不改。
+    /// 改用状态文件里记下的宽度。
     pub(in crate::app) fn forget_dragged_plugin_panel(&mut self) {
-        let dragging = matches!(
-            self.pointer.drag,
-            crate::app::Drag::PluginPanelDivider { .. }
-        );
-        if let Some(plugins) = self.plugins.as_mut().filter(|_| !dragging) {
+        if let Some(plugins) = self.plugins.as_mut() {
             plugins.pages.panel.width = 0.0;
         }
     }

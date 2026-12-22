@@ -23,6 +23,7 @@ pub(super) mod folders;
 pub(super) mod global;
 pub(super) mod loading;
 pub(super) mod outline;
+mod panel_sizes;
 pub(crate) mod panes;
 pub(crate) mod picker;
 pub(super) mod places;
