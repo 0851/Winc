@@ -193,6 +193,8 @@ impl App {
     }
 
     /// 排版完成后，若有属于该文档的待跳转标题（见 [`App::open_markdown_file`]），滚动到该标题。
+    ///
+    /// 标题收起时先展开，下一次排版后再滚动。仍有块沿用旧的排版结果时，等待全部排完。
     pub(crate) fn scroll_to_pending_anchor(&mut self) {
         let md = &mut self.preview.markdown;
         let Some((id, anchor, from)) = (md.pending_anchor).take_if(|(id, ..)| md.doc == Some(*id))
@@ -200,10 +202,15 @@ impl App {
             return;
         };
         let Some(y) = crate::app::preview::markdown::laid::anchor_top(self, &anchor) else {
-            self.flash(t!("preview-markdown-heading-not-found"));
+            if self.preview.markdown.catch_up.pending || self.open_around_anchor(id, &anchor) {
+                self.preview.markdown.pending_anchor = Some((id, anchor, from));
+            } else {
+                self.flash(t!("preview-markdown-heading-not-found"));
+            }
             return;
         };
-        self.jump_markdown_from(from, y, |app| app.land_markdown_at(y));
+        let to = self.anchor_scroll(&anchor, y);
+        self.jump_markdown_from(from, y, |app| app.land_markdown_at(to));
         // 从其他文档打开：目标标题就是该文档在位置历史中的阅读位置。
         if from.is_none() {
             self.track_navigation();
@@ -374,8 +381,7 @@ impl App {
             }
             return;
         };
-        let lower = anchor.to_lowercase();
-        if !(lower.starts_with("fn-") || lower.starts_with("fnref-")) {
+        if !is_footnote(anchor) {
             self.jump_markdown(top, |app| {
                 // 书中不用过渡：过渡中的滚动会被当成用户滚动，不再对齐。
                 if app.hold_book_at(top) {
@@ -387,10 +393,19 @@ impl App {
             });
             return;
         }
-        let to = top - self.preview.markdown.area.h / 3.0;
+        let to = self.anchor_scroll(anchor, top);
         self.jump_markdown(top, |app| app.glide_pane_to(ScrollTarget::Markdown, to));
         let clock = self.clock(crate::app::animation::TOC_FLASH);
         self.preview.markdown.anchor_flash = clock.map(|clock| ((top, height), clock));
+    }
+
+    /// 返回跳转到上边缘为 `top` 的锚点 `anchor` 时的滚动位置（见 [`App::jump_to_anchor`]）。
+    fn anchor_scroll(&self, anchor: &str, top: f32) -> f32 {
+        if is_footnote(anchor) {
+            top - self.preview.markdown.area.h / 3.0
+        } else {
+            top
+        }
     }
 
     /// 将预览滚动到 `y`，分栏时源代码随之滚动到对应位置。
@@ -536,6 +551,12 @@ impl App {
         self.preview.markdown.scroll_to(y);
         self.preview.markdown.synced = Some(now);
     }
+}
+
+/// 锚点 `anchor` 是否指向脚注或脚注引用。
+fn is_footnote(anchor: &str) -> bool {
+    let lower = anchor.to_lowercase();
+    lower.starts_with("fn-") || lower.starts_with("fnref-")
 }
 
 /// 分栏滚动的双向映射，两侧共用同一组块位置和末屏补偿。

@@ -49,6 +49,7 @@ mod slice;
 mod table;
 mod words;
 
+pub use block::closed_around;
 pub use code::runs_in_terminal;
 pub use memo::Memo;
 pub use memo::{key as memo_key, shift};
@@ -1377,14 +1378,19 @@ fn details_id(block: &Block) -> u64 {
     memo::key(|h| block.hash(h))
 }
 
+/// 返回折叠块、高图的开合标识：由内容哈希 `base`、顶层块的重复序号 `repeat` 和块中的出现次数
+/// 得出，并在 `toggles` 中计数。
+fn toggle_key(base: u64, repeat: u32, toggles: &mut HashMap<u64, u32>) -> u64 {
+    let n = toggles.entry(base).or_default();
+    let id = memo::key(|h| (base, repeat, *n).hash(h));
+    *n += 1;
+    id
+}
+
 impl Cx<'_, '_> {
-    /// 返回折叠块、高图的开合标识：由内容哈希 `base`、顶层块的重复序号和块中的出现次数得出。
+    /// 返回当前顶层块中内容哈希为 `base` 的折叠块、高图的开合标识（见 [`toggle_key`]）。
     pub(crate) fn toggle_id(&mut self, base: u64) -> u64 {
-        let repeat = self.repeat;
-        let n = self.toggles.entry(base).or_default();
-        let id = memo::key(|h| (base, repeat, *n).hash(h));
-        *n += 1;
-        id
+        toggle_key(base, self.repeat, &mut self.toggles)
     }
 }
 
