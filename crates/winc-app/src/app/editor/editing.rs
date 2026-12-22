@@ -80,6 +80,13 @@ impl App {
     }
 
     /// 返回竖向括号对引导线的显示方式。
+    /// 编辑区缩进参考线的显示方式（`editor.indentGuides`，默认显示全部）。
+    pub(crate) fn indent_guides(&self) -> winc_config::BracketGuides {
+        self.config
+            .indent_guides
+            .unwrap_or(winc_config::BracketGuides::All)
+    }
+
     pub(crate) fn bracket_pair_guides(&self) -> winc_config::BracketGuides {
         self.config.bracket_pair_guides.unwrap_or_default()
     }

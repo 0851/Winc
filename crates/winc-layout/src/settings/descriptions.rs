@@ -88,6 +88,7 @@ impl Setting {
             Setting::DiffIndentHeuristic => Some(t!("settings-diff-indent-heuristic-desc")),
             Setting::RenderWhitespace => Some(t!("settings-render-whitespace-desc")),
             Setting::BracketColorization => Some(t!("settings-bracket-colorization-desc")),
+            Setting::IndentGuides => Some(t!("settings-indent-guides-desc")),
             Setting::BracketGuides => Some(t!("settings-bracket-guides-desc")),
             Setting::BracketGuidesHorizontal => Some(t!("settings-bracket-guides-horizontal-desc")),
             Setting::HighlightActiveBracketPair => {

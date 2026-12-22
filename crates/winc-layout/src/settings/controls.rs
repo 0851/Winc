@@ -275,6 +275,7 @@ impl Setting {
             | Setting::DefaultLanguage
             | Setting::Zoom
             | Setting::RenderWhitespace
+            | Setting::IndentGuides
             | Setting::BracketGuides
             | Setting::BracketGuidesHorizontal
             | Setting::VimClipboard
