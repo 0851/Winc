@@ -1166,6 +1166,7 @@ impl App {
                 let mut menu = vec![
                     MenuEntry::Item(MenuCommand::LogCherryPick, pickable),
                     MenuEntry::Item(MenuCommand::LogSquashCommits, enabled),
+                    MenuEntry::Item(MenuCommand::LogDropCommit, enabled),
                 ];
                 if oids.len() == 2 {
                     menu.extend([

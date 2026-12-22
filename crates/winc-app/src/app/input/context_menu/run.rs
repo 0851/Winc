@@ -81,6 +81,9 @@ impl App {
                 MenuCommand::LogSquashCommits if self.log_commits_squashable(&oids) => {
                     self.start_squash_commits(oids)
                 }
+                MenuCommand::LogDropCommit if self.log_commits_squashable(&oids) => {
+                    self.start_drop_commits(oids)
+                }
                 MenuCommand::LogCompareCommits => self.compare_log_commits(&oids),
                 _ => {}
             },

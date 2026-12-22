@@ -296,6 +296,15 @@ impl App {
                 };
                 MenuLabel::plain(&t!("menu-log-squash-count", count = count))
             }
+            MenuCommand::LogDropCommit => {
+                let target = self.overlays.context_menu.as_ref().map(|m| &m.target);
+                match target {
+                    Some(MenuTarget::LogCommits(oids)) => {
+                        MenuLabel::plain(&t!("menu-log-drop-count", count = oids.len()))
+                    }
+                    _ => MenuLabel::plain(command.label()),
+                }
+            }
             MenuCommand::LogCheckout | MenuCommand::LogCherryPick | MenuCommand::LogNewWorktree => {
                 self.log_commit_label(command)
             }
