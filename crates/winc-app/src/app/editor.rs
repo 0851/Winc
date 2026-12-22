@@ -45,6 +45,9 @@ pub(crate) struct EditorCaches {
     pub(in crate::app) line_widths: editor::editing::LineWidths,
     /// 滚动条上标出的光标所在词的缓存。
     pub(crate) ruler_cache: Option<crate::view::RulerCache>,
+    /// 光标所在的词在文件中是否不止出现一次（按窗格分存）。
+    pub(crate) word_cache:
+        std::collections::HashMap<winc_editor::panes::PaneId, crate::view::WordCache>,
     /// 高亮状态是否尚未推算到可见区域，或括号对尚未分析完；为真时需要再绘制一帧。
     pub highlight_pending: bool,
     /// 光标旁括号的配对结果缓存（按窗格分存）。
