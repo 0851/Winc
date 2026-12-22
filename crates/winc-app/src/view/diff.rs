@@ -41,7 +41,7 @@ use crate::app::vim::CaretShape;
 use crate::app::{DIFF_TEXT_PAD, DiffParts, DiffTarget, Focus, HunkKind};
 use crate::icons::Direction;
 pub(in crate::view) use ribbon::draw_ribbon;
-use winc_layout::{DIFF_LANES, Ruler, editor_content_height};
+use winc_layout::{DIFF_LANES, DIFF_RULER_MIN, Ruler, editor_content_height};
 
 /// 中间一栏勾选框的边长（逻辑像素）；「»」按钮的图标尺寸相同，左右成对。
 const DIFF_BUTTON: f32 = 13.0;
@@ -1250,7 +1250,7 @@ pub(super) fn mark_hunk(
             continue;
         }
         let rows = (base + span.start).floor() as usize..(base + span.end).ceil() as usize;
-        ruler.mark(frame, DIFF_LANES[side], rows, colors[side]);
+        ruler.mark_min(frame, DIFF_LANES[side], rows, DIFF_RULER_MIN, colors[side]);
     }
 }
 
