@@ -141,8 +141,18 @@ impl App {
 
     /// 标签 `id` 的菜单中比较的几项：与当前标签比较（只有一个标签时没有；`id` 就是当前标签时不可用），
     /// 以及「与其他标签比较」子菜单，列出 `id` 和当前标签以外能比较的标签（没有时不出现）。
-    pub(in crate::app) fn compare_tab_entries(&self, id: DocumentId) -> Vec<MenuEntry> {
+    ///
+    /// `targets` 是菜单作用的标签的下标，正好是两个能比较的标签时，只有比较这两个标签的一项。
+    pub(in crate::app) fn compare_tab_entries(
+        &self,
+        id: DocumentId,
+        targets: &[usize],
+    ) -> Vec<MenuEntry> {
         let docs = self.editor.tabs();
+        if targets.len() == 2 && targets.iter().all(|&i| comparable(&docs[i])) {
+            let compare = MenuEntry::Item(MenuCommand::CompareFiles, true);
+            return vec![MenuEntry::Separator, compare];
+        }
         let active = self
             .editor
             .active()
