@@ -169,3 +169,45 @@ fn related_file_results_require_the_original_pane_and_document() {
     assert!(superseded.send(Some(path)).is_err());
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+/// 启用预览标签时，文件树中按空格（`PreviewSelected`）以预览标签打开并保持焦点在文件树，
+/// 再按回车（`OpenSelected`）转为普通标签并进入编辑区；未启用时按空格打开普通标签。
+#[test]
+fn preview_selected_uses_preview_tab_when_enabled() {
+    use winc_keymap::Action;
+    let dir = sample_folder("tree-space-preview");
+    let mut app = app_with(&dir, true);
+    app.config.preview_on_click = Some(true);
+    app.focus = Focus::Tree;
+
+    let first = row_of(&app, "a.txt");
+    app.editor.workspace.as_mut().unwrap().select(Some(first));
+    assert!(app.run_action(Action::PreviewSelected));
+    assert_eq!(app.editor.active().unwrap().name(), "a.txt");
+    assert_eq!(app.preview_index(), app.editor.active);
+    assert_eq!(app.focus, Focus::Tree);
+
+    let second = row_of(&app, "Cargo.toml");
+    app.editor.workspace.as_mut().unwrap().select(Some(second));
+    assert!(app.run_action(Action::PreviewSelected));
+    assert_eq!(app.editor.tab_count(), 1);
+    assert_eq!(app.editor.active().unwrap().name(), "Cargo.toml");
+    assert_eq!(app.preview_index(), app.editor.active);
+    assert_eq!(app.focus, Focus::Tree);
+
+    assert!(app.run_action(Action::OpenSelected));
+    assert!(app.preview_index().is_none());
+    assert_eq!(app.focus, Focus::Editor);
+
+    app.config.preview_on_click = Some(false);
+    app.focus = Focus::Tree;
+    let third = row_of(&app, "Dockerfile");
+    app.editor.workspace.as_mut().unwrap().select(Some(third));
+    assert!(app.run_action(Action::PreviewSelected));
+    assert_eq!(app.editor.tab_count(), 2);
+    assert_eq!(app.editor.active().unwrap().name(), "Dockerfile");
+    assert!(app.preview_index().is_none());
+    assert_eq!(app.focus, Focus::Tree);
+
+    std::fs::remove_dir_all(dir).unwrap();
+}
