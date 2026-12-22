@@ -91,6 +91,7 @@ impl Document {
             .as_deref()
             .and_then(crate::file_name)
             .map(std::borrow::Cow::into_owned)
+            .or_else(|| self.untitled_name.clone())
         else {
             return false;
         };
