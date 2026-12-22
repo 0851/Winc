@@ -268,6 +268,8 @@ pub(super) fn command_label(command: MenuCommand) -> &'static str {
         MenuCommand::CommitNoVerify => t!("menu-commit-no-verify"),
         MenuCommand::TreeRefresh => t!("workspace-tree-tool-refresh"),
         MenuCommand::TreeCollapseAll => t!("menu-tree-collapse-all"),
+        MenuCommand::ToggleOpenEditors => t!("workspace-open-editors"),
+        MenuCommand::ToggleOutlineSection => t!("workspace-outline-title"),
         MenuCommand::TreeLocate => t!("menu-tree-locate"),
         MenuCommand::TreeFilter => t!("menu-tree-filter"),
         MenuCommand::SelectAll => t!("cmd-select-all"),

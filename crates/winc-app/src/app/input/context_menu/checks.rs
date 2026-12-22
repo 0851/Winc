@@ -133,6 +133,12 @@ impl App {
         if command == MenuCommand::CommitFix {
             return Some(self.state.commit_fix);
         }
+        if command == MenuCommand::ToggleOpenEditors {
+            return Some(self.panels.open_editors.visible);
+        }
+        if command == MenuCommand::ToggleOutlineSection {
+            return Some(self.config.outline != Some(false));
+        }
         if command == MenuCommand::TerminalMaximize {
             return Some(self.terminal.dock(self.terminal_action_dock()).maximized);
         }

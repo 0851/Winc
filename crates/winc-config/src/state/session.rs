@@ -126,6 +126,10 @@ pub(super) fn session_json(session: &Session) -> Json {
         let files = session.pinned.iter().map(&path);
         items.push(("pinned", Json::Array(files.collect())));
     }
+    if !session.recent_files.is_empty() {
+        let files = session.recent_files.iter().map(&path);
+        items.push(("recentFiles", Json::Array(files.collect())));
+    }
     items.extend(chosen_json(&session.languages).map(|json| ("languages", json)));
     items.extend(chosen_json(&session.encodings).map(|json| ("encodings", json)));
     if !session.lsp_origins.is_empty() {
@@ -148,6 +152,9 @@ pub(super) fn session_json(session: &Session) -> Json {
     }
     if session.outline_open {
         items.push(("outlineOpen", Json::Bool(true)));
+    }
+    if session.open_editors {
+        items.push(("openEditors", Json::Bool(true)));
     }
     if session.outline_height > 0.0 {
         items.push((
@@ -316,6 +323,20 @@ pub(super) fn read_session(
     .filter_map(Json::as_str)
     .map(PathBuf::from)
     .collect();
+    let mut recent_files = Vec::new();
+    for path in (s
+        .get("recentFiles")
+        .and_then(Json::as_array)
+        .into_iter()
+        .flatten())
+    .filter_map(Json::as_str)
+    .filter(|p| !p.is_empty())
+    .map(PathBuf::from)
+    {
+        if !recent_files.contains(&path) && recent_files.len() < super::MAX_RECENT_FILES {
+            recent_files.push(path);
+        }
+    }
     Some(Session {
         folder,
         tabs,
@@ -338,6 +359,7 @@ pub(super) fn read_session(
         project: s.get("project").and_then(Json::as_str).map(PathBuf::from),
         sidebar_hidden: (s.get("sidebarHidden").and_then(Json::as_bool)).unwrap_or(false),
         outline_open: (s.get("outlineOpen").and_then(Json::as_bool)).unwrap_or(false),
+        open_editors: (s.get("openEditors").and_then(Json::as_bool)).unwrap_or(false),
         outline_height: (s.get("outlineHeight").and_then(Json::as_number))
             .filter(|n| n.is_finite() && *n > 0.0)
             .map_or(0.0, |n| n as f32),
@@ -349,6 +371,7 @@ pub(super) fn read_session(
             .into_iter()
             .map(|(file, root)| (file, PathBuf::from(root)))
             .collect(),
+        recent_files,
     })
 }
 

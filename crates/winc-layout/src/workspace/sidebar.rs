@@ -45,37 +45,27 @@ impl TreeTool {
 pub const TREE_NAME_MIN: f32 = 48.0;
 
 /// 返回文件树工具栏的按钮布局：位于项目名所在行的右端，从左到右依次是新建文件、新建目录、刷新、
-/// 全部折叠、定位。
+/// 全部折叠、定位，最右端固定为「⋯」菜单按钮（含视图开关及收起的工具）。
 ///
-/// 放不下时从右向左收起：留下的按钮仍然显示，收起的按钮移入「⋯」菜单。返回留下的按钮（从左到右）
-/// 和「⋯」按钮的位置，全部放得下时后者为 `None`。`name_right` 是项目名和箭头的右边界，
-/// 工具栏不会越过该边界。
+/// 放不下时从右向左收起：留下的按钮仍然显示，收起的按钮移入「⋯」菜单。`name_right` 是项目名
+/// 和箭头的右边界，工具栏不会越过该边界。
 pub fn tree_tools(header: Rect, name_right: f32) -> (Vec<(Rect, TreeTool)>, Option<Rect>) {
     let right = header.right() - 8.0;
-    // 可容纳的按钮数；有按钮被收起时，其中一格留给「⋯」，刚好全部放下时不显示「⋯」。
-    let room = ((right - name_right + BUTTON_GAP) / (BUTTON_SMALL + BUTTON_GAP))
-        .floor()
-        .max(0.0) as usize;
+    let room = ((right - name_right) / BUTTON_SMALL).floor().max(0.0) as usize;
     let all = TreeTool::ALL.len();
     let button = |i, count| toolbar_button(header, right, i, count);
-
-    if room >= all {
-        let buttons = (0..all)
-            .map(|i| (button(i, all), TreeTool::ALL[i]))
-            .collect();
-        return (buttons, None);
-    }
 
     if room == 0 {
         return (Vec::new(), None);
     }
 
-    // 最右侧一格留给「⋯」，其余各格按顺序留给最靠前的按钮。
-    let kept = room - 1;
+    // 最右侧一格始终留给「⋯」，其余各格按顺序留给最靠前的按钮。
+    let kept = (room - 1).min(all);
+    let total = kept + 1;
     let buttons = (0..kept)
-        .map(|i| (button(i, room), TreeTool::ALL[i]))
+        .map(|i| (button(i, total), TreeTool::ALL[i]))
         .collect();
-    (buttons, Some(button(kept, room)))
+    (buttons, Some(button(kept, total)))
 }
 
 /// 返回收起动画途中文件树工具栏的绘制位置：`shown` 是各工具（按 [`TreeTool::ALL`] 的顺序）
@@ -90,7 +80,7 @@ pub fn folding_tools(
     more: f32,
 ) -> (Vec<(Rect, TreeTool, f32)>, Option<Rect>) {
     let right = header.right() - 8.0;
-    let step = BUTTON_SMALL + BUTTON_GAP;
+    let step = BUTTON_SMALL;
     let y = header.y + (header.h - BUTTON_SMALL) / 2.0;
 
     let mut cursor = right - more * step;
@@ -100,7 +90,7 @@ pub fn folding_tools(
             continue;
         }
         cursor -= shown[i] * step;
-        let rect = Rect::new(cursor + BUTTON_GAP, y, BUTTON_SMALL, BUTTON_SMALL);
+        let rect = Rect::new(cursor, y, BUTTON_SMALL, BUTTON_SMALL);
         tools.push((rect, tool, shown[i]));
     }
     tools.reverse();
@@ -110,10 +100,9 @@ pub fn folding_tools(
 }
 
 /// 返回右对齐于 `right` 的一排 `count` 个工具栏按钮中第 `i` 个（从 0 起）的位置，在 `bar`
-/// 内垂直居中。
+/// 内垂直居中，间距与 Git 侧栏工具栏保持一致（相邻紧排，每格 `BUTTON_SMALL`）。
 pub(crate) fn toolbar_button(bar: Rect, right: f32, i: usize, count: usize) -> Rect {
-    let step = BUTTON_SMALL + BUTTON_GAP;
-    let x = right - (count - i) as f32 * step + BUTTON_GAP;
+    let x = right - (count - i) as f32 * BUTTON_SMALL;
     let y = bar.y + (bar.h - BUTTON_SMALL) / 2.0;
     Rect::new(x, y, BUTTON_SMALL, BUTTON_SMALL)
 }

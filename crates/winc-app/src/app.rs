@@ -100,6 +100,7 @@ pub use workspace::file_drop::DropZone;
 pub use workspace::files::{Pick, PlaceholderAction, TabBar, TabHit};
 pub(crate) use workspace::global::ResultOverflow;
 pub use workspace::global::{GlobalSearch, ResultRow};
+pub use workspace::open_editors::OpenEditorTarget;
 pub(crate) use workspace::outline::{
     OUTLINE_GAP, OUTLINE_TOP, has_children as outline_has_children,
 };
@@ -1347,6 +1348,13 @@ impl App {
         self.overlays.tooltip.pointer_x = self.mouse().0;
         self.overlays.tooltip.shown = false;
         self.request_redraw();
+    }
+
+    /// 立即取消待显示和已显示的悬停提示（点击鼠标、弹出菜单等交互时调用）。
+    pub(in crate::app) fn dismiss_tooltip(&mut self) {
+        self.overlays.tooltip.since = None;
+        self.overlays.tooltip.shown = false;
+        self.overlays.tooltip.leaving = None;
     }
 
     /// 结束所有进行中的拖动。

@@ -146,6 +146,8 @@ pub struct Hits {
     pub(crate) tabs: Vec<TabHit>,
     /// 绘制时记下的可点击位置。
     pub(crate) outline: Vec<(Rect, OutlineTarget)>,
+    /// 「已打开的编辑器」绘制时记下的可点击位置。
+    pub(crate) open_editors: Vec<(Rect, OpenEditorTarget)>,
     /// 调试面板中的可点击区域，绘制时更新。
     pub(crate) debug: Vec<(Rect, debug::DebugHit)>,
     /// 问题面板中各条诊断的位置，绘制时更新。
@@ -283,6 +285,7 @@ impl Hits {
             picker_parts,
             tabs,
             outline,
+            open_editors,
             debug,
             problems,
             log,
@@ -367,6 +370,7 @@ impl Hits {
         picker_parts.clear();
         tabs.clear();
         outline.clear();
+        open_editors.clear();
         debug.clear();
         problems.clear();
         log.clear();

@@ -22,6 +22,7 @@ pub(super) mod files;
 pub(super) mod folders;
 pub(super) mod global;
 pub(super) mod loading;
+pub(super) mod open_editors;
 pub(super) mod outline;
 pub(crate) mod panes;
 pub(crate) mod picker;
@@ -139,4 +140,6 @@ pub(crate) struct Panels {
     pub global: GlobalSearch,
     /// 文件视图底部大纲的状态。
     pub outline: OutlineState,
+    /// 文件视图顶部「已打开的编辑器」面板的状态。
+    pub open_editors: open_editors::OpenEditorsState,
 }

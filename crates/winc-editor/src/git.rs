@@ -593,7 +593,7 @@ fn git_dir(root: &Path) -> Option<PathBuf> {
 
 /// 仓库共用的 `git` 目录：工作树（`git worktree`）的 `.git` 文件指向它自己的目录，hooks、
 /// 各工作树的记录（`worktrees/`）在那里的 `commondir` 所指的目录里。
-fn git_common_dir(root: &Path) -> Option<PathBuf> {
+pub fn git_common_dir(root: &Path) -> Option<PathBuf> {
     let dir = git_dir(root)?;
     Some(trust::common_dir(&dir).unwrap_or(dir))
 }

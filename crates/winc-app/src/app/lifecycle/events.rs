@@ -1121,15 +1121,18 @@ impl App {
         let delay = self.tooltip_delay();
         let tooltip_at = self.overlays.tooltip.since.map(|since| since + delay);
 
-        if self.pointer.hover.has_tooltip() && !self.overlays.tooltip.shown {
-            let show = tooltip_at.is_none_or(|at| now >= at);
-
-            if show {
+        if self.pointer.hover.has_tooltip()
+            && !self.overlays.tooltip.shown
+            && self.popup().is_none()
+            && !self.overlays.has_native_menu()
+            && let Some(at) = tooltip_at
+        {
+            if now >= at {
                 self.overlays.tooltip.shown = true;
                 self.request_inline_blame_preview(now);
                 self.request_redraw();
             } else {
-                earliest(&mut wake, tooltip_at);
+                earliest(&mut wake, Some(at));
             }
         }
 

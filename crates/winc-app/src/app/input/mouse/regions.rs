@@ -31,6 +31,14 @@ impl App {
             return Some(Hover::ProjectName);
         }
 
+        // 文件视图顶部的「已打开的编辑器」：分隔条由 `Target::Splitter` 处理。
+        if self.layout.open_editors.contains(x, y) {
+            if self.panels.sidebar.visible && self.layout.splitter.contains(x, y) {
+                return None;
+            }
+            return Some(hit(&self.hits.open_editors, x, y).map_or(Hover::None, Hover::OpenEditor));
+        }
+
         // 文件视图底部的大纲：按绘制时记下的位置找；分隔条由 `Target::Splitter` 处理。
         if self.layout.outline.contains(x, y) {
             if self.panels.sidebar.visible && self.layout.splitter.contains(x, y) {
@@ -521,6 +529,16 @@ impl App {
         }
         if self.hits.project.contains(x, y) {
             self.open_project_menu();
+            return true;
+        }
+
+        if self.layout.open_editors.contains(x, y) {
+            if self.panels.sidebar.visible && self.layout.splitter.contains(x, y) {
+                return false;
+            }
+            if let Some(target) = hit(&self.hits.open_editors, x, y) {
+                self.press_open_editors(target);
+            }
             return true;
         }
 

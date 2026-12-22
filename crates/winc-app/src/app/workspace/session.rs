@@ -368,9 +368,17 @@ impl App {
         let session = self.state.session_for(&root).cloned();
         self.restore_group(session.as_ref());
         self.add_idea_modules(&root);
-        if let Some(session) = session.as_ref() {
-            self.restore_lsp_origins(&session.lsp_origins);
-        }
+        self.restore_session_extras(session.as_ref());
+    }
+
+    /// 恢复会话里的附加状态：LSP 来源映射、工作区最近文件与「已打开的编辑器」面板开关。
+    fn restore_session_extras(&mut self, session: Option<&winc_config::Session>) {
+        let Some(session) = session else {
+            return;
+        };
+        self.restore_lsp_origins(&session.lsp_origins);
+        self.restore_recent_files(&session.recent_files);
+        self.panels.open_editors.visible = session.open_editors;
     }
 
     /// 是否正在后台读取备份、还没有恢复打开的目录的标签；这时编辑区显示正在恢复。
@@ -399,9 +407,7 @@ impl App {
         let restored = restore_prepared(&mut self.editor, session.as_ref(), prepared);
         self.reveal_restored();
         self.adopt_restored(restored);
-        if let Some(session) = session.as_ref() {
-            self.restore_lsp_origins(&session.lsp_origins);
-        }
+        self.restore_session_extras(session.as_ref());
         if session
             .as_ref()
             .is_some_and(|session| session.sidebar_hidden)
@@ -520,6 +526,7 @@ impl App {
         self.panels.tree.motion = None;
         self.panels.tree.scroll = 0.0;
         self.panels.tree.scroll_x = 0.0;
+        self.history.files.clear();
         self.history.closed.clear();
         self.jumps.navigation.clear();
         // 旧目录的标签都已关闭时立即解除本窗口对旧目录语言服务器的占用，不再等到空闲超时。
@@ -724,6 +731,7 @@ impl App {
         }
         let sidebar_hidden = !self.panels.sidebar.visible;
         let outline_open = self.panels.outline.open;
+        let open_editors = self.panels.open_editors.visible;
         let outline_height = self.panels.outline.height;
         let locked = (self.editor.documents.iter()).filter(|doc| doc.is_locked());
         let readonly = locked.filter_map(|doc| doc.path.clone()).collect();
@@ -746,6 +754,16 @@ impl App {
         let earlier = self.state.session_for(&folder).and_then(|s| s.window);
         let window = self.window_frame_now().or(earlier);
         let lsp_origins = self.lsp.session_origins(&self.editor);
+        let recent_files = if self.records_recent_files() {
+            self.history
+                .files
+                .iter()
+                .filter(|path| self.folder_root(path).is_some())
+                .cloned()
+                .collect()
+        } else {
+            Vec::new()
+        };
         self.update_state(move |state| {
             places::record(state, &places);
             state.remember_files(&files);
@@ -782,12 +800,14 @@ impl App {
                 readonly_all,
                 sidebar_hidden,
                 outline_open,
+                open_editors,
                 outline_height,
                 window,
                 panes,
                 repositories,
                 aux,
                 lsp_origins,
+                recent_files,
             });
         });
     }

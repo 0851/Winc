@@ -945,7 +945,7 @@ impl App {
             || (places.kind == PlacesKind::JumpHistory && place.path.as_os_str().is_empty())
         {
             self.open_bookmark(first, &place.path, place.line);
-        } else if places.beside {
+        } else if places.beside || self.pointer.modifiers.alt_key() {
             self.open_place_beside(&place, &places.name);
         } else {
             self.open_place(&place, &places.name);
