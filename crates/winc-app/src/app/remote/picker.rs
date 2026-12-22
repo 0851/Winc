@@ -594,16 +594,27 @@ impl App {
             listed.insert(at, target.as_str().to_owned());
             kept.push(target.as_str().to_owned());
         }
-        for host in super::hosts() {
-            kept.push(host.to_owned());
-            if !listed.iter().any(|known| known == host) {
-                listed.push(host.to_owned());
+        // WSL 的发行版在配置里的主机之前。
+        let distros = crate::system::wsl_distributions().iter();
+        let distros = distros.filter_map(|distro| Some(Target::wsl(distro)?.as_str().to_owned()));
+        for host in distros.chain(super::hosts().iter().map(|host| host.to_string())) {
+            if !listed.contains(&host) {
+                listed.push(host.clone());
             }
+            kept.push(host);
         }
         for host in &listed {
-            let Some(target) = Target::new(host).filter(|_| fits(host)) else {
+            let Some(target) = Target::new(host) else {
                 continue;
             };
+            let distro = target.distro();
+            let title = distro.map_or_else(
+                || host.clone(),
+                |distro| t!("workspace-remote-wsl-connected", distro = distro),
+            );
+            if !fits(host) && !fits(&title) {
+                continue;
+            }
             // 只标出已连接的主机；选中一行后可用的按键写在行尾，不在每一行重复说明。
             let detail = if winc_backend::remote::is_connected(&target) {
                 t!("workspace-picker-remote-connected")
@@ -611,11 +622,11 @@ impl App {
                 ""
             };
             rows.push(Row {
-                title: host.clone(),
+                title,
                 detail: detail.to_owned(),
                 icon: RowIcon::Host,
                 removable: !kept.contains(host),
-                hint: (!target.is_container()).then(|| t!("workspace-picker-remote-hint-edit")),
+                hint: (target.is_ssh()).then(|| t!("workspace-picker-remote-hint-edit")),
                 action: RowAction::Host(target),
             });
         }
@@ -708,10 +719,10 @@ impl App {
         if host.is_none() {
             let mut ssh_hosts: Vec<Target> = winc_backend::remote::connected()
                 .into_iter()
-                .filter(|target| !target.is_container())
+                .filter(Target::is_ssh)
                 .collect();
             for name in super::hosts() {
-                if let Some(target) = Target::new(name).filter(|t| !t.is_container())
+                if let Some(target) = Target::new(name).filter(Target::is_ssh)
                     && !ssh_hosts.contains(&target)
                 {
                     ssh_hosts.push(target);
@@ -1002,11 +1013,11 @@ impl App {
     }
 
     /// 关闭面板，在连接对话框中填上 `target`；`start` 为真时立即开始连接，否则留给用户修改。
-    /// 容器目标直接发起连接，不经过 SSH 主机/端口输入框。
+    /// 容器和 WSL 目标直接发起连接，不经过 SSH 主机/端口输入框。
     fn connect_from_picker(&mut self, target: &Target, start: bool) {
         self.set_dialog_after();
         self.close_picker();
-        if target.is_container() {
+        if !target.is_ssh() {
             let after = self.remote.dialog_after;
             self.remote_open(target.clone(), String::new(), after);
             return;
@@ -1109,7 +1120,7 @@ impl App {
             Stage::Hosts => {
                 let edited = match (key, row.map(|row| &row.action)) {
                     (Key::Named(NamedKey::Tab), Some(RowAction::Host(target)))
-                        if !target.is_container() =>
+                        if target.is_ssh() =>
                     {
                         target.clone()
                     }

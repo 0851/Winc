@@ -18,6 +18,7 @@ mod terminal;
 #[cfg(test)]
 mod tests;
 mod wire;
+mod wsl;
 
 use std::cell::Cell;
 use std::collections::HashMap;

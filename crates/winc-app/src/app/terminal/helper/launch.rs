@@ -303,8 +303,9 @@ pub(super) fn windows_launch(
     }
 }
 
-/// 返回在远端目标 `at`（SSH 主机、本机 Docker 容器或远端 Docker 容器）上执行 `command` 的启动方式；
-/// `tty` 为真时分配伪终端（`ssh -t` / `docker exec -it`），为假时按非交互管道运行（`ssh -T` / `docker exec -i`）。
+/// 返回在远端目标 `at`（SSH 主机、本机或远端的 Docker 容器、WSL 发行版）上执行 `command` 的启动
+/// 方式。`tty` 为真时分配伪终端（`ssh -t`、`docker exec -it`），为假时按非交互管道运行（`ssh -T`、
+/// `docker exec -i`）。
 /// 分配伪终端时可能改为经编辑器的连接运行，见 [`uses_connection`]。
 pub(in crate::app::terminal) fn remote_command_launch(
     at: &winc_backend::Location,
@@ -353,6 +354,18 @@ pub(in crate::app::terminal) fn remote_command_launch(
                 cwd: Vec::new(),
                 remote: None,
             },
+        };
+    }
+    if let Some(distro) = at.target.distro() {
+        return Launch {
+            program: Some(b"wsl.exe".to_vec()),
+            args: ["-d", distro, "--cd", "~", "--exec", "sh", "-c", &command]
+                .into_iter()
+                .map(|arg| arg.as_bytes().to_vec())
+                .collect(),
+            login: false,
+            cwd: Vec::new(),
+            remote: None,
         };
     }
     let mut args = terminal_ssh_args_for(&at.target, tty);
