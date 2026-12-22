@@ -167,6 +167,8 @@ pub(crate) struct PopupMenu {
     pub fonts: FontSamples,
     /// 开始筛选前第一级的全部行；没有筛选时为 `None`。
     all: Option<Vec<PopupRow>>,
+    /// 鼠标按下时命中的可执行项 `(按键, 层级, 行下标, 网格格下标)`，松开时仍在同一项才执行。
+    pressed: Option<(MouseButton, usize, usize, Option<usize>)>,
 }
 
 impl PopupMenu {
@@ -188,11 +190,13 @@ impl PopupMenu {
             query: String::new(),
             fonts: FontSamples::default(),
             all: None,
+            pressed: None,
         }
     }
 
     /// 换上第一级菜单的各行：收起子菜单，停留的一行超出范围时取消，正在筛选时按新的各行重新筛选。
     pub(crate) fn replace_rows(&mut self, rows: Vec<PopupRow>) {
+        self.pressed = None;
         self.levels.truncate(1);
         let level = &mut self.levels[0];
         level.hover = level
@@ -662,7 +666,8 @@ impl App {
 
     /// 按下鼠标按键 `button`；这次按下由菜单处理时返回 `true`。
     ///
-    /// 左键、右键点在可用的命令上执行它，点在子菜单上展开它。中键和侧键在菜单上不起作用。
+    /// 左键、右键按在可用的命令上先记下，留到松开且指针仍在同一项时再执行（见
+    /// [`Self::popup_mouse_up`]）；按在子菜单上立即展开。中键和侧键在菜单上不起作用。
     /// 右键点在菜单外面时先关掉菜单，再把事件交给下面，在新的位置弹出那里的菜单。其他键点在
     /// 菜单外面关掉菜单，这次按下不再交给下面。
     pub(in crate::app) fn popup_mouse_down(&mut self, button: MouseButton) -> bool {
@@ -670,6 +675,7 @@ impl App {
         let Some(popup) = self.popup_mut() else {
             return false;
         };
+        popup.pressed = None;
         let hit = popup.hit(x, y);
         if button == MouseButton::Right && hit.is_none() {
             self.dismiss_popup();
@@ -680,19 +686,20 @@ impl App {
         }
         let outcome = match hit {
             Some((level, Some(row))) => match &popup.levels[level].rows[row] {
-                PopupRow::Item {
-                    enabled: true, tag, ..
-                } => Outcome::Choose(*tag),
+                PopupRow::Item { enabled: true, .. } | PopupRow::Entry { dir: false, .. } => {
+                    popup.pressed = Some((button, level, row, None));
+                    Outcome::Redraw
+                }
                 PopupRow::Grid(cells) => match popup
                     .hit_cell(level, row, x, y)
-                    .and_then(|ci| cells.get(ci))
+                    .filter(|&ci| ci < cells.len())
                 {
-                    Some(cell) => Outcome::Choose(cell.tag),
+                    Some(ci) => {
+                        popup.pressed = Some((button, level, row, Some(ci)));
+                        Outcome::Redraw
+                    }
                     None => Outcome::Redraw,
                 },
-                PopupRow::Entry {
-                    path, dir: false, ..
-                } => Outcome::Open(path.clone()),
                 r if r.expands() => {
                     popup.hover(level, Some(row));
                     Outcome::Redraw
@@ -701,6 +708,42 @@ impl App {
             },
             Some((_, None)) => Outcome::Redraw,
             None => Outcome::Dismiss,
+        };
+        self.popup_outcome(outcome);
+        true
+    }
+
+    /// 松开鼠标按键 `button`：按下时命中的菜单项在指针仍位于同一项上时执行。
+    pub(in crate::app) fn popup_mouse_up(&mut self, button: MouseButton) -> bool {
+        let (x, y) = self.pointer.mouse;
+        let Some(popup) = self.popup_mut() else {
+            return false;
+        };
+        let Some((pressed_button, p_level, p_row, p_cell)) = popup.pressed.take() else {
+            return false;
+        };
+        if pressed_button != button {
+            return true;
+        }
+        let outcome = if popup.hit(x, y) == Some((p_level, Some(p_row))) {
+            match &popup.levels[p_level].rows[p_row] {
+                PopupRow::Item {
+                    enabled: true, tag, ..
+                } if p_cell.is_none() => Outcome::Choose(*tag),
+                PopupRow::Grid(cells) => match p_cell
+                    .filter(|&ci| popup.hit_cell(p_level, p_row, x, y) == Some(ci))
+                    .and_then(|ci| cells.get(ci))
+                {
+                    Some(cell) => Outcome::Choose(cell.tag),
+                    None => Outcome::Redraw,
+                },
+                PopupRow::Entry {
+                    path, dir: false, ..
+                } if p_cell.is_none() => Outcome::Open(path.clone()),
+                _ => Outcome::Redraw,
+            }
+        } else {
+            Outcome::Redraw
         };
         self.popup_outcome(outcome);
         true
