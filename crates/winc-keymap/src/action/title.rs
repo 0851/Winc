@@ -170,6 +170,8 @@ impl Action {
             InsertLineBelow => t!("cmd-insert-line-below"),
             InsertLineAbove => t!("cmd-insert-line-above"),
             ScrollToCenter => t!("cmd-scroll-to-center"),
+            ScrollLineUp => t!("cmd-scroll-line-up"),
+            ScrollLineDown => t!("cmd-scroll-line-down"),
             IndentLines => t!("cmd-indent-lines"),
             OutdentLines => t!("cmd-outdent-lines"),
             MoveLinesUp => t!("cmd-move-lines-up"),
