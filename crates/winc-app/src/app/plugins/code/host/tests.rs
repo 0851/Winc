@@ -5,7 +5,7 @@ use super::*;
 #[test]
 fn pending_write_cannot_replace_a_moved_dirty_page() {
     let dir = tempfile::tempdir().unwrap();
-    let root = dir.path().canonicalize().unwrap();
+    let root = winc_config::files::canonicalize(dir.path()).unwrap();
     let from = root.join("a.csv");
     let to = root.join("b.csv");
     let other = root.join("export.csv");
@@ -47,7 +47,7 @@ fn pending_write_cannot_replace_a_moved_dirty_page() {
 #[test]
 fn moved_source_revokes_an_issued_save_as() {
     let dir = tempfile::tempdir().unwrap();
-    let root = dir.path().canonicalize().unwrap();
+    let root = winc_config::files::canonicalize(dir.path()).unwrap();
     let from = root.join("a.csv");
     let moved = root.join("renamed.csv");
     let copy = root.join("copy.csv");
@@ -104,7 +104,9 @@ fn a_deleted_dirty_page_can_recreate_only_a_missing_file() {
         (true, false, true),
     ] {
         let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().canonicalize().unwrap().join("work");
+        let root = winc_config::files::canonicalize(dir.path())
+            .unwrap()
+            .join("work");
         let parent = if nested {
             root.join("nested")
         } else {
@@ -149,7 +151,7 @@ fn a_deleted_dirty_page_can_recreate_only_a_missing_file() {
             let moved = root.with_file_name("moved");
             let destination = fs::Destination::rename(&root, moved.clone(), false).unwrap();
             app.renamed_on_disk(&root, &destination);
-            moved.join("nested/grid.csv")
+            moved.join("nested").join("grid.csv")
         } else {
             file
         };
@@ -181,7 +183,9 @@ fn a_deleted_dirty_page_can_recreate_only_a_missing_file() {
 #[test]
 fn deleting_a_clean_page_closes_it_after_cancelled_save() {
     let dir = tempfile::tempdir().unwrap();
-    let file = dir.path().canonicalize().unwrap().join("grid.csv");
+    let file = winc_config::files::canonicalize(dir.path())
+        .unwrap()
+        .join("grid.csv");
     fs::create_new(&file, b"old\n").unwrap();
     let mut app = App::for_test(Editor::default(), Config::default());
     app.plugins = Some(Box::default());
@@ -246,7 +250,9 @@ fn reopened_folder_rejects_a_queued_file_reply() {
 #[test]
 fn ordinary_writes_cannot_overwrite_a_completed_save() {
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().canonicalize().unwrap().join("save-owner.csv");
+    let path = winc_config::files::canonicalize(dir.path())
+        .unwrap()
+        .join("save-owner.csv");
     let mut app = App::for_test(Editor::default(), Config::default());
     app.plugins = Some(Box::default());
     let plugin = "acme.a";
@@ -312,7 +318,9 @@ fn ordinary_writes_cannot_overwrite_a_completed_save() {
 #[test]
 fn ordinary_writes_publish_in_order_across_a_chunked_transfer() {
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().canonicalize().unwrap().join("write-order");
+    let path = winc_config::files::canonicalize(dir.path())
+        .unwrap()
+        .join("write-order");
     let mut app = App::for_test(Editor::default(), Config::default());
     app.plugins = Some(Box::default());
     let request = || PageFile::write(&app, "acme.a", &path, None, Instant::now()).unwrap();
@@ -355,7 +363,9 @@ fn ordinary_writes_publish_in_order_across_a_chunked_transfer() {
 #[test]
 fn expired_or_foreign_page_save_cannot_write() {
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().canonicalize().unwrap().join("page.csv");
+    let path = winc_config::files::canonicalize(dir.path())
+        .unwrap()
+        .join("page.csv");
     let dest = path.with_extension("new");
     let mut app = App::for_test(Editor::default(), Config::default());
     app.plugins = Some(Box::default());

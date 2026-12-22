@@ -759,7 +759,7 @@ fn queued(app: &mut App, reply: &str, dirty: &str) -> std::io::PipeWriter {
 fn deleting_a_file_waits_for_queued_page_edits() {
     for changed in [false, true] {
         let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().canonicalize().unwrap();
+        let root = winc_config::files::canonicalize(dir.path()).unwrap();
         let file = root.join("note.py");
         std::fs::write(&file, b"on disk\n").unwrap();
         let mut app = running();
@@ -886,7 +886,7 @@ fn close_batch_with_saving_pages() {
 
     for (mixed, separate) in [(false, false), (true, false), (true, true)] {
         let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().canonicalize().unwrap();
+        let root = winc_config::files::canonicalize(dir.path()).unwrap();
         let mut app = running();
         app.code_fake_file_page(ID, "list", &["*.py"]);
         let mut tabs = Vec::new();
@@ -947,7 +947,7 @@ fn close_after_reply_at_other_dialog() {
     use winit::keyboard::{Key, NamedKey};
 
     let dir = tempfile::tempdir().unwrap();
-    let root = dir.path().canonicalize().unwrap();
+    let root = winc_config::files::canonicalize(dir.path()).unwrap();
     let page_path = root.join("page.py");
     let text_path = root.join("text.txt");
     std::fs::write(&page_path, b"original\n").unwrap();
@@ -990,7 +990,7 @@ fn close_after_reply_at_other_dialog() {
 #[test]
 fn save_all_resumes_after_a_concurrent_save_of_its_next_page() {
     let dir = tempfile::tempdir().unwrap();
-    let root = dir.path().canonicalize().unwrap();
+    let root = winc_config::files::canonicalize(dir.path()).unwrap();
     let mut app = running();
     app.code_fake_file_page(ID, "list", &["*.py"]);
     let mut pages = Vec::new();
@@ -1054,7 +1054,7 @@ fn discarded_text_is_not_autosaved_while_another_page_is_saving() {
     use crate::app::{CloseRequest, SaveChoice};
 
     let dir = tempfile::tempdir().unwrap();
-    let root = dir.path().canonicalize().unwrap();
+    let root = winc_config::files::canonicalize(dir.path()).unwrap();
     let text_path = root.join("text.txt");
     std::fs::write(&text_path, b"original\n").unwrap();
     let mut app = running();
@@ -1417,7 +1417,7 @@ fn closing_preserves_quit_cross_pane_tabs_and_unwedges_after_plugins_drop() {
 
     // 同一页面保存期间先后收到跨窗格关闭标签和携带已确认放弃版本的退出升级时，均保留在 deferred 中。
     let dir = tempfile::tempdir().unwrap();
-    let root = dir.path().canonicalize().unwrap();
+    let root = winc_config::files::canonicalize(dir.path()).unwrap();
     let saving_path = root.join("saving.py");
     std::fs::write(&saving_path, b"original\n").unwrap();
     app.code_fake_file_page(ID, "list", &["*.py"]);

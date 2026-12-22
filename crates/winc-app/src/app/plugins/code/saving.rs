@@ -655,6 +655,7 @@ impl App {
         if !self.prepare_page_save(|id| id == tab) {
             return;
         }
+        let to = to.map(|path| self.editor.document_path(&path));
         // 全部保存和单页保存可能在同一批文件处理完成后同时恢复。
         if then.is_none()
             && self.plugins.as_ref().is_some_and(|plugins| {

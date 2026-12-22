@@ -394,7 +394,7 @@ impl App {
 fn relocated_publish_does_not_confirm_a_moved_destination() {
     for relocated in [false, true] {
         let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().canonicalize().unwrap();
+        let root = winc_config::files::canonicalize(dir.path()).unwrap();
         let original = root.join("a.csv");
         let output = root.join("out");
         let moved = root.join("moved");

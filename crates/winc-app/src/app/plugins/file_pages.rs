@@ -395,8 +395,16 @@ impl App {
 
     /// 文件已删除：关闭仍未修改的页面，判定前等本轮已入队的消息。
     pub(in crate::app) fn close_deleted_pages(&mut self, deleted: &[PathBuf]) {
+        let any = (self.plugins.as_ref()).is_some_and(|p| p.pages.iter().any(|o| o.file.is_some()));
+        if !any {
+            return;
+        }
+        let deleted: Vec<PathBuf> = deleted
+            .iter()
+            .map(|path| self.editor.document_path(path))
+            .collect();
         self.flush_page_inputs();
-        self.cancel_saves_under(deleted, true);
+        self.cancel_saves_under(&deleted, true);
         let Some(plugins) = self.plugins.as_mut() else {
             return;
         };
