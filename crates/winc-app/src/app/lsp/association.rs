@@ -51,10 +51,6 @@ enum Phase {
 }
 
 impl NavigationOrigin {
-    pub(super) fn origin_root(&self) -> &Path {
-        self.source.root()
-    }
-
     fn detach_project(&mut self) {
         self.phase = Phase::ExistingOnly;
         self.retained.clear();
@@ -67,7 +63,13 @@ impl NavigationOrigin {
             Phase::Borrowed(key) => found.compatible_origin(key),
             Phase::Pending | Phase::WaitingRoot => match &self.source {
                 OriginSource::Server(key) => found.compatible_origin(key),
-                OriginSource::Root(root) => found.compatible_origin_root(root),
+                OriginSource::Root(root) => {
+                    !found.vue
+                        && found.server.as_ref().is_ok_and(|own| {
+                            !vue::hosts_plugin(own)
+                                && ToolPlace::of(&own.root).same(&ToolPlace::of(root))
+                        })
+                }
             },
         }
     }
@@ -252,13 +254,6 @@ impl Found {
             })
     }
 
-    fn compatible_origin_root(&self, root: &Path) -> bool {
-        !self.vue
-            && self.server.as_ref().is_ok_and(|own| {
-                !vue::hosts_plugin(own) && ToolPlace::of(&own.root).same(&ToolPlace::of(root))
-            })
-    }
-
     pub(super) fn guarded(&self) -> bool {
         matches!(self.reuse, Some(Reuse::Navigation(_)))
     }
@@ -321,7 +316,7 @@ impl Manager {
                 if origin.path != *path || matches!(origin.phase, Phase::ExistingOnly) {
                     return None;
                 }
-                let root = origin.origin_root();
+                let root = origin.source.root();
                 (!path.starts_with(root)).then(|| (path.clone(), root.to_path_buf()))
             })
             .collect()
@@ -454,59 +449,52 @@ impl App {
             .map(LspSource)
     }
 
-    /// 记录新建导航标签的来源。根目录内的文件按通常方式关联。
-    pub(in crate::app) fn record_lsp_origin(&mut self, id: DocumentId, source: LspSource) {
+    fn build_lsp_origin(
+        &self,
+        id: DocumentId,
+        source: LspSource,
+        only_if_fallback: bool,
+    ) -> Option<NavigationOrigin> {
         if !self.lsp_enabled() {
-            return;
+            return None;
         }
-        let Some(doc) = self.editor.document(id) else {
-            return;
-        };
-        let Some(path) = &doc.path else { return };
+        let doc = self.editor.document(id)?;
+        let path = doc.path.as_ref()?;
         let LspSource(key) = source;
         if path.starts_with(&key.root) || (!doc.is_pending() && !doc.supports_lsp()) {
-            return;
+            return None;
         }
         let opened = self.link.shared.lsp.borrow().project_epoch();
-        self.lsp
-            .origins
-            .entry(id)
-            .or_insert_with(|| NavigationOrigin {
-                path: path.to_owned(),
-                source: OriginSource::Server(key),
-                phase: Phase::Pending,
-                opened,
-                only_if_fallback: false,
-                retained: Vec::new(),
-            });
-    }
-
-    /// 跳转到已打开的外部标签时，若其尚无导航来源且仅落入无标记父目录回退，重绑到本次来源。
-    pub(in crate::app) fn rebind_lsp_origin(&mut self, id: DocumentId, source: LspSource) {
-        if !self.lsp_enabled() || self.lsp.origins.contains_key(&id) {
-            return;
-        }
-        let Some(doc) = self.editor.document(id) else {
-            return;
-        };
-        let Some(path) = doc.path.clone() else {
-            return;
-        };
-        let LspSource(key) = source;
-        if path.starts_with(&key.root) || (!doc.is_pending() && !doc.supports_lsp()) {
-            return;
-        }
-        let opened = self.link.shared.lsp.borrow().project_epoch();
-        let origin = NavigationOrigin {
+        Some(NavigationOrigin {
             path: path.clone(),
             source: OriginSource::Server(key),
             phase: Phase::Pending,
             opened,
-            only_if_fallback: true,
+            only_if_fallback,
             retained: Vec::new(),
+        })
+    }
+
+    /// 记录新建导航标签的来源。根目录内的文件按通常方式关联。
+    pub(in crate::app) fn record_lsp_origin(&mut self, id: DocumentId, source: LspSource) {
+        if self.lsp.origins.contains_key(&id) {
+            return;
+        }
+        if let Some(origin) = self.build_lsp_origin(id, source, false) {
+            self.lsp.origins.insert(id, origin);
+        }
+    }
+
+    /// 跳转到已打开的外部标签时，若其尚无导航来源且仅落入无标记父目录回退，重绑到本次来源。
+    pub(in crate::app) fn rebind_lsp_origin(&mut self, id: DocumentId, source: LspSource) {
+        if self.lsp.origins.contains_key(&id) {
+            return;
+        }
+        let Some(origin) = self.build_lsp_origin(id, source, true) else {
+            return;
         };
         if let Some(probe) = self.lsp.probes.get(&id) {
-            if !probe.fallback_root || probe.path != path {
+            if !probe.fallback_root || probe.path != origin.path {
                 return;
             }
             let revoked = probe.project_root().map_or(0, |root| {
@@ -573,7 +561,7 @@ impl App {
         let policy = self.link.shared.lsp_policy(&self.state).borrow();
         let mut resolved = false;
         for (&id, origin) in &mut self.lsp.origins {
-            if !matches!(origin.phase, Phase::WaitingRoot) || origin.origin_root() != key.root {
+            if !matches!(origin.phase, Phase::WaitingRoot) || origin.source.root() != key.root {
                 continue;
             }
             if let Some(probe) = self.lsp.probes.get_mut(&id)

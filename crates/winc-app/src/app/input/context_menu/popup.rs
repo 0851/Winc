@@ -330,6 +330,29 @@ impl PopupMenu {
             .map(|(_, c, _)| *c)
     }
 
+    /// 返回 `(level, row)` 在 `(x, y)` 处命中的可执行项 `(网格格下标, 动作)`；子菜单、分隔线或禁用项返回 `None`。
+    fn hit_action(
+        &self,
+        level: usize,
+        row: usize,
+        x: f32,
+        y: f32,
+    ) -> Option<(Option<usize>, Outcome)> {
+        match self.levels.get(level)?.rows.get(row)? {
+            PopupRow::Item {
+                enabled: true, tag, ..
+            } => Some((None, Outcome::Choose(*tag))),
+            PopupRow::Grid(cells) => {
+                let ci = self.hit_cell(level, row, x, y)?;
+                Some((Some(ci), Outcome::Choose(cells.get(ci)?.tag)))
+            }
+            PopupRow::Entry {
+                path, dir: false, ..
+            } => Some((None, Outcome::Open(path.clone()))),
+            _ => None,
+        }
+    }
+
     /// 停在第 `level` 级的第 `row` 行：更深的子菜单收起；这一行是子菜单时展开它。
     fn hover(&mut self, level: usize, row: Option<usize>) {
         self.levels.truncate(level + 1);
@@ -686,27 +709,14 @@ impl App {
             return true;
         }
         let outcome = match hit {
-            Some((level, Some(row))) => match &popup.levels[level].rows[row] {
-                PopupRow::Item { enabled: true, .. } | PopupRow::Entry { dir: false, .. } => {
-                    popup.pressed = Some((button, level, row, None));
-                    Outcome::Redraw
-                }
-                PopupRow::Grid(cells) => match popup
-                    .hit_cell(level, row, x, y)
-                    .filter(|&ci| ci < cells.len())
-                {
-                    Some(ci) => {
-                        popup.pressed = Some((button, level, row, Some(ci)));
-                        Outcome::Redraw
-                    }
-                    None => Outcome::Redraw,
-                },
-                r if r.expands() => {
+            Some((level, Some(row))) => {
+                if let Some((cell, _)) = popup.hit_action(level, row, x, y) {
+                    popup.pressed = Some((button, level, row, cell));
+                } else if popup.levels[level].rows[row].expands() {
                     popup.hover(level, Some(row));
-                    Outcome::Redraw
                 }
-                _ => Outcome::Redraw,
-            },
+                Outcome::Redraw
+            }
             Some((_, None)) => Outcome::Redraw,
             None => Outcome::Dismiss,
         };
@@ -726,23 +736,11 @@ impl App {
         if pressed_button != button {
             return true;
         }
-        let outcome = if popup.hit(x, y) == Some((p_level, Some(p_row))) {
-            match &popup.levels[p_level].rows[p_row] {
-                PopupRow::Item {
-                    enabled: true, tag, ..
-                } if p_cell.is_none() => Outcome::Choose(*tag),
-                PopupRow::Grid(cells) => match p_cell
-                    .filter(|&ci| popup.hit_cell(p_level, p_row, x, y) == Some(ci))
-                    .and_then(|ci| cells.get(ci))
-                {
-                    Some(cell) => Outcome::Choose(cell.tag),
-                    None => Outcome::Redraw,
-                },
-                PopupRow::Entry {
-                    path, dir: false, ..
-                } if p_cell.is_none() => Outcome::Open(path.clone()),
-                _ => Outcome::Redraw,
-            }
+        let outcome = if popup.hit(x, y) == Some((p_level, Some(p_row)))
+            && let Some((cell, action)) = popup.hit_action(p_level, p_row, x, y)
+            && cell == p_cell
+        {
+            action
         } else {
             Outcome::Redraw
         };
