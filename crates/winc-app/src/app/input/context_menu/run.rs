@@ -78,10 +78,10 @@ impl App {
                 MenuCommand::LogCherryPick if self.log_commits_pickable(&oids) => {
                     self.cherry_pick_commits(oids)
                 }
-                MenuCommand::LogSquashCommits if self.log_commits_squashable(&oids) => {
+                MenuCommand::LogSquashCommits if self.log_commits_rewritable(&oids) => {
                     self.start_squash_commits(oids)
                 }
-                MenuCommand::LogDropCommit if self.log_commits_squashable(&oids) => {
+                MenuCommand::LogDropCommit if self.log_commits_rewritable(&oids) => {
                     self.start_drop_commits(oids)
                 }
                 MenuCommand::LogCompareCommits => self.compare_log_commits(&oids),

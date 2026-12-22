@@ -215,7 +215,7 @@ impl App {
 
     /// 选中的提交 `oids` 能否改写（压缩或批量删除）：没有别的 Git 操作在进行，日志与提交视图是
     /// 同一个仓库，而且都在当前分支上（支持 `Shift` 连续多选和 `⌘` 间隔多选）。
-    pub(in crate::app) fn log_commits_squashable(&self, oids: &[String]) -> bool {
+    pub(in crate::app) fn log_commits_rewritable(&self, oids: &[String]) -> bool {
         let Some(view) = self.log_view() else {
             return false;
         };

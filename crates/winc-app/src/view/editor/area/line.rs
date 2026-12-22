@@ -39,20 +39,18 @@ const INLINE_BLAME_SUMMARY_MIN: f32 = 64.0;
 ///
 /// 空间不足 [`INLINE_BLAME_MIN`] 或起点超出可视左边缘时不绘制；剩余空间能放下完整「作者, 时间」
 /// 但放不下有效说明时自动退化为「作者, 时间」，悬停仍可查看完整提交详情。
-#[allow(clippy::too_many_arguments)]
 pub(in crate::view) fn draw_inline_blame_tail(
     app: &App,
     frame: &mut Frame<'_>,
-    text_rect: Rect,
-    right: f32,
-    x: f32,
-    y: f32,
+    clip: Rect,
+    origin: (f32, f32),
     baseline: f32,
     line: usize,
     text: &str,
 ) -> Option<(Rect, usize)> {
-    let avail = right - x;
-    if x < text_rect.x || avail < INLINE_BLAME_MIN {
+    let (x, y) = origin;
+    let avail = clip.right() - x;
+    if x < clip.x || avail < INLINE_BLAME_MIN {
         return None;
     }
     let p = &*app.palette;
@@ -76,12 +74,6 @@ pub(in crate::view) fn draw_inline_blame_tail(
         true => p.text_muted,
         false => p.text_dim,
     };
-    let clip = Rect::new(
-        text_rect.x,
-        text_rect.y,
-        (right - text_rect.x).max(0.0),
-        text_rect.h,
-    );
     let end = frame.text(Font::ui(size), (x, baseline), &shown, color, clip);
     let hit = Rect::new(x, y, (end - x).max(0.0), app.fonts.line_height).intersect(clip);
     (hit.w > 0.0 && hit.h > 0.0).then_some((hit, line))
@@ -1076,17 +1068,15 @@ impl Screen<'_> {
         {
             let x = app.metrics.text_x(origin_x).x(units + 4 * text::SUB);
             let x = message_end.map_or(x, |end| x.max(end + 4.0 * self.cell));
-            if let Some(hit) = draw_inline_blame_tail(
-                app,
-                frame,
-                text_rect,
-                self.tail_right(),
-                x,
-                tail_y,
-                tail_baseline,
-                row.line,
-                text,
-            ) {
+            let clip = Rect::new(
+                text_rect.x,
+                text_rect.y,
+                (self.tail_right() - text_rect.x).max(0.0),
+                text_rect.h,
+            );
+            if let Some(hit) =
+                draw_inline_blame_tail(app, frame, clip, (x, tail_y), tail_baseline, row.line, text)
+            {
                 *inline_blame_hit = Some(hit);
             }
         }

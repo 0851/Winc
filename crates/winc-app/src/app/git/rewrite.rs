@@ -53,17 +53,11 @@ impl App {
     /// 读取压缩日志里选中的提交 `oids`（新的在前）要重新应用的范围，打开编辑说明的对话框；
     /// 支持当前分支线性历史上的连续或非连续提交，非连续提交会自动重排到最早选中提交之后压缩。
     pub(in crate::app) fn start_squash_commits(&mut self, oids: Vec<String>) {
-        let Some(oldest) = oids.last().cloned() else {
+        if oids.is_empty() {
             return;
-        };
+        }
         self.git_operate_then(t!("git-op-rebase-load").into(), move |git, root| {
-            let mut plan = git.rebase_plan(root, &oldest)?;
-            if !oids
-                .iter()
-                .all(|oid| plan.commits.iter().any(|c| c.oid == *oid))
-            {
-                return Err(t!("git-rewrite-not-on-branch").to_owned());
-            }
+            let mut plan = load_rewrite_plan(git, root, &oids)?;
             // 将选中的提交按原时间顺序排到最前面压缩，未选中的中间提交顺延其后保持 pick。
             let (mut chosen, rest): (Vec<_>, Vec<_>) = plan
                 .commits
@@ -84,17 +78,11 @@ impl App {
 
     /// 读取删除选中的多个提交 `oids`（新的在前）要重新应用的范围，确认后删除。
     pub(in crate::app) fn start_drop_commits(&mut self, oids: Vec<String>) {
-        let Some(oldest) = oids.last().cloned() else {
+        if oids.is_empty() {
             return;
-        };
+        }
         self.git_operate_then(t!("git-op-rebase-load").into(), move |git, root| {
-            let plan = git.rebase_plan(root, &oldest)?;
-            if !oids
-                .iter()
-                .all(|oid| plan.commits.iter().any(|c| c.oid == *oid))
-            {
-                return Err(t!("git-rewrite-not-on-branch").to_owned());
-            }
+            let plan = load_rewrite_plan(git, root, &oids)?;
             Ok((
                 String::new(),
                 Then::History(Box::new(Loaded::Drop(plan, oids))),
@@ -210,6 +198,25 @@ impl App {
     }
 }
 
+/// 读取改写 `oids`（新的在前）所需的变基范围，并确认所有选中的提交都在当前分支线性历史中。
+fn load_rewrite_plan(
+    git: &winc_editor::git::Git,
+    root: &std::path::Path,
+    oids: &[String],
+) -> Result<RebasePlan, String> {
+    let oldest = oids
+        .last()
+        .ok_or_else(|| t!("git-rewrite-not-on-branch").to_owned())?;
+    let plan = git.rebase_plan(root, oldest)?;
+    if !oids
+        .iter()
+        .all(|oid| plan.commits.iter().any(|c| c.oid == *oid))
+    {
+        return Err(t!("git-rewrite-not-on-branch").to_owned());
+    }
+    Ok(plan)
+}
+
 /// 删除提交的确认框内容：（标题，说明，确认按钮的文字）。
 pub(in crate::app) fn drop_prompt(
     plan: &RebasePlan,
@@ -223,10 +230,11 @@ pub(in crate::app) fn drop_prompt(
         t!("git-drop-commit-confirm", subject = subject)
     };
     let mut detail = if multi {
-        t!("git-drop-commits-confirm-detail").to_owned()
+        t!("git-drop-commits-confirm-detail")
     } else {
-        t!("git-drop-commit-confirm-detail").to_owned()
-    };
+        t!("git-drop-commit-confirm-detail")
+    }
+    .to_owned();
     let later = plan.commits.len().saturating_sub(oids.len().max(1));
     if later > 0 {
         detail.push('\n');

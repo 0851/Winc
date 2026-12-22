@@ -288,19 +288,14 @@ impl App {
                     self.lsp_log_label(*id, i)
                 }
             }
-            MenuCommand::LogSquashCommits => {
-                let target = self.overlays.context_menu.as_ref().map(|m| &m.target);
-                let count = match target {
-                    Some(MenuTarget::LogCommits(oids)) => oids.len(),
-                    _ => 0,
-                };
-                MenuLabel::plain(&t!("menu-log-squash-count", count = count))
-            }
-            MenuCommand::LogDropCommit => {
-                let target = self.overlays.context_menu.as_ref().map(|m| &m.target);
-                match target {
+            MenuCommand::LogSquashCommits | MenuCommand::LogDropCommit => {
+                match self.overlays.context_menu.as_ref().map(|m| &m.target) {
                     Some(MenuTarget::LogCommits(oids)) => {
-                        MenuLabel::plain(&t!("menu-log-drop-count", count = oids.len()))
+                        MenuLabel::plain(&if matches!(command, MenuCommand::LogSquashCommits) {
+                            t!("menu-log-squash-count", count = oids.len())
+                        } else {
+                            t!("menu-log-drop-count", count = oids.len())
+                        })
                     }
                     _ => MenuLabel::plain(command.label()),
                 }

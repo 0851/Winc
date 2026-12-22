@@ -1016,8 +1016,20 @@ fn draw_body(
                 } else {
                     4.0
                 };
+            let clip = Rect::new(
+                pane.text.x,
+                pane.text.y,
+                (right - pane.text.x).max(0.0),
+                pane.text.h,
+            );
             if let Some(hit) = super::editor::draw_inline_blame_tail(
-                app, frame, pane.text, right, x, y, baseline, line, text,
+                app,
+                frame,
+                clip,
+                (x, y),
+                baseline,
+                line,
+                text,
             ) {
                 app.hits.inline_blame = Some(hit);
             }

@@ -928,11 +928,6 @@ fn draw_list(
             }
         }
     };
-    let is_merged = |row: usize| {
-        view.unmerged
-            .as_ref()
-            .is_some_and(|set| view.commits.get(row).is_some_and(|c| !set.contains(&c.oid)))
-    };
     for i in rows.clone() {
         let commit = &view.commits[i];
         let y = list.y + top + (i as f64 - scroll) as f32 * lh;
@@ -949,7 +944,10 @@ fn draw_list(
                     | LogTarget::RefsMore(r)
             ) if r == i
         );
-        let merged_into_head = is_merged(i);
+        let merged_into_head = view
+            .unmerged
+            .as_ref()
+            .is_some_and(|set| !set.contains(&commit.oid));
         let merged_fill = merged_into_head.then(|| p.text.alpha(0.055));
         if let Some(color) = merged_fill {
             frame.rect_clipped(row, 0.0, color, list);
