@@ -51,9 +51,7 @@ pub const TREE_NAME_MIN: f32 = 48.0;
 /// 和箭头的右边界，工具栏不会越过该边界。
 pub fn tree_tools(header: Rect, name_right: f32) -> (Vec<(Rect, TreeTool)>, Option<Rect>) {
     let right = header.right() - 8.0;
-    let room = ((right - name_right + BUTTON_GAP) / (BUTTON_SMALL + BUTTON_GAP))
-        .floor()
-        .max(0.0) as usize;
+    let room = ((right - name_right) / BUTTON_SMALL).floor().max(0.0) as usize;
     let all = TreeTool::ALL.len();
     let button = |i, count| toolbar_button(header, right, i, count);
 
@@ -82,7 +80,7 @@ pub fn folding_tools(
     more: f32,
 ) -> (Vec<(Rect, TreeTool, f32)>, Option<Rect>) {
     let right = header.right() - 8.0;
-    let step = BUTTON_SMALL + BUTTON_GAP;
+    let step = BUTTON_SMALL;
     let y = header.y + (header.h - BUTTON_SMALL) / 2.0;
 
     let mut cursor = right - more * step;
@@ -92,7 +90,7 @@ pub fn folding_tools(
             continue;
         }
         cursor -= shown[i] * step;
-        let rect = Rect::new(cursor + BUTTON_GAP, y, BUTTON_SMALL, BUTTON_SMALL);
+        let rect = Rect::new(cursor, y, BUTTON_SMALL, BUTTON_SMALL);
         tools.push((rect, tool, shown[i]));
     }
     tools.reverse();
@@ -102,10 +100,9 @@ pub fn folding_tools(
 }
 
 /// 返回右对齐于 `right` 的一排 `count` 个工具栏按钮中第 `i` 个（从 0 起）的位置，在 `bar`
-/// 内垂直居中。
+/// 内垂直居中，间距与 Git 侧栏工具栏保持一致（相邻紧排，每格 `BUTTON_SMALL`）。
 pub(crate) fn toolbar_button(bar: Rect, right: f32, i: usize, count: usize) -> Rect {
-    let step = BUTTON_SMALL + BUTTON_GAP;
-    let x = right - (count - i) as f32 * step + BUTTON_GAP;
+    let x = right - (count - i) as f32 * BUTTON_SMALL;
     let y = bar.y + (bar.h - BUTTON_SMALL) / 2.0;
     Rect::new(x, y, BUTTON_SMALL, BUTTON_SMALL)
 }
