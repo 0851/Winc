@@ -180,6 +180,28 @@ struct Log {
     stdout_closed: bool,
 }
 
+/// 供外部在终止子进程后短时间等待其监控线程完成 `wait()` 回收。
+#[derive(Clone, Default)]
+pub struct ExitHandle(Arc<(Mutex<bool>, Condvar)>);
+
+impl ExitHandle {
+    /// 最多等待 `timeout` 直到进程退出并被回收，已退出时返回 `true`。
+    pub fn wait(&self, timeout: Duration) -> bool {
+        let (done, cvar) = &*self.0;
+        let guard = lock(done);
+        let (guard, _) = cvar
+            .wait_timeout_while(guard, timeout, |exited| !*exited)
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        *guard
+    }
+
+    fn signal(&self) {
+        let (done, cvar) = &*self.0;
+        *lock(done) = true;
+        cvar.notify_all();
+    }
+}
+
 /// 句柄与后台线程共用的状态。
 struct Shared<M> {
     /// 已到达的条目。
@@ -189,6 +211,8 @@ struct Shared<M> {
     log: Mutex<Log>,
     /// 标准错误读完时通知。
     log_closed: Condvar,
+    /// 子进程完全回收后通知等待方。
+    exit: ExitHandle,
     /// 句柄已释放，后台线程应尽快结束且不再唤醒调用方。
     stopping: AtomicBool,
     /// 已检测到退出或传输中断，停止写入，仍可接收剩余的输出。
@@ -205,11 +229,18 @@ struct Shared<M> {
 }
 
 impl<M> Shared<M> {
+    /// 通知监控线程立即重新检查状态（避免丢失唤醒）。
+    fn wake_monitor(&self) {
+        let _log = lock(&self.log);
+        self.log_closed.notify_all();
+    }
+
     /// 即使调用方正在等待先前消息，也要单独通知其停止写入。
     fn end(&self) {
         if !self.ended.swap(true, Ordering::AcqRel) && !self.stopping.load(Ordering::Acquire) {
             (self.wake)();
         }
+        self.wake_monitor();
     }
 }
 
@@ -333,6 +364,7 @@ impl<M: Body + Send + 'static> Peer<M> {
             received: AtomicU64::new(0),
             log: Mutex::default(),
             log_closed: Condvar::new(),
+            exit: ExitHandle::default(),
             stopping: AtomicBool::new(false),
             ended: AtomicBool::new(false),
             exit_queued: AtomicBool::new(false),
@@ -433,6 +465,7 @@ impl<M: Body + Send + 'static> Peer<M> {
                         let _ = worker.join();
                     }
                 }
+                shared.exit.signal();
             })?;
         Ok(peer)
     }
@@ -480,7 +513,7 @@ impl<M: Body + Send + 'static> Peer<M> {
         if !self.can_send(bytes) {
             return false;
         }
-        self.shared.slots.fetch_add(1, Ordering::Relaxed);
+        let was_empty = self.shared.slots.fetch_add(1, Ordering::Relaxed) == 0;
         writing.fetch_add(bytes, Ordering::Relaxed);
         if queue
             .try_send(Output {
@@ -492,6 +525,9 @@ impl<M: Body + Send + 'static> Peer<M> {
             self.shared.slots.fetch_sub(1, Ordering::Relaxed);
             writing.fetch_sub(bytes, Ordering::Relaxed);
             return false;
+        }
+        if was_empty {
+            self.shared.wake_monitor();
         }
         true
     }
@@ -512,6 +548,7 @@ impl<M: Body + Send + 'static> Peer<M> {
     /// 关闭进程的标准输入，使其可以自行退出。此前排入的消息仍会写完。
     pub fn close(&self) {
         lock(&self.shared.send).take();
+        self.shared.wake_monitor();
     }
 
     /// 返回目前保留的标准错误末尾。无效的 UTF-8 字节以替代字符显示。
@@ -531,6 +568,11 @@ impl<M> Drop for Peer<M> {
 }
 
 impl<M> Peer<M> {
+    /// 返回用于在终止进程后等待其回收完成的句柄。
+    pub fn exit_handle(&self) -> ExitHandle {
+        self.shared.exit.clone()
+    }
+
     /// 立即发出终止信号，后台线程负责等待并回收子进程。
     pub fn terminate(&self) {
         if self.shared.stopping.swap(true, Ordering::AcqRel) {
@@ -540,7 +582,7 @@ impl<M> Peer<M> {
         if let Some(control) = lock(&self.shared.control).as_mut() {
             control.kill();
         }
-        self.shared.log_closed.notify_all();
+        self.shared.wake_monitor();
     }
 }
 
@@ -590,10 +632,12 @@ fn read_frames<M: Body>(
 }
 
 /// 独立检查进程退出，终止遗留的子进程，给两个管道共用一段收尾时间。
+/// 空闲且无待写消息时阻塞在条件变量上，不再定期轮询唤醒。
 fn finish<M>(shared: &Shared<M>) -> Ended {
     let mut eof = None;
     let mut writing = None;
     let mut progress = 0;
+    let mut saw_stderr_closed = false;
     let exit = loop {
         let status = {
             let mut guard = lock(&shared.control);
@@ -612,21 +656,60 @@ fn finish<M>(shared: &Shared<M>) -> Ended {
             }
             Ok(None) => {
                 let current = shared.progress.load(Ordering::Relaxed);
-                if shared.slots.load(Ordering::Acquire) == 0 || current != progress {
+                let busy = shared.slots.load(Ordering::Acquire) != 0;
+                if !busy || current != progress {
                     writing = None;
                     progress = current;
                 }
-                if shared.slots.load(Ordering::Acquire) != 0
-                    && writing.get_or_insert_with(Instant::now).elapsed() >= WRITE_TIMEOUT
-                {
+                let write_wait = if busy {
+                    let started = *writing.get_or_insert_with(Instant::now);
+                    let left = WRITE_TIMEOUT.saturating_sub(started.elapsed());
+                    if left.is_zero() {
+                        break None;
+                    }
+                    Some(left)
+                } else {
+                    None
+                };
+                let log = lock(&shared.log);
+                if shared.stopping.load(Ordering::Relaxed) || shared.ended.load(Ordering::Acquire) {
                     break None;
                 }
-                if lock(&shared.log).stdout_closed
-                    && eof.get_or_insert_with(Instant::now).elapsed() >= EXIT_POLL
-                {
-                    break None;
+                if log.closed && !saw_stderr_closed {
+                    saw_stderr_closed = true;
+                    continue;
                 }
-                std::thread::sleep(EXIT_POLL);
+                let eof_wait = if log.stdout_closed {
+                    let started = *eof.get_or_insert_with(Instant::now);
+                    let left = EXIT_POLL.saturating_sub(started.elapsed());
+                    if left.is_zero() {
+                        break None;
+                    }
+                    Some(left)
+                } else {
+                    None
+                };
+                let wait = match (write_wait, eof_wait) {
+                    (Some(a), Some(b)) => Some(a.min(b)),
+                    (a, b) => a.or(b),
+                };
+                // 再次确认 slots 未在读 log 锁之前刚从 0 变成 1，防止丢失唤醒。
+                if wait.is_none() && shared.slots.load(Ordering::Acquire) != 0 {
+                    continue;
+                }
+                let _log = match wait {
+                    Some(duration) => {
+                        shared
+                            .log_closed
+                            .wait_timeout(log, duration)
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
+                            .0
+                    }
+                    None => shared
+                        .log_closed
+                        .wait(log)
+                        .unwrap_or_else(std::sync::PoisonError::into_inner),
+                };
             }
             Err(_) => break None,
         }

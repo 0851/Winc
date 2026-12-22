@@ -24,7 +24,6 @@ fn manifest_validation() {
     }"#;
     for (from, to, compatible, errors, commands) in [
         ("", "", true, 0, 1),
-        ("<0.3.0", "<0.2.400", false, 0, 1),
         ("themes/night.json", "../night.json", true, 1, 1),
         (
             "\"zig\",\"extensions",
@@ -50,6 +49,11 @@ fn manifest_validation() {
             (compatible, errors, commands)
         );
     }
+    let old = Plugin::parse(&valid.replacen("<0.3.0", "<0.2.400", 1), "0.2.441").unwrap();
+    assert!(!old.compatible);
+    assert!(old.problems.is_empty());
+    assert!(old.settings.is_empty());
+    assert!(old.commands.is_empty());
     for (from, to) in [
         ("acme.zig", "ACME.zig"),
         ("acme.zig", ".."),
@@ -661,5 +665,37 @@ fn hardened_main_manifest_and_activation() {
     assert_ne!(
         base.main.as_ref().unwrap().activation_permission(&[]),
         with_comp.main.as_ref().unwrap().activation_permission(&[]),
+    );
+}
+
+#[test]
+fn incompatible_future_manifest_and_code_main_errors() {
+    let future = r#"{
+        "manifestVersion": 2,
+        "type": "future",
+        "id": "acme.future",
+        "name": "Future",
+        "version": "1.0.0",
+        "winc": ">=99.0.0",
+        "unknownFutureField": true,
+        "permissions": ["quantumAccess"]
+    }"#;
+    let parsed = Plugin::parse(future, "0.2.0").expect("future manifest should be incompatible");
+    assert!(!parsed.compatible);
+    assert!(parsed.problems.is_empty());
+
+    let bad_main = r#"{
+        "type": "code",
+        "id": "acme.badmain",
+        "name": "BadMain",
+        "version": "1.0.0",
+        "winc": ">=0.2.0",
+        "main": {"command": ""}
+    }"#;
+    let err = Plugin::parse(bad_main, "0.2.0").unwrap_err();
+    assert!(err.contains("main"), "expected real main error, got: {err}");
+    assert!(
+        !err.contains("type"),
+        "should not misreport as missing main: {err}"
     );
 }

@@ -241,7 +241,16 @@ pub(super) fn choose_file(params: &Json) -> Result<Request, Reason> {
 pub(super) fn show_input(params: &Json) -> Result<Request, Reason> {
     let method = "winc/showInput";
     let title = title(params, method)?;
-    let value = optional_text(params, "value", MAX_FIELD_TEXT, method)?;
+    let value = match params.get("value") {
+        None | Some(Json::Null) => String::new(),
+        Some(Json::String(text)) => super::messages::editable_line(text, MAX_FIELD_TEXT),
+        Some(_) => {
+            return Err(Reason::BadParams {
+                method,
+                field: "value",
+            });
+        }
+    };
     let placeholder = optional_text(params, "placeholder", MAX_LABEL, method)?;
     let password = match params.get("password") {
         None | Some(Json::Null) => false,
@@ -279,7 +288,13 @@ impl App {
             Some(t!("plugin-log-code-ask-open"))
         } else if self.panels.name_input.is_some()
             || self.bars.goto_input.is_some()
-            || (self.focus.is_field() && !matches!(ask, Ask::Files(_)))
+            || (self.focus.is_field()
+                && !matches!(ask, Ask::Files(_))
+                && !(self.focus == Focus::PageField
+                    && self
+                        .keyboard_page()
+                        .and_then(|doc| self.plugin_page(doc))
+                        .is_some_and(|p| p.plugin == plugin)))
             || overlays.alert.is_some()
             || overlays.picker.open
             || overlays.plugin_input.is_some()

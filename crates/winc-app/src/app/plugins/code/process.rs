@@ -48,18 +48,27 @@ fn expand(word: &str, folder: &Path) -> String {
     word.replace("${plugin:dir}", &folder.to_string_lossy())
 }
 
-/// 返回程序 `program` 的路径：写成路径的原样使用，其余在用户 shell 的 `PATH` 中查找。
+/// 返回程序 `program` 的路径：相对路径按 `folder` 解析，其余在用户 shell 的 `PATH` 中查找。
 pub(super) fn program_path(
     shell: &winc_editor::shell::Shell,
+    folder: Option<&Path>,
     program: &str,
 ) -> Result<PathBuf, String> {
     #[cfg(windows)]
     let name = winc_config::plugin::windows_program(program);
     #[cfg(windows)]
     let program = name.as_ref();
-    let names_path = program.contains('/') || (cfg!(windows) && program.contains(['\\', ':']));
-    if names_path {
-        return Ok(PathBuf::from(program));
+    if program.contains('/') || (cfg!(windows) && program.contains(['\\', ':'])) {
+        let path = PathBuf::from(program);
+        let rooted = path.is_absolute()
+            || matches!(
+                path.components().next(),
+                Some(std::path::Component::Prefix(_) | std::path::Component::RootDir)
+            );
+        if !rooted && let Some(base) = folder {
+            return Ok(base.join(path));
+        }
+        return Ok(path);
     }
     let found = if cfg!(windows) {
         shell.find_exact(program)
@@ -117,7 +126,11 @@ fn launch_command(
 ) -> Result<std::process::Command, String> {
     let (program, args) = (launch.words.split_first())
         .ok_or_else(|| t!("settings-plugin-code-program-missing", program = ""))?;
-    let path = program_path(shell, &expand(program, &launch.folder))?;
+    let path = program_path(
+        shell,
+        Some(&launch.folder),
+        &expand(program, &launch.folder),
+    )?;
     let mut command = shell.command(&path);
     command
         .args(args.iter().map(|arg| expand(arg, &launch.folder)))

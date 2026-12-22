@@ -572,6 +572,22 @@ impl App {
         plugin: &str,
         action: CodeProcessAction,
     ) {
+        if self.is_settings_window() {
+            match action {
+                CodeProcessAction::Restart => self
+                    .link
+                    .shared
+                    .request(crate::winc::Request::RestartCodePlugin(plugin.to_owned())),
+                CodeProcessAction::ShowLog => {
+                    let fallback = self.plugin_runtime.command_runs.logs.text(plugin);
+                    self.hand_to_editor(crate::winc::EditorRequest::ShowPluginLog(
+                        plugin.to_owned(),
+                        fallback,
+                    ));
+                }
+            }
+            return;
+        }
         match action {
             CodeProcessAction::Restart => self.code_restart(plugin),
             CodeProcessAction::ShowLog => self.show_plugin_log(plugin),
@@ -581,7 +597,7 @@ impl App {
     /// 停止插件 `plugin` 正在运行的进程并重新启动，不理会近期意外退出的次数。
     ///
     /// 插件的页面回到启动中的状态。无法启动时页面显示原因，没有页面时显示通知。
-    pub(in crate::app) fn code_restart(&mut self, plugin: &str) {
+    pub(crate) fn code_restart(&mut self, plugin: &str) {
         let id = plugin.to_owned();
         let generation = self
             .plugins

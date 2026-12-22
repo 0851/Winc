@@ -80,7 +80,8 @@ impl std::fmt::Debug for WorkspaceResult {
 impl App {
     /// 校验文档版本，已有内容直接使用，尚未打开的文件交给后台读取。
     pub(super) fn apply_lsp_workspace(&mut self, wake: u64, edit: WorkspaceEdit, after: AfterEdit) {
-        let prepared = self.prepare_workspace(wake, edit);
+        let confine_root = matches!(after, AfterEdit::Reply(_));
+        let prepared = self.prepare_workspace(wake, edit, confine_root);
         let Some((encoding, open, unopened)) = prepared else {
             self.finish_lsp_workspace(WorkspaceResult {
                 wake,
@@ -137,6 +138,7 @@ impl App {
         &mut self,
         wake: u64,
         edit: WorkspaceEdit,
+        confine_root: bool,
     ) -> Option<(PositionEncoding, Vec<OpenEdit>, Vec<Unopened>)> {
         if edit.resource_operations || self.editor.all_locked() {
             return None;
@@ -157,19 +159,18 @@ impl App {
             let allowed = if winc_backend::is_remote(&key.root) {
                 winc_backend::locate(&path).map(|at| at.target)
                     == winc_backend::locate(&key.root).map(|at| at.target)
-                    && winc_backend::fs::path_inside(&given, &key.root)
-                    && winc_backend::fs::path_inside(&path, &key.root)
-                    && !winc_backend::fs::relative_touches_git(&path, &key.root)
+                    && (!confine_root
+                        || (winc_backend::fs::path_inside(&given, &key.root)
+                            && winc_backend::fs::path_inside(&path, &key.root)))
+                    && !winc_backend::fs::touches_git(&path)
             } else {
                 let real_root = winc_config::files::canonicalize(&key.root)
                     .unwrap_or_else(|_| key.root.clone());
-                let inside = winc_backend::fs::path_inside(&given, &key.root)
-                    || winc_backend::fs::path_inside(&given, &real_root);
-                inside
+                let inside = (winc_backend::fs::path_inside(&given, &key.root)
+                    || winc_backend::fs::path_inside(&given, &real_root))
                     && (winc_backend::fs::path_inside(&path, &real_root)
-                        || winc_backend::fs::path_inside(&path, &key.root))
-                    && !winc_backend::fs::relative_touches_git(&path, &real_root)
-                    && !winc_backend::fs::relative_touches_git(&path, &key.root)
+                        || winc_backend::fs::path_inside(&path, &key.root));
+                (!confine_root || inside) && !winc_backend::fs::touches_git(&path)
             };
             if !allowed {
                 return None;

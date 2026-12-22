@@ -633,9 +633,11 @@ impl App {
             self.lsp_card_actions_result(key, code_actions(parts));
             return;
         }
+        let completion = matches!(pending.feature, Feature::Completion);
         if !self.editor.active().is_some_and(|doc| {
-            (doc.id, doc.revision, doc.selection)
-                == (pending.doc, pending.revision, pending.selection)
+            doc.id == pending.doc
+                && (completion
+                    || (doc.revision, doc.selection) == (pending.revision, pending.selection))
         }) {
             return;
         }
@@ -782,10 +784,11 @@ impl App {
         // 差异的光标在右侧文件中时，请求来自该文件的文档（见 `App::in_diff_navigation`）。
         let in_diff = self.diff_navigation_doc();
         let from_diff = in_diff.is_some();
+        let completion = matches!(pending.feature, Feature::Completion);
         if !in_diff.or_else(|| self.editor.active()).is_some_and(|doc| {
             doc.id == pending.doc
-                && doc.revision == pending.revision
-                && doc.selection == pending.selection
+                && (completion
+                    || (doc.revision == pending.revision && doc.selection == pending.selection))
         }) {
             return;
         }

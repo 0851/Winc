@@ -92,6 +92,30 @@ fn indent_lines(field: &mut TextField, outdent: bool) -> bool {
     true
 }
 
+/// 统计代码框粘贴文字在行尾归一化（`CRLF`/`CR` 视为单个 `\n`）后的字符数；
+/// 超长或含不支持的控制字符时拒绝整段文字。
+fn pasted_code_length(text: &str) -> Option<usize> {
+    if text.len() > 4 * MAX_CODE_TEXT {
+        return None;
+    }
+    let mut count = 0;
+    let mut cr = false;
+    for c in text.chars() {
+        let prev = std::mem::replace(&mut cr, c == '\r');
+        match c {
+            '\n' if prev => continue,
+            '\r' | '\n' | '\t' => {}
+            _ if c.is_control() => return None,
+            _ => {}
+        }
+        count += 1;
+        if count > MAX_CODE_TEXT {
+            return None;
+        }
+    }
+    Some(count)
+}
+
 impl App {
     /// 指针下的代码框优先滚动，到达边界后由页面接收滚轮。
     pub(in crate::app) fn scroll_code_cell(
@@ -359,7 +383,7 @@ impl App {
             let field = &input.field;
             let (from, to) = field.selection();
             let current = field.text();
-            let fits = super::super::pages::code_length(text).is_some_and(|n| {
+            let fits = pasted_code_length(text).is_some_and(|n| {
                 current.len() - (to - from) + n <= MAX_CODE_TEXT
                     || current[..from].chars().count() + current[to..].chars().count() + n
                         <= MAX_CODE_TEXT

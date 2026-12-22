@@ -587,7 +587,7 @@ impl App {
         // （以 `/` 开头）时不触发远端全量遍历。
         let query_raw = path.trim();
         if self.index_deferred()
-            && !self.overlays.picker.recent_files
+            && !self.overlays.picker.recent_files()
             && (query_raw.is_empty() || query_raw.starts_with('/'))
         {
             self.overlays.picker.hits.clear();

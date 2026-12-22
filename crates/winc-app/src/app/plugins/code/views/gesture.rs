@@ -33,11 +33,37 @@ impl DragInk {
             return;
         }
         if self.moving || self.erase {
-            let [u, v, w, h] = self.mark.rect;
-            self.delta = (
-                (x - a).clamp(-u, (self.page.width - u - w).max(0.)),
-                (y - b).clamp(-v, (self.page.height - v - h).max(0.)),
-            );
+            let (min_x, max_x, min_y, max_y) = if self.mark.samples.is_empty() {
+                let [u, v, w, h] = self.mark.rect;
+                (u, u + w, v, v + h)
+            } else {
+                self.mark.samples.iter().fold(
+                    (
+                        f64::INFINITY,
+                        f64::NEG_INFINITY,
+                        f64::INFINITY,
+                        f64::NEG_INFINITY,
+                    ),
+                    |(ax, bx, ay, by), &(sx, sy, _)| {
+                        (ax.min(sx), bx.max(sx), ay.min(sy), by.max(sy))
+                    },
+                )
+            };
+            let mut dx = (x - a).clamp(-min_x, (self.page.width - max_x).max(0.));
+            let mut dy = (y - b).clamp(-min_y, (self.page.height - max_y).max(0.));
+            if min_x + dx < 0. {
+                dx = dx.next_up();
+            }
+            if max_x + dx > self.page.width {
+                dx = dx.next_down();
+            }
+            if min_y + dy < 0. {
+                dy = dy.next_up();
+            }
+            if max_y + dy > self.page.height {
+                dy = dy.next_down();
+            }
+            self.delta = (dx, dy);
             return;
         }
         let m = Arc::make_mut(&mut self.mark);

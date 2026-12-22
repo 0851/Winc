@@ -129,7 +129,7 @@ impl App {
     }
 
     /// 文档是否按插件清单处理。
-    pub(super) fn is_manifest(&self, id: DocumentId) -> bool {
+    pub(in crate::app) fn is_manifest(&self, id: DocumentId) -> bool {
         self.lsp.manifests.docs.contains_key(&id)
             || self.lsp_enabled()
                 && self

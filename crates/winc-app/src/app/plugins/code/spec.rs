@@ -17,6 +17,8 @@ pub(in crate::app) struct CodeLaunch {
     pub(in crate::app) folder: PathBuf,
     /// 命令行拆分后的各词，其中的 `${plugin:dir}` 尚未代入。
     pub(in crate::app) words: Vec<String>,
+    /// 安装指纹，同版本覆盖更新时触发进程重启。
+    pub(in crate::app) stamp: u64,
 }
 
 /// 插件声明的一个页面。
@@ -131,6 +133,7 @@ pub(in crate::app) fn resolve(
         launch: CodeLaunch {
             folder: installed.folder.clone(),
             words,
+            stamp: installed.install_stamp,
         },
         pages: (plugin.pages.iter().enumerate())
             .map(|(row, page)| CodePage {

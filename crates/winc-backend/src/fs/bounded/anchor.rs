@@ -1,6 +1,8 @@
 //! 按已解析的目录逐级打开，读写和替换使用同一个父目录。
 
-use std::fs::{File, OpenOptions};
+use std::fs::File;
+#[cfg(windows)]
+use std::fs::OpenOptions;
 use std::io;
 use std::path::{Component, Path, PathBuf};
 
@@ -287,6 +289,20 @@ pub(super) fn check_path(path: &Path, root: &Path) -> io::Result<()> {
     Ok(())
 }
 
+/// 目录遍历描述符打开标志：只需搜索（`x`）权限，不要求列出（`r`）上级目录。
+#[cfg(any(target_os = "linux", target_os = "android"))]
+const DIR_OPEN_FLAGS: libc::c_int =
+    libc::O_PATH | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC;
+#[cfg(target_vendor = "apple")]
+const DIR_OPEN_FLAGS: libc::c_int =
+    libc::O_SEARCH | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC;
+#[cfg(all(
+    unix,
+    not(any(target_os = "linux", target_os = "android", target_vendor = "apple"))
+))]
+const DIR_OPEN_FLAGS: libc::c_int =
+    libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC;
+
 /// 在已打开的目录 `dir` 下以 `O_NOFOLLOW` 打开子目录 `name`。
 #[cfg(unix)]
 #[allow(unsafe_code)]
@@ -297,17 +313,7 @@ fn open_dir_at(dir: &File, name: &std::ffi::OsStr) -> io::Result<File> {
 
     let cname = CString::new(name.as_bytes()).map_err(|_| io::ErrorKind::InvalidInput)?;
     // SAFETY: `dir` 是已打开的目录描述符，`cname` 是以 NUL 结尾的有效 C 字符串。
-    let fd = unsafe {
-        libc::openat(
-            dir.as_raw_fd(),
-            cname.as_ptr(),
-            libc::O_RDONLY
-                | libc::O_DIRECTORY
-                | libc::O_NOFOLLOW
-                | libc::O_NONBLOCK
-                | libc::O_CLOEXEC,
-        )
-    };
+    let fd = unsafe { libc::openat(dir.as_raw_fd(), cname.as_ptr(), DIR_OPEN_FLAGS) };
     if fd < 0 {
         return Err(io::Error::last_os_error());
     }
@@ -374,15 +380,18 @@ fn directory(file: &File) -> io::Result<PathBuf> {
 ///
 /// 目录无法打开或已被替换为链接时返回错误。
 #[cfg(unix)]
+#[allow(unsafe_code)]
 pub(in crate::fs) fn pin(target: &Path) -> io::Result<Anchor> {
-    use std::os::unix::fs::OpenOptionsExt;
+    use std::os::fd::FromRawFd;
     let name = target.file_name().ok_or(io::ErrorKind::InvalidInput)?;
     let parent = target.parent().ok_or(io::ErrorKind::InvalidInput)?;
-    let mut options = OpenOptions::new();
-    options
-        .read(true)
-        .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_NONBLOCK);
-    let mut handle = options.open("/")?;
+    // SAFETY: `c"/"` 是有效的静态以 NUL 结尾字符串。
+    let root_fd = unsafe { libc::open(c"/".as_ptr(), DIR_OPEN_FLAGS) };
+    if root_fd < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: `open` 刚返回了一个新的有效文件描述符，所有权移交给 `File`。
+    let mut handle = unsafe { File::from_raw_fd(root_fd) };
     for component in parent.components() {
         match component {
             Component::RootDir => continue,
@@ -564,6 +573,25 @@ fn publish_new_file_preserves_existing_and_rejects_dangling_write() {
     assert!(real_target.exists());
     std::fs::remove_dir_all(&outside).unwrap();
     std::fs::remove_dir_all(base).unwrap();
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn pin_traverses_search_only_ancestor() {
+    use std::os::unix::fs::PermissionsExt;
+    let base = std::env::temp_dir().join(format!("winc-search-only-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let hidden = base.join("hidden");
+    let leaf = hidden.join("leaf.txt");
+    std::fs::create_dir_all(&hidden).unwrap();
+    std::fs::write(&leaf, b"ok").unwrap();
+    // macOS 上 `/var` 为指向 `/private/var` 的符号链接，`pin` 要求输入不含符号链接祖先。
+    let real_leaf = super::canonical(&hidden).unwrap().join("leaf.txt");
+    std::fs::set_permissions(&hidden, std::fs::Permissions::from_mode(0o111)).unwrap();
+    let result = pin(&real_leaf);
+    std::fs::set_permissions(&hidden, std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::remove_dir_all(&base).unwrap();
+    assert!(result.is_ok(), "pin failed on 0o111 ancestor: {result:?}");
 }
 
 /// 从已规范化的根目录起逐级锁定目标的父目录。

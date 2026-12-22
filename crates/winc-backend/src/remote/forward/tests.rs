@@ -93,3 +93,48 @@ fn concurrent_keep_alive_tunnels_complete_without_hanging() {
     let _ = srv.join();
     let _ = backend_thread.join();
 }
+
+/// 经转发隧道上传超过服务端队列容量的 5 MiB 数据，流量控制确保不截断。
+#[test]
+fn large_tunnel_upload_completes_without_truncation() {
+    let payload = vec![0x5au8; 5 << 20];
+    let expected = payload.len();
+    let backend = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let remote_port = backend.local_addr().unwrap().port();
+    let backend_thread = thread::spawn(move || {
+        let (mut stream, _) = backend.accept().unwrap();
+        let mut received = 0usize;
+        let mut buf = vec![0u8; 64 << 10];
+        while let Ok(n) = stream.read(&mut buf) {
+            if n == 0 {
+                break;
+            }
+            received += n;
+        }
+        stream.write_all(&received.to_le_bytes()).unwrap();
+    });
+
+    let (client_in, server_out) = io::pipe().unwrap();
+    let (server_in, client_out) = io::pipe().unwrap();
+    let srv = thread::spawn(move || {
+        let _ = super::super::serve(server_in, server_out);
+    });
+    let conn = Arc::new(Connection::over(client_in, client_out).unwrap());
+    let (local_port, listeners) = bind_listeners(None, 0).unwrap();
+    let (addrs, stopped, active) = spawn_listeners(listeners, &conn, "127.0.0.1", remote_port);
+
+    let mut stream = TcpStream::connect((Ipv4Addr::LOCALHOST, local_port)).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+    stream.write_all(&payload).unwrap();
+    stream.shutdown(Shutdown::Write).unwrap();
+    let mut reply = [0u8; std::mem::size_of::<usize>()];
+    stream.read_exact(&mut reply).unwrap();
+    assert_eq!(usize::from_le_bytes(reply), expected);
+
+    stop_listeners(&stopped, &active, &conn, &addrs);
+    drop(conn);
+    let _ = srv.join();
+    let _ = backend_thread.join();
+}

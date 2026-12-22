@@ -6,7 +6,7 @@
 //! 记录其使用的条目（[`Memo::take_touched`]），修改前的旧结果由 [`Memo::sweep`] 清理。
 
 use std::collections::hash_map::DefaultHasher;
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
@@ -18,7 +18,7 @@ use super::{Cx, Flow, Item, Para, Span};
 /// 允许保留的旧条目数。
 const SLACK: usize = 1024;
 /// 排版缓存的总字节上限。
-const BUDGET: usize = 16 << 20;
+const BUDGET: usize = 32 << 20;
 /// 单条排版结果的字节上限。
 const PIECE_LIMIT: usize = 512 << 10;
 /// 测量结果及散列表的预留字节。
@@ -37,6 +37,8 @@ pub struct Memo {
     pub(crate) measures: HashMap<u64, (f32, f32, f32)>,
     /// 段落和代码行的缓存占用。
     bytes: usize,
+    /// 按插入顺序记录缓存项 `(0=flow, 1=line, 2=measure, key)`，用于超预算时增量淘汰。
+    order: VecDeque<(u8, u64)>,
     /// 上次调用 [`Memo::take_touched`] 之后读取或写入的条目。
     touched: Vec<u64>,
     /// 当前排版中图片的逻辑边长上限。
@@ -48,11 +50,29 @@ impl Memo {
         if bytes > PIECE_LIMIT {
             return false;
         }
-        if self.bytes + self.measures.len() * MEASURE_BYTES + bytes > BUDGET {
-            self.flows.clear();
-            self.lines.clear();
-            self.measures.clear();
-            self.bytes = 0;
+        while self.bytes + self.measures.len() * MEASURE_BYTES + bytes > BUDGET {
+            let Some((kind, key)) = self.order.pop_front() else {
+                self.flows.clear();
+                self.lines.clear();
+                self.measures.clear();
+                self.bytes = 0;
+                break;
+            };
+            match kind {
+                0 => {
+                    if let Some(old) = self.flows.remove(&key) {
+                        self.bytes -= old.bytes();
+                    }
+                }
+                1 => {
+                    if let Some(old) = self.lines.remove(&key) {
+                        self.bytes -= old.bytes();
+                    }
+                }
+                _ => {
+                    self.measures.remove(&key);
+                }
+            }
         }
         true
     }
@@ -68,6 +88,8 @@ impl Memo {
             };
             if let Some(old) = map.insert(key, Arc::clone(piece)) {
                 self.bytes -= old.bytes();
+            } else {
+                self.order.push_back((u8::from(line), key));
             }
             self.bytes += bytes;
         }
@@ -131,6 +153,7 @@ impl Memo {
         self.flows.retain(|k, _| live.contains(k));
         self.lines.retain(|k, _| live.contains(k));
         self.measures.retain(|k, _| live.contains(k));
+        self.order.retain(|(_, k)| live.contains(k));
         self.bytes = self
             .flows
             .values()
@@ -462,8 +485,9 @@ impl Cx<'_, '_> {
             return hit;
         }
         let measured = self.measure_raw(inline, para);
-        self.memo.reserve(MEASURE_BYTES);
-        self.memo.measures.insert(key, measured);
+        if self.memo.reserve(MEASURE_BYTES) && self.memo.measures.insert(key, measured).is_none() {
+            self.memo.order.push_back((2, key));
+        }
         measured
     }
 }

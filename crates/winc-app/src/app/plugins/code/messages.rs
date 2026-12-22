@@ -588,15 +588,20 @@ fn read_tab(params: &Json) -> Option<Option<u64>> {
 /// 把 `text` 中的控制字符换成空格，截取前 `max` 个字符。`multiline` 为真时保留换行，`\r\n`
 /// 和单独的 `\r` 都换成 `\n`。
 pub(super) fn plain(text: &str, max: usize, multiline: bool) -> String {
-    clean_text(text, max, multiline, false)
+    clean_text(text, max, multiline, false, true)
 }
 
-/// 输入框保留制表符。
+/// 输入框保留制表符和方向控制字符，避免悄悄修改用户或文件文本。
 pub(super) fn input_text(text: &str, multiline: bool) -> String {
-    clean_text(text, MAX_FIELD_TEXT, multiline, true)
+    clean_text(text, MAX_FIELD_TEXT, multiline, true, false)
 }
 
-fn clean_text(text: &str, max: usize, multiline: bool, tabs: bool) -> String {
+/// 单行对话框输入初值保留方向控制字符。
+pub(super) fn editable_line(text: &str, max: usize) -> String {
+    clean_text(text, max, false, false, false)
+}
+
+fn clean_text(text: &str, max: usize, multiline: bool, tabs: bool, strip_bidi: bool) -> String {
     let mut chars = text.chars().peekable();
     let mut kept = String::new();
     for _ in 0..max {
@@ -610,7 +615,7 @@ fn clean_text(text: &str, max: usize, multiline: bool, tabs: bool) -> String {
             }
             '\n' if multiline => kept.push('\n'),
             '\t' if tabs => kept.push('\t'),
-            c if is_bidi_control(c) => {}
+            c if strip_bidi && is_bidi_control(c) => {}
             c if c.is_control() => kept.push(' '),
             c => kept.push(c),
         }

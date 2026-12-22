@@ -286,6 +286,61 @@ impl Plugin {
         if root.as_object().is_none() {
             return Err(fatal(Reason::RootNotObject.into()));
         }
+        // 先校验最小标识与 `winc` 兼容范围：面向新版 Winc 的清单即使包含新版字段或权限，
+        // 也应判定为不兼容而非损坏。
+        let id = text_field(root, "id").map_err(fatal)?;
+        if !valid_id(&id) {
+            return Err(fatal(Issue::from(Reason::BadPluginId(id)).at("id")));
+        }
+        let name = text_field(root, "name").map_err(fatal)?;
+        let version = text_field(root, "version").map_err(fatal)?;
+        if !valid_version(&version) {
+            return Err(fatal(
+                Issue::from(Reason::BadVersion(version)).at("version"),
+            ));
+        }
+        let winc = text_field(root, "winc").map_err(fatal)?;
+        let Some(compatible) = in_range(winc_version, &winc) else {
+            return Err(fatal(Issue::from(Reason::BadRange(winc)).at("winc")));
+        };
+        if !compatible {
+            let description = root
+                .get("description")
+                .and_then(Json::as_str)
+                .map(str::to_owned)
+                .unwrap_or_default();
+            return Ok(Self {
+                id,
+                name,
+                version,
+                winc,
+                description,
+                permissions: Vec::new(),
+                compatible: false,
+                platforms: Platforms::ALL,
+                requires: Vec::new(),
+                themes: Vec::new(),
+                localizations: Vec::new(),
+                languages: Vec::new(),
+                definitions: Vec::new(),
+                grammar_fragments: Vec::new(),
+                settings: Vec::new(),
+                inputs: Vec::new(),
+                language_servers: Vec::new(),
+                debuggers: Vec::new(),
+                formatters: Vec::new(),
+                fixers: Vec::new(),
+                snippets: Vec::new(),
+                keybindings: Vec::new(),
+                commands: Vec::new(),
+                menus: Vec::new(),
+                buttons: Vec::new(),
+                dialogs: Vec::new(),
+                main: None,
+                pages: Vec::new(),
+                problems: Vec::new(),
+            });
+        }
         for issue in unknown_keys(root, keys::ROOT_FIELDS) {
             report.top(issue, false);
         }
@@ -310,21 +365,6 @@ impl Plugin {
             _ => {}
         }
         issue::optional_text(root, "license").map_err(fatal)?;
-        let id = text_field(root, "id").map_err(fatal)?;
-        if !valid_id(&id) {
-            return Err(fatal(Issue::from(Reason::BadPluginId(id)).at("id")));
-        }
-        let name = text_field(root, "name").map_err(fatal)?;
-        let version = text_field(root, "version").map_err(fatal)?;
-        if !valid_version(&version) {
-            return Err(fatal(
-                Issue::from(Reason::BadVersion(version)).at("version"),
-            ));
-        }
-        let winc = text_field(root, "winc").map_err(fatal)?;
-        let Some(compatible) = in_range(winc_version, &winc) else {
-            return Err(fatal(Issue::from(Reason::BadRange(winc)).at("winc")));
-        };
         let platforms = Platforms::read(root, Platforms::ALL).map_err(fatal)?;
         let description = optional_string(root, "description").map_err(fatal)?;
         let mut permissions = Vec::new();
@@ -371,10 +411,14 @@ impl Plugin {
             pages: Vec::new(),
             problems: Vec::new(),
         };
-        plugin.main = main::read(root, &plugin, report);
-        if kind == Some("code") && plugin.main.is_none() {
-            return Err(fatal(Issue::from(Reason::Requires("main")).at("type")));
-        }
+        plugin.main = match main::read(root, &plugin, report) {
+            Ok(main) => main,
+            Err(issue) if kind == Some("code") => return Err(fatal(issue)),
+            Err(issue) => {
+                report.top(issue, true);
+                None
+            }
+        };
         let named = problem_pattern::parse_named(root.get("problemPatterns"), report);
         if let Some(contributes) = root.get("contributes") {
             if contributes.as_object().is_some() {

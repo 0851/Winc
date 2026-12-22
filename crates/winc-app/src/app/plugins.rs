@@ -142,6 +142,8 @@ pub struct InstalledPlugin {
     docs: docs::PluginDocs,
     /// 读取时读过的各目录。
     reads: Arc<ReadDirs>,
+    /// 安装目录与关键入口文件的指纹，同版本覆盖更新时触发代码插件重启。
+    install_stamp: u64,
 }
 
 impl InstalledPlugin {
@@ -167,6 +169,7 @@ impl InstalledPlugin {
         }
         let locales = Arc::new(loaded_locales);
         let docs = docs::PluginDocs::find(&folder);
+        let install_stamp = install_stamp(&folder, raw.as_ref().ok());
         let (raw_manifest, manifest) = match raw {
             Ok(plugin) => {
                 let resolved = locales::resolve(&plugin, &locales, locale);
@@ -185,6 +188,7 @@ impl InstalledPlugin {
             duplicate: None,
             docs,
             reads: Arc::new(reads),
+            install_stamp,
         }
     }
 
@@ -211,6 +215,7 @@ impl InstalledPlugin {
             duplicate,
             docs: self.docs.clone(),
             reads: Arc::clone(&self.reads),
+            install_stamp: self.install_stamp,
         }
     }
 
@@ -252,6 +257,61 @@ impl InstalledPlugin {
 
 /// 清单文件的字节数上限（1 MiB）：清单在后台和安装时整个读入并解析，实际的清单为几十 KiB。
 const MAX_MANIFEST_BYTES: usize = 1 << 20;
+
+#[allow(clippy::disallowed_methods, reason = "插件目录始终位于本机")]
+fn hash_file_meta(hasher: &mut std::hash::DefaultHasher, path: &Path) {
+    use std::hash::Hash;
+    let Ok(meta) = std::fs::metadata(path) else {
+        return;
+    };
+    meta.len().hash(hasher);
+    if let Ok(mtime) = meta.modified()
+        && let Ok(d) = mtime.duration_since(std::time::UNIX_EPOCH)
+    {
+        d.as_secs().hash(hasher);
+        d.subsec_nanos().hash(hasher);
+    }
+}
+
+#[allow(clippy::disallowed_methods, reason = "插件目录始终位于本机")]
+fn install_stamp(folder: &Path, plugin: Option<&Plugin>) -> u64 {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut hasher = DefaultHasher::new();
+    install::install_epoch(folder).hash(&mut hasher);
+    if let Ok(meta) = std::fs::metadata(folder) {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            meta.dev().hash(&mut hasher);
+            meta.ino().hash(&mut hasher);
+        }
+        if let Ok(mtime) = meta.modified()
+            && let Ok(d) = mtime.duration_since(std::time::UNIX_EPOCH)
+        {
+            d.as_secs().hash(&mut hasher);
+            d.subsec_nanos().hash(&mut hasher);
+        }
+    }
+    hash_file_meta(&mut hasher, &folder.join("plugin.json"));
+    binaries::installed_digest(folder).hash(&mut hasher);
+    if let Some(main) = plugin.and_then(|p| p.main.as_ref()) {
+        for word in winc_config::split_tool_command(&main.command, None).unwrap_or_default() {
+            let expanded = word.replace("${plugin:dir}", &folder.to_string_lossy());
+            let candidate = PathBuf::from(&expanded);
+            let target = if candidate.is_absolute() {
+                candidate.starts_with(folder).then_some(candidate)
+            } else {
+                Some(folder.join(candidate))
+            };
+            if let Some(path) = target
+                && std::fs::metadata(&path).is_ok_and(|m| m.is_file())
+            {
+                hash_file_meta(&mut hasher, &path);
+            }
+        }
+    }
+    hasher.finish()
+}
 
 /// 读取清单文件 `path` 的文字。
 ///
@@ -793,7 +853,7 @@ impl App {
         }
     }
 
-    pub(super) fn refresh_plugins(&mut self) {
+    pub(crate) fn refresh_plugins(&mut self) {
         let platform = self
             .plugins
             .as_ref()
@@ -1303,6 +1363,9 @@ impl App {
             self.config.plugins_active.insert(id, true);
             self.save_config();
         }
+        self.link
+            .shared
+            .request(crate::winc::Request::PluginGrantsChanged(self.link.key));
         self.refresh_plugins();
         self.request_redraw();
     }

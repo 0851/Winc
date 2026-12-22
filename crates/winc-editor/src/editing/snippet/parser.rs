@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use super::Transform;
 
 #[derive(Clone, Debug)]
@@ -16,13 +18,14 @@ fn push(parts: &mut Vec<Part>, ch: char) {
     }
 }
 
-const MAX_TRANSFORMS: usize = 16;
+const MAX_TRANSFORMS: usize = 64;
 
 pub(super) fn parse(source: &str) -> (Vec<Part>, bool) {
     let mut parser = Parser {
         rest: source,
         invalid: false,
         transforms: 0,
+        cache: HashMap::new(),
     };
     let parts = parser.parts(false, 0);
     (parts, parser.invalid)
@@ -32,6 +35,7 @@ struct Parser<'a> {
     rest: &'a str,
     invalid: bool,
     transforms: usize,
+    cache: HashMap<(String, String, String), Option<Transform>>,
 }
 
 impl<'a> Parser<'a> {
@@ -118,17 +122,24 @@ impl<'a> Parser<'a> {
             } else if number.is_some() && self.eat('|') {
                 choices = self.choices()?;
             } else if self.eat('/') {
-                if self.transforms >= MAX_TRANSFORMS {
-                    return None;
-                }
                 let regex = self.regex()?;
                 let format = self.format()?;
                 let flags = self.prefix(|ch| matches!(ch, 'g' | 'i' | 'm' | 's'));
                 if !self.eat('}') {
                     return None;
                 }
-                self.transforms += 1;
-                let parsed = Transform::new(&regex, &format, flags)?;
+                let key = (regex, format, flags.to_owned());
+                let parsed = if let Some(cached) = self.cache.get(&key) {
+                    cached.clone()?
+                } else {
+                    if self.transforms >= MAX_TRANSFORMS {
+                        return None;
+                    }
+                    self.transforms += 1;
+                    let compiled = Transform::new(&key.0, &key.1, &key.2);
+                    self.cache.insert(key, compiled.clone());
+                    compiled?
+                };
                 transform = Some(parsed);
             } else {
                 return None;

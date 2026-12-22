@@ -422,6 +422,13 @@ pub(super) fn plugin_sources_json(
 }
 
 impl State {
+    /// 从另一份运行状态同步插件批准与来源记录（用于窗口间立即生效）。
+    pub fn adopt_plugin_approvals(&mut self, other: &State) {
+        self.approved_plugins = other.approved_plugins.clone();
+        self.plugin_sources = other.plugin_sources.clone();
+        self.plugin_trees = other.plugin_trees.clone();
+    }
+
     /// 返回此版本和权限声明已获批准的权限子集。
     pub fn plugin_grants<'k>(
         &self,

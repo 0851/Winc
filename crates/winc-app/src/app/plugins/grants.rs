@@ -109,6 +109,9 @@ impl App {
                 move |ok| ok.then(|| UserEvent::PluginApproved(Box::new(approval.clone()))),
             );
         } else {
+            if self.keep_editing_pages(Some(&approval.id)) {
+                return;
+            }
             self.approve_plugin(approval);
         }
     }
@@ -150,6 +153,9 @@ impl App {
                 state.carry_plugin_approval(key, version, &approval.permissions);
             }
         });
+        self.link
+            .shared
+            .request(crate::winc::Request::PluginGrantsChanged(self.link.key));
         for folder in folders {
             self.notify_pending_permissions(&folder);
         }

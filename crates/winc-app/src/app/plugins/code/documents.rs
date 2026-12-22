@@ -54,14 +54,20 @@ pub(super) struct Deliveries {
 impl Deliveries {
     /// 同一标签连续原子保存时，磁盘上的文件号可能已属于队列中的后一次保存。
     /// 只认可同一工作区、同一路径、由 Winc 实际写出的后续版本。
-    fn matches_save(&self, id: DocumentId, saved: &SavedText, file: &scope::Identity) -> bool {
+    fn matches_save(
+        &self,
+        id: DocumentId,
+        saved: &SavedText,
+        file: &scope::Identity,
+        roots: (Option<&Path>, Option<&Path>),
+    ) -> bool {
         let Some(source) = &saved.source else {
             return false;
         };
-        if source == file {
+        if source.matches_identity(file, roots) {
             return true;
         }
-        source.same_path(file)
+        source.same_path(file, roots)
             && self
                 .saves
                 .iter()
@@ -701,7 +707,9 @@ impl App {
                         f.path.as_ref() == Some(path)
                             && f.folder.as_deref() == folder
                             && f.stamp == doc.disk_stamp()
-                            && f.source.as_ref().is_some_and(|source| source.matches(doc))
+                            && f.source
+                                .as_ref()
+                                .is_some_and(|source| source.matches(doc, roots))
                     });
                 if !attached {
                     let receipt = plugins.code.source.capture().bind(Some(path));
@@ -734,24 +742,23 @@ impl App {
                 .code
                 .get(plugin)
                 .map_or(&[][..], |c| &c.grants);
-            let allowed = if saved.receipt.valid() {
-                scope::Check::permitted_file(
-                    &mut item.check,
-                    grants,
-                    roots,
-                    (item.id, &saved.path, saved.stamp),
-                    &saved.receipt,
-                    |file| {
-                        plugins
-                            .code
-                            .running
-                            .get(plugin)
-                            .is_some_and(|p| p.deliveries.matches_save(item.id, saved, file))
-                    },
-                )
-            } else {
-                Some(false)
-            };
+            let allowed =
+                if saved.receipt.valid() {
+                    scope::Check::permitted_file(
+                        &mut item.check,
+                        grants,
+                        roots,
+                        (item.id, &saved.path, saved.stamp),
+                        &saved.receipt,
+                        |file| {
+                            plugins.code.running.get(plugin).is_some_and(|p| {
+                                p.deliveries.matches_save(item.id, saved, file, roots)
+                            })
+                        },
+                    )
+                } else {
+                    Some(false)
+                };
             let Some(allowed) = allowed else {
                 return Delivery::Checking;
             };

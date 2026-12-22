@@ -76,9 +76,13 @@ fn shell_external_path(resolved: PathBuf) -> PathBuf {
 /// 检查文件名后缀是否属于允许交给系统默认应用打开的非可执行文档与媒体类型。
 fn has_safe_external_extension(path: &Path) -> bool {
     const SAFE_EXTENSIONS: &[&str] = &[
-        "pdf", "epub", "rtf", "docx", "xlsx", "pptx", "odt", "ods", "odp", "png", "jpg", "jpeg",
-        "gif", "webp", "bmp", "ico", "tif", "tiff", "avif", "heic", "heif", "mp3", "wav", "ogg",
-        "flac", "m4a", "aac", "mp4", "mov", "webm", "mkv", "avi", "m4v",
+        "pdf", "epub", "rtf", "docx", "xlsx", "pptx", "odt", "ods", "odp", "key", "pages",
+        "numbers", "doc", "xls", "ppt", "csv", "tsv", "zip", "tar", "gz", "tgz", "bz2", "xz", "7z",
+        "rar", "zst", "ps", "eps", "dvi", "djvu", "psd", "ai", "sketch", "fig", "xcf", "kra",
+        "stl", "obj", "glb", "gltf", "3mf", "sqlite", "db", "png", "jpg", "jpeg", "gif", "webp",
+        "bmp", "ico", "tif", "tiff", "avif", "heic", "heif", "mp3", "wav", "ogg", "flac", "m4a",
+        "aac", "opus", "mid", "midi", "wma", "aiff", "mp4", "mov", "webm", "mkv", "avi", "m4v",
+        "wmv", "flv", "3gp", "ts",
     ];
     path.extension()
         .and_then(std::ffi::OsStr::to_str)

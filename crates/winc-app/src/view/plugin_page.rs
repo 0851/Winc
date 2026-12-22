@@ -639,7 +639,7 @@ fn draw_ready(app: &mut App, frame: &mut Frame<'_>, doc: DocumentId, area: Rect)
         typing.as_deref().map(Arc::from)
     };
     app.page_image_layout(&layout, rebuilt);
-    layout.max_scroll = (layout.height + 2.0 * pad - area.h).max(0.0);
+    layout.max_scroll = (layout.display_height() + 2.0 * pad - area.h).max(0.0);
     if key.height.is_some() && layout.max_scroll < 0.01 {
         layout.max_scroll = 0.0;
     }
@@ -741,8 +741,9 @@ fn draw_ready(app: &mut App, frame: &mut Frame<'_>, doc: DocumentId, area: Rect)
             area,
         );
     }
-    let first = (layout.blocks).partition_point(|block| top + block.y + block.laid.h <= area.y);
-    for block in &layout.blocks[first..] {
+    let blocks = layout.display_blocks();
+    let first = blocks.partition_point(|block| top + block.y + block.laid.h <= area.y);
+    for block in &blocks[first..] {
         let y = top + block.y;
         if y >= area.bottom() {
             break;

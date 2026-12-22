@@ -885,7 +885,7 @@ impl App {
 
     /// 面板是否处于浏览目录的阶段（远端主机或本机）。
     pub(crate) fn remote_picker_browsing(&self) -> bool {
-        (self.overlays.picker.remote.as_ref())
+        (self.overlays.picker.remote().as_ref())
             .is_some_and(|list| matches!(list.stage, Stage::Browse { .. }))
     }
 

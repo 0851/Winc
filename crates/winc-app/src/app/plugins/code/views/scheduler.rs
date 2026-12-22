@@ -178,8 +178,7 @@ impl Mount {
         match kind {
             Kind::Vector(index) => {
                 self.raster.unsupported.insert(index);
-                if !self.spec.raster {
-                    self.failed = true;
+                if !self.spec.raster && self.raster.unsupported.len() == 1 {
                     app.notify(NoticeKind::Error, t!("plugin-vector-unsupported"));
                 }
             }
@@ -445,11 +444,12 @@ impl Views {
         let need = room
             .then(|| {
                 m.raster.wanted.iter().find(|d| {
-                    !self.jobs.iter().filter(|j| !j.cancelled).any(|j| {
-                        matches!(j.kind,Kind::Tile(t) if t.tile==d.tile)
-                            || j.view == m.view
-                                && matches!(j.kind,Kind::Vector(i) if i==d.tile.index)
-                    })
+                    (m.spec.raster || !m.raster.unsupported.contains(&d.tile.index))
+                        && !self.jobs.iter().filter(|j| !j.cancelled).any(|j| {
+                            matches!(j.kind,Kind::Tile(t) if t.tile==d.tile)
+                                || j.view == m.view
+                                    && matches!(j.kind,Kind::Vector(i) if i==d.tile.index)
+                        })
                 })
             })
             .flatten();

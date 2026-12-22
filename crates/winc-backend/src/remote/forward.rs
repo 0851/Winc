@@ -9,11 +9,11 @@
 use std::io::{self, Read, Write};
 use std::net::{Ipv4Addr, Ipv6Addr, Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use super::wire::{self, Writer, kind};
+use super::wire::{self, Reader, Writer, kind};
 use super::{Connection, Exec, connection};
 use crate::Target;
 
@@ -333,15 +333,37 @@ fn tunnel(
         let up_stopped = Arc::clone(&stopped);
         let done = Arc::new(AtomicBool::new(false));
         let up_done = Arc::clone(&done);
+        let upload_credit = Arc::new((Mutex::new(wire::WINDOW), Condvar::new()));
+        let up_credit = Arc::clone(&upload_credit);
         let uploader = thread::spawn(move || {
             let mut buf = vec![0u8; READ_CHUNK];
             loop {
-                match local_read.read(&mut buf) {
+                let allowed = {
+                    let (lock, cvar) = &*up_credit;
+                    let mut credit = lock.lock().unwrap_or_else(PoisonError::into_inner);
+                    while *credit < wire::TUNNEL_UPLOAD_CHARGE
+                        && !up_stopped.load(Ordering::Relaxed)
+                        && !up_done.load(Ordering::Relaxed)
+                    {
+                        credit = cvar.wait(credit).unwrap_or_else(PoisonError::into_inner);
+                    }
+                    if up_stopped.load(Ordering::Relaxed) || up_done.load(Ordering::Relaxed) {
+                        break;
+                    }
+                    READ_CHUNK.min(*credit)
+                };
+                match local_read.read(&mut buf[..allowed]) {
                     Ok(0) => {
                         let _ = up_conn.link.write(kind::INPUT_END, id, &[]);
                         break;
                     }
                     Ok(n) => {
+                        let cost = n.max(wire::TUNNEL_UPLOAD_CHARGE);
+                        {
+                            let mut credit =
+                                up_credit.0.lock().unwrap_or_else(PoisonError::into_inner);
+                            *credit = credit.saturating_sub(cost);
+                        }
                         if up_stopped.load(Ordering::Relaxed)
                             || up_done.load(Ordering::Relaxed)
                             || up_conn.link.write(kind::INPUT, id, &buf[..n]).is_err()
@@ -389,6 +411,15 @@ fn tunnel(
                         taken = 0;
                     }
                 }
+                kind::CREDIT => {
+                    let Ok(more) = Reader::new(&frame.payload).u32() else {
+                        break;
+                    };
+                    let (lock, cvar) = &*upload_credit;
+                    let mut credit = lock.lock().unwrap_or_else(PoisonError::into_inner);
+                    *credit = credit.saturating_add(more as usize);
+                    cvar.notify_all();
+                }
                 kind::OK => {
                     clean_eof = true;
                     let _ = stream.shutdown(Shutdown::Write);
@@ -402,8 +433,11 @@ fn tunnel(
         }
         if !clean_eof {
             done.store(true, Ordering::Relaxed);
+            upload_credit.1.notify_all();
             let _ = conn.link.write(kind::CANCEL, id, &[]);
             let _ = stream.shutdown(Shutdown::Both);
+        } else {
+            upload_credit.1.notify_all();
         }
         let _ = uploader.join();
     };

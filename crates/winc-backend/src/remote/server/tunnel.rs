@@ -15,7 +15,7 @@ const TUNNEL_CHUNK: usize = 64 << 10;
 pub(super) fn start_tunnel(frame: Frame, output: &Output, running: &Running) {
     let id = frame.id;
     let job = Arc::new(Job::default());
-    let (tx, rx) = mpsc::sync_channel(64);
+    let (tx, rx) = mpsc::sync_channel(128);
     *job.input.lock().unwrap_or_else(PoisonError::into_inner) = Some(InputSender::Bounded(tx));
     *job.queued.lock().unwrap_or_else(PoisonError::into_inner) = Some(rx);
     *job.credit.lock().unwrap_or_else(PoisonError::into_inner) = wire::WINDOW;
@@ -76,11 +76,21 @@ fn run_tunnel(payload: &[u8], id: u32, output: &Output, job: &Arc<Job>) -> io::R
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .take();
+    let writer_output = Arc::clone(output);
     let writer = thread::spawn(move || {
         if let Some(rx) = rx {
+            let mut written = 0usize;
             while let Ok(data) = rx.recv() {
                 if write_half.write_all(&data).is_err() {
                     break;
+                }
+                written += data.len().max(wire::TUNNEL_UPLOAD_CHARGE);
+                if written >= wire::WINDOW / 2 {
+                    let credit = Writer::default().u32(written as u32).finish();
+                    if write_frame(&writer_output, kind::CREDIT, id, &credit).is_err() {
+                        break;
+                    }
+                    written = 0;
                 }
             }
         }

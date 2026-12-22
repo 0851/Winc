@@ -139,6 +139,10 @@ pub enum Request {
     Recent(Option<WindowKey>, crate::app::RecentChange),
     /// 通知其他窗口更新语言服务器项目的自动启动例外。
     LspProjectsExcluded(Option<WindowKey>, Vec<PathBuf>),
+    /// 窗口 `.0` 修改了插件权限批准或来源记录，立即同步到其他窗口。
+    PluginGrantsChanged(Option<WindowKey>),
+    /// 独立设置窗口请求所有编辑窗口重启指定代码插件。
+    RestartCodePlugin(String),
     /// 窗口 `.0` 中的安装命令在目录 `.1` 所在的主机上运行结束：其他窗口刷新查找程序所用的
     /// `PATH`，并重新查找插件页的程序。
     ProgramsInstalled(Option<WindowKey>, PathBuf),
@@ -240,6 +244,23 @@ impl RemoteCopy {
     }
 }
 
+type PluginFsOp = (
+    Option<WindowKey>,
+    String,
+    Box<dyn FnOnce() -> Result<crate::app::plugins::PluginOperation, String> + Send>,
+);
+
+#[derive(Default)]
+struct PendingPluginFs(RefCell<Vec<PluginFsOp>>);
+
+impl std::fmt::Debug for PendingPluginFs {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("PendingPluginFs")
+            .field(&self.0.borrow().len())
+            .finish()
+    }
+}
+
 /// 各窗口共用的一点状态：窗口通过它知道别的窗口开着什么、请本层做事、共用剪切的文件。
 ///
 /// 只在界面线程上用。配置、主题、最近列表不在这里：每个窗口各存一个副本，由 [`Winc`]
@@ -263,6 +284,9 @@ pub struct Shared {
     /// 各窗口已打开文档的路径（各窗口文档记录的写法，见 `Editor::document_path`）；每处理完
     /// 一个事件刷新一次。
     documents: RefCell<Vec<(WindowKey, PathBuf)>>,
+    /// 各窗口中尚未保存的插件文件页面所属插件；每处理完一个事件刷新一次。
+    dirty_plugin_pages: RefCell<Vec<(WindowKey, String)>>,
+    pending_plugin_fs: PendingPluginFs,
     /// 窗口的个数（含关着、等着从程序坞叫回来的窗口）。
     count: Cell<usize>,
     requests: RefCell<Vec<Request>>,
@@ -410,6 +434,31 @@ impl Shared {
     /// 是否还有别的窗口。
     pub fn others(&self) -> bool {
         self.count.get() > 1
+    }
+
+    /// 除 `except` 以外是否有窗口持有指定插件（`None` 表示任意插件）的未保存文件页面。
+    pub(crate) fn has_other_dirty_plugin_page(
+        &self,
+        except: Option<WindowKey>,
+        plugin: Option<&str>,
+    ) -> bool {
+        self.dirty_plugin_pages
+            .borrow()
+            .iter()
+            .any(|(key, id)| Some(*key) != except && plugin.is_none_or(|p| p == id))
+    }
+
+    /// 登记一个须先在所有窗口停止指定插件进程再执行的安装或移除操作。
+    pub(crate) fn queue_plugin_fs_op(
+        &self,
+        from: Option<WindowKey>,
+        plugin: String,
+        work: Box<dyn FnOnce() -> Result<crate::app::plugins::PluginOperation, String> + Send>,
+    ) {
+        self.pending_plugin_fs
+            .0
+            .borrow_mut()
+            .push((from, plugin, work));
     }
 
     /// 记录请求 `request`，由 [`Winc`] 在处理完当前事件后执行。
@@ -702,6 +751,30 @@ impl Winc {
                 }
                 false
             }
+            Request::PluginGrantsChanged(from) => {
+                if self.windows.len() > 1
+                    && let Some(source) = from
+                        .and_then(|key| self.windows.iter().find(|s| s.key == key))
+                        .map(|s| s.app.state.clone())
+                {
+                    for slot in &mut self.windows {
+                        if Some(slot.key) != *from {
+                            slot.app.state.adopt_plugin_approvals(&source);
+                            slot.app.refresh_plugins();
+                            slot.app.request_redraw();
+                        }
+                    }
+                }
+                false
+            }
+            Request::RestartCodePlugin(plugin) => {
+                for slot in &mut self.windows {
+                    if !slot.app.is_settings_window() {
+                        slot.app.code_restart(plugin);
+                    }
+                }
+                false
+            }
             Request::ProgramsInstalled(from, folder) => {
                 for slot in &mut self.windows {
                     if Some(slot.key) != *from {
@@ -739,6 +812,31 @@ impl Winc {
             _ => true,
         });
         requests.extend(dropped.map(|key| Request::Focus(key, None)));
+        let fs_ops = std::mem::take(&mut *self.shared.pending_plugin_fs.0.borrow_mut());
+        for (from, plugin, work) in fs_ops {
+            let handles: Vec<winc_lsp::ExitHandle> = self
+                .windows
+                .iter_mut()
+                .filter_map(|slot| slot.app.stop_code_plugin_for_fs(&plugin))
+                .collect();
+            let proxy = from
+                .and_then(|key| self.windows.iter().find(|slot| slot.key == key))
+                .or_else(|| self.windows.first())
+                .and_then(|slot| slot.app.link.proxy.clone());
+            winc_editor::background::spawn_blocking(move || {
+                let deadline = Instant::now() + std::time::Duration::from_secs(2);
+                for handle in handles {
+                    let left = deadline.saturating_duration_since(Instant::now());
+                    if !left.is_zero() {
+                        handle.wait(left);
+                    }
+                }
+                let result = work();
+                if let Some(proxy) = proxy {
+                    let _ = proxy.send_event(UserEvent::PluginOperation(Box::new(result)));
+                }
+            });
+        }
         // 启动时恢复的窗口经请求建立：请求都做完后再记，不会只记下一部分窗口。
         if requests.is_empty() && !exit {
             self.record_windows();
@@ -903,6 +1001,17 @@ impl Winc {
             let fresh = documents().map(|(key, path)| (key, path.to_path_buf()));
             *self.shared.documents.borrow_mut() = fresh.collect();
         }
+        let same = {
+            let known = self.shared.dirty_plugin_pages.borrow();
+            let mut cur = (self.windows.iter())
+                .flat_map(|s| s.app.dirty_plugin_pages().map(move |id| (s.key, id)));
+            known.iter().all(|(k, p)| cur.next() == Some((*k, p))) && cur.next().is_none()
+        };
+        if !same {
+            *self.shared.dirty_plugin_pages.borrow_mut() = (self.windows.iter())
+                .flat_map(|s| s.app.dirty_plugin_pages().map(move |id| (s.key, id.into())))
+                .collect();
+        }
     }
 
     /// 在处理完事件后执行窗口记录的请求；返回 `true` 时结束事件循环。
@@ -973,6 +1082,8 @@ impl Winc {
                     // 已在 `settle` 里处理。
                     Request::Recent(..)
                     | Request::LspProjectsExcluded(..)
+                    | Request::PluginGrantsChanged(..)
+                    | Request::RestartCodePlugin(..)
                     | Request::ProgramsInstalled(..)
                     | Request::Moved(..)
                     | Request::DragOver(..)

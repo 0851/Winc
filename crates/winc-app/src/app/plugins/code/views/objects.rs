@@ -91,10 +91,13 @@ impl Mark {
             rect: [0.; 4],
             text: Arc::from(""),
         };
+        let coord = |val: &Json, max: f64| -> Option<f64> {
+            scalar(val, -1e-6, max + 1e-6).map(|n| n.clamp(0., max))
+        };
         let point = |a: &[Json]| {
             Some((
-                scalar(a.first()?, 0., page.width)?,
-                scalar(a.get(1)?, 0., page.height)?,
+                coord(a.first()?, page.width)?,
+                coord(a.get(1)?, page.height)?,
             ))
         };
         if mark.stroke() {
@@ -112,7 +115,7 @@ impl Mark {
                 } else {
                     Some(scalar(p, 0., 1.)?)
                 };
-                mark.add((scalar(x, 0., page.width)?, scalar(y, 0., page.height)?, p));
+                mark.add((coord(x, page.width)?, coord(y, page.height)?, p));
             }
         } else if mark.line() {
             for name in ["from", "to"] {

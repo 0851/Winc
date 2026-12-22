@@ -93,9 +93,15 @@ pub struct Page {
     pub icon: Option<ButtonIcon>,
 }
 
-/// 读取清单顶层的 `main`。无效时把问题记入 `report` 并返回 `None`。
-pub(super) fn read(root: &Json, plugin: &Plugin, report: &mut Report) -> Option<MainProcess> {
-    let item = root.get("main")?;
+/// 读取清单顶层的 `main`。非致命备注记入 `report`，语法或字段错误直接返回以便上层保留真实原因。
+pub(super) fn read(
+    root: &Json,
+    plugin: &Plugin,
+    report: &mut Report,
+) -> Result<Option<MainProcess>, Issue> {
+    let Some(item) = root.get("main") else {
+        return Ok(None);
+    };
     let scope = Scope {
         platforms: plugin.platforms,
         permissions: &plugin.permissions,
@@ -108,13 +114,7 @@ pub(super) fn read(root: &Json, plugin: &Plugin, report: &mut Report) -> Option<
     for note in notes {
         report.top(note.at("main"), false);
     }
-    match parsed {
-        Ok(main) => Some(main),
-        Err(issue) => {
-            report.top(issue.at("main"), true);
-            None
-        }
-    }
+    parsed.map(Some).map_err(|issue| issue.at("main"))
 }
 
 impl MainProcess {

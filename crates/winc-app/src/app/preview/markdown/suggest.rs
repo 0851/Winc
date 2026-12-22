@@ -115,7 +115,10 @@ impl App {
         if let Some((id, _, Kind::LanguageServer)) = self.preview.markdown.suggest.at {
             if now.is_some_and(|(active, _)| active == id)
                 && self.editor.active().is_some_and(|doc| {
-                    doc.lsp_attached() || self.snippets_for_language(doc.highlighter.language().id)
+                    doc.lsp_attached()
+                        || self.snippets_for_language(doc.highlighter.language().id)
+                        || self.code_completion_declared(doc)
+                        || self.is_manifest(doc.id)
                 })
                 && self.focus == Focus::Editor
             {

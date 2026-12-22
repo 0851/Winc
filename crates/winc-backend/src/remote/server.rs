@@ -895,9 +895,14 @@ fn exec(frame: &Frame, job: &Arc<Job>, output: &Output) -> io::Result<Vec<u8>> {
     let program = input.bytes()?;
     text(program)?;
     let cwd = input.bytes()?;
-    let cwd = (!cwd.is_empty())
-        .then(|| host_path::native(cwd))
-        .transpose()?;
+    let cwd = if cwd.is_empty() {
+        None
+    } else {
+        match host_path::parse(cwd)? {
+            host_path::Wire::Path(path) => Some(path),
+            host_path::Wire::Root => None,
+        }
+    };
     let mut args = Vec::new();
     for _ in 0..input.u32()? {
         let arg = input.bytes()?;

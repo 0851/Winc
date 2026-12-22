@@ -7,7 +7,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{
-    Arc, OnceLock,
+    Arc, Mutex, OnceLock, PoisonError,
     atomic::{AtomicUsize, Ordering},
     mpsc,
 };
@@ -122,6 +122,32 @@ impl Default for PageImages {
     }
 }
 
+/// 插件图片解码与绘制专用线程池，避免占满全局保存/IO 工作池。
+fn spawn_image_work(task: impl FnOnce() + Send + 'static) {
+    type Job = Box<dyn FnOnce() + Send>;
+    static POOL: OnceLock<mpsc::Sender<Job>> = OnceLock::new();
+    let tx = POOL.get_or_init(|| {
+        let (tx, rx) = mpsc::channel::<Job>();
+        let rx = Arc::new(Mutex::new(rx));
+        for index in 0..2 {
+            let rx = Arc::clone(&rx);
+            let _ = std::thread::Builder::new()
+                .name(format!("winc-plugin-image-{index}"))
+                .spawn(move || {
+                    loop {
+                        let job = rx.lock().unwrap_or_else(PoisonError::into_inner).recv();
+                        match job {
+                            Ok(job) => job(),
+                            Err(_) => break,
+                        }
+                    }
+                });
+        }
+        tx
+    });
+    let _ = tx.send(Box::new(task));
+}
+
 /// 解码 `source` 中的图片。
 fn decode(path: ImageId, source: &Blob) -> Result<Picture, String> {
     if source.mime == "image/svg+xml" {
@@ -143,7 +169,7 @@ impl PageImages {
             self.loading.insert(path);
             let (sender, proxy) = (self.sender.clone(), proxy.cloned());
             self.jobs += 1;
-            winc_editor::background::spawn(move || {
+            spawn_image_work(move || {
                 let result = decode(path, &source).map(Arc::new);
                 if sender.send(Done::Loaded(path, result)).is_ok()
                     && let Some(proxy) = proxy
@@ -205,7 +231,7 @@ impl PageImages {
         let (sender, path) = (self.sender.clone(), *path);
         let proxy = proxy.cloned();
         let source = source.clone();
-        winc_editor::background::spawn(move || {
+        spawn_image_work(move || {
             let picture = picture.map_or_else(|| decode(path, &source).map(Arc::new), Ok);
             let done = match picture {
                 Ok(picture) => Done::Drawn(path, Arc::new(picture.render(size.0, size.1))),
@@ -348,7 +374,7 @@ impl Painting {
         self.count.fetch_add(1, Ordering::Release);
         let sender = self.sender.clone();
         let proxy = self.proxy.clone();
-        winc_editor::background::spawn(move || {
+        spawn_image_work(move || {
             task();
             if sender.send(Done::Painted).is_ok()
                 && let Some(proxy) = proxy

@@ -289,16 +289,22 @@ impl App {
                     .active()
                     .is_some_and(|doc| growth(doc, list, cursor).is_some())
             {
-                // 先按新前缀筛选，只有服务器结果不完整时才安排后台刷新。
+                // 先按新前缀筛选，只有服务器结果不完整或尚无 LSP 结果时才安排后台刷新。
                 let refresh = edited && list.incomplete;
+                let need_lsp = !list.has_lsp && self.lsp_any(|caps| caps.completion.is_some());
                 if keep_lsp {
                     self.lsp.completion.due = None;
                 } else {
                     self.cancel_completion_refresh();
                 }
                 self.show_completion_rows(cursor);
-                if refresh && !keep_lsp {
-                    self.lsp.completion.due = Some((now + DEBOUNCE, CompletionTrigger::Incomplete));
+                if (refresh || need_lsp) && !keep_lsp {
+                    let kind = if need_lsp {
+                        CompletionTrigger::Invoked
+                    } else {
+                        CompletionTrigger::Incomplete
+                    };
+                    self.lsp.completion.due = Some((now + DEBOUNCE, kind));
                 }
             } else if chain_ok {
                 if !keep_lsp {
@@ -457,7 +463,17 @@ impl App {
         self.lsp.completion.due = None;
         self.lsp.completion.seen = Some((cursor.doc, cursor.revision, cursor.head));
         self.lsp.completion.trigger_character = matches!(trigger, CompletionTrigger::Character(_));
-        let servers = self.lsp_any(|caps| caps.completion.is_some());
+        let char_only = match &trigger {
+            CompletionTrigger::Character(c) if cursor.head == cursor.start => Some(c.clone()),
+            _ => None,
+        };
+        let servers = self.lsp_any(|caps| {
+            caps.completion.as_ref().is_some_and(|o| {
+                char_only
+                    .as_ref()
+                    .is_none_or(|c| o.trigger_characters.contains(c))
+            })
+        });
         self.ask_completion_plugins(cursor, &trigger, servers);
         if !servers {
             self.lsp.completion.lsp_pending = None;
@@ -478,9 +494,12 @@ impl App {
             let position = caps
                 .encoding
                 .position(doc.text().rope()?, doc.selection.head)?;
-            // 触发字符只告诉声明了它的服务器，其余服务器按普通的请求处理。
+            // 空前缀下仅询问声明了该触发字符的服务器，避免插件触发字符引发全量补全。
             let trigger = match &trigger {
                 CompletionTrigger::Character(c) if !options.trigger_characters.contains(c) => {
+                    if cursor.head == cursor.start {
+                        return None;
+                    }
                     CompletionTrigger::Invoked
                 }
                 trigger => trigger.clone(),
@@ -1381,14 +1400,7 @@ fn short_type(signature: &str) -> &str {
 
 /// 把连续的空白（包括换行）折叠为一个空格，去掉首尾空白。
 fn collapse(text: &str) -> String {
-    let mut out = String::new();
-    for word in text.split_whitespace() {
-        if !out.is_empty() {
-            out.push(' ');
-        }
-        out.push_str(word);
-    }
-    out
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// 最多保留 `text` 的前 [`ROW_DETAIL_CHARS`] 个字符。
@@ -1414,32 +1426,6 @@ pub(crate) fn symbol_kind(kind: Option<u32>) -> SymbolKind {
     }
 }
 
-/// 累加单个命中位置 `at` 的词边界、连续命中与间隔得分。
-fn score_match_step(
-    score: &mut i32,
-    prev: &mut Option<usize>,
-    streak: &mut i32,
-    at: usize,
-    boundary: bool,
-) {
-    if boundary {
-        *score += 30;
-    }
-    if let Some(p) = *prev {
-        let gap = (at - p - 1) as i32;
-        if gap == 0 {
-            *streak += 1;
-            *score += 20 + (*streak).min(8) * 5;
-        } else {
-            *streak = 0;
-            *score -= gap.min(32);
-        }
-    } else {
-        *score -= (at as i32).min(32) * 2;
-    }
-    *prev = Some(at);
-}
-
 /// 按顺序模糊匹配小写查询 `query` 与小写候选 `lower`（`raw` 为原大小写用于识别驼峰边界），
 /// 命中时返回匹配质量得分，越高越靠前；不匹配时返回 `None`。
 ///
@@ -1457,16 +1443,31 @@ fn fuzzy_score(query: &str, lower: &str, raw: &str) -> Option<i32> {
     let mut score = if lower.starts_with(query) { 4_000 } else { 0 };
     let mut prev: Option<usize> = None;
     let mut streak = 0_i32;
+    let mut step = |at: usize, boundary: bool| {
+        if boundary {
+            score += 30;
+        }
+        match prev {
+            Some(p) if at - p == 1 => {
+                streak += 1;
+                score += 20 + streak.min(8) * 5;
+            }
+            Some(p) => {
+                streak = 0;
+                score -= ((at - p - 1) as i32).min(32);
+            }
+            None => score -= (at as i32).min(32) * 2,
+        }
+        prev = Some(at);
+    };
     if query.is_ascii() && lower.is_ascii() && raw.len() == lower.len() {
-        let l = lower.as_bytes();
-        let r = raw.as_bytes();
-        let mut pos = 0_usize;
+        let (l, r, mut pos) = (lower.as_bytes(), raw.as_bytes(), 0_usize);
         for &ch in query.as_bytes() {
             let at = pos + l[pos..].iter().position(|&b| b == ch)?;
             let boundary = at == 0
                 || !r[at - 1].is_ascii_alphanumeric()
                 || (r[at].is_ascii_uppercase() && r[at - 1].is_ascii_lowercase());
-            score_match_step(&mut score, &mut prev, &mut streak, at, boundary);
+            step(at, boundary);
             pos = at + 1;
         }
         return Some(score);
@@ -1479,8 +1480,7 @@ fn fuzzy_score(query: &str, lower: &str, raw: &str) -> Option<i32> {
             prev_char = Some(lch);
             (lch == qch).then_some((at, before))
         })?;
-        let boundary = at == 0 || before.is_some_and(|c| !c.is_alphanumeric());
-        score_match_step(&mut score, &mut prev, &mut streak, at, boundary);
+        step(at, at == 0 || before.is_some_and(|c| !c.is_alphanumeric()));
     }
     Some(score)
 }

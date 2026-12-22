@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use fancy_regex::{Captures, Regex, RegexBuilder};
 
-const MAX_REGEX_BYTES: usize = 256;
+const MAX_REGEX_BYTES: usize = 512;
 const MAX_FORMAT_BYTES: usize = 1024;
 const MAX_OUTPUT_BYTES: usize = 1 << 20;
 const REGEX_BACKTRACK_LIMIT: usize = 10_000;
@@ -382,13 +382,22 @@ fn apply_bounded_caps_global_expansion_and_handles_zero_len_matches() {
     let lead = format!("{}_foo", "_".repeat(70));
     let pascal = Transform::new("(.*)", "${1:/pascalcase}", "").unwrap();
     assert_eq!(pascal.apply_bounded(&lead, 64), "Foo");
-    // 语法合法但编译失败的 transform 同样计入 MAX_TRANSFORMS 上限。
-    let failing = format!("{}{}", "${1/(a{100}){100}/x/}".repeat(20), "${1/x/y/}");
+    // 重复相同的 transform 复用缓存，不消耗 MAX_TRANSFORMS 上限。
+    let repeated = "${1/(.*)/${1:/pascalcase}/}".repeat(24);
+    let (parts, invalid) = super::parser::parse(&repeated);
+    assert!(!invalid);
+    assert_eq!(parts.len(), 24);
+    // 超过 64 个不同且编译失败的 transform 仍会触发 MAX_TRANSFORMS 上限。
+    let failing: String = (0..70)
+        .map(|i| format!("${{1/[z{i}/x/}}"))
+        .collect::<Vec<_>>()
+        .join("")
+        + "${1/x/y/}";
     let (parts, _) = super::parser::parse(&failing);
     assert!(
         !parts
             .iter()
             .any(|p| matches!(p, super::parser::Part::Stop(1, None, _, Some(_)))),
-        "failing transforms should exhaust MAX_TRANSFORMS"
+        "distinct failing transforms should exhaust MAX_TRANSFORMS"
     );
 }

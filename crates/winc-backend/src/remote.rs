@@ -214,8 +214,8 @@ impl Link {
                 self.set_stalled(false);
             }
             let mut waiting = self.waiting.lock().unwrap_or_else(PoisonError::into_inner);
-            // 输出的一段、输入请求之后还有后续的帧，保留接收端；其余类型是最后一帧。
-            let sender = if matches!(frame.kind, kind::CHUNK | kind::ASK) {
+            // 输出的一段、输入请求与上传流控额度之后还有后续的帧，保留接收端；其余类型是最后一帧。
+            let sender = if matches!(frame.kind, kind::CHUNK | kind::ASK | kind::CREDIT) {
                 waiting.replies.get(&frame.id).cloned()
             } else {
                 waiting.replies.remove(&frame.id)

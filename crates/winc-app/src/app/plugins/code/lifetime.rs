@@ -34,32 +34,56 @@ impl App {
             .is_some_and(|p| p.running() && p.generation == generation)
     }
 
-    /// 有未保存的文件页面时暂停主动停止操作。
+    /// 列出本窗口中尚未保存、正在组字或仍有在途保存请求的文件页面所属插件。
+    pub(crate) fn dirty_plugin_pages(&self) -> impl Iterator<Item = &str> {
+        let composing = self.composing_page();
+        self.plugins
+            .iter()
+            .flat_map(|plugins| plugins.pages.iter())
+            .filter(|page| page.file.is_some() && !page.detached())
+            .filter(move |page| {
+                self.editor
+                    .page_index(page.doc)
+                    .is_some_and(|i| self.editor.documents[i].is_dirty())
+                    || composing == Some(page.doc)
+                    || self.page_request_pending(page.doc)
+            })
+            .map(|page| page.plugin.as_str())
+    }
+
+    /// 有未保存的文件页面（含其他窗口）时暂停主动停止操作。
     pub(in crate::app) fn keep_editing_pages(&mut self, plugin: Option<&str>) -> bool {
-        let Some(plugins) = &self.plugins else {
-            return false;
-        };
+        let other = self
+            .link
+            .shared
+            .has_other_dirty_plugin_page(self.link.key, plugin);
         let affected = |page: &super::super::pages::PluginPage| {
             page.file.is_some() && !page.detached() && plugin.is_none_or(|id| id == page.plugin)
         };
-        if !plugins.pages.iter().any(affected) {
-            return false;
-        }
-        self.flush_page_inputs();
-        let composing = self.composing_page();
-        let keep = self.plugins.as_ref().is_some_and(|plugins| {
-            plugins
-                .pages
-                .iter()
-                .filter(|page| affected(page))
-                .any(|page| {
-                    self.editor
-                        .page_index(page.doc)
-                        .is_some_and(|i| self.editor.documents[i].is_dirty())
-                        || composing == Some(page.doc)
-                        || self.page_request_pending(page.doc)
-                })
-        });
+        let local = if self
+            .plugins
+            .as_ref()
+            .is_some_and(|plugins| plugins.pages.iter().any(affected))
+        {
+            self.flush_page_inputs();
+            let composing = self.composing_page();
+            self.plugins.as_ref().is_some_and(|plugins| {
+                plugins
+                    .pages
+                    .iter()
+                    .filter(|page| affected(page))
+                    .any(|page| {
+                        self.editor
+                            .page_index(page.doc)
+                            .is_some_and(|i| self.editor.documents[i].is_dirty())
+                            || composing == Some(page.doc)
+                            || self.page_request_pending(page.doc)
+                    })
+            })
+        } else {
+            false
+        };
+        let keep = other || local;
         if keep {
             self.notify(NoticeKind::Error, t!("plugin-page-finish-editing"));
         }
@@ -163,6 +187,18 @@ impl App {
             }
             self.notify(NoticeKind::Error, t!("plugin-page-detached"));
         }
+    }
+
+    /// 在更新或移除插件目录前停止进程，并返回等待其回收完成的句柄。
+    pub(crate) fn stop_code_plugin_for_fs(&mut self, plugin: &str) -> Option<winc_lsp::ExitHandle> {
+        let handle = self
+            .plugins
+            .as_ref()
+            .and_then(|p| p.code.running.get(plugin))
+            .and_then(|p| p.peer.as_ref())
+            .map(winc_lsp::Peer::exit_handle);
+        self.code_remove(plugin, false);
+        handle
     }
 
     /// 移除一次运行的全部状态，意外退出时记录插件标识与时刻。

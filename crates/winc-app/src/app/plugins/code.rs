@@ -829,6 +829,7 @@ impl App {
                     launch: spec::CodeLaunch {
                         folder: std::path::PathBuf::new(),
                         words: vec!["python3".to_owned()],
+                        stamp: 0,
                     },
                     pages: Vec::new(),
                     settings: Json::Object(BTreeMap::new()),

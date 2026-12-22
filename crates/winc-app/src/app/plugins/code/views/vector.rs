@@ -18,7 +18,11 @@ impl Page {
     /// 拒绝外部资源和超出存储限制的页面。
     pub fn parse(result: &Json) -> Option<Self> {
         let xml = result.get("svg")?.as_str()?;
-        if xml.contains("<!DOCTYPE") || xml.contains("data:") || xml.contains("@import") {
+        if xml.contains("<!DOCTYPE")
+            || xml.contains("data:")
+            || xml.contains("@import")
+            || winc_preview::xml::nesting_exceeds(xml, winc_preview::xml::MAX_NESTING)
+        {
             return None;
         }
         let dom = roxmltree::Document::parse(xml).ok()?;
@@ -90,4 +94,10 @@ fn rejects_css_filter_attributes() {
     }
     let allowed = r#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><g style="color-interpolation-filters:sRGB"/></svg>"#;
     assert!(Page::parse(&Json::object([("svg", Json::String(allowed.into()))])).is_some());
+    let deep = format!(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10">{}{}</svg>"#,
+        "<g>".repeat(600),
+        "</g>".repeat(600)
+    );
+    assert!(Page::parse(&Json::object([("svg", Json::String(deep))])).is_none());
 }

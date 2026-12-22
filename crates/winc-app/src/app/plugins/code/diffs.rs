@@ -640,7 +640,7 @@ impl App {
                 continue;
             };
             let requested = location == resolved.requested;
-            if !resolved.file.matches(doc) {
+            if !resolved.file.matches(doc, self.workspace_roots()) {
                 if requested || location == path {
                     return Err(());
                 }

@@ -619,6 +619,8 @@ pub(crate) struct PageLayout {
     named: HashMap<Arc<str>, Option<u64>>,
     /// 剩余排版块在下一帧继续。
     pub pending: bool,
+    /// 分帧更新期间保留上一帧完整块和高度，避免页面闪烁截断。
+    frozen: Option<(Vec<TopBlock>, f32)>,
     /// 该版本的可见布局超过窗口额度。
     pub too_large: bool,
     progress: Progress,
@@ -662,6 +664,18 @@ pub(crate) fn heading_line(size: f32) -> f32 {
 }
 
 impl PageLayout {
+    /// 绘制与滚动使用的块列表：分帧排版未完成时沿用上一帧完整内容。
+    pub(crate) fn display_blocks(&self) -> &[TopBlock] {
+        self.frozen
+            .as_ref()
+            .map_or(&self.blocks, |(blocks, _)| blocks)
+    }
+
+    /// 绘制与滚动使用的总高度：分帧排版未完成时沿用上一帧完整高度。
+    pub(crate) fn display_height(&self) -> f32 {
+        self.frozen.as_ref().map_or(self.height, |(_, h)| *h)
+    }
+
     /// 图片库变化后只核对本布局引用的名称。
     pub(crate) fn refresh_assets(&mut self, revision: u64, measure: &dyn PageMeasure) {
         if self.key.images != revision
@@ -687,6 +701,23 @@ impl PageLayout {
         let mut old = old;
         let mut progress = Progress::default();
         let mut partial = None;
+        let prev_frozen = old.as_mut().and_then(|layout| {
+            let same = layout.key.width == key.width
+                && layout.key.font == key.font
+                && layout.key.theme == key.theme;
+            let content_changed = layout.key.revision != key.revision
+                || layout.key.view != key.view
+                || layout.key.images != key.images;
+            if !same {
+                None
+            } else if layout.pending {
+                layout.frozen.take()
+            } else if content_changed {
+                Some((std::mem::take(&mut layout.blocks), layout.height))
+            } else {
+                None
+            }
+        });
         if let Some(layout) = &mut old
             && layout.pending
             && layout.key.width == key.width
@@ -727,7 +758,7 @@ impl PageLayout {
             progress: Progress::default(),
             widths: Vec::new(),
             width_at: 0,
-            remaining: 128,
+            remaining: 512,
             pending: false,
             grows: false,
             center: false,
@@ -861,6 +892,7 @@ impl PageLayout {
             cache: fresh,
             named,
             pending,
+            frozen: if pending { prev_frozen } else { None },
             too_large: false,
             progress,
             sections,

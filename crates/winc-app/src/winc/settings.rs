@@ -37,6 +37,8 @@ pub enum EditorRequest {
     Output(String, String),
     /// 打开插件的输出记录标签：插件标识、设置窗口中记录的正文。
     PluginLog(String, String),
+    /// 从设置窗口打开插件输出记录：优先使用编辑窗口自身日志，没有时回退到设置窗口日志。
+    ShowPluginLog(String, Option<String>),
     /// 打开全部版本的更新日志标签。
     ReleaseNotes,
     /// 打开市场中的插件或仓库说明，保留所选版本及语言。

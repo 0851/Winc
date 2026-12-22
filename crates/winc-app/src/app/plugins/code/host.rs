@@ -137,7 +137,19 @@ impl ReplyQueue {
             && current > 0
             && current.saturating_add(size) > REPLY_BYTES
         {
-            reply.result = Err((BUSY, t!("plugin-log-code-reply-full").to_owned()));
+            if let Ok(Payload::Program(output)) = &mut reply.result {
+                // 已执行完的命令不能回答 BUSY（可能诱发重复执行），裁剪输出字节并标记截断。
+                if !output.stdout.bytes.is_empty() {
+                    output.stdout.bytes.clear();
+                    output.stdout.truncated = true;
+                }
+                if !output.stderr.bytes.is_empty() {
+                    output.stderr.bytes.clear();
+                    output.stderr.truncated = true;
+                }
+            } else {
+                reply.result = Err((BUSY, t!("plugin-log-code-reply-full").to_owned()));
+            }
             size = reply.bytes();
         }
         self.bytes.fetch_add(size, Ordering::AcqRel);
@@ -890,9 +902,10 @@ fn run_program(
     };
     let mut command = match place {
         Place::Local(dir) => {
-            let path = process::program_path(shell, program).map_err(failed)?;
+            let cwd = local_cwd.as_deref().or(dir.as_deref());
+            let path = process::program_path(shell, cwd, program).map_err(failed)?;
             let mut command = shell.command(&path);
-            if let Some(dir) = local_cwd.as_deref().or(dir.as_deref()) {
+            if let Some(dir) = cwd {
                 command.current_dir(dir);
             }
             command

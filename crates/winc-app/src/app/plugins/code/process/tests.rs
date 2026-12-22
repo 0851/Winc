@@ -1482,3 +1482,18 @@ fn closing_preserves_quit_cross_pane_tabs_and_unwedges_after_plugins_drop() {
     assert!(app.editor.document(page).is_none());
     assert!(!app.has_queued_page_closes());
 }
+
+#[test]
+fn relative_program_path_resolves_against_folder() {
+    let shell = winc_editor::shell::Shell::default();
+    let dir = std::env::temp_dir().join("winc-plugin-dir");
+    assert_eq!(
+        program_path(&shell, Some(&dir), "./bin/run").unwrap(),
+        dir.join("./bin/run")
+    );
+    let abs = std::env::temp_dir().join("abs-run");
+    assert_eq!(
+        program_path(&shell, Some(&dir), abs.to_str().unwrap()).unwrap(),
+        abs
+    );
+}

@@ -18,6 +18,7 @@ fn manifest(id: &str, entries: &str) -> InstalledPlugin {
         duplicate: None,
         docs: Default::default(),
         reads: Arc::default(),
+        install_stamp: 0,
     }
 }
 

@@ -189,7 +189,7 @@ pub(crate) struct Opening {
 pub(crate) struct AppLink {
     /// 后台线程和系统回调通过该代理把事件送回事件循环（附带本窗口的编号，见 [`crate::winc`]）；
     /// 测试中没有事件循环，为 `None`。
-    pub(in crate::app) proxy: Option<crate::winc::WindowProxy>,
+    pub(crate) proxy: Option<crate::winc::WindowProxy>,
     /// 窗口的红绿灯（见 [`crate::macos::TrafficLights`]），窗口创建后才有，随窗口一同释放。
     #[cfg(target_os = "macos")]
     traffic_lights: Option<crate::macos::TrafficLights>,

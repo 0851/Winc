@@ -64,6 +64,28 @@ pub(super) struct Identity {
     inode: Option<(u64, u64)>,
 }
 
+/// 将逻辑工作区根下的本机路径换算为真实根下的路径，以兼容符号链接工作区。
+fn canonical_under(
+    path: &Path,
+    (root, real_root): (Option<&Path>, Option<&Path>),
+) -> Option<PathBuf> {
+    let root = root?;
+    if winc_backend::is_remote(root) || winc_backend::is_remote(path) {
+        return None;
+    }
+    let rel = path.strip_prefix(root).ok()?;
+    let real = real_root
+        .map(Path::to_path_buf)
+        .or_else(|| winc_config::files::canonicalize(root).ok())?;
+    Some(real.join(rel))
+}
+
+fn paths_match(a: &Path, b: &Path, roots: (Option<&Path>, Option<&Path>)) -> bool {
+    a == b
+        || canonical_under(a, roots).is_some_and(|ca| ca == b)
+        || canonical_under(b, roots).is_some_and(|cb| cb == a)
+}
+
 impl Identity {
     /// 保存时记录的文件来源。
     pub(super) fn saved(doc: &Document) -> Option<Self> {
@@ -86,12 +108,22 @@ impl Identity {
         }
     }
 
-    pub(super) fn matches(&self, doc: &Document) -> bool {
-        doc.file_source() == Some((&self.path, self.inode))
+    pub(super) fn matches(&self, doc: &Document, roots: (Option<&Path>, Option<&Path>)) -> bool {
+        doc.file_source().is_some_and(|(path, inode)| {
+            inode == self.inode && paths_match(path, &self.path, roots)
+        })
     }
 
-    pub(super) fn same_path(&self, other: &Self) -> bool {
-        self.path == other.path
+    pub(super) fn same_path(&self, other: &Self, roots: (Option<&Path>, Option<&Path>)) -> bool {
+        paths_match(&self.path, &other.path, roots)
+    }
+
+    pub(super) fn matches_identity(
+        &self,
+        other: &Self,
+        roots: (Option<&Path>, Option<&Path>),
+    ) -> bool {
+        self.inode == other.inode && self.same_path(other, roots)
     }
 }
 
@@ -136,7 +168,7 @@ impl Check {
             roots,
             (doc.id, path, stamp),
             receipt,
-            |file| file.matches(doc),
+            |file| file.matches(doc, roots),
         )
     }
 

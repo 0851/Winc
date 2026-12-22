@@ -577,7 +577,8 @@ impl App {
     ) -> Option<(String, Option<u32>)> {
         let same = (self.lsp.completion.list.as_ref()).is_some_and(|list| {
             let old = list.cursor;
-            (old.doc, old.start) == (cursor.doc, cursor.start) && old.revision <= cursor.revision
+            (old.doc, old.start, old.revision) == (cursor.doc, cursor.start, cursor.revision)
+                && (!list.has_lsp || self.preview.markdown.suggest.selected > 0)
         });
         same.then(|| self.selected_completion_row()).flatten()
     }

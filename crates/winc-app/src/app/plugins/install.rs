@@ -1,6 +1,9 @@
 //! 安装与移除本机插件。安装目录只在完整复制并校验后替换。
 
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, OnceLock, PoisonError};
+use std::time::Duration;
 
 use winc_config::plugin::Binary;
 use winc_config::{PluginSource, files::canonicalize, plugin::relative_path};
@@ -10,6 +13,44 @@ use super::binaries::{self, BIN_DIR, DIGEST_FILE};
 use super::sources::{self, Candidate, PluginFound};
 use super::*;
 use winc_layout::PluginDoc;
+
+static INSTALL_EPOCHS: OnceLock<Mutex<HashMap<PathBuf, u64>>> = OnceLock::new();
+
+pub(super) fn bump_install_epoch(folder: &Path) {
+    let map = INSTALL_EPOCHS.get_or_init(Default::default);
+    let mut map = map.lock().unwrap_or_else(PoisonError::into_inner);
+    *map.entry(folder.to_path_buf()).or_insert(0) += 1;
+}
+
+pub(super) fn install_epoch(folder: &Path) -> u64 {
+    let Some(map) = INSTALL_EPOCHS.get() else {
+        return 0;
+    };
+    map.lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .get(folder)
+        .copied()
+        .unwrap_or(0)
+}
+
+fn rename_with_retry(from: &Path, to: &Path) -> io::Result<()> {
+    let mut attempt = 0;
+    loop {
+        match fs::rename(from, to) {
+            Ok(()) => return Ok(()),
+            Err(err)
+                if cfg!(windows)
+                    && attempt < 6
+                    && (err.kind() == io::ErrorKind::PermissionDenied
+                        || matches!(err.raw_os_error(), Some(5 | 32))) =>
+            {
+                attempt += 1;
+                std::thread::sleep(Duration::from_millis((50 * attempt).min(250)));
+            }
+            Err(err) => return Err(err),
+        }
+    }
+}
 
 /// 插件目录中临时目录名称的前缀：克隆的仓库和安装时的中间内容。
 pub(crate) const TEMP_PREFIX: &str = "~winc-plugin-";
@@ -771,11 +812,11 @@ fn install(prepared: InstallPlugin) -> Result<PluginOperation, String> {
             let name = dest.file_name().and_then(std::ffi::OsStr::to_str);
             let marker = name.unwrap_or_default().as_bytes();
             fs::write(stage.join(KEEP_MARKER), marker).map_err(io_problem)?;
-            fs::rename(&dest, &backup).map_err(io_problem)?;
+            rename_with_retry(&dest, &backup).map_err(io_problem)?;
         }
-        if let Err(error) = fs::rename(&data, &dest) {
+        if let Err(error) = rename_with_retry(&data, &dest) {
             if old.is_some()
-                && let Err(restore) = fs::rename(&backup, &dest)
+                && let Err(restore) = rename_with_retry(&backup, &dest)
             {
                 retain_backup = true;
                 return Err(t!(
@@ -786,6 +827,7 @@ fn install(prepared: InstallPlugin) -> Result<PluginOperation, String> {
             }
             return Err(io_problem(error));
         }
+        bump_install_epoch(&dest);
         Ok(PluginOperation::Installed {
             replaced_locally,
             folder: dest,
@@ -1007,6 +1049,10 @@ impl App {
     }
 
     pub(in crate::app) fn install_plugin(&mut self, prepared: InstallPlugin) {
+        if prepared.old.is_some() && self.keep_editing_pages(Some(&prepared.id)) {
+            self.plugin_update_installed(None);
+            return;
+        }
         self.plugin_update_installing(&prepared.id);
         // 下载或等待替换确认期间，所选提交可能已被撤销或下架。
         if let Some(source) = prepared
@@ -1021,10 +1067,20 @@ impl App {
             self.plugin_operation(Err(t!("settings-plugin-registry-changed").to_owned()));
             return;
         }
-        self.run_plugin_operation(move || install(prepared));
+        let stop_id = prepared.old.as_ref().map(|_| prepared.id.clone());
+        self.run_plugin_fs_operation(stop_id, move || install(prepared));
     }
 
     pub(in crate::app) fn ask_remove_plugin(&mut self, path: &Path) {
+        let Some(plugin) = self.plugin_in(path) else {
+            return;
+        };
+        if let Ok(manifest) = &plugin.manifest {
+            let id = manifest.id.clone();
+            if self.keep_editing_pages(Some(&id)) {
+                return;
+            }
+        }
         let Some(plugin) = self.plugin_in(path) else {
             return;
         };
@@ -1065,7 +1121,14 @@ impl App {
             let name = path.file_name()?.to_str()?;
             winc_config::plugin::valid_id(name).then(|| name.to_owned())
         });
-        if plugin.development {
+        let development = plugin.development;
+        let root = catalog.folder.clone();
+        if let Some(check) = records.clone()
+            && self.keep_editing_pages(Some(&check))
+        {
+            return;
+        }
+        if development {
             self.config.plugins_dev.retain(|folder| *folder != path);
             self.plugin_operation(Ok(PluginOperation::Removed {
                 id: records,
@@ -1075,8 +1138,8 @@ impl App {
             self.save_config();
             return;
         }
-        let root = catalog.folder.clone();
-        self.run_plugin_operation(move || {
+        let stop_id = records.clone();
+        self.run_plugin_fs_operation(stop_id, move || {
             let _lock = lock_plugins(&root)?;
             if path.parent() != Some(root.as_path())
                 || !fs::symlink_metadata(&path).is_ok_and(|metadata| metadata.is_dir())
@@ -1090,7 +1153,7 @@ impl App {
             // 先整个移入临时目录再删除：删除中途失败时，剩下的内容留在临时目录中，下次清理时删除，
             // 不会在插件目录中留下残缺的插件。
             let trash = next_temp_dir(&root)?;
-            if let Err(error) = fs::rename(&path, trash.join(PREVIOUS)) {
+            if let Err(error) = rename_with_retry(&path, &trash.join(PREVIOUS)) {
                 remove_temp_dir(&trash);
                 return Err(path_problem(&path)(error));
             }
@@ -1138,6 +1201,31 @@ impl App {
                 plugin.folder != folder && plugin.manifest.as_ref().is_ok_and(|m| m.id == id)
             })
         })
+    }
+
+    pub(super) fn run_plugin_fs_operation(
+        &mut self,
+        plugin_id: Option<String>,
+        work: impl FnOnce() -> Result<PluginOperation, String> + Send + 'static,
+    ) {
+        if !self.plugins_enabled() {
+            return;
+        }
+        if let Some(plugin) = plugin_id {
+            if self.link.proxy.is_some() {
+                self.link
+                    .shared
+                    .queue_plugin_fs_op(self.link.key, plugin, Box::new(work));
+            } else {
+                if let Some(handle) = self.stop_code_plugin_for_fs(&plugin) {
+                    handle.wait(Duration::from_secs(2));
+                }
+                let result = work();
+                self.plugin_operation(result);
+            }
+        } else {
+            self.run_plugin_operation(work);
+        }
     }
 
     pub(super) fn run_plugin_operation(
@@ -1207,6 +1295,9 @@ impl App {
                         None => state.forget_plugin_source(&carry_id),
                     }
                 });
+                self.link
+                    .shared
+                    .request(crate::winc::Request::PluginGrantsChanged(self.link.key));
                 if !moved
                     && !replaced_locally
                     && self.config.plugins_active.get(&id).copied() != Some(false)
@@ -1260,6 +1351,9 @@ impl App {
                         state.forget_all_plugin_inputs(&approved);
                         state.forget_plugin_source(&approved);
                     });
+                    self.link
+                        .shared
+                        .request(crate::winc::Request::PluginGrantsChanged(self.link.key));
                     self.forget_plugin_update(&id);
                     self.config.plugins_active.remove(&id);
                     self.forget_all_plugin_secrets(&id);
