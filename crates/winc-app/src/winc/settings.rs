@@ -167,12 +167,16 @@ impl Winc {
             .find(|slot| slot.app.is_settings_window() && !slot.app.window.hidden)
             .map(|slot| slot.key)
         {
+            let source = self.active_key().unwrap_or(key);
             if let Some(app) = self.by_key(key) {
                 app.set_lsp_settings_context(context);
-                app.open_settings_local(target);
-                app.raise();
+                if !app.settings.open || target != SettingsTarget::Default {
+                    app.open_settings_local(target);
+                }
             }
-            self.activate(key);
+            if let Some(app) = self.by_key(source) {
+                app.request_focus(key);
+            }
             return Some(key);
         }
         let Some(template) = self.template.clone() else {
