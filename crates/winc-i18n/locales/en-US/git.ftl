@@ -497,10 +497,19 @@ git-push-confirm-sync-detail = Pulls { $behind } and pushes { $ahead } commits w
 git-push-confirm-sync-detail-to = Pulls { $behind } commits from { $target } and pushes { $ahead } to { $destination }.
 git-push-confirm-sync-button = Sync
 git-push-form-title = Push { $branch }
+git-push-multi-title = Push Commits
 git-push-form-title-upto = Push { $branch } up to { $commit }
 git-push-form-remote = Remote
 git-push-form-branch = Branch
 git-push-form-commits = Commits
+git-push-form-repo-commits = { $count ->
+    [one] 1 commit
+   *[other] { $count } commits
+}
+git-push-form-repo-publish = publish
+git-push-form-repo-up-to-date = up to date
+git-push-form-push-count = Push ({ $count })
+git-fetch-others-failed = Fetch failed in some repositories: { $failed }
 git-push-form-tags = Push tags
 git-push-form-tags-hint = All local tags
 git-push-form-force = Force push

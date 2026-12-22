@@ -119,6 +119,9 @@ fn draw_card(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
     let transfer = matches!(dialog.kind, FormKind::Transfer(_));
     let pull = matches!(&dialog.kind, FormKind::Transfer(f) if f.direction == Direction::Pull);
     let (title, labels, placeholder) = match &dialog.kind {
+        FormKind::Transfer(form) if form.is_multi_push() => {
+            return draw_multi_push(app, frame, layout);
+        }
         FormKind::Transfer(form) => {
             let branch = form.branch.as_str();
             let title = match &form.source {
@@ -332,6 +335,210 @@ fn draw_card(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
         DialogPart::Branch | DialogPart::Close => None,
         DialogPart::Base => Some(layout.base),
         DialogPart::Change => layout.change(),
+        DialogPart::Cancel => Some(layout.cancel),
+        DialogPart::Confirm => Some(layout.confirm),
+        part => (layout.options.iter())
+            .find(|(p, _)| *p == part)
+            .map(|&(_, row)| Rect::new(row.x - 1.0, row.y + row.h / 2.0 - 7.0, 14.0, 14.0)),
+    };
+    if let Some(rect) = ring {
+        focus_outline(
+            frame,
+            rect.inset(-2.0, -2.0),
+            RADIUS_ROW + 2.0,
+            p.accent,
+            card,
+        );
+    }
+}
+
+/// 绘制多仓库「推送提交」对话框：统一的仓库与提交树列表（参考 IDEA Push Commits），
+/// 底部左侧为「推送标签 / 强制推送」，右侧为「取消 / 推送 (N)」。
+fn draw_multi_push(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
+    let palette = std::sync::Arc::clone(&app.palette);
+    let p = &*palette;
+    let Some(dialog) = &app.overlays.form_dialog else {
+        return;
+    };
+    let FormKind::Transfer(form) = &dialog.kind else {
+        return;
+    };
+    let plan = app.form_plan(dialog);
+    let (hover, focus, running, copy, track) = (
+        dialog.hover,
+        dialog.focus,
+        dialog.running.is_some(),
+        dialog.copy,
+        dialog.track,
+    );
+    let card = layout.card;
+    frame.rounded(card, RADIUS_CARD, p.editor_bg);
+
+    let header = layout.header;
+    ui_text(
+        frame,
+        app,
+        header.x + SETTINGS_PAD,
+        header,
+        t!("git-push-multi-title"),
+        p.text,
+        card,
+    );
+    let close = layout.close;
+    draw_button(
+        frame,
+        p,
+        close,
+        card,
+        hover == Some(DialogPart::Close),
+        false,
+    );
+    icons::close(frame, center(close), 7.0, p.text_muted, close);
+
+    // 统一的仓库与待推提交树容器：浅底 + 细描边，各仓库平权展示。
+    let list = layout.list;
+    field_box(app, frame, list, p.sidebar_bg, false, false);
+
+    for &(part, row) in &layout.options {
+        if let DialogPart::PushRepo(i) = part {
+            let Some(repo) = form.repos.get(i) else {
+                continue;
+            };
+            if i > 0 {
+                let div = Rect::new(list.x + 10.0, row.y - 3.0, (list.w - 20.0).max(0.0), 1.0);
+                frame.rect_clipped(div, 0.0, p.border.alpha(0.45), list);
+            }
+            if hover == Some(part) {
+                frame.rect_clipped(row.inset(-4.0, 0.0), RADIUS_ROW, p.hover, list);
+            }
+            // 复选框紧接仓库色圆点、仓库名、分支去向和右侧提交数状态。
+            let check_end = draw_check_option(app, frame, row, "", repo.checked);
+            let dot_size = 6.0;
+            let dot = Rect::new(
+                check_end,
+                (row.y + (row.h - dot_size) / 2.0).round(),
+                dot_size,
+                dot_size,
+            );
+            frame.rect_clipped(
+                dot,
+                dot_size / 2.0,
+                p.git_lane(repo.color_index as u8),
+                list,
+            );
+
+            // 右端状态：有待推提交或待发布时用强调色，已是最新用弱化文字。
+            let (status, status_color): (Cow<'_, str>, Color) = if repo.commits.total > 0 {
+                (
+                    Cow::Owned(t!("git-push-form-repo-commits", count = repo.commits.total)),
+                    if repo.checked { p.accent } else { p.text_dim },
+                )
+            } else if repo.publish {
+                (
+                    Cow::Borrowed(t!("git-push-form-repo-publish")),
+                    if repo.checked { p.accent } else { p.text_dim },
+                )
+            } else {
+                (
+                    Cow::Borrowed(t!("git-push-form-repo-up-to-date")),
+                    p.text_dim,
+                )
+            };
+            let status_w = frame.measure(Font::ui(app.fonts.ui_small), &status);
+            let status_x = row.right() - status_w;
+            ui_text_small(frame, app, status_x, row, &status, status_color, list);
+
+            let name_x = dot.right() + 8.0;
+            let max_left = (status_x - 12.0 - name_x).max(0.0);
+            let name_color = if repo.checked || repo.commits.total > 0 {
+                p.text
+            } else {
+                p.text_muted
+            };
+            let name = ellipsize(frame, &repo.name, app.fonts.ui, (max_left * 0.45).max(60.0));
+            let name_end = ui_text(frame, app, name_x, row, &name, name_color, list);
+
+            let route = format!("{} → {}/{}", repo.branch, repo.remote, repo.target);
+            let route_x = name_end + 8.0;
+            let route_w = (status_x - 12.0 - route_x).max(0.0);
+            if route_w > 16.0 {
+                let route = ellipsize(frame, &route, app.fonts.ui_small, route_w);
+                ui_text_small(frame, app, route_x, row, &route, p.text_muted, list);
+            }
+
+            // 仓库下方的待推提交预览（最多 3 条 + 超出条数提示）。
+            if let Some(&sub) = layout.values.get(i)
+                && sub.w > 0.0
+            {
+                let shown = repo
+                    .commits
+                    .subjects
+                    .len()
+                    .min(crate::app::git::form::MULTI_PUSH_SUBJECTS);
+                let line = |j: usize| {
+                    Rect::new(
+                        sub.x,
+                        sub.y + j as f32 * winc_layout::QUESTION_LINE_H,
+                        sub.w,
+                        winc_layout::QUESTION_LINE_H,
+                    )
+                };
+                for (j, subject) in repo.commits.subjects.iter().take(shown).enumerate() {
+                    let text = ellipsize(frame, subject, app.fonts.ui_small, sub.w);
+                    ui_text_small(frame, app, sub.x, line(j), &text, p.text_muted, list);
+                }
+                if repo.commits.total > shown {
+                    let more = t!("git-push-confirm-more", count = repo.commits.total - shown);
+                    ui_text_small(frame, app, sub.x, line(shown), &more, p.text_dim, list);
+                }
+            }
+            continue;
+        }
+        let (text, on, hint) = match part {
+            DialogPart::Copy => (
+                t!("git-push-form-tags"),
+                copy,
+                t!("git-push-form-tags-hint"),
+            ),
+            DialogPart::Track => (
+                t!("git-push-form-force"),
+                track,
+                t!("git-push-form-force-hint"),
+            ),
+            _ => continue,
+        };
+        let end = draw_check_option(app, frame, row, text, on);
+        let hint_x = end + 8.0;
+        let hint = ellipsize(
+            frame,
+            hint,
+            app.fonts.ui_small,
+            (row.right() - hint_x).max(0.0),
+        );
+        ui_text_small(frame, app, hint_x, row, &hint, p.text_dim, row);
+    }
+
+    draw_action(
+        app,
+        frame,
+        layout.cancel,
+        t!("common-cancel"),
+        false,
+        true,
+        hover,
+    );
+    let checked = form.checked_repo_count();
+    let (confirm, enabled): (Cow<'_, str>, bool) = match running {
+        true => (Cow::Borrowed(t!("git-push-form-pushing")), false),
+        false if checked > 0 => (
+            Cow::Owned(t!("git-push-form-push-count", count = checked)),
+            plan.enabled,
+        ),
+        false => (Cow::Borrowed(plan.confirm), plan.enabled),
+    };
+    draw_action(app, frame, layout.confirm, &confirm, true, enabled, hover);
+
+    let ring = match focus {
         DialogPart::Cancel => Some(layout.cancel),
         DialogPart::Confirm => Some(layout.confirm),
         part => (layout.options.iter())

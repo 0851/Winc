@@ -9,7 +9,7 @@
 use std::path::PathBuf;
 use std::sync::{Arc, PoisonError};
 
-use crate::app::git::PushPreview;
+use crate::app::git::{PushPreview, PushRepoEntry};
 use winc_editor::git::{TransferPreview, unique_dir};
 use winc_i18n::t;
 
@@ -112,6 +112,32 @@ pub(crate) struct TransferForm {
     pub rows: usize,
     /// 推送的源；拉取时是 [`PushSource::Head`]。
     pub source: PushSource,
+    /// 多仓库「推送提交」对话框中的全部仓库列表（非空时使用统一的多仓库批量推送版式）。
+    pub repos: Vec<PushRepoEntry>,
+}
+
+/// 多仓库推送列表中每个仓库最多展开展示的提交标题行数。
+pub(crate) const MULTI_PUSH_SUBJECTS: usize = 3;
+
+impl TransferForm {
+    /// 是否使用多仓库统一推送版式。
+    pub(crate) fn is_multi_push(&self) -> bool {
+        !self.repos.is_empty()
+    }
+
+    /// 多仓库推送中当前勾选的仓库数量。
+    pub(crate) fn checked_repo_count(&self) -> usize {
+        self.repos.iter().filter(|r| r.checked).count()
+    }
+
+    /// 单个仓库在多仓库列表下占用的提交预览行数。
+    pub(crate) fn repo_commit_lines(repo: &PushRepoEntry) -> usize {
+        let shown = repo.commits.subjects.len().min(MULTI_PUSH_SUBJECTS);
+        if shown == 0 {
+            return 0;
+        }
+        shown + usize::from(repo.commits.total > shown)
+    }
 }
 
 /// 提交号、分支名和标签名不能含空白或以 `-` 开头。
@@ -272,6 +298,7 @@ impl App {
             source,
             commits,
             destination,
+            repos,
         } = preview;
         let (branch, tracked) = match &source {
             PushSource::Branch(name) => self.tracking(Some(name)),
@@ -284,7 +311,14 @@ impl App {
             (_, None, None) => (String::new(), branch.clone()),
         };
         let direction = Direction::Push(intent);
-        self.show_transfer_dialog(direction, source, branch, (remote, target), Some(commits));
+        self.show_transfer_dialog(
+            direction,
+            source,
+            branch,
+            (remote, target),
+            Some(commits),
+            repos,
+        );
     }
 
     /// 打开拉取对话框：远程和分支先填上游，没有上游时是发布用的远程和同名分支；提交列表随后
@@ -301,7 +335,14 @@ impl App {
             (remote.unwrap_or_default(), branch.clone())
         };
         let target = tracked.unwrap_or_else(fallback);
-        self.show_transfer_dialog(Direction::Pull, PushSource::Head, branch, target, None);
+        self.show_transfer_dialog(
+            Direction::Pull,
+            PushSource::Head,
+            branch,
+            target,
+            None,
+            Vec::new(),
+        );
         // 「变基」默认按设置的拉取方式勾选，跟随 Git 配置时按仓库的配置。
         let rebase = self.pulls_with_rebase();
         if let Some(dialog) = &mut self.overlays.form_dialog {
@@ -333,6 +374,7 @@ impl App {
         branch: String,
         (remote, target): (String, String),
         commits: Option<TransferPreview>,
+        repos: Vec<PushRepoEntry>,
     ) {
         self.git.transfer_commits = Arc::default();
         let read_for = match commits {
@@ -351,6 +393,7 @@ impl App {
             commits,
             read_for,
             source,
+            repos,
         };
         self.show_form_dialog(
             FormKind::Transfer(Box::new(form)),
@@ -516,6 +559,14 @@ impl App {
             // 勾选项借用已有的部件：推送时 `Copy` 是「推送标签」，`Track` 是「强制推送」，
             // `NewWindow` 是「不再询问」，拉取时 `Copy` 是「变基」。推送到某个提交为止总要确认，
             // 没有「不再询问」。
+            Some(FormKind::Transfer(form)) if form.is_multi_push() => {
+                let commit_lines: Vec<usize> = form
+                    .repos
+                    .iter()
+                    .map(TransferForm::repo_commit_lines)
+                    .collect();
+                DialogLayout::multi_push(window, &commit_lines)
+            }
             Some(FormKind::Transfer(form)) => {
                 let options: &[DialogPart] = match form.direction {
                     Direction::Push(_) if !matches!(form.source, PushSource::Commit(_)) => {
@@ -632,6 +683,24 @@ impl App {
     /// 推送或拉取：分支不能为空，不含空白，也不以 `-` 开头；拉取的分支必须是本地记下的远程分支；
     /// 推送到某个提交为止时要有会送出的提交；有多个远程时可以换远程。
     fn transfer_plan(&self, dialog: &FormDialog, form: &TransferForm) -> FormPlan {
+        if form.is_multi_push() {
+            let checked = form.checked_repo_count();
+            let lease_ok = !dialog.track
+                || form
+                    .repos
+                    .iter()
+                    .filter(|r| r.checked)
+                    .all(|r| r.commits.expected.is_some());
+            return FormPlan {
+                confirm: t!("git-push-confirm-push-button"),
+                enabled: checked > 0 && lease_ok,
+                problem: None,
+                problem_in: None,
+                base: String::new(),
+                base_enabled: false,
+                dir: None,
+            };
+        }
         let name = dialog.name.text().trim();
         let invalid = invalid_revision(name);
         let remote = dialog.base.clone().unwrap_or_else(|| form.remote.clone());
@@ -900,6 +969,11 @@ impl App {
             | FormKind::RenameGroup(_)
             | FormKind::AddRepository => {}
             FormKind::Clone(_) => self.submit_clone(),
+            FormKind::Transfer(form) if form.is_multi_push() => {
+                let checked: Vec<PushRepoEntry> =
+                    form.repos.into_iter().filter(|repo| repo.checked).collect();
+                self.submit_push_repos(checked, dialog.copy, forced);
+            }
             FormKind::Transfer(form) => {
                 let remote = dialog.base.clone().unwrap_or_else(|| form.remote.clone());
                 let target = dialog.name.text().trim().to_owned();
@@ -912,8 +986,7 @@ impl App {
                             intent,
                             defaults,
                             to,
-                            tags,
-                            never,
+                            (tags, never),
                             form.commits.filter(|_| forced).and_then(|p| p.expected),
                         );
                     }
@@ -1204,6 +1277,15 @@ impl App {
             | DialogPart::RebaseAction(_)
             | DialogPart::RebaseUp
             | DialogPart::RebaseDown) => self.press_rebase_part(part),
+            DialogPart::PushRepo(i) => {
+                if let Some(dialog) = &mut self.overlays.form_dialog
+                    && let FormKind::Transfer(form) = &mut dialog.kind
+                    && let Some(repo) = form.repos.get_mut(i)
+                {
+                    repo.checked = !repo.checked;
+                    dialog.error = None;
+                }
+            }
             DialogPart::Copy | DialogPart::NewWindow | DialogPart::Checkout | DialogPart::Track => {
                 if let Some(dialog) = &mut self.overlays.form_dialog {
                     let option = match part {

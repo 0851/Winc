@@ -687,9 +687,12 @@ impl App {
         }
     }
 
-    /// 搜索框下面有没有操作一段（拉取、推送、获取、新建分支、新建工作树）：列出分支时有。
+    /// 搜索框下面有没有操作一段（拉取、推送、获取、新建分支、新建工作树）：列出分支或全部仓库时有。
     pub(crate) fn picker_has_actions(&self) -> bool {
-        self.picker_lists_branches() && !self.picker_filters_log() && self.picker_has_branch_menus()
+        (self.picker_lists_branches()
+            && !self.picker_filters_log()
+            && self.picker_has_branch_menus())
+            || (self.picker_lists_locations() && self.git.location_all)
     }
 
     /// 拉取、推送、获取（`part`）对应的 Git 操作：按住 ⌥ 时拉取换成另一种方式（平时合并时是

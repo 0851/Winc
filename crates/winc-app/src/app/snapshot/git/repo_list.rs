@@ -274,3 +274,173 @@ fn renaming_a_repository_invalidates_stale_menu_caches_and_log_follow() {
 
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn multi_repo_push_dialog_and_batch_fetch_work_across_repositories() {
+    use crate::app::git::form::FormKind;
+    use winc_layout::DialogPart;
+
+    let dir = search_folder("git-multi-repo-push-fetch");
+    let remotes = dir.join("_remotes");
+    std::fs::create_dir_all(&remotes).unwrap();
+
+    let setup = |name: &str| -> Option<(PathBuf, PathBuf)> {
+        let repo = repo_at(&dir.join(name))?;
+        let bare = remotes.join(format!("{name}.git"));
+        git_in(&remotes, &["init", "--bare", bare.to_str().unwrap()]);
+        git_in(&repo, &["remote", "add", "origin", bare.to_str().unwrap()]);
+        let branch = String::from_utf8(
+            std::process::Command::new("git")
+                .args(["-C", repo.to_str().unwrap(), "branch", "--show-current"])
+                .output()
+                .unwrap()
+                .stdout,
+        )
+        .unwrap();
+        let branch = branch.trim().to_owned();
+        git_in(&repo, &["push", "-u", "origin", &branch]);
+        Some((repo, bare))
+    };
+
+    let Some((frontend, frontend_bare)) = setup("frontend") else {
+        return;
+    };
+    let Some((backend, backend_bare)) = setup("backend") else {
+        return;
+    };
+    let Some((docs, _docs_bare)) = setup("docs") else {
+        return;
+    };
+
+    // frontend 领先 1 个提交，backend 领先 2 个提交，docs 与远程一致。
+    std::fs::write(frontend.join("ui.txt"), "v1\n").unwrap();
+    git_in(&frontend, &["add", "ui.txt"]);
+    git_in(&frontend, &["commit", "-m", "feat: web dashboard"]);
+
+    std::fs::write(backend.join("api.txt"), "v1\n").unwrap();
+    git_in(&backend, &["add", "api.txt"]);
+    git_in(&backend, &["commit", "-m", "feat: add user api"]);
+    std::fs::write(backend.join("auth.txt"), "v2\n").unwrap();
+    git_in(&backend, &["add", "auth.txt"]);
+    git_in(&backend, &["commit", "-m", "fix: token expiry"]);
+
+    let Some(mut app) = open_shallow(&dir) else {
+        return;
+    };
+    settle(&mut app, |app| {
+        app.git.repositories.contains(&frontend)
+            && app.git.repositories.contains(&backend)
+            && app.git.repositories.contains(&docs)
+            && app.git.status.is_some()
+    });
+    app.git_set_root(Some(frontend.clone()));
+    settle(&mut app, |app| {
+        app.git.status.is_some() && !app.git.branches.is_empty() && !app.git.remotes.is_empty()
+    });
+
+    // 打开多仓库选择器：顶部应显示全局操作栏（拉取/推送/获取/新建分支/新建工作树）与各仓库状态。
+    app.switch_location(true);
+    assert!(app.picker_has_actions());
+    shoot_if_asked(&mut app, "ui-2558-repo-picker");
+    app.close_picker();
+
+    // 打开多仓库「推送提交」对话框：应统一列出全部 3 个仓库（有待推提交的排前面并默认勾选）。
+    app.push_to();
+    settle(&mut app, |app| app.overlays.form_dialog.is_some());
+    {
+        let dialog = app.overlays.form_dialog.as_ref().unwrap();
+        let FormKind::Transfer(form) = &dialog.kind else {
+            panic!("expected transfer form");
+        };
+        assert!(form.is_multi_push());
+        assert_eq!(form.repos.len(), 3);
+        let checked_names: Vec<&str> = form
+            .repos
+            .iter()
+            .filter(|r| r.checked)
+            .map(|r| r.name.as_str())
+            .collect();
+        assert!(checked_names.contains(&"frontend"));
+        assert!(checked_names.contains(&"backend"));
+        assert_eq!(form.checked_repo_count(), 2);
+        let docs_entry = form.repos.iter().find(|r| r.name == "docs").unwrap();
+        assert!(!docs_entry.checked);
+        assert_eq!(docs_entry.commits.total, 0);
+    }
+    shoot_if_asked(&mut app, "ui-2558-multi-repo-push");
+
+    // 取消勾选再重新勾选第一个仓库。
+    let layout = app.dialog_layout();
+    let repo0 = layout
+        .options
+        .iter()
+        .find(|(p, _)| *p == DialogPart::PushRepo(0))
+        .unwrap()
+        .1;
+    app.click_form_dialog(repo0.x + 8.0, repo0.y + repo0.h / 2.0);
+    {
+        let FormKind::Transfer(form) = &app.overlays.form_dialog.as_ref().unwrap().kind else {
+            panic!("expected transfer form");
+        };
+        assert!(!form.repos[0].checked);
+        assert_eq!(form.checked_repo_count(), 1);
+    }
+    app.click_form_dialog(repo0.x + 8.0, repo0.y + repo0.h / 2.0);
+
+    // 确认推送：frontend 和 backend 应同步推送至各自远程。
+    app.submit_form_dialog();
+    settle(&mut app, |app| {
+        app.overlays.form_dialog.is_none() && app.git.branch.running.is_none()
+    });
+    let head_of = |path: &Path| {
+        String::from_utf8(
+            std::process::Command::new("git")
+                .args(["-C", path.to_str().unwrap(), "rev-parse", "HEAD"])
+                .output()
+                .unwrap()
+                .stdout,
+        )
+        .unwrap()
+        .trim()
+        .to_owned()
+    };
+    assert_eq!(head_of(&frontend), head_of(&frontend_bare));
+    assert_eq!(head_of(&backend), head_of(&backend_bare));
+
+    // 在另一个克隆中向 backend 远程推入新提交，然后在 frontend 激活状态下执行全局 GitFetch，
+    // backend 的远程跟踪分支应同步更新。
+    let other_clone = dir.join("_backend_clone");
+    git_in(
+        &dir,
+        &[
+            "clone",
+            "-q",
+            backend_bare.to_str().unwrap(),
+            other_clone.to_str().unwrap(),
+        ],
+    );
+    git_in(&other_clone, &["config", "user.name", "Test"]);
+    git_in(&other_clone, &["config", "user.email", "test@example.com"]);
+    std::fs::write(other_clone.join("remote.txt"), "from remote\n").unwrap();
+    git_in(&other_clone, &["add", "remote.txt"]);
+    git_in(&other_clone, &["commit", "-m", "feat: remote update"]);
+    git_in(&other_clone, &["push", "-q"]);
+    let expected_remote_head = head_of(&other_clone);
+
+    app.run_branch_command(MenuCommand::GitFetch);
+    settle(&mut app, |app| app.git.branch.running.is_none());
+
+    let fetched_oid = String::from_utf8(
+        std::process::Command::new("git")
+            .args(["-C", backend.to_str().unwrap(), "rev-parse", "@{upstream}"])
+            .output()
+            .unwrap()
+            .stdout,
+    )
+    .unwrap()
+    .trim()
+    .to_owned();
+    assert_eq!(fetched_oid, expected_remote_head);
+
+    std::fs::remove_dir_all(&dir).unwrap();
+}

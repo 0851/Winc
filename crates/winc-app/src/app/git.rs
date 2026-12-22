@@ -173,6 +173,80 @@ struct ScannedRepositories {
     /// 确认已不存在的已知仓库列表。
     missing: Vec<PathBuf>,
 }
+/// 多仓库「推送提交」对话框中的单个仓库条目。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PushRepoEntry {
+    /// 仓库根目录。
+    pub root: PathBuf,
+    /// 展示名（仓库目录名）。
+    pub name: String,
+    /// 在工作区仓库列表中的下标（用于稳定着色）。
+    pub color_index: usize,
+    /// 当前本地分支名。
+    pub branch: String,
+    /// 推送目标远程名（如 `origin`）。
+    pub remote: String,
+    /// 推送目标分支名（如 `main`）。
+    pub target: String,
+    /// 该分支尚未设置上游，推送时需要 `-u` 发布。
+    pub publish: bool,
+    /// 会送出的提交预览。
+    pub commits: git::TransferPreview,
+    /// 是否勾选一并推送（有待推提交或待发布时默认勾选）。
+    pub checked: bool,
+}
+
+impl PushRepoEntry {
+    /// 在后台读出工作区内仓库 `root` 的当前分支、推送目标和待推提交。
+    ///
+    /// 处于分离头指针或没有可用远程仓库时返回 `None`。
+    pub fn read(git: &winc_editor::git::Git, root: &Path, color_index: usize) -> Option<Self> {
+        let branch = git
+            .operate(root, &["symbolic-ref", "--short", "HEAD"])
+            .ok()?
+            .trim()
+            .to_owned();
+        if branch.is_empty() {
+            return None;
+        }
+        let (remote, target) = git.push_destination(root, None)?;
+        let tracked = git
+            .operate(
+                root,
+                &[
+                    "rev-parse",
+                    "--abbrev-ref",
+                    "--symbolic-full-name",
+                    "@{upstream}",
+                ],
+            )
+            .is_ok();
+        let publish = !tracked;
+        let intent = if publish {
+            commit::PushIntent::Publish(remote.clone())
+        } else {
+            commit::PushIntent::Push
+        };
+        let dest = (remote.clone(), target.clone());
+        let outgoing = PushPreview::outgoing(&intent, Some(&dest));
+        let commits = git
+            .outgoing(root, outgoing, "HEAD", commit::PUSH_PREVIEW)
+            .unwrap_or_default();
+        let checked = commits.total > 0 || publish;
+        Some(Self {
+            name: winc_editor::display_name(root).into_owned(),
+            root: root.to_path_buf(),
+            color_index,
+            branch,
+            remote,
+            target,
+            publish,
+            commits,
+            checked,
+        })
+    }
+}
+
 /// 等着确认的推送：要做的推送、推送的源、会送出的提交和实际推到的目标。
 pub struct PushPreview {
     pub intent: commit::PushIntent,
@@ -183,6 +257,8 @@ pub struct PushPreview {
     /// 实际推到的（远程，目标），见 `Git::push_destination`；取不到时为 `None`，对话框按上游或
     /// 同名分支填写。
     pub destination: Option<(String, String)>,
+    /// 多仓库工作区中全部可推送仓库的统一列表（含当前仓库；单仓库或按提交/指定分支推送时为空）。
+    pub repos: Vec<PushRepoEntry>,
 }
 
 impl PushPreview {
@@ -193,6 +269,7 @@ impl PushPreview {
             source,
             commits: git::TransferPreview::default(),
             destination: None,
+            repos: Vec::new(),
         }
     }
 
@@ -235,6 +312,7 @@ impl PushPreview {
             source,
             commits,
             destination,
+            repos: Vec::new(),
         })
     }
 
