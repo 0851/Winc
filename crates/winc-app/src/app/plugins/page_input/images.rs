@@ -98,7 +98,6 @@ impl App {
             .plugin_page_mut(doc)?
             .active_inputs()
             .find(|i| i.id == id)?;
-        let before = input.revision;
         let pending = input.changed;
         let previous = input.field.snapshot();
         let initial = input.field.finish_deferred_edit(edit, apply);
@@ -113,8 +112,6 @@ impl App {
             .active_inputs()
             .find(|i| i.id == id)?;
         input.changed = pending;
-        let after = input.revision;
-        self.advance_page_ime(doc, before, after);
         self.request_redraw();
         initial
     }

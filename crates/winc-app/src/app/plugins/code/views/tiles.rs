@@ -316,6 +316,9 @@ impl Mount {
                         continue;
                     }
                 }
+                if page.w <= 0.0 || page.h <= 0.0 {
+                    continue;
+                }
                 let size = size(scale);
                 let [w, h] = size;
                 let grid = |offset: f32, len: f32, n: u32| {

@@ -139,7 +139,7 @@ impl Toolbar {
             Button::Undo => self.undo,
             Button::Redo => self.redo,
             Button::Save | Button::Revert => !self.busy && self.dirty,
-            Button::Tool(_) => true,
+            Button::Tool(i) => i < self.tools.len(),
             _ => !matches!(self.tools[self.active].kind, "select" | "eraser"),
         }
     }
@@ -437,8 +437,10 @@ impl EditorState {
     pub fn change(&mut self, b: Button) {
         self.bar.confirm = None;
         if let Button::Tool(i) = b {
-            self.bar.active = i;
-            self.selected = None;
+            if i < self.bar.tools.len() {
+                self.bar.active = i;
+                self.selected = None;
+            }
             return;
         }
         let tool = &mut Arc::make_mut(&mut self.bar.tools)[self.bar.active];

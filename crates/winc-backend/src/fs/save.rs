@@ -144,9 +144,7 @@ pub(super) fn save_local(
 ) -> Result<Metadata, SaveError> {
     save_local_with(path, options, write, |tmp, dest| {
         if options.expected == Some(&None) {
-            std::fs::hard_link(tmp, dest)?;
-            let _ = std::fs::remove_file(tmp);
-            return Ok(());
+            return crate::local::publish_new_file(tmp, dest);
         }
         replace_file(tmp, dest)
     })
@@ -163,7 +161,21 @@ pub(super) fn save_local_with(
     write: impl FnOnce(&mut dyn Write) -> io::Result<()>,
     publish: impl FnOnce(&Path, &Path) -> io::Result<()>,
 ) -> Result<Metadata, SaveError> {
-    write_local(path, options, write, |tmp, dest| {
+    write_local(path, options, false, write, |tmp, dest| {
+        publish(tmp, dest)?;
+        sync_dir(dest.parent().unwrap_or(Path::new(".")));
+        Ok(())
+    })
+}
+
+/// 受限路径写入：不重建已删父目录，且检查目标元数据时不跟随符号链接。
+pub(super) fn save_local_bounded(
+    path: &Path,
+    options: &SaveOptions<'_>,
+    write: impl FnOnce(&mut dyn Write) -> io::Result<()>,
+    publish: impl FnOnce(&Path, &Path) -> io::Result<()>,
+) -> Result<Metadata, SaveError> {
+    write_local(path, options, true, write, |tmp, dest| {
         publish(tmp, dest)?;
         sync_dir(dest.parent().unwrap_or(Path::new(".")));
         Ok(())
@@ -211,7 +223,7 @@ impl StagedSave {
             return Err(io::Error::from(io::ErrorKind::InvalidInput).into());
         }
         let mut temporary = PathBuf::new();
-        let written = write_local(target, options, write, |tmp, _| {
+        let written = write_local(target, options, false, write, |tmp, _| {
             temporary = tmp.to_owned();
             Ok(())
         })?;
@@ -249,6 +261,7 @@ impl Drop for StagedSave {
 fn write_local(
     path: &Path,
     options: &SaveOptions<'_>,
+    bounded: bool,
     write: impl FnOnce(&mut dyn Write) -> io::Result<()>,
     publish: impl FnOnce(&Path, &Path) -> io::Result<()>,
 ) -> Result<Metadata, SaveError> {
@@ -257,10 +270,16 @@ fn write_local(
     let name = path
         .file_name()
         .map_or(Cow::Borrowed("file"), |n| n.to_string_lossy());
-    // 文件所在的目录可能已被删除（例如在文件树中删除了整个目录，而该文件的标签仍保留）：
-    // 重新创建后再保存。
-    std::fs::create_dir_all(dir)?;
-    let existing = std::fs::metadata(path).ok();
+    if !bounded {
+        // 文件所在的目录可能已被删除（例如在文件树中删除了整个目录，而该文件的标签仍保留）：
+        // 重新创建后再保存。
+        std::fs::create_dir_all(dir)?;
+    }
+    let existing = if bounded {
+        std::fs::symlink_metadata(path).ok()
+    } else {
+        std::fs::metadata(path).ok()
+    };
     check_version(path, options.expected)?;
     // `rename` 只检查目录的写权限，不检查目标文件的权限；目标文件只读时必须在此拒绝，
     // 否则该文件会被替换。
@@ -409,9 +428,17 @@ fn rename_changes_identity(_metadata: &std::fs::Metadata) -> bool {
 #[allow(unsafe_code)]
 fn copy_extended_attributes(source: &Path, target: &std::fs::File) {
     use std::os::fd::AsRawFd;
-    let Ok(source) = std::fs::File::open(source) else {
+    use std::os::unix::fs::OpenOptionsExt;
+    let Ok(source) = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(source)
+    else {
         return;
     };
+    if !source.metadata().is_ok_and(|meta| meta.is_file()) {
+        return;
+    }
     // SAFETY: 两个参数都是调用期间被借用、保持打开的有效文件描述符；状态参数传空指针，
     // `fcopyfile` 允许这样做且不会写入；失败时只返回 -1。
     unsafe {

@@ -596,6 +596,9 @@ fn unpack_bytes(bytes: &[u8], into: &Path, prefix: &str) -> Result<(), String> {
         }
         let dest = into.join(path);
         if file {
+            if zip.regular_size(index).is_none() {
+                return Err(t!("settings-plugin-entry-link", path = shown_name(name)));
+            }
             if let Some(parent) = dest.parent() {
                 fs::create_dir_all(parent).map_err(io_problem)?;
             }
@@ -727,8 +730,11 @@ fn install(prepared: InstallPlugin) -> Result<PluginOperation, String> {
         if let (Some(binary), Some(bytes)) = (&binary, &downloaded) {
             place_binary(&data, binary, bytes)?;
         }
-        let replaced_locally =
-            old.is_some() && git_source.is_none() && !same_content(&data, &dest, binary.is_some());
+        let unchanged = same_content(&data, &dest, binary.is_some())
+            && binary.as_ref().is_none_or(|binary| {
+                binaries::installed_digest(&dest).as_deref() == Some(binary.sha256.as_str())
+            });
+        let replaced_locally = old.is_some() && git_source.is_none() && !unchanged;
         if old.is_some() {
             let name = dest.file_name().and_then(std::ffi::OsStr::to_str);
             let marker = name.unwrap_or_default().as_bytes();

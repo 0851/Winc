@@ -230,40 +230,43 @@ impl App {
         let Some(pages) = self.plugins.as_mut().map(|p| &mut p.pages) else {
             return;
         };
-        let Some(i) = pages
+        let mut changed = false;
+        while let Some(i) = pages
             .freezing
             .iter()
             .position(|f| Arc::strong_count(&f.result) == 1)
-        else {
-            return;
-        };
-        let task = pages.freezing.swap_remove(i);
-        let Some(mut assets) = Arc::into_inner(task.result).and_then(|r| r.into_inner()) else {
-            return;
-        };
-        let mut room = pages.field_room() * 4;
-        if assets.bytes > room {
-            assets.bytes = 0;
-            assets.entries.retain(|name, entry| {
-                let n = overhead(name) + entry.blob.bytes.len();
-                if n > room {
-                    return false;
-                }
-                assets.bytes += n;
-                room -= n;
-                true
-            });
-        }
-        let assets = Arc::new(assets);
-        for doc in task.docs {
-            if pages
-                .get(doc)
-                .is_some_and(|p| p.detached() && p.frozen.is_none())
-            {
-                pages.freeze(doc, assets.clone());
+        {
+            let task = pages.freezing.swap_remove(i);
+            let Some(mut assets) = Arc::into_inner(task.result).and_then(|r| r.into_inner()) else {
+                continue;
+            };
+            let mut room = pages.field_room() * 4;
+            if assets.bytes > room {
+                assets.bytes = 0;
+                assets.entries.retain(|name, entry| {
+                    let n = overhead(name) + entry.blob.bytes.len();
+                    if n > room {
+                        return false;
+                    }
+                    assets.bytes += n;
+                    room -= n;
+                    true
+                });
             }
+            let assets = Arc::new(assets);
+            for doc in task.docs {
+                if pages
+                    .get(doc)
+                    .is_some_and(|p| p.detached() && p.frozen.is_none())
+                {
+                    pages.freeze(doc, assets.clone());
+                }
+            }
+            changed = true;
         }
-        self.request_redraw();
+        if changed {
+            self.request_redraw();
+        }
     }
 }
 

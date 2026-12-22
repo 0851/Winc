@@ -585,3 +585,67 @@ fn setting_types_constraints_and_secret_references() {
     assert_eq!(expand_home("~/out", "/home/me/"), "/home/me/out");
     assert_eq!(expand_home("/srv/out", "/home/me"), "/srv/out");
 }
+
+#[test]
+fn manifest_type_matches_main() {
+    let base = |kind: &str, main: &str| {
+        format!(r#"{{"id":"acme.t","name":"T","version":"1.0.0","winc":">=0.2.0",{kind}{main}}}"#)
+    };
+    let main = r#""permissions":["process"],"main":{"command":"python3 main.py"}"#;
+    assert!(Plugin::parse(&base(r#""type":"declarative","#, main), "0.3.1030").is_err());
+    assert!(Plugin::parse(&base(r#""type":"code""#, ""), "0.3.1030").is_err());
+    assert!(Plugin::parse(&base(r#""type":"code","#, r#""main":null"#), "0.3.1030").is_err());
+    assert!(Plugin::parse(&base(r#""type":"code","#, r#""main":{}"#), "0.3.1030").is_err());
+    assert!(Plugin::parse(&base(r#""type":"code","#, main), "0.3.1030").is_ok());
+    assert!(Plugin::parse(&base(r#""type":"declarative""#, ""), "0.3.1030").is_ok());
+    assert!(Plugin::parse(&base("", main), "0.3.1030").is_ok());
+}
+
+#[test]
+fn hardened_main_manifest_and_activation() {
+    let parse = |extra: &str| {
+        let json = format!(
+            r#"{{"id":"acme.t","name":"T","version":"1.0.0","winc":">=0.2.0","permissions":["process"],"main":{{"command":"python3 main.py"{extra}}}}}"#
+        );
+        Plugin::parse(&json, "0.3.1030")
+    };
+    let sha = "0".repeat(64);
+    for bad_url in [
+        r"https://evil.com\\@github.com/a.zip",
+        "https://user:pass@github.com/a.zip",
+        "https:///missing-host",
+    ] {
+        let bin = format!(
+            r#","binaries":{{"macos-arm64":{{"url":"{bad_url}","sha256":"{sha}","size":10}}}}"#
+        );
+        assert!(parse(&bin).unwrap().main.is_none(), "{bad_url}");
+    }
+    assert!(
+        parse(r#","documents":["Bad Lang"]"#)
+            .unwrap()
+            .main
+            .is_none()
+    );
+    assert!(
+        parse(r#","documents":["rust"],"completion":{"languages":["python"]}"#)
+            .unwrap()
+            .main
+            .is_none()
+    );
+    assert!(
+        parse(r#","documents":["rust"],"completion":{"languages":["rust"],"triggerCharacters":["\n"]}"#)
+            .unwrap()
+            .main
+            .is_none()
+    );
+
+    let base = parse(r#","documents":["rust"]"#).unwrap();
+    let with_comp = parse(
+        r#","documents":["rust"],"completion":{"languages":["rust"],"triggerCharacters":["."],"transform":true}"#,
+    )
+    .unwrap();
+    assert_ne!(
+        base.main.as_ref().unwrap().activation_permission(&[]),
+        with_comp.main.as_ref().unwrap().activation_permission(&[]),
+    );
+}

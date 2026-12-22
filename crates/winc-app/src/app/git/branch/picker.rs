@@ -782,6 +782,7 @@ impl App {
             crate::app::workspace::picker::PickerMode::Text
         };
         self.overlays.picker.log_choices = choices;
+        self.overlays.picker.tab_windows = None;
         self.overlays.picker.default = None;
         self.set_focus(Focus::Picker);
         self.picker_refresh();

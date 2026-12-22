@@ -91,9 +91,11 @@ impl FileAccess<'_> {
         let ancestor = removed.parent().ok_or(io::ErrorKind::InvalidInput)?;
         // 只创建被删条目下的目录，不跟随后来出现的链接。
         let mut dir = canonical(ancestor)?;
-        if let Some(root) = self.root
-            && !dir.starts_with(canonical(root)?)
-        {
+        let base_root = match self.root {
+            Some(root) => canonical(root)?,
+            None => dir.clone(),
+        };
+        if !anchor::starts_with_root(&dir, &base_root) {
             return Err(io::ErrorKind::PermissionDenied.into());
         }
         for component in parent
@@ -106,7 +108,10 @@ impl FileAccess<'_> {
                 return Err(io::ErrorKind::PermissionDenied.into());
             };
             let child = dir.join(name);
+            #[cfg(unix)]
             let pin = anchor::pin(&child)?;
+            #[cfg(windows)]
+            let pin = anchor::pin(&child, &base_root)?;
             let candidate = &pin.path;
             match std::fs::create_dir(candidate) {
                 Ok(()) => {}
@@ -114,11 +119,13 @@ impl FileAccess<'_> {
                 Err(err) => return Err(err),
             }
             #[cfg(windows)]
-            let _pin =
-                anchor::pin(&child.join(path.file_name().ok_or(io::ErrorKind::InvalidInput)?))?;
+            let _pin = anchor::pin(
+                &child.join(path.file_name().ok_or(io::ErrorKind::InvalidInput)?),
+                &base_root,
+            )?;
             // 重新打开这个层级，并拒绝链接或重解析点。
             let dir_info = std::fs::symlink_metadata(candidate)?;
-            if !dir_info.is_dir() || canonical(&child)? != child {
+            if !dir_info.is_dir() || !anchor::same_path(&canonical(&child)?, &child) {
                 return Err(io::ErrorKind::PermissionDenied.into());
             }
             dir = child;
@@ -137,7 +144,12 @@ impl FileAccess<'_> {
         let (resolved, anchor) = self.target(path, true)?;
         let target = anchor.as_ref().map_or(&resolved, |a| &a.path);
         let current = match std::fs::symlink_metadata(target) {
-            Ok(metadata) => Some(metadata),
+            Ok(metadata) => {
+                if !metadata.is_file() {
+                    return Err(io::ErrorKind::InvalidInput.into());
+                }
+                Some(metadata)
+            }
             Err(error) if error.kind() == io::ErrorKind::NotFound => None,
             Err(error) => return Err(error),
         };
@@ -223,16 +235,16 @@ impl FileAccess<'_> {
             return Ok((target, None));
         };
         anchor::check_path(path, root)?;
-        #[cfg(windows)]
-        let anchor = anchor::pin(path)?;
         let dir = canonical(root)?;
         let target = resolve(path, create)?;
         crate::ensure_local(&target)?;
-        if !target.starts_with(&dir) || target == dir {
+        if !anchor::starts_with_root(&target, &dir) || anchor::same_path(&target, &dir) {
             return Err(io::ErrorKind::PermissionDenied.into());
         }
         #[cfg(unix)]
         let anchor = anchor::pin(&target)?;
+        #[cfg(windows)]
+        let anchor = anchor::pin(&target, &dir)?;
         Ok((target, Some(anchor)))
     }
 
@@ -328,9 +340,9 @@ impl FileAccess<'_> {
         let check = || {
             self.check()?;
             if resolve(path, writing)? != resolved
-                || self
-                    .root
-                    .is_some_and(|root| !canonical(root).is_ok_and(|dir| resolved.starts_with(dir)))
+                || self.root.is_some_and(|root| {
+                    !canonical(root).is_ok_and(|dir| anchor::starts_with_root(&resolved, &dir))
+                })
             {
                 return Err(io::ErrorKind::PermissionDenied.into());
             }
@@ -356,7 +368,7 @@ impl FileAccess<'_> {
         let initial = check()?;
         if let Some(write) = write {
             let options = SaveOptions::default();
-            let written = save::save_local_with(target, &options, write, |tmp, dest| {
+            let written = save::save_local_bounded(target, &options, write, |tmp, dest| {
                 let _guard = publication(&resolved)
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner);
@@ -370,11 +382,39 @@ impl FileAccess<'_> {
                 }
                 self.check()?;
                 if current.is_none() {
-                    // 用硬链接发布完整内容，目标名称已被占用时保留原文件。
-                    std::fs::hard_link(tmp, dest)?;
-                    let _ = std::fs::remove_file(tmp);
-                    Ok(())
-                } else {
+                    #[cfg(unix)]
+                    if let Some(anchor) = &anchor {
+                        return anchor.publish_new(tmp);
+                    }
+                    return crate::local::publish_new_file(tmp, dest);
+                }
+                #[cfg(unix)]
+                if let Some(anchor) = &anchor {
+                    return anchor.replace(tmp);
+                }
+                #[cfg(windows)]
+                {
+                    let mut tries = 0u64;
+                    loop {
+                        match std::fs::rename(tmp, dest) {
+                            Err(e) if e.kind() == io::ErrorKind::PermissionDenied => {
+                                if dest.is_dir() || tries >= 20 {
+                                    return Err(e);
+                                }
+                                tries += 1;
+                                std::thread::sleep(std::time::Duration::from_millis(5 * tries));
+                                self.check()?;
+                                let latest = check()?;
+                                if expected.is_some() && latest != initial {
+                                    return Err(io::ErrorKind::AlreadyExists.into());
+                                }
+                            }
+                            result => return result,
+                        }
+                    }
+                }
+                #[cfg(not(windows))]
+                {
                     std::fs::rename(tmp, dest)
                 }
             })
@@ -390,21 +430,39 @@ impl FileAccess<'_> {
             }
             return Ok(Vec::new());
         }
-        let mut options = std::fs::OpenOptions::new();
-        options.read(true);
         #[cfg(unix)]
-        {
+        let file = if let Some(anchor) = &anchor {
+            anchor.open_read()?
+        } else {
             use std::os::unix::fs::OpenOptionsExt;
-            options.custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW);
-        }
+            let mut options = std::fs::OpenOptions::new();
+            options
+                .read(true)
+                .custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW);
+            options.open(target)?
+        };
         #[cfg(windows)]
-        {
-            use std::os::windows::fs::OpenOptionsExt;
-            options.custom_flags(
-                windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT,
-            );
-        }
-        let file = options.open(target)?;
+        let file = {
+            use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
+            use windows_sys::Win32::Storage::FileSystem::{
+                FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_OPEN_REPARSE_POINT,
+            };
+            let meta = std::fs::symlink_metadata(target)?;
+            if meta.file_type().is_symlink() {
+                return Err(io::ErrorKind::PermissionDenied.into());
+            }
+            let cloud_placeholder = meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0;
+            let mut options = std::fs::OpenOptions::new();
+            options.read(true);
+            if !cloud_placeholder {
+                options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+            }
+            let file = options.open(target)?;
+            if file.metadata()?.file_type().is_symlink() {
+                return Err(io::ErrorKind::PermissionDenied.into());
+            }
+            file
+        };
         check()?;
         let metadata = file.metadata()?;
         self.validate(&metadata)?;
@@ -474,13 +532,24 @@ fn aliases(resolved: &Path, current: Option<&std::fs::Metadata>, other: &Path) -
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
         Err(error) => return Err(error),
     };
-    if resolved == real {
+    if anchor::same_path(resolved, &real) {
         return Ok(true);
     }
     let Some(current) = current else {
+        #[cfg(any(windows, target_os = "macos"))]
+        if let (Some(a_parent), Some(b_parent), Some(a_name), Some(b_name)) = (
+            resolved.parent(),
+            real.parent(),
+            resolved.file_name(),
+            real.file_name(),
+        ) && anchor::same_path(a_parent, b_parent)
+            && a_name.to_string_lossy().to_lowercase() == b_name.to_string_lossy().to_lowercase()
+        {
+            return Ok(true);
+        }
         return Ok(false);
     };
-    let metadata = match std::fs::metadata(real) {
+    let metadata = match std::fs::metadata(&real) {
         Ok(metadata) => metadata,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
         Err(error) => return Err(error),
@@ -492,12 +561,44 @@ fn aliases(resolved: &Path, current: Option<&std::fs::Metadata>, other: &Path) -
     }
     #[cfg(windows)]
     {
+        if let (Some(a), Some(b)) = (windows_file_id(resolved), windows_file_id(&real)) {
+            return Ok(a == b);
+        }
         use std::os::windows::fs::MetadataExt;
-        // 无法区分创建时间、修改时间和长度均相同的文件时拒绝替换。
+        // 无法取得文件索引时退回元数据比对。
         Ok(current.creation_time() == metadata.creation_time()
             && current.last_write_time() == metadata.last_write_time()
             && current.file_size() == metadata.file_size())
     }
+}
+
+#[cfg(windows)]
+#[allow(unsafe_code)]
+fn windows_file_id(path: &Path) -> Option<(u32, u32, u32)> {
+    use std::os::windows::fs::OpenOptionsExt;
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        BY_HANDLE_FILE_INFORMATION, FILE_FLAG_BACKUP_SEMANTICS, FILE_SHARE_DELETE, FILE_SHARE_READ,
+        FILE_SHARE_WRITE, GetFileInformationByHandle,
+    };
+    let file = std::fs::OpenOptions::new()
+        .access_mode(0)
+        .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+        .open(path)
+        .ok()?;
+    let mut info = std::mem::MaybeUninit::<BY_HANDLE_FILE_INFORMATION>::uninit();
+    // SAFETY: `file` 是有效句柄，`info` 指向可写的 `BY_HANDLE_FILE_INFORMATION`。
+    if unsafe { GetFileInformationByHandle(file.as_raw_handle(), info.as_mut_ptr()) } == 0 {
+        return None;
+    }
+    // SAFETY: 上述系统调用成功返回，已完整初始化 `info`。
+    let info = unsafe { info.assume_init() };
+    Some((
+        info.dwVolumeSerialNumber,
+        info.nFileIndexHigh,
+        info.nFileIndexLow,
+    ))
 }
 
 #[allow(

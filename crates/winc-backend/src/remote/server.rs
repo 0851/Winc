@@ -162,6 +162,12 @@ impl Replies {
 /// 运行中的命令：请求号对应其状态。
 type Running = Arc<Mutex<HashMap<u32, Arc<Job>>>>;
 
+/// 写入标准输入或端口转发隧道的发送端。隧道使用有界通道避免慢连接耗尽服务端内存。
+pub(super) enum InputSender {
+    Unbounded(mpsc::Sender<Vec<u8>>),
+    Bounded(mpsc::SyncSender<Vec<u8>>),
+}
+
 /// 一条运行中的命令。
 #[derive(Default)]
 pub(super) struct Job {
@@ -179,9 +185,9 @@ pub(super) struct Job {
     starved: AtomicUsize,
     /// 命令提出、尚未得到答复的输入请求：编号对应等待答复的一方。
     asks: Mutex<HashMap<u32, mpsc::Sender<Option<Vec<u8>>>>>,
-    /// 写入标准输入的通道：随命令登记时建立，命令启动之前到达的输入在其中排队；关闭输入、
-    /// 命令不保持输入打开或命令结束时取走。
-    input: Mutex<Option<mpsc::Sender<Vec<u8>>>>,
+    /// 写入标准输入或隧道的通道：随任务登记时建立，启动之前到达的输入在其中排队；关闭输入、
+    /// 命令不保持输入打开或任务结束时取走。
+    input: Mutex<Option<InputSender>>,
     /// 端口转发的远端 TCP 连接；非隧道任务或尚未连上时为 `None`。
     socket: Mutex<Option<std::net::TcpStream>>,
     /// `input` 的接收端，由保持输入打开的命令在启动时取走。
@@ -373,8 +379,20 @@ pub fn serve(mut input: impl Read, output: impl Write + Send + 'static) -> io::R
                     let mut input = job.input.lock().unwrap_or_else(PoisonError::into_inner);
                     match frame.kind {
                         kind::INPUT => {
-                            if let Some(input) = input.as_ref() {
-                                let _ = input.send(frame.payload);
+                            let overflow = match input.as_ref() {
+                                Some(InputSender::Unbounded(tx)) => {
+                                    let _ = tx.send(frame.payload);
+                                    false
+                                }
+                                Some(InputSender::Bounded(tx)) => {
+                                    tx.try_send(frame.payload).is_err()
+                                }
+                                None => false,
+                            };
+                            if overflow {
+                                drop(input.take());
+                                drop(input);
+                                job.cancel();
                             }
                         }
                         _ => drop(input.take()),
@@ -450,7 +468,7 @@ fn start(
     let (sender, receiver) = mpsc::channel();
     let job = Arc::new(Job {
         deadline,
-        input: Mutex::new(Some(sender)),
+        input: Mutex::new(Some(InputSender::Unbounded(sender))),
         queued: Mutex::new(Some(receiver)),
         ..Job::default()
     });
@@ -1098,11 +1116,18 @@ fn program_path(
                 .join(dir)
         };
         let candidate = dir.join(named);
-        if named.extension().is_some() {
+        if let Some(ext) = named.extension() {
             if candidate.is_file() {
                 return Ok(candidate.into_os_string());
             }
-            continue;
+            let known = extensions.to_string_lossy().split(';').any(|entry| {
+                entry
+                    .strip_prefix('.')
+                    .is_some_and(|e| ext.eq_ignore_ascii_case(std::ffi::OsStr::new(e)))
+            });
+            if known {
+                continue;
+            }
         }
         for extension in extensions
             .to_string_lossy()

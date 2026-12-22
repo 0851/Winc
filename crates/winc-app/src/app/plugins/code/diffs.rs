@@ -22,8 +22,6 @@ use crate::app::workspace::compare::{
 pub(super) const MAX_RUNNING: usize = 8;
 /// `id` 最多的字符数。
 pub(super) const MAX_ID: usize = 256;
-/// 用户最近没有使用插件，不打开新的差异标签。
-const NOT_ALLOWED: i32 = -32009;
 
 /// 一侧的内容：插件给出的文字，或文件的位置。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -365,7 +363,12 @@ impl App {
         };
         if original.is_none() && !self.code_allowed(plugin, method, received) {
             let text = Reason::NoInteraction(method).text();
-            return self.code_answer(plugin, id, method, Err((NOT_ALLOWED, text)));
+            return self.code_answer(
+                plugin,
+                id,
+                method,
+                Err((super::editor::NO_INTERACTION, text)),
+            );
         }
         let left_title = t!("plugin-code-diff-left").to_owned();
         let right_title = t!("plugin-code-diff-right").to_owned();
@@ -566,7 +569,7 @@ impl App {
                     plugin,
                     shown.request,
                     shown.method,
-                    Err((NOT_ALLOWED, text)),
+                    Err((super::editor::NO_INTERACTION, text)),
                 );
             }
         }
@@ -593,12 +596,21 @@ impl App {
                     self.file_compare_document(path)
                 };
                 if let Some(doc) = doc {
-                    let (Some(location), Some(rope)) = (&doc.path, doc.text().rope()) else {
+                    let Some(location) = &doc.path else {
                         return self.code_answer(
                             plugin,
                             shown.request,
                             shown.method,
                             Err(host::denied()),
+                        );
+                    };
+                    let Some(rope) = doc.text().rope() else {
+                        let name = display_name(location);
+                        return self.code_answer(
+                            plugin,
+                            shown.request,
+                            shown.method,
+                            Err((FAILED, t!("workspace-compare-too-large", name = name))),
                         );
                     };
                     // 后续同步和编辑按文档路径定位，不能改用链接目标另开标签。

@@ -9,6 +9,8 @@ pub(super) struct Anchor {
     pub(super) path: PathBuf,
     #[cfg(unix)]
     parent: File,
+    #[cfg(unix)]
+    name: std::ffi::CString,
     #[cfg(windows)]
     _parents: Vec<File>,
 }
@@ -30,6 +32,142 @@ impl Anchor {
         }
         Ok(())
     }
+
+    /// 直接相对于已固定的父目录描述符以 `O_NOFOLLOW | O_NONBLOCK` 打开读取。
+    #[allow(unsafe_code)]
+    pub(super) fn open_read(&self) -> io::Result<File> {
+        use std::os::fd::{AsRawFd, FromRawFd};
+        // SAFETY: `self.parent` 是已打开的目录描述符，`self.name` 是以 NUL 结尾的有效 C 字符串。
+        let fd = unsafe {
+            libc::openat(
+                self.parent.as_raw_fd(),
+                self.name.as_ptr(),
+                libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC,
+            )
+        };
+        if fd < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: `openat` 刚返回了一个新的有效文件描述符，所有权移交给 `File`。
+        Ok(unsafe { File::from_raw_fd(fd) })
+    }
+
+    /// 在已固定的父目录描述符内独占发布同目录下的临时文件 `tmp`。
+    #[allow(unsafe_code)]
+    pub(super) fn publish_new(&self, tmp: &Path) -> io::Result<()> {
+        use std::ffi::CString;
+        use std::os::fd::AsRawFd;
+        use std::os::unix::ffi::OsStrExt;
+        let from_name = tmp.file_name().ok_or(io::ErrorKind::InvalidInput)?;
+        let from = CString::new(from_name.as_bytes()).map_err(|_| io::ErrorKind::InvalidInput)?;
+        let dir_fd = self.parent.as_raw_fd();
+        match crate::local::publish_new_at(dir_fd, &from, &self.name) {
+            Ok(()) => Ok(()),
+            Err(error) if crate::local::is_no_exclusive_rename(&error) => {
+                // SAFETY: `dir_fd` 是有效的目录描述符，`from` 和 `self.name` 是有效 C 字符串。
+                let linked =
+                    unsafe { libc::linkat(dir_fd, from.as_ptr(), dir_fd, self.name.as_ptr(), 0) };
+                if linked == 0 {
+                    // SAFETY: 同上，删除刚链接完成的临时目录项。
+                    let _ = unsafe { libc::unlinkat(dir_fd, from.as_ptr(), 0) };
+                    return Ok(());
+                }
+                let link_err = io::Error::last_os_error();
+                if crate::local::is_no_hardlink(&link_err) {
+                    let mut stat = std::mem::MaybeUninit::<libc::stat>::uninit();
+                    // SAFETY: `stat` 在调用期间有效，`dir_fd` 和 `self.name` 有效。
+                    let exists = unsafe {
+                        libc::fstatat(
+                            dir_fd,
+                            self.name.as_ptr(),
+                            stat.as_mut_ptr(),
+                            libc::AT_SYMLINK_NOFOLLOW,
+                        )
+                    };
+                    if exists == 0 {
+                        return Err(io::ErrorKind::AlreadyExists.into());
+                    }
+                    if io::Error::last_os_error().kind() != io::ErrorKind::NotFound {
+                        return Err(io::Error::last_os_error());
+                    }
+                    return self.replace(tmp);
+                }
+                Err(link_err)
+            }
+            Err(error) => Err(error),
+        }
+    }
+
+    /// 在已固定的父目录描述符内原子替换目标文件。
+    #[allow(unsafe_code)]
+    pub(super) fn replace(&self, tmp: &Path) -> io::Result<()> {
+        use std::ffi::CString;
+        use std::os::fd::AsRawFd;
+        use std::os::unix::ffi::OsStrExt;
+        let from_name = tmp.file_name().ok_or(io::ErrorKind::InvalidInput)?;
+        let from = CString::new(from_name.as_bytes()).map_err(|_| io::ErrorKind::InvalidInput)?;
+        let dir_fd = self.parent.as_raw_fd();
+        // SAFETY: `dir_fd` 是有效的目录描述符，`from` 和 `self.name` 是有效 C 字符串。
+        let rc = unsafe { libc::renameat(dir_fd, from.as_ptr(), dir_fd, self.name.as_ptr()) };
+        if rc == 0 {
+            Ok(())
+        } else {
+            Err(io::Error::last_os_error())
+        }
+    }
+}
+
+/// 比较路径前缀；Windows 上统一普通盘符/UNC 与 verbatim 前缀并忽略普通段大小写。
+#[cfg(windows)]
+fn normalized_components(path: &Path) -> Vec<String> {
+    use std::path::Prefix;
+    let mut out = Vec::new();
+    for component in path.components() {
+        match component {
+            Component::Prefix(prefix) => match prefix.kind() {
+                Prefix::Disk(letter) | Prefix::VerbatimDisk(letter) => {
+                    out.push(format!("{}:", letter.to_ascii_uppercase() as char));
+                }
+                Prefix::UNC(server, share) | Prefix::VerbatimUNC(server, share) => {
+                    out.push(format!(
+                        "\\\\{}\\{}",
+                        server.to_string_lossy().to_lowercase(),
+                        share.to_string_lossy().to_lowercase()
+                    ));
+                }
+                _ => out.push(prefix.as_os_str().to_string_lossy().to_lowercase()),
+            },
+            Component::RootDir => out.push("\\".to_owned()),
+            Component::CurDir => {}
+            Component::ParentDir => out.push("..".to_owned()),
+            Component::Normal(part) => out.push(part.to_string_lossy().to_lowercase()),
+        }
+    }
+    out
+}
+
+pub(super) fn starts_with_root(path: &Path, root: &Path) -> bool {
+    #[cfg(windows)]
+    {
+        let p = normalized_components(path);
+        let r = normalized_components(root);
+        p.len() >= r.len() && p[..r.len()] == r[..]
+    }
+    #[cfg(not(windows))]
+    {
+        path.starts_with(root)
+    }
+}
+
+pub(super) fn same_path(a: &Path, b: &Path) -> bool {
+    #[cfg(windows)]
+    {
+        normalized_components(a) == normalized_components(b)
+    }
+    #[cfg(not(windows))]
+    {
+        a == b
+    }
 }
 
 /// 在访问文件系统前排除其他主机、盘符和父目录跳转。
@@ -39,7 +177,7 @@ impl Anchor {
 /// 路径不是授权目录下的绝对路径时拒绝访问。
 pub(super) fn check_path(path: &Path, root: &Path) -> io::Result<()> {
     if !path.is_absolute()
-        || !path.starts_with(root)
+        || !starts_with_root(path, root)
         || path.components().any(|part| part == Component::ParentDir)
     {
         return Err(io::ErrorKind::PermissionDenied.into());
@@ -59,6 +197,51 @@ pub(super) fn check_path(path: &Path, root: &Path) -> io::Result<()> {
     Ok(())
 }
 
+/// 在已打开的目录 `dir` 下以 `O_NOFOLLOW` 打开子目录 `name`。
+#[cfg(unix)]
+#[allow(unsafe_code)]
+fn open_dir_at(dir: &File, name: &std::ffi::OsStr) -> io::Result<File> {
+    use std::ffi::CString;
+    use std::os::fd::{AsRawFd, FromRawFd};
+    use std::os::unix::ffi::OsStrExt;
+
+    let cname = CString::new(name.as_bytes()).map_err(|_| io::ErrorKind::InvalidInput)?;
+    // SAFETY: `dir` 是已打开的目录描述符，`cname` 是以 NUL 结尾的有效 C 字符串。
+    let fd = unsafe {
+        libc::openat(
+            dir.as_raw_fd(),
+            cname.as_ptr(),
+            libc::O_RDONLY
+                | libc::O_DIRECTORY
+                | libc::O_NOFOLLOW
+                | libc::O_NONBLOCK
+                | libc::O_CLOEXEC,
+        )
+    };
+    if fd < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: `openat` 刚返回了一个新的有效文件描述符，所有权移交给 `File`。
+    Ok(unsafe { File::from_raw_fd(fd) })
+}
+
+/// 从已打开的目录句柄读取内核维护的绝对路径。
+#[cfg(target_vendor = "apple")]
+#[allow(unsafe_code)]
+fn macos_dir_path(file: &File) -> io::Result<PathBuf> {
+    use std::os::fd::AsRawFd;
+    use std::os::unix::ffi::OsStringExt;
+
+    let mut buf = vec![0u8; libc::PATH_MAX as usize];
+    // SAFETY: `file` 是有效的文件描述符，`buf` 至少有 `PATH_MAX` 字节可写空间。
+    if unsafe { libc::fcntl(file.as_raw_fd(), libc::F_GETPATH, buf.as_mut_ptr()) } == -1 {
+        return Err(io::Error::last_os_error());
+    }
+    let len = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
+    buf.truncate(len);
+    Ok(PathBuf::from(std::ffi::OsString::from_vec(buf)))
+}
+
 /// 从目录句柄取得可用于相对访问的路径。
 ///
 /// # Errors
@@ -69,10 +252,21 @@ fn directory(file: &File) -> io::Result<PathBuf> {
     #[cfg(target_vendor = "apple")]
     {
         use std::os::unix::fs::MetadataExt;
+
         let meta = file.metadata()?;
-        let path = PathBuf::from(format!("/.vol/{}/{}", meta.dev(), meta.ino()));
-        let found = std::fs::metadata(&path)?;
-        if (found.dev(), found.ino()) != (meta.dev(), meta.ino()) {
+        // macOS `libc::dev_t` 为有符号 `i32`，避免 `MetadataExt::dev()` 符号扩展导致 `/.vol/` 误失败。
+        let dev = meta.dev() as libc::dev_t;
+        let vol = PathBuf::from(format!("/.vol/{dev}/{}", meta.ino()));
+        if let Ok(found) = std::fs::metadata(&vol) {
+            if (found.dev(), found.ino()) != (meta.dev(), meta.ino()) {
+                return Err(io::ErrorKind::PermissionDenied.into());
+            }
+            return Ok(vol);
+        }
+        // exFAT、FAT32、SMB 等不支持 `/.vol/` 的卷回退到内核维护的目录路径，并核对同一设备与 inode。
+        let path = macos_dir_path(file)?;
+        let found = std::fs::symlink_metadata(&path)?;
+        if !found.is_dir() || (found.dev(), found.ino()) != (meta.dev(), meta.ino()) {
             return Err(io::ErrorKind::PermissionDenied.into());
         }
         Ok(path)
@@ -102,13 +296,15 @@ pub(super) fn pin(target: &Path) -> io::Result<Anchor> {
     for component in parent.components() {
         match component {
             Component::RootDir => continue,
-            Component::Normal(part) => handle = options.open(directory(&handle)?.join(part))?,
+            Component::Normal(part) => handle = open_dir_at(&handle, part)?,
             _ => return Err(io::ErrorKind::PermissionDenied.into()),
         }
     }
     Ok(Anchor {
         path: directory(&handle)?.join(name),
         parent: handle,
+        name: std::ffi::CString::new(std::os::unix::ffi::OsStrExt::as_bytes(name))
+            .map_err(|_| io::ErrorKind::InvalidInput)?,
     })
 }
 
@@ -168,45 +364,90 @@ fn pinned_parent_survives_an_ancestor_swap() {
     std::fs::remove_dir_all(base).unwrap();
 }
 
-/// 逐级锁定目标的父目录。
+#[cfg(all(test, unix))]
+#[test]
+fn publish_new_file_preserves_existing_and_rejects_dangling_write() {
+    let base = std::env::temp_dir().join(format!("winc-pub-new-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(&base).unwrap();
+    let tmp = base.join("tmp");
+    let dest = base.join("dest");
+    std::fs::write(&tmp, b"first").unwrap();
+    crate::local::publish_new_file(&tmp, &dest).unwrap();
+    assert_eq!(std::fs::read(&dest).unwrap(), b"first");
+    std::fs::write(&tmp, b"second").unwrap();
+    assert_eq!(
+        crate::local::publish_new_file(&tmp, &dest)
+            .unwrap_err()
+            .kind(),
+        io::ErrorKind::AlreadyExists
+    );
+    assert_eq!(std::fs::read(&dest).unwrap(), b"first");
+    let dangling = base.join("dangling");
+    std::os::unix::fs::symlink(base.join("missing"), &dangling).unwrap();
+    let access = super::FileAccess {
+        root: Some(&base),
+        limit: 64,
+        deadline: std::time::Instant::now() + std::time::Duration::from_secs(10),
+        session: None,
+        cancelled: &|| false,
+    };
+    assert!(access.check_local_write(&dangling, &[]).is_err());
+    std::fs::remove_dir_all(base).unwrap();
+}
+
+/// 从已规范化的根目录起逐级锁定目标的父目录。
 ///
 /// # Errors
 ///
-/// 无法锁定目录或遇到重解析点时拒绝访问。
+/// 无法锁定目录或遇到符号链接/挂载点时拒绝访问。
 #[cfg(windows)]
-pub(super) fn pin(target: &Path) -> io::Result<Anchor> {
-    use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
+pub(super) fn pin(target: &Path, root: &Path) -> io::Result<Anchor> {
+    use std::os::windows::fs::OpenOptionsExt;
     use windows_sys::Win32::Storage::FileSystem::{
-        FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
-        FILE_SHARE_READ,
+        FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_READ, FILE_SHARE_WRITE,
     };
 
+    let target_parent = target.parent().ok_or(io::ErrorKind::InvalidInput)?;
+    if !starts_with_root(target_parent, root) {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
     let mut parents = Vec::new();
-
-    let mut path = PathBuf::new();
-    for component in target
-        .parent()
-        .ok_or(io::ErrorKind::InvalidInput)?
-        .components()
-    {
-        path.push(component);
-        if !matches!(component, Component::Normal(_)) {
-            continue;
-        }
-        // 不共享删除和写入权限，持有期间目录不能改名或改为重解析点。
+    let root_count = normalized_components(root).len();
+    let mut path = root.to_path_buf();
+    let open_dir = |dir: &Path| -> io::Result<File> {
+        // 共享读与写、仅禁止删除，避免因并发元数据访问触发 `ERROR_SHARING_VIOLATION`。
         let handle = OpenOptions::new()
             .access_mode(0)
-            .share_mode(FILE_SHARE_READ)
+            .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
             .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
-            .open(&path)?;
+            .open(dir)?;
         let meta = handle.metadata()?;
-        if !meta.is_dir() || meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+        // 仅拒绝真正的符号链接/挂载点，放行 OneDrive 等云过滤目录重解析点。
+        if !meta.is_dir() || meta.file_type().is_symlink() {
             return Err(io::ErrorKind::PermissionDenied.into());
         }
-        parents.push(handle);
+        Ok(handle)
+    };
+    parents.push(open_dir(&path)?);
+    let mut seen = 0usize;
+    for component in target_parent.components() {
+        if component == Component::CurDir {
+            continue;
+        }
+        seen += 1;
+        if seen <= root_count {
+            continue;
+        }
+        if let Component::Normal(part) = component {
+            path.push(part);
+            parents.push(open_dir(&path)?);
+        } else {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
     }
     match std::fs::symlink_metadata(target) {
-        Ok(meta) if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 => {
+        Ok(meta) if meta.file_type().is_symlink() => {
             return Err(io::ErrorKind::PermissionDenied.into());
         }
         Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),

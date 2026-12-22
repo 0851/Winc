@@ -17,7 +17,7 @@ use super::place::{FileRef, read_file_ref, shown};
 use super::workspace::Receipt;
 use super::*;
 use crate::app::plugins::pages::DiskVersion;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 mod content;
 #[cfg(test)]
@@ -119,18 +119,57 @@ impl Payload {
     }
 }
 
-/// 工作线程放入、界面线程取走的执行结果。
-pub(super) type Replies = Arc<Mutex<VecDeque<Reply>>>;
-
-/// 按结果在应答队列中占用的最大字节数预留空间。
-fn reservation(method: &str, chunk: Option<Chunk>, id: &Json) -> usize {
-    let payload = match method {
-        "winc/run" => MAX_OUTPUT * 2,
-        "winc/readFile" => chunk.map_or(PLUGIN_TEXT_LIMIT, |c| c.length).div_ceil(3) * 4,
-        _ => 0,
-    };
-    payload + id.as_str().map_or(0, str::len) + 1024
+/// 工作线程放入、界面线程取走的执行结果，同时累计待发应答的字节数。
+#[derive(Debug, Default)]
+pub(super) struct ReplyQueue {
+    queue: Mutex<VecDeque<Reply>>,
+    bytes: AtomicUsize,
 }
+
+impl ReplyQueue {
+    pub(super) fn push(&self, reply: Reply) {
+        self.bytes.fetch_add(reply.bytes(), Ordering::AcqRel);
+        self.queue
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push_back(reply);
+    }
+
+    pub(super) fn bytes(&self) -> usize {
+        self.bytes.load(Ordering::Acquire)
+    }
+
+    fn try_take(&self, ready: impl FnOnce(usize) -> bool) -> Option<Take> {
+        let mut done = self.queue.try_lock().ok()?;
+        let Some(next) = done.front() else {
+            return Some(Take::Empty);
+        };
+        if !ready(next.bytes()) {
+            return Some(Take::Wait);
+        }
+        let reply = done.pop_front()?;
+        self.bytes.fetch_sub(reply.bytes(), Ordering::AcqRel);
+        Some(Take::Ready(reply, !done.is_empty()))
+    }
+
+    #[cfg(all(test, unix))]
+    pub(super) fn extend(&self, items: impl IntoIterator<Item = Reply>) {
+        let mut done = self.queue.lock().unwrap_or_else(PoisonError::into_inner);
+        for item in items {
+            self.bytes.fetch_add(item.bytes(), Ordering::AcqRel);
+            done.push_back(item);
+        }
+    }
+}
+
+enum Take {
+    Empty,
+    Wait,
+    Ready(Reply, bool),
+}
+
+/// 工作线程放入、界面线程取走的执行结果。
+pub(super) type Replies = Arc<ReplyQueue>;
 
 /// 编码完成后再次确认应答所属的工作区和连接。
 pub(super) fn session_response(receipt: &Receipt, id: Json, method: &str, body: String) -> String {
@@ -170,7 +209,6 @@ pub(super) struct Job {
     request: Option<Json>,
     /// 是否为 `winc/run`。
     run: bool,
-    reserved: usize,
     stage: Option<Box<Content>>,
     /// 进程停止或工作区切换时取消任务。
     pub(super) cancel: Cancel,
@@ -862,7 +900,6 @@ impl App {
                 request: None,
                 token: 1,
                 run: true,
-                reserved: 0,
                 stage: None,
                 cancel: Cancel::default(),
             });
@@ -889,7 +926,7 @@ impl App {
             .running
             .get(plugin)
             .unwrap();
-        process.replies.lock().unwrap().extend([late, fresh]);
+        process.replies.extend([late, fresh]);
         self.code_wake(plugin);
         assert!(self.code_fake_sent(plugin).is_empty());
         self.code_wake(plugin);
@@ -933,7 +970,6 @@ impl App {
                 return self.code_spawn(
                     plugin,
                     (id, method, None),
-                    None,
                     false,
                     bound,
                     move |cancel, bound| {
@@ -1001,7 +1037,6 @@ impl App {
         self.code_spawn(
             plugin,
             (id, method, None),
-            chunk,
             page.save.is_some(),
             bound,
             move |cancel, bound| {
@@ -1063,7 +1098,6 @@ impl App {
         &mut self,
         plugin: &str,
         (id, method, stage): (Json, &'static str, Option<Box<Content>>),
-        chunk: Option<Chunk>,
         page_save: bool,
         receipt: Receipt,
         work: impl FnOnce(&Cancel, &Receipt) -> Result<Payload, Failure> + Send + 'static,
@@ -1080,9 +1114,12 @@ impl App {
         else {
             return;
         };
-        let reserved = reservation(method, chunk, &id);
-        let used = process.jobs.iter().map(|job| job.reserved).sum::<usize>();
-        if reserved > REPLY_BYTES.saturating_sub(used) {
+        if process
+            .replies
+            .bytes()
+            .saturating_add(process.deferred_bytes)
+            >= REPLY_BYTES
+        {
             let text = t!("plugin-log-code-reply-full").to_owned();
             return self.code_answer(plugin, id, method, Err((BUSY, text)));
         }
@@ -1093,7 +1130,6 @@ impl App {
             request: (run || method == "winc/readFile").then(|| id.clone()),
             token,
             run,
-            reserved,
             stage,
             cancel: cancel.clone(),
         });
@@ -1118,10 +1154,7 @@ impl App {
                 method,
                 result,
             };
-            replies
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .push_back(reply);
+            replies.push(reply);
             if let Some(proxy) = proxy {
                 let _ = proxy.send_event(UserEvent::CodePlugin(name));
             }
@@ -1189,21 +1222,20 @@ impl App {
         if process.jobs.is_empty() || !process.running() {
             return;
         }
-        let (reply, more) = {
-            let Ok(mut done) = process.replies.try_lock() else {
+        let (reply, more) = match process.replies.try_take(|bytes| process.ready(bytes)) {
+            None => return,
+            Some(Take::Empty) => {
+                process.reply_wait = false;
                 return;
-            };
-            if let Some(next) = done.front()
-                && !process.ready(next.bytes())
-            {
+            }
+            Some(Take::Wait) => {
                 process.reply_wait = true;
                 return;
             }
-            process.reply_wait = false;
-            let Some(reply) = done.pop_front() else {
-                return;
-            };
-            (reply, !done.is_empty())
+            Some(Take::Ready(reply, more)) => {
+                process.reply_wait = false;
+                (reply, more)
+            }
         };
         if more && let Some(proxy) = &self.link.proxy {
             let _ = proxy.send_event(UserEvent::CodePlugin(plugin.to_owned()));

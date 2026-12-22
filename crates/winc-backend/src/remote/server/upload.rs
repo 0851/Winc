@@ -97,20 +97,36 @@ impl Upload {
     /// 保存的请求号，用来区分同时进行的几次保存。与目标在同一个文件系统上：那里原本就要有
     /// 放下这些内容的空间。
     pub(super) fn spill(&self, id: u32) -> io::Result<std::fs::File> {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+
         let target = self.checked_target()?;
         let dir = target.parent().unwrap_or(&target);
-        let name = format!(".winc-upload-{}-{id}", std::process::id());
+        if self.remaining.is_none() {
+            std::fs::create_dir_all(dir)?;
+        }
+        let serial = NEXT.fetch_add(1, Ordering::Relaxed);
+        let name = format!(".winc-upload-{}-{id}-{serial}", std::process::id());
         let path = dir.join(name);
         let mut options = std::fs::OpenOptions::new();
         options.read(true).write(true).create_new(true);
         #[cfg(unix)]
         std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            const ACCESS: u32 = 0x8000_0000 | 0x4000_0000 | 0x0001_0000;
+            const DELETE_ON_CLOSE: u32 = 0x0400_0000;
+            const SHARE_ALL: u32 = 0x7;
+            options
+                .access_mode(ACCESS)
+                .share_mode(SHARE_ALL)
+                .custom_flags(DELETE_ON_CLOSE);
+        }
         let file = options.open(&path)?;
-        // Windows 上打开着的文件不能从目录中删除，改为关闭后由系统删除。
+        // Windows 已带 `FILE_FLAG_DELETE_ON_CLOSE` 打开，关闭后由系统删除。
         #[cfg(unix)]
         std::fs::remove_file(&path)?;
-        #[cfg(windows)]
-        crate::local::delete_on_close(&path);
         Ok(file)
     }
 }

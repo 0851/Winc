@@ -296,7 +296,19 @@ impl Plugin {
                 Issue::from(Reason::NotOneOf(version.compact(), &["1"])).at("manifestVersion"),
             ));
         }
-        issue::optional_choice(root, "type", &["declarative", "code"]).map_err(fatal)?;
+        let kind = issue::optional_choice(root, "type", &["declarative", "code"]).map_err(fatal)?;
+        let main_field = root.get("main");
+        match kind {
+            Some("declarative") if main_field.is_some() => {
+                return Err(fatal(
+                    Issue::from(Reason::NotForType("declarative".to_owned())).at("main"),
+                ));
+            }
+            Some("code") if !main_field.is_some_and(|v| !matches!(v, Json::Null)) => {
+                return Err(fatal(Issue::from(Reason::Requires("main")).at("type")));
+            }
+            _ => {}
+        }
         issue::optional_text(root, "license").map_err(fatal)?;
         let id = text_field(root, "id").map_err(fatal)?;
         if !valid_id(&id) {
@@ -360,6 +372,9 @@ impl Plugin {
             problems: Vec::new(),
         };
         plugin.main = main::read(root, &plugin, report);
+        if kind == Some("code") && plugin.main.is_none() {
+            return Err(fatal(Issue::from(Reason::Requires("main")).at("type")));
+        }
         let named = problem_pattern::parse_named(root.get("problemPatterns"), report);
         if let Some(contributes) = root.get("contributes") {
             if contributes.as_object().is_some() {

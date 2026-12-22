@@ -290,7 +290,7 @@ impl App {
             }
             if !reuse {
                 if let Some(l) = e.layers.get(&i) {
-                    if tiled {
+                    if tiled && page.w > 0.0 && page.h > 0.0 {
                         let density = density.min(PIXEL as f32 / page.w.max(page.h));
                         cache
                             .grid

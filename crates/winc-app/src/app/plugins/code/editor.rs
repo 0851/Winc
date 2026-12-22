@@ -2,6 +2,7 @@
 //!
 //! 读取和修改的文字以 [`PLUGIN_TEXT_LIMIT`] 为上限。
 
+use std::borrow::Cow;
 use std::ops::Range;
 
 use winc_core::edit::{Change, EditKind, Transaction};
@@ -19,7 +20,7 @@ pub(super) const DOCUMENT_CHANGED: i32 = -32002;
 /// 文档只读时返回的错误码。
 pub(super) const READ_ONLY: i32 = -32003;
 /// 没有可用的用户操作时返回的错误码。
-const NO_INTERACTION: i32 = -32004;
+pub(super) const NO_INTERACTION: i32 = -32004;
 
 /// 请求失败的原因。
 pub(super) enum Failure {
@@ -391,13 +392,14 @@ impl App {
         if content.byte_len(0, content.end_pos()) > PLUGIN_TEXT_LIMIT as u64 {
             return Err(Failure::TooLarge);
         }
+        let ending = doc.line_ending.as_str();
         let mut edits = Vec::with_capacity(request.edits.len());
         for edit in &request.edits {
             let start = offset(content, edit.start);
             let start = start.ok_or(Failure::Params(Reason::EditOutside("start")))?;
             let end = offset(content, edit.end);
             let end = end.ok_or(Failure::Params(Reason::EditOutside("end")))?;
-            edits.push((start..end, edit.text.as_str()));
+            edits.push((start..end, super::buffers::unify(&edit.text, ending)));
         }
         // 同一位置的插入保持请求中的先后。
         edits.sort_by_key(|(range, _)| (range.start, range.end));
@@ -440,12 +442,12 @@ impl App {
 
 /// 把按位置排好、互不重叠的修改 `edits` 转成依次应用的 [`Change`]：每一处的起点计入之前各处
 /// 修改引起的位移。没有修改时为 `None`。
-fn changes(text: &impl Lines, edits: &[(Range<usize>, &str)]) -> Option<Vec<Change>> {
+fn changes(text: &impl Lines, edits: &[(Range<usize>, Cow<'_, str>)]) -> Option<Vec<Change>> {
     let mut shift = 0isize;
     let changes = (edits.iter())
         .filter_map(|(range, inserted)| {
             let removed = text.substring(range.start, range.end);
-            if removed == *inserted {
+            if removed == inserted.as_ref() {
                 return None;
             }
             let start = range.start.saturating_add_signed(shift);
@@ -453,7 +455,7 @@ fn changes(text: &impl Lines, edits: &[(Range<usize>, &str)]) -> Option<Vec<Chan
             Some(Change {
                 start,
                 removed,
-                inserted: (*inserted).to_owned(),
+                inserted: inserted.as_ref().to_owned(),
             })
         })
         .collect::<Vec<_>>();

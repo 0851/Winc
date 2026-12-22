@@ -15,6 +15,7 @@ use winc_editor::shell::PLUGIN_TEXT_LIMIT;
 pub(super) use changes::Changes;
 use write::Kind;
 pub(super) use write::Writing;
+pub(in crate::app::plugins::code) use write::unify;
 
 use super::editor::text_document;
 use super::host::{self, HostRequest};
@@ -264,6 +265,56 @@ impl App {
             }
             Err(error) => self.code_answer(plugin, id, method, Err((error.code(), error.text()))),
         }
+    }
+
+    /// 回复缓冲内容或基线前检查写入队列空位，避免背压下触发传输失败。
+    pub(super) fn buffer_reply_ready(
+        &self,
+        plugin: &str,
+        id: &Json,
+        request: &BufferRequest,
+    ) -> bool {
+        let Some(process) = self
+            .plugins
+            .as_ref()
+            .and_then(|p| p.code.running.get(plugin))
+        else {
+            return false;
+        };
+        let bytes = match request {
+            BufferRequest::ReadUnsaved(file) => {
+                let Some(doc) = self
+                    .open_text_of(file)
+                    .and_then(|doc_id| self.editor.document(doc_id))
+                else {
+                    return true;
+                };
+                match editor::snapshot_bytes(doc.text(), true) {
+                    Ok(bytes) => bytes,
+                    Err(_) => return true,
+                }
+            }
+            BufferRequest::Baseline(file) => {
+                let Some(key) = self.change_key(file) else {
+                    return true;
+                };
+                let Some(baseline) = self
+                    .plugins
+                    .as_ref()
+                    .and_then(|p| p.code.changes.get(plugin))
+                    .and_then(|changes| changes.get(&key))
+                else {
+                    return true;
+                };
+                baseline.text.as_deref().map_or(0, String::capacity)
+            }
+            _ => return true,
+        };
+        let size = id.as_str().map_or(0, str::len) + 1024 + bytes;
+        if size > Peer::<messages::Parsed>::OUTBOX_LIMITS.1 {
+            return true;
+        }
+        process.ready(size)
     }
 
     /// 队列按快照大小计费，只有写入线程需要独占的字符串。

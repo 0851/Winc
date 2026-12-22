@@ -194,6 +194,13 @@ pub(super) struct Written {
     ending: LineEnding,
 }
 
+/// 按实际字节数预分配拷贝 `Rope`，避免 `Display` 逐块扩容导致的 2 倍容量膨胀。
+fn rope_string(rope: &ropey::Rope) -> String {
+    let mut text = String::with_capacity(rope.len_bytes());
+    text.extend(rope.chunks());
+    text
+}
+
 impl Resolved {
     fn writing(
         mut self,
@@ -202,12 +209,12 @@ impl Resolved {
         first: bool,
     ) -> Box<(Self, Written)> {
         let (old, ending, selection) = if let Some(doc) = snapshot {
-            (doc.text.to_string(), doc.ending, doc.selection)
+            (rope_string(&doc.text), doc.ending, doc.selection)
         } else if let Disk::Text(opened) = &self.disk
             && let Some(rope) = opened.editable_rope()
         {
             (
-                rope.to_string(),
+                rope_string(rope),
                 LineEnding::detect(rope),
                 Selection::default(),
             )
@@ -272,7 +279,13 @@ fn touches_git(relative: &Path) -> bool {
     let folded = cfg!(any(target_os = "macos", windows));
     relative.components().any(|part| {
         let name = part.as_os_str();
-        name == ".git" || (folded && name.eq_ignore_ascii_case(".git"))
+        if cfg!(windows) {
+            name.to_string_lossy()
+                .trim_end_matches(['.', ' '])
+                .eq_ignore_ascii_case(".git")
+        } else {
+            name == ".git" || (folded && name.eq_ignore_ascii_case(".git"))
+        }
     })
 }
 
@@ -378,12 +391,7 @@ fn prepare(
         Ok(_) => return Err(not_text(&real)),
         Err(error) if winc_backend::fs::is_absent(&error) => match mode {
             Mode::Remove if snapshot.is_none() || known => Disk::Remove,
-            Mode::Write if saved.is_none() => {
-                if let Some(dir) = real.parent() {
-                    fs::create_dir_all(dir).map_err(|e| host::io_failure(dir, &e))?;
-                }
-                Disk::Missing(Document::read_any(&real))
-            }
+            Mode::Write if saved.is_none() => Disk::Missing(Document::read_any(&real)),
             _ => return Err(changed()),
         },
         Err(error) => return Err(host::io_failure(&real, &error)),
@@ -400,7 +408,7 @@ fn prepare(
 }
 
 /// 把 `text` 中的换行符都换成 `ending`。
-fn unify<'a>(text: &'a str, ending: &str) -> Cow<'a, str> {
+pub(in crate::app::plugins::code) fn unify<'a>(text: &'a str, ending: &str) -> Cow<'a, str> {
     if !text.contains('\r') && ending == "\n" {
         return Cow::Borrowed(text);
     }
@@ -676,7 +684,7 @@ impl App {
                     {
                         if let Some(doc) = snapshot {
                             resolved.diff =
-                                Some(Diff::new(&doc.text.to_string(), &text, doc.selection));
+                                Some(Diff::new(&rope_string(&doc.text), &text, doc.selection));
                         } else {
                             let format = format.ok_or_else(host::lost)?;
                             let version = resolved.version.ok_or_else(changed)?;

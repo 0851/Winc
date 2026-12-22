@@ -421,10 +421,17 @@ impl<M: Body + Send + 'static> Peer<M> {
                     let _ = control.wait();
                 }
                 let workers = [read_thread, log_thread, write_thread];
+                let deadline = Instant::now() + Duration::from_secs(2);
                 #[cfg(windows)]
-                cancel_io(&workers);
+                cancel_io(&workers, deadline);
+                #[cfg(not(windows))]
+                while Instant::now() < deadline && workers.iter().any(|w| !w.is_finished()) {
+                    std::thread::sleep(EXIT_POLL);
+                }
                 for worker in workers {
-                    let _ = worker.join();
+                    if worker.is_finished() {
+                        let _ = worker.join();
+                    }
                 }
             })?;
         Ok(peer)
@@ -663,11 +670,11 @@ impl<R: io::Read> io::Read for PipeReader<'_, R> {
 /// 线程可能刚通过停止检查，须覆盖检查后才开始的同步读写。
 #[cfg(windows)]
 #[allow(unsafe_code, reason = "取消指定工作线程的同步管道读写")]
-fn cancel_io(workers: &[std::thread::JoinHandle<()>]) {
+fn cancel_io(workers: &[std::thread::JoinHandle<()>], deadline: Instant) {
     use std::os::windows::io::AsRawHandle;
     use windows_sys::Win32::System::IO::CancelSynchronousIo;
 
-    while workers.iter().any(|worker| !worker.is_finished()) {
+    while Instant::now() < deadline && workers.iter().any(|worker| !worker.is_finished()) {
         for worker in workers.iter().filter(|worker| !worker.is_finished()) {
             // SAFETY: 线程句柄由监控线程持有，取消操作不转移所有权。
             unsafe { CancelSynchronousIo(worker.as_raw_handle()) };

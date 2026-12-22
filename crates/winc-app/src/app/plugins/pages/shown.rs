@@ -277,11 +277,7 @@ impl PageView {
             .clamp(0.0, max)
     }
 
-    /// 到达末尾时恢复跟随，偏移变化后使旧命中范围失效。
-    pub(crate) fn set_offset(&mut self, id: &Arc<str>, offset: f32, max: f32, end: bool) {
-        if self.offset(id, max, end) != offset {
-            self.geometry += 1;
-        }
+    fn store_offset(&mut self, id: &Arc<str>, offset: f32, max: f32, end: bool) {
         if end && offset == max {
             self.offsets.remove(id);
         } else if let Some(old) = self.offsets.get_mut(id) {
@@ -289,6 +285,19 @@ impl PageView {
         } else if end || offset > 0.0 {
             self.offsets.insert(id.clone(), offset);
         }
+    }
+
+    /// 到达末尾时恢复跟随，偏移变化后使旧命中范围失效。
+    pub(crate) fn set_offset(&mut self, id: &Arc<str>, offset: f32, max: f32, end: bool) {
+        if self.offset(id, max, end) != offset {
+            self.geometry += 1;
+        }
+        self.store_offset(id, offset, max, end);
+    }
+
+    /// 绘制同步视口时保存偏移，不使当前帧已登记的命中范围失效。
+    pub(crate) fn sync_offset(&mut self, id: &Arc<str>, offset: f32, max: f32, end: bool) {
+        self.store_offset(id, offset, max, end);
     }
 
     /// 焦点键为 `key` 的标签组打开的子节点：用户的选择仍有效时按选择，否则按插件给出的取值

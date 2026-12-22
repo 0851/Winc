@@ -128,7 +128,7 @@ impl Pending {
         if matches!(output.phase, Phase::Waiting) {
             let reservation = code.reserve_output(app.link.proxy.clone())?;
             output.phase = Phase::Preparing(worker(app.link.proxy.clone(), move || {
-                Lease::reserved(None, reservation)
+                Lease::reserved(None, reservation).ok()
             }));
         }
         let Phase::Preparing(rx) = &output.phase else {

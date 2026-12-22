@@ -111,9 +111,7 @@ fn read_binary(item: &Json, notes: &mut Vec<Issue>, key: &str) -> Result<Binary,
     if url.len() > MAX_BINARY_URL_BYTES {
         return Err(Issue::from(Reason::TooLong(MAX_BINARY_URL_BYTES)).at("url"));
     }
-    let valid = (url.strip_prefix("https://")).is_some_and(|rest| !rest.is_empty())
-        && !url.chars().any(|c| c.is_whitespace() || c.is_control());
-    if !valid {
+    if !super::super::git::valid_git_url(&url) {
         return Err(Issue::from(Reason::BadBinaryUrl(url)).at("url"));
     }
     let sha256 = text_field(item, "sha256")?;

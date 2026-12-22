@@ -204,10 +204,14 @@ impl App {
         self.caption_mount(doc).is_some()
             && self.plugin_page(doc).is_some_and(|p| p.focus.is_none())
     }
-    pub(in crate::app::plugins) fn ink_input_revision(&self, doc: DocumentId) -> Option<u64> {
+    pub(in crate::app::plugins) fn ink_input_ref(
+        &self,
+        doc: DocumentId,
+    ) -> Option<&pages::PageField> {
         let view = self.caption_mount(doc)?;
         Some(
-            self.views()?
+            &self
+                .views()?
                 .mounts
                 .iter()
                 .find(|m| m.view == view)?
@@ -215,9 +219,11 @@ impl App {
                 .as_ref()?
                 .caption
                 .as_ref()?
-                .input
-                .revision,
+                .input,
         )
+    }
+    pub(in crate::app::plugins) fn ink_input_identity(&self, doc: DocumentId) -> Option<u64> {
+        self.ink_input_ref(doc).map(|input| input.instance)
     }
     pub(in crate::app::plugins) fn ink_input(
         &mut self,

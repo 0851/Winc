@@ -898,6 +898,7 @@ impl App {
         self.overlays.picker.places_wheel = 0.0;
         self.overlays.picker.places_in = self.clock(POPUP_IN);
         self.overlays.picker.log_choices = None;
+        self.overlays.picker.tab_windows = None;
         self.overlays.picker.mode = crate::app::workspace::picker::PickerMode::Places(Places {
             kind,
             name,

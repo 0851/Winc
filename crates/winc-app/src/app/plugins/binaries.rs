@@ -72,7 +72,7 @@ fn verify(name: &str, binary: &Binary, bytes: &[u8]) -> Result<(), String> {
 /// 返回下载地址的主机，不含用户信息。
 fn host(url: &str) -> &str {
     let rest = url.strip_prefix("https://").unwrap_or(url);
-    let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let end = rest.find(['/', '\\', '?', '#']).unwrap_or(rest.len());
     rest[..end].rsplit('@').next().unwrap_or_default()
 }
 

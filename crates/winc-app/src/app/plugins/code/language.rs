@@ -325,7 +325,9 @@ impl App {
         } = pending;
         let bytes = raw.len() + server.name.len() + id.as_str().map_or(0, str::len) + 1024;
         let limit = Peer::<messages::Parsed>::OUTBOX_LIMITS.1;
-        if !process.ready(bytes) && bytes > limit.saturating_sub(process.deferred_bytes) {
+        if process.outgoing.len() >= Peer::<messages::Parsed>::OUTBOX_LIMITS.0
+            || (!process.ready(bytes) && bytes > limit.saturating_sub(process.deferred_bytes))
+        {
             let failure = (host::BUSY, t!("plugin-log-code-reply-full").to_owned());
             let receipt = Some(receipt);
             return self.code_session_answer(plugin, id, REQUEST, Err(failure), receipt);

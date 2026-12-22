@@ -528,7 +528,7 @@ impl Views {
         } else if file.is_some() || matches!(kind, Kind::Tile(_)) && m.spec.file {
             let bytes = match kind {
                 Kind::Tile(d) => d.tile.bytes(),
-                _ => FILE,
+                _ => wire::input_size(page.and_then(|p| p.disk.as_ref())),
             };
             let input = if let Some(file) = file {
                 let Ok(bound) = plugins.code.source.capture().bind(Some(file)) else {
@@ -538,9 +538,26 @@ impl Views {
                     job.until += wire::allowance(bytes);
                 }
                 job.source = Some((file.clone(), bound.clone()));
+                let grants = plugins
+                    .active
+                    .code
+                    .get(m.plugin.as_ref())
+                    .map_or(&[][..], |c| &c.grants);
+                let in_workspace = app.editor.root().is_some_and(|root| {
+                    file.starts_with(root)
+                        || app
+                            .editor
+                            .workspace
+                            .as_ref()
+                            .and_then(|ws| ws.links().real_of(root))
+                            .is_some_and(|real| file.starts_with(real))
+                });
+                let root = (!grants.contains(&Permission::AllFiles) && in_workspace)
+                    .then(|| app.editor.root().map(Path::to_owned))
+                    .flatten();
                 Some(wire::Input {
                     path: file.clone(),
-                    root: None,
+                    root,
                     bound,
                     deadline: job.until,
                     alive: Arc::downgrade(&m.alive),
@@ -553,7 +570,7 @@ impl Views {
             };
             let remote = input.as_ref().is_some_and(|i| i.bound.session.is_some());
             if !self.worker(app.link.proxy.clone(), job.token, remote, move || {
-                Lease::reserved(input, reservation).map(Done::Prepared)
+                Lease::reserved(input, reservation).ok().map(Done::Prepared)
             }) {
                 return true;
             }

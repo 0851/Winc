@@ -462,3 +462,64 @@ fn page_navigation_cannot_renew_or_redirect_grants() {
     assert!(last_reply(&mut app).get("result").is_some());
     delete_for_test(&dir).unwrap();
 }
+
+/// `winc/applyEdit` 在 CRLF 文档中统一插入 CRLF；无近期用户操作时 `winc/showPick` 和
+/// `winc/showDiff` 均统一返回 `-32004`。
+#[test]
+fn apply_edit_normalizes_crlf_and_interaction_errors_use_32004() {
+    let dir = sample_folder("settings-plugin-crlf-and-32004");
+    winc_backend::fs::write(dir.join("crlf.txt"), b"one\r\ntwo\r\n").unwrap();
+    let mut app = app_with_plugin(&dir);
+    app.code_fake_grants("acme.a", &[winc_config::plugin::Permission::AllFiles]);
+    app.open_path(&dir.join("crlf.txt"));
+    let pick = Json::object([
+        ("title", text("Pick")),
+        (
+            "items",
+            Json::Array(vec![Json::object([("label", text("a"))])]),
+        ),
+    ]);
+    app.code_message("acme.a", &request(text("pick"), "winc/showPick", pick));
+    assert_eq!(
+        last_reply(&mut app)
+            .get("error")
+            .and_then(|e| e.get("code")),
+        Some(&Json::Number(-32004.0))
+    );
+
+    let diff = Json::object([
+        (
+            "left",
+            Json::object([("title", text("L")), ("text", text("a"))]),
+        ),
+        (
+            "right",
+            Json::object([("title", text("R")), ("text", text("b"))]),
+        ),
+    ]);
+    app.code_message("acme.a", &request(text("diff"), "winc/showDiff", diff));
+    assert_eq!(
+        last_reply(&mut app)
+            .get("error")
+            .and_then(|e| e.get("code")),
+        Some(&Json::Number(-32004.0))
+    );
+
+    let doc = app.editor.active().unwrap();
+    assert_eq!(doc.line_ending, winc_core::LineEnding::CrLf);
+    let (id, rev) = (
+        Json::Number(doc.id.0 as f64),
+        Json::Number(doc.revision as f64),
+    );
+    app.code_interacted("acme.a");
+    let params = Json::object([
+        ("document", id),
+        ("revision", rev),
+        ("edits", Json::Array(vec![edit(1.0, 4.0, 4.0, "\nmid")])),
+    ]);
+    app.code_message("acme.a", &request(text("crlf"), "winc/applyEdit", params));
+    let reply = last_reply(&mut app);
+    assert!(reply.get("result").is_some(), "{}", reply.compact());
+    assert_eq!(whole_text(&app), "one\r\nmid\r\ntwo\r\n");
+    delete_for_test(&dir).unwrap();
+}

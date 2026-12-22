@@ -627,6 +627,12 @@ impl App {
         }
     }
 
+    fn abandon_save_prompt(prompt: Option<&SavePrompt>) {
+        if prompt.is_some_and(|p| matches!(p.request, Some(CloseRequest::Quit))) {
+            crate::app::lifecycle::closing::quit_abandoned();
+        }
+    }
+
     /// 保存文件页面，另存为时把目标位置一并发给插件。
     pub(in crate::app) fn save_page(
         &mut self,
@@ -635,6 +641,7 @@ impl App {
         then: Option<SavePrompt>,
     ) {
         if self.plugin_page(tab).is_some_and(|page| page.recoverable()) {
+            Self::abandon_save_prompt(then.as_ref());
             self.notify_optional(
                 NoticeKind::Warning,
                 t!("plugin-page-recovery"),
@@ -653,6 +660,7 @@ impl App {
 
     fn save_ready_page(&mut self, tab: DocumentId, to: Option<PathBuf>, then: Option<SavePrompt>) {
         if !self.prepare_page_save(|id| id == tab) {
+            Self::abandon_save_prompt(then.as_ref());
             return;
         }
         let to = to.map(|path| self.editor.document_path(&path));
@@ -675,10 +683,16 @@ impl App {
             self.resume_close_after_save(prompt);
             return;
         }
+        let quit = then
+            .as_ref()
+            .is_some_and(|p| matches!(p.request, Some(CloseRequest::Quit)));
         if self
             .begin_page_request(tab, to, then.map_or(After::Done, After::Save))
             .is_some()
         {
+            if quit {
+                crate::app::lifecycle::closing::quit_abandoned();
+            }
             self.notify(NoticeKind::Error, t!("plugin-page-save-failed"));
         }
     }
@@ -959,16 +973,19 @@ impl App {
                         .unwrap_or(t!("plugin-page-save-failed")),
                 );
             }
-            if expired
-                && retries.is_empty()
-                && let After::Save(prompt) = pending.after
-                && let Some(request) = prompt.request
-            {
-                retries.push(SavePrompt {
-                    request: Some(request),
-                    dirty: Vec::new(),
-                    confirmed: prompt.confirmed,
-                });
+            if let After::Save(prompt) = pending.after {
+                if expired
+                    && retries.is_empty()
+                    && let Some(request) = prompt.request
+                {
+                    retries.push(SavePrompt {
+                        request: Some(request),
+                        dirty: Vec::new(),
+                        confirmed: prompt.confirmed,
+                    });
+                } else {
+                    Self::abandon_save_prompt(Some(&prompt));
+                }
             }
         }
         for prompt in retries {

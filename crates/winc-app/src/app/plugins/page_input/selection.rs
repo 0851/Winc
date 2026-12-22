@@ -318,12 +318,17 @@ impl App {
     pub(in crate::app) fn page_copy_target(&self, doc: DocumentId) -> Option<MenuTarget> {
         let page = self.plugin_page(doc)?;
         if self.focus == Focus::PageField && self.keyboard_page() == Some(doc) {
+            if self.ink_typing(doc) {
+                let input = self.ink_input_ref(doc)?;
+                return (!input.field.is_masked() && !input.field.selected_text().is_empty())
+                    .then_some(MenuTarget::PageCopy(doc, Some(input.instance)));
+            }
             let input = page
                 .inputs
                 .iter()
                 .find(|i| page.focus.as_ref() == Some(&i.id))?;
             return (!input.field.is_masked() && !input.field.selected_text().is_empty())
-                .then_some(MenuTarget::PageCopy(doc, Some(input.revision)));
+                .then_some(MenuTarget::PageCopy(doc, Some(input.instance)));
         }
         if self.document_selection(doc).is_some() {
             return Some(MenuTarget::PageCopy(doc, None));

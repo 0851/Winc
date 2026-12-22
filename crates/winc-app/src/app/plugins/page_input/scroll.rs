@@ -60,6 +60,7 @@ impl App {
         for doc in [
             self.shown_sidebar_page(),
             self.shown_panel_page(),
+            self.preview_page(),
             self.editor.active().map(|d| d.id),
         ]
         .into_iter()

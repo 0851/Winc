@@ -93,20 +93,22 @@ impl Check {
         doc: &Document,
         receipt: &Receipt,
     ) -> Option<bool> {
-        if slot
-            .as_ref()
-            .is_some_and(|check| check.document != doc.id || doc.path.is_none())
-        {
-            return Some(false);
-        }
         let Some(path) = doc.path.as_deref() else {
+            *slot = None;
             return Some(true);
         };
+        let stamp = doc.disk_stamp();
+        if slot.as_ref().is_some_and(|check| {
+            check.receipt.valid()
+                && (check.document != doc.id || check.stamp != stamp || check.path != path)
+        }) {
+            *slot = None;
+        }
         Self::permitted_file(
             slot,
             grants,
             folder,
-            (doc.id, path, doc.disk_stamp()),
+            (doc.id, path, stamp),
             receipt,
             |file| file.matches(doc),
         )

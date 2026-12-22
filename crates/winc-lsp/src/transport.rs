@@ -98,6 +98,17 @@ pub(crate) fn read_with_overflow(
             .filter(|line| line.is_ascii())
             .and_then(|line| line.strip_suffix("\r\n"))
             .and_then(|line| line.split_once(':'))
+            .filter(|(name, _)| {
+                if started {
+                    !name.is_empty()
+                        && name
+                            .bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+                } else {
+                    name.eq_ignore_ascii_case("Content-Length")
+                        || name.eq_ignore_ascii_case("Content-Type")
+                }
+            })
         else {
             if started || !header.ends_with(b"\n") {
                 return Err(invalid("Invalid language server header"));

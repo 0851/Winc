@@ -286,7 +286,7 @@ impl App {
             if loading && let Some(plugins) = self.plugins.as_mut() {
                 let mut old = Vec::new();
                 let mut docs = Vec::new();
-                for page in plugins.pages.of_plugin_mut(&id) {
+                for page in plugins.pages.of_plugin_mut(&id).filter(|p| !p.detached()) {
                     docs.push(page.doc);
                     old.push(std::mem::replace(&mut page.state, PageState::Starting));
                 }

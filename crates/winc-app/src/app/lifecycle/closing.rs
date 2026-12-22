@@ -364,6 +364,19 @@ impl App {
     ) {
         discarded.sort_unstable_by_key(|(id, _)| id.0);
         if self.closing.waiting.is_some() || self.closing.prompt.is_some() {
+            let already_quitting = self
+                .closing
+                .waiting
+                .as_ref()
+                .is_some_and(|w| matches!(w.request, CloseRequest::Quit))
+                || self
+                    .closing
+                    .prompt
+                    .as_ref()
+                    .is_some_and(|p| matches!(p.request, Some(CloseRequest::Quit)));
+            if matches!(request, CloseRequest::Quit) && !already_quitting {
+                quit_abandoned();
+            }
             return;
         }
         if self.plugins.is_some() {
@@ -650,6 +663,10 @@ impl App {
                 }
                 prompt.confirmed.sort_unstable_by_key(|(id, _)| id.0);
                 prompt.request = Some(request);
+            } else if matches!(request, CloseRequest::Quit)
+                && !matches!(prompt.request, Some(CloseRequest::Quit))
+            {
+                quit_abandoned();
             }
             return;
         }

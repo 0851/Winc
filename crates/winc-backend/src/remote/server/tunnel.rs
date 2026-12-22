@@ -15,8 +15,8 @@ const TUNNEL_CHUNK: usize = 64 << 10;
 pub(super) fn start_tunnel(frame: Frame, output: &Output, running: &Running) {
     let id = frame.id;
     let job = Arc::new(Job::default());
-    let (tx, rx) = mpsc::channel();
-    *job.input.lock().unwrap_or_else(PoisonError::into_inner) = Some(tx);
+    let (tx, rx) = mpsc::sync_channel(64);
+    *job.input.lock().unwrap_or_else(PoisonError::into_inner) = Some(InputSender::Bounded(tx));
     *job.queued.lock().unwrap_or_else(PoisonError::into_inner) = Some(rx);
     *job.credit.lock().unwrap_or_else(PoisonError::into_inner) = wire::WINDOW;
     running

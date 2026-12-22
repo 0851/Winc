@@ -106,6 +106,17 @@ pub(super) struct Asking {
     kind: AskKind,
 }
 
+#[cfg(test)]
+impl Asking {
+    pub(super) fn files_for_test(token: u64, id: Json) -> Self {
+        Self {
+            token,
+            id,
+            kind: AskKind::Files,
+        }
+    }
+}
+
 /// 快速打开面板中列出的插件选项。
 #[derive(Debug, Clone)]
 pub(crate) struct PluginPick {
@@ -287,7 +298,12 @@ impl App {
         };
         if !process.take_interaction(received) {
             let text = t!("plugin-log-code-no-interaction", method = method);
-            return self.code_answer(plugin, id, method, Err((ASK_BUSY, text)));
+            return self.code_answer(
+                plugin,
+                id,
+                method,
+                Err((super::editor::NO_INTERACTION, text)),
+            );
         }
         process.tokens += 1;
         let token = process.tokens;
@@ -332,6 +348,8 @@ impl App {
         let doc = self.editor.active().map(|doc| doc.id);
         let picker = &mut self.overlays.picker;
         picker.compare_file = None;
+        picker.log_choices = None;
+        picker.tab_windows = None;
         picker.mode = crate::app::workspace::picker::PickerMode::Plugin(PluginPick {
             plugin: plugin.to_owned(),
             token,
@@ -442,7 +460,13 @@ impl App {
     ) {
         let current = (self.plugins.as_ref())
             .and_then(|p| p.code.running.get(&ask.plugin))
-            .is_some_and(|process| process.generation == ask.generation);
+            .is_some_and(|process| {
+                process.generation == ask.generation
+                    && process
+                        .asking
+                        .as_ref()
+                        .is_some_and(|asking| asking.token == ask.token)
+            });
         if !current {
             return;
         }
@@ -459,8 +483,12 @@ impl App {
                 Vec::new()
             }
         };
-        self.code_interacted(&ask.plugin);
-        let paths = self.code_grant_files(&ask.plugin, &paths);
+        let paths = if paths.is_empty() {
+            Vec::new()
+        } else {
+            self.code_interacted(&ask.plugin);
+            self.code_grant_files(&ask.plugin, &paths)
+        };
         self.code_answer_ask(&ask.plugin, ask.token, files_result(&paths));
     }
 

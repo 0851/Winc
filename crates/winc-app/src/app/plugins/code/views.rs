@@ -697,7 +697,7 @@ impl App {
         m.port.sync(book, area, page.view.offset(id, max, false));
         let scroll = m.port.y as f32;
         let max = m.port.max;
-        page.view.set_offset(id, scroll, max, false);
+        page.view.sync_offset(id, scroll, max, false);
         let replacing = m.port.fallback.is_some();
         m.raster(&mut views.cache, |_, r, p| {
             if !replacing {

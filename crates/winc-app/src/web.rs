@@ -294,7 +294,7 @@ fn request(
         Err(e) if e.kind() == io::ErrorKind::NotFound => {
             let mut wget = wget();
             wget.args(["-q", "-T", &timeout.to_string(), "-O", "-"]);
-            if streaming {
+            if streaming || limit.is_some() {
                 // 静默模式下也输出 HTTP 状态行，以区分文件缺失与服务错误。
                 wget.arg("-S");
             }
@@ -323,11 +323,11 @@ fn request(
 fn run_command(
     cmd: &mut Command,
     limit: Option<u64>,
-    streaming: bool,
+    _streaming: bool,
     on_progress: &mut Option<&mut dyn FnMut(u8)>,
 ) -> io::Result<Output> {
     match limit {
-        Some(limit) if streaming => bounded_output_with(cmd, limit, on_progress),
+        Some(limit) => bounded_output_with(cmd, limit, on_progress),
         _ => cmd.output(),
     }
 }

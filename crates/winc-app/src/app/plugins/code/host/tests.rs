@@ -229,7 +229,6 @@ fn reopened_folder_rejects_a_queued_file_reply() {
         request: None,
         token: 1,
         run: false,
-        reserved: 0,
         stage: None,
         cancel: cancel.clone(),
     });
@@ -405,4 +404,165 @@ fn expired_or_foreign_page_save_cannot_write() {
     assert!(write(&app, plugin, &path, None).is_err());
     assert!(write(&app, plugin, &dest, None).is_ok());
     assert_eq!(fs::read(&dest).unwrap(), b"other");
+}
+
+/// 同类请求允许同时达到 `MAX_JOBS`，仅在待发应答达到 `REPLY_BYTES` 时才因积压返回 `-32005`。
+#[test]
+fn allows_max_jobs_concurrent_reads_and_throttles_actual_reply_bytes() {
+    let mut app = App::for_test(Editor::default(), Config::default());
+    app.plugins = Some(Box::default());
+    let plugin = "acme.a";
+    app.code_fake_start(plugin, "test");
+    let receipt = app.plugins.as_ref().unwrap().code.source.capture();
+    let (release, gate) = std::sync::mpsc::channel::<()>();
+    let gate = Arc::new(Mutex::new(gate));
+    for i in 0..MAX_JOBS {
+        let gate = Arc::clone(&gate);
+        app.code_spawn(
+            plugin,
+            (Json::Number(i as f64), "winc/readFile", None),
+            false,
+            receipt.clone(),
+            move |_, _| {
+                let _ = gate.lock().unwrap().recv();
+                Ok(Payload::File(Json::Null))
+            },
+        );
+    }
+    assert_eq!(
+        app.plugins.as_ref().unwrap().code.running[plugin]
+            .jobs
+            .len(),
+        MAX_JOBS
+    );
+    assert!(app.code_fake_sent(plugin).is_empty());
+    app.code_spawn(
+        plugin,
+        (Json::Number(MAX_JOBS as f64), "winc/readFile", None),
+        false,
+        receipt.clone(),
+        |_, _| Ok(Payload::File(Json::Null)),
+    );
+    assert!(app.code_fake_sent(plugin).pop().unwrap().contains("-32005"));
+    drop(release);
+    app.code_fake_stop(plugin);
+
+    app.code_fake_start(plugin, "test");
+    let receipt = app.plugins.as_ref().unwrap().code.source.capture();
+    {
+        let process = app
+            .plugins
+            .as_mut()
+            .unwrap()
+            .code
+            .running
+            .get_mut(plugin)
+            .unwrap();
+        process.deferred_bytes = REPLY_BYTES;
+    }
+    app.code_spawn(
+        plugin,
+        (Json::Number(1.0), "winc/readFile", None),
+        false,
+        receipt,
+        |_, _| Ok(Payload::File(Json::Null)),
+    );
+    assert!(app.code_fake_sent(plugin).pop().unwrap().contains("-32005"));
+}
+
+#[test]
+fn lease_reserved_handles_grown_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("grown.txt");
+    std::fs::write(&file, b"hello world!").unwrap();
+    let alive = std::sync::Arc::new(());
+    let code = CodeProcesses::default();
+    let room = code.reserve_stage(4).unwrap();
+    let bound = code.source.capture();
+    let lease = views::wire::Lease::reserved(
+        Some(views::wire::Input {
+            path: file,
+            root: Some(dir.path().to_owned()),
+            deadline: Instant::now() + Duration::from_secs(5),
+            bound,
+            alive: std::sync::Arc::downgrade(&alive),
+        }),
+        room,
+    )
+    .unwrap();
+    assert_eq!(lease.version.unwrap().len, 12);
+    drop(lease);
+    assert_eq!(
+        code.staging
+            .get()
+            .unwrap()
+            .load(std::sync::atomic::Ordering::Relaxed),
+        0
+    );
+}
+
+#[test]
+fn choose_file_cancel_does_not_grant_interaction() {
+    let dir = tempfile::tempdir().unwrap();
+    let chosen = dir.path().join("secret.txt");
+    std::fs::write(&chosen, b"secret").unwrap();
+    let mut app = App::for_test(Editor::default(), winc_config::Config::default());
+    app.plugins = Some(Box::default());
+    app.code_fake_start("acme.a", "test");
+    let token = 7;
+    let generation = {
+        let process = app
+            .plugins
+            .as_mut()
+            .unwrap()
+            .code
+            .running
+            .get_mut("acme.a")
+            .unwrap();
+        process.asking = Some(asks::Asking::files_for_test(
+            token,
+            Json::String("cf".into()),
+        ));
+        process.generation
+    };
+    let ask = FilesAsk {
+        plugin: "acme.a".to_owned(),
+        generation,
+        token,
+        title: "Pick".to_owned(),
+        extensions: Vec::new(),
+        multiple: false,
+    };
+    // 1. 请求已取消（token 不匹配）时，即使带有效路径也不得授权或续期交互。
+    let stale = FilesAsk {
+        token: token + 99,
+        ..ask.clone()
+    };
+    app.code_files_picked(&stale, Ok(vec![chosen.clone()]));
+    assert!(!app.code_user_file("acme.a", &chosen));
+    assert!(
+        app.plugins
+            .as_ref()
+            .unwrap()
+            .code
+            .running
+            .get("acme.a")
+            .unwrap()
+            .interaction
+            .is_none()
+    );
+    // 2. 用户取消面板（空路径）不得续期交互授权。
+    app.code_files_picked(&ask, Ok(Vec::new()));
+    assert!(
+        app.plugins
+            .as_ref()
+            .unwrap()
+            .code
+            .running
+            .get("acme.a")
+            .unwrap()
+            .interaction
+            .is_none()
+    );
+    assert!(!app.code_user_file("acme.a", &chosen));
 }

@@ -681,8 +681,12 @@ impl App {
             {
                 return self.code_answer(plugin, id.clone(), method, Err(host::lost()));
             }
-            if let Request::GetEditor { text } = request
-                && !self.editor_ready(plugin, *text, id)
+            let waiting_outbox = match request {
+                Request::GetEditor { text } => !self.editor_ready(plugin, *text, id),
+                Request::Buffers(req) => !self.buffer_reply_ready(plugin, id, req),
+                _ => false,
+            };
+            if waiting_outbox
                 && let Some(process) = self
                     .plugins
                     .as_mut()
@@ -700,6 +704,14 @@ impl App {
                 _ => None,
             };
             if let Some(document) = target {
+                let user_read = matches!(
+                    request,
+                    Request::Buffers(buffers::BufferRequest::ReadUnsaved(_))
+                ) && self
+                    .editor
+                    .document(document)
+                    .and_then(|doc| doc.path.as_deref())
+                    .is_some_and(|path| self.code_user_file(plugin, path));
                 let Some(plugins) = self.plugins.as_mut() else {
                     return;
                 };
@@ -715,27 +727,31 @@ impl App {
                     let Ok(bound) = parsed.receipt.bind(doc.path.as_deref()) else {
                         return self.code_answer(plugin, id.clone(), method, Err(host::lost()));
                     };
-                    match scope::Check::permitted(
-                        &mut parsed.check,
-                        grants,
-                        self.editor.root(),
-                        doc,
-                        &bound,
-                    ) {
-                        None => {
-                            process.read_ready = process.read_ready.max(now + documents::RETRY);
-                            process.backlog.push_back(parsed);
-                            return;
+                    if user_read {
+                        parsed.receipt = bound;
+                    } else {
+                        match scope::Check::permitted(
+                            &mut parsed.check,
+                            grants,
+                            self.editor.root(),
+                            doc,
+                            &bound,
+                        ) {
+                            None => {
+                                process.read_ready = process.read_ready.max(now + documents::RETRY);
+                                process.backlog.push_back(parsed);
+                                return;
+                            }
+                            Some(false) => {
+                                return self.code_answer(
+                                    plugin,
+                                    id.clone(),
+                                    method,
+                                    Err(host::denied()),
+                                );
+                            }
+                            Some(true) => parsed.receipt = bound,
                         }
-                        Some(false) => {
-                            return self.code_answer(
-                                plugin,
-                                id.clone(),
-                                method,
-                                Err(host::denied()),
-                            );
-                        }
-                        Some(true) => parsed.receipt = bound,
                     }
                 }
             }

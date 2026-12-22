@@ -8,7 +8,7 @@ struct Chunks<'a>(&'a Output, u32, &'a Job);
 
 impl Write for Chunks<'_> {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        let count = bytes.len().min(READ_PART);
+        let count = bytes.len().min(READ_PART).min(wire::WINDOW / 2);
         let job = self.2;
         let mut credit = job.credit.lock().unwrap_or_else(PoisonError::into_inner);
         while *credit < count {
@@ -93,6 +93,10 @@ pub(super) fn run(
             .unwrap_or_else(|| Instant::now() + Duration::from_secs(60)),
         cancelled: &cancelled,
     };
+    match resolve {
+        0 | 1 | 3 => {}
+        _ => return Err(io::ErrorKind::InvalidInput.into()),
+    }
     if resolve == 3 {
         let (real, metadata) = crate::fs::FileAccess {
             limit: usize::MAX,

@@ -189,6 +189,12 @@ impl<'a> Reader<'a> {
         {
             return None;
         }
+        if let NodeKind::Box { click, drop, .. } = &mut kind
+            && id.is_none_or(|id| self.ids.contains(id))
+        {
+            *click = false;
+            *drop = false;
+        }
         if kind.is_container() && depth >= MAX_DEPTH {
             return None;
         }

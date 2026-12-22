@@ -300,6 +300,8 @@ pub(crate) struct PageField {
     pub kind: InputKind,
     /// 代码框的语言，普通输入框没有语言。
     pub language: Option<Arc<str>>,
+    /// 输入框创建时分配的稳定标识，文字编辑不会改变它（供 IME 核对同一字段）。
+    pub instance: u64,
     /// 输入框创建或文字改变时更新的版本号。
     pub revision: u64,
     /// 禁用时保留文字和撤销记录。
@@ -337,12 +339,14 @@ impl PageField {
         } else {
             new_field(value.clone(), multiline, kind)
         };
+        let instance = tree::next_revision();
         Self {
             id: id.to_owned(),
             chars,
             field,
             language: language.cloned(),
-            revision: tree::next_revision(),
+            instance,
+            revision: instance,
             kind,
             disabled,
             changed: false,
@@ -702,6 +706,17 @@ impl Directory {
             self.bytes += assets.bytes();
         }
         *count += 1;
+    }
+    fn release_assets(&mut self, assets: &code::assets::Assets) -> usize {
+        if let Some(count) = self.frozen.get_mut(&assets.revision()) {
+            *count -= 1;
+            if *count == 0 {
+                self.frozen.remove(&assets.revision());
+                self.bytes -= assets.bytes();
+                return assets.bytes();
+            }
+        }
+        0
     }
 
     fn attach(&mut self, state: &PageState, active: bool) {
@@ -1081,13 +1096,15 @@ impl PluginPages {
         let Some(at) = self.index(doc) else { return };
         let page = &mut self.pages[at];
         let dir = self.directory.entry(page.plugin.clone()).or_default();
+        if let Some(old) = page.frozen.take() {
+            self.storage.bytes -= dir.release_assets(&old);
+        }
         if !dir.frozen.contains_key(&assets.revision()) {
             self.storage.bytes += assets.bytes();
         }
         dir.retain_assets(&assets);
         page.frozen = Some(assets);
     }
-
     /// 同一进程的全部活动页面停止时归还内嵌图片的字节。
     pub(super) fn release_states(&mut self, plugin: &str, states: Vec<PageState>) {
         if states.is_empty() {
@@ -1267,15 +1284,8 @@ impl PluginPages {
         self.edited.remove(&doc);
         if let Some(dir) = self.directory.get_mut(&removed.plugin) {
             dir.detach(&removed.state, !removed.detached());
-            if let Some(assets) = &removed.frozen
-                && let Some(count) = dir.frozen.get_mut(&assets.revision())
-            {
-                *count -= 1;
-                if *count == 0 {
-                    dir.frozen.remove(&assets.revision());
-                    dir.bytes -= assets.bytes();
-                    self.storage.bytes -= assets.bytes();
-                }
+            if let Some(assets) = &removed.frozen {
+                self.storage.bytes -= dir.release_assets(assets);
             }
             if let Some(ids) = dir.tabs.get_mut(&removed.page) {
                 ids.remove(&doc.0);

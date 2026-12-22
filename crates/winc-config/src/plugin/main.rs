@@ -135,7 +135,7 @@ impl MainProcess {
             sorted.dedup();
             Json::Array(sorted.into_iter().map(Json::String).collect())
         };
-        let auto_pages: Vec<_> = pages
+        let mut auto_pages: Vec<_> = pages
             .iter()
             .filter_map(|page| {
                 let mut rules = Vec::new();
@@ -154,10 +154,24 @@ impl MainProcess {
                 (!rules.is_empty()).then(|| (page.id.as_str(), Json::object(rules)))
             })
             .collect();
+        auto_pages.sort_unstable_by_key(|(id, _)| *id);
         let mut fields = vec![
             ("commands", Json::object(commands)),
             ("documents", patterns(&self.documents)),
         ];
+        if let Some(completion) = &self.completion {
+            fields.push((
+                "completion",
+                Json::object([
+                    ("languages", patterns(&completion.languages)),
+                    (
+                        "triggerCharacters",
+                        patterns(&completion.trigger_characters),
+                    ),
+                    ("transform", Json::Bool(completion.transform)),
+                ]),
+            ));
+        }
         if !auto_pages.is_empty() {
             fields.push(("pages", Json::object(auto_pages)));
         }
@@ -218,6 +232,19 @@ impl MainProcess {
         let documents = read_documents(item).map_err(|issue| issue.at("documents"))?;
         let binaries = binaries::read(item, platforms, notes).map_err(|i| i.at("binaries"))?;
         let completion = read_completion(item, notes).map_err(|i| i.at("completion"))?;
+        if let Some(spec) = &completion
+            && !documents.iter().any(|lang| lang == "*")
+            && let Some((index, missing)) = spec
+                .languages
+                .iter()
+                .enumerate()
+                .find(|(_, lang)| !documents.iter().any(|tracked| tracked == *lang))
+        {
+            return Err(Issue::from(Reason::BadLanguage(missing.clone()))
+                .index(index)
+                .at("languages")
+                .at("completion"));
+        }
         Ok(Self {
             command,
             commands,
@@ -280,6 +307,9 @@ fn read_languages(value: &Json) -> Result<Vec<String>, Issue> {
     for (index, item) in items.iter().enumerate() {
         let text = (item.as_str().filter(|text| !text.trim().is_empty()))
             .ok_or_else(|| Issue::from(Reason::Type(Expected::Text)).index(index))?;
+        if text != "*" && !super::valid_language_id(text) {
+            return Err(Issue::from(Reason::BadLanguage(text.to_owned())).index(index));
+        }
         if !languages.iter().any(|each| each == text) {
             languages.push(text.to_owned());
         }
@@ -327,7 +357,7 @@ fn read_triggers(value: &Json) -> Result<Vec<String>, Issue> {
     for (index, item) in items.iter().enumerate() {
         let text = item
             .as_str()
-            .filter(|text| text.chars().count() == 1)
+            .filter(|text| text.chars().count() == 1 && !text.chars().any(char::is_control))
             .ok_or_else(|| Issue::from(Reason::Type(Expected::Char)).index(index))?;
         if !triggers.iter().any(|each| each == text) {
             triggers.push(text.to_owned());
@@ -609,6 +639,11 @@ fn read_preview(item: &Json, notes: &mut Vec<Issue>) -> Result<Preview, Issue> {
                         .index(i)
                         .at("languages")
                 })?;
+            if !super::valid_language_id(s) {
+                return Err(Issue::from(Reason::BadLanguage(s.to_owned()))
+                    .index(i)
+                    .at("languages"));
+            }
             if languages.iter().any(|lang| lang == s) {
                 return Err(Issue::from(Reason::Duplicate(s.to_owned()))
                     .index(i)
