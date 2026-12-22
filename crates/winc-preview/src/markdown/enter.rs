@@ -782,8 +782,8 @@ pub fn line_break(before: &str, hard: bool) -> String {
 /// 返回在开围栏（```` ```rust ````、`~~~`、`$$`）末尾按回车时要插入到光标前后的文字。
 ///
 /// 插入后光标位于两行围栏之间的空行。不是围栏、光标后还有文字、下方已有闭围栏时返回 `None`。
-/// `below` 是下方的各行：代码块下方第一个围栏行只含反引号或波浪号时为闭围栏，带语言标识时是
-/// 下一个代码块的开头，当前代码块未闭合。公式在下一个空行之前出现 `$$` 即为已闭合。
+/// `below` 是下方的各行：短于开围栏的标记属于代码内容。第一个足够长的同类围栏行只含标记时
+/// 为闭围栏，带语言标识时是下一个代码块的开头。公式在下一个空行之前出现 `$$` 即为已闭合。
 pub fn fence<'a>(
     before: &str,
     after: &str,
@@ -806,15 +806,13 @@ pub fn fence<'a>(
         (!closed).then(|| "$$".to_owned())?
     } else {
         let n = winc_core::text::fence::info_at(body)?.start;
+        let marker = &body[..n];
         let c = body.chars().next()?;
-        let next = below
+        let closed = below
             .map(strip)
-            .find(|l| l.starts_with(&c.to_string().repeat(3)));
-        let closed = next.is_some_and(|l| {
-            let l = l.trim_end();
-            l.chars().all(|x| x == c) && l.len() >= n
-        });
-        (!closed).then(|| c.to_string().repeat(n))?
+            .find(|l| l.starts_with(marker))
+            .is_some_and(|l| l.trim_end().chars().all(|x| x == c));
+        (!closed).then(|| marker.to_owned())?
     };
     let prefix = &line_break(before, false)[1..];
     Some((format!("\n{prefix}"), format!("\n{prefix}{fence}")))
