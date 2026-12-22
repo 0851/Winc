@@ -266,6 +266,7 @@ impl App {
         if terminal_position {
             self.terminal_position_changed();
         }
+        self.keep_one_aux_tab();
         // 模块关闭后它的那一页不再列出：设置停在该页时改到「模块」页。
         let page = self.settings.selected.page();
         if self.settings.open && !SettingsPage::listed(self.settings_modules()).any(|p| p == page) {
