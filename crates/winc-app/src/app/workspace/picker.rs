@@ -723,10 +723,18 @@ impl App {
     /// 目录处于监视状态时，文件表建好后随变化增量更新，不需要重新遍历。建表耗时：大目录约
     /// 1 至 2 秒，整个主目录约 3 秒以上。基准测试模式和没有事件循环时不建立，
     /// 避免干扰启动耗时和内存的测量。
+    ///
+    /// 远端的目录要由那台主机遍历并传回全部路径，等到首次用到文件表时再建立。
     pub(super) fn index_folder(&mut self) {
-        if !self.frame.bench.silent() && self.link.proxy.is_some() {
+        if !self.frame.bench.silent() && self.link.proxy.is_some() && !self.index_deferred() {
             self.prepare_index();
         }
+    }
+
+    /// 打开的是远端的目录，且还没有用到文件表。
+    pub(in crate::app) fn index_deferred(&self) -> bool {
+        self.overlays.picker.index.root().is_none()
+            && self.editor.root().is_some_and(winc_backend::is_remote)
     }
 
     /// 在列出文件之前确保文件表可用。

@@ -93,6 +93,10 @@ impl App {
                     .then_some(Broken::Heading)
             }
             None if url.starts_with(WIKI) => {
+                // 远端的目录此时才建立查找所用的文件表。
+                if self.index_deferred() {
+                    self.prepare_index();
+                }
                 (self.wiki_target(&url[WIKI.len()..]).is_none()).then_some(Broken::File)
             }
             None => (doc.path.as_deref())
@@ -234,6 +238,11 @@ impl App {
     /// 打开链接，文件链接沿用提供说明的服务器。
     pub(in crate::app) fn open_link_from(&mut self, url: &str, source: Option<LspSource>) {
         if let Some(name) = url.strip_prefix(WIKI) {
+            if self.index_deferred() {
+                self.prepare_index();
+                self.flash(t!("workspace-picker-indexing"));
+                return;
+            }
             match self.wiki_target(name) {
                 Some(path) => self.open_markdown_file(&path, name, None),
                 None => self.flash(t!("preview-markdown-link-file-not-found")),
