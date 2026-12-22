@@ -50,6 +50,8 @@ pub struct MainProcess {
     pub completion: Option<CompletionSpec>,
     /// 进程格式化文档的声明，没有声明时为 `None`。
     pub formatting: Option<FormattingSpec>,
+    /// 编辑器新建工作树后是否启动进程来通知它。
+    pub worktrees: bool,
 }
 
 /// 主进程格式化文档的方式。
@@ -182,6 +184,7 @@ impl MainProcess {
         let binaries = binaries::read(item, platforms, notes).map_err(|i| i.at("binaries"))?;
         let completion = read_completion(item, notes).map_err(|i| i.at("completion"))?;
         let formatting = read_formatting(item, notes).map_err(|i| i.at("formatting"))?;
+        let worktrees = optional_bool(item, "worktrees")?.unwrap_or_default();
         Ok(Self {
             command,
             commands,
@@ -190,6 +193,7 @@ impl MainProcess {
             binaries,
             completion,
             formatting,
+            worktrees,
         })
     }
 

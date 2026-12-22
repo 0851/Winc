@@ -1061,6 +1061,7 @@ plugin-log-code-page-images = 页面「{ $page }」的内容会超出共享的 6
 plugin-log-code-image-refused = 清除未引用的图片后仍无法在 64 MiB 的限额内存放图片「{ $key }」
 plugin-log-code-image-too-large = 图片大小为 { $length } 字节，超过 { $limit } 字节的上限
 plugin-log-code-terminal-off = 设置中已关闭终端
+plugin-log-code-not-folder = { $target } 不是文件夹
 plugin-log-code-terminal-cwd = { $target } 不是本机上的文件夹
 plugin-log-code-terminal-limit = 插件已有 { $count } 个终端
 plugin-log-code-terminal-unknown = 插件没有这个终端

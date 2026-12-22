@@ -1215,6 +1215,7 @@ impl App {
         let views = self.document_tick(now);
         let saving = self.page_save_tick(now);
         self.code_watch_host();
+        self.code_worktrees_tick(now);
         self.code_active_tick(now);
         self.code_mode_tick(now);
         self.code_status_tick();

@@ -68,6 +68,8 @@ pub(in crate::app) struct CodePlugin {
     pub(in crate::app) completion: Option<CompletionSpec>,
     /// 主进程格式化文档的声明。
     pub(in crate::app) formatting: Option<FormattingSpec>,
+    /// Winc 新建工作树后是否启动主进程来通知它。
+    pub(in crate::app) worktrees: bool,
 }
 
 impl CodePlugin {
@@ -161,6 +163,7 @@ pub(in crate::app) fn resolve(
         documents: documents(main),
         completion: main.completion.clone(),
         formatting: main.formatting.clone(),
+        worktrees: main.worktrees,
     })
 }
 

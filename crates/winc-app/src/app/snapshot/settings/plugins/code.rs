@@ -497,3 +497,32 @@ fn run_command_needs_the_grant_and_refuses_listed_commands() {
     assert_eq!(code(&mut app, "acme.a"), Some(Json::Number(-32602.0)));
     delete_for_test(&dir).unwrap();
 }
+
+/// 只有 `file` 权限或没有用户操作时，插件不能用 `winc/openFolder` 换工作区。
+#[test]
+fn open_folder_needs_unlimited_files_and_an_interaction() {
+    use winc_config::plugin::Permission;
+    let dir = sample_folder("settings-plugin-open-folder");
+    let other = sample_folder("settings-plugin-open-folder-other");
+    let (mut app, ..) = editor_with_plugin(&dir);
+    let params = Json::object([("path", text(other.to_str().unwrap()))]);
+    let open = request(Json::Number(1.0), "winc/openFolder", params);
+    let root = |app: &App| app.editor.root().unwrap().to_path_buf();
+    let first = root(&app);
+    for (grant, code) in [
+        (Permission::AllFiles, -32009.0),
+        (Permission::WorkspaceFiles, -32010.0),
+    ] {
+        app.code_fake_grants("acme.a", &[grant]);
+        app.code_message("acme.a", &open);
+        let error = last_reply(&mut app).get("error").cloned().unwrap();
+        assert_eq!(error.get("code"), Some(&Json::Number(code)));
+        app.code_interacted("acme.a");
+    }
+    assert_eq!(root(&app), first);
+    app.code_fake_grants("acme.a", &[Permission::AllFiles]);
+    app.code_message("acme.a", &open);
+    assert!(winc_editor::same_folder(&root(&app), &other));
+    delete_for_test(&dir).unwrap();
+    delete_for_test(&other).unwrap();
+}

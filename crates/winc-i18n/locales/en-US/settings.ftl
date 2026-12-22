@@ -1078,6 +1078,7 @@ plugin-log-code-page-images = page { $page } would exceed the shared 64 MiB imag
 plugin-log-code-image-refused = image { $key } exceeds the 64 MiB store budget after eviction
 plugin-log-code-image-too-large = the image contains { $length } bytes and the limit is { $limit } bytes
 plugin-log-code-terminal-off = the terminal is turned off in the settings
+plugin-log-code-not-folder = { $target } isn’t a folder
 plugin-log-code-terminal-cwd = { $target } isn’t a folder on this machine
 plugin-log-code-terminal-limit = the plugin already has { $count } terminals
 plugin-log-code-terminal-unknown = the plugin has no such terminal

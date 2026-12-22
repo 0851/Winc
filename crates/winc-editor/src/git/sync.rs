@@ -426,7 +426,7 @@ impl Git {
     }
 
     /// 返回当前分支的名字；分离头指针时为 `None`。
-    pub(super) fn current_branch(&self, root: &Path, cancel: &Cancel) -> Option<String> {
+    pub fn current_branch(&self, root: &Path, cancel: &Cancel) -> Option<String> {
         let mut command = self.command(root);
         command.args(["symbolic-ref", "--quiet", "--short", "HEAD"]);
         let branch = self.run(&mut command, STATUS_TIMEOUT, cancel).ok()?;

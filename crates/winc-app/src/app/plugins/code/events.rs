@@ -27,7 +27,7 @@ fn same(sent: Option<&Active>, now: Option<(DocumentId, Option<&Path>, &'static 
 }
 
 /// 进程是否在启动中或运行中，发给它的消息会送达。
-fn live(process: &Process) -> bool {
+pub(super) fn live(process: &Process) -> bool {
     process.phase == Phase::Starting || process.running()
 }
 

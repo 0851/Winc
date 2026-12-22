@@ -1055,6 +1055,7 @@ plugin-log-code-page-images = 頁面「{ $page }」的內容會超出共用的 6
 plugin-log-code-image-refused = 清除未引用的圖片後仍無法在 64 MiB 的限額內存放圖片「{ $key }」
 plugin-log-code-image-too-large = 圖片大小為 { $length } 位元組，超過 { $limit } 位元組的上限
 plugin-log-code-terminal-off = 設定中已關閉終端機
+plugin-log-code-not-folder = { $target } 不是資料夾
 plugin-log-code-terminal-cwd = { $target } 不是本機上的資料夾
 plugin-log-code-terminal-limit = 外掛已有 { $count } 個終端機
 plugin-log-code-terminal-unknown = 外掛沒有這個終端機

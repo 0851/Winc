@@ -11,6 +11,7 @@ use super::asks::{self, Ask};
 use super::assets::{self, MAX_ASSETS};
 use super::commands;
 use super::diffs;
+use super::folders;
 use super::host::{self, HostRequest};
 use super::language::{self, LanguageRequest};
 use super::marks;
@@ -140,6 +141,7 @@ const REQUESTS: &[(&str, RequestHandler)] = &[
     ("winc/showInput", asks::show_input),
     ("winc/chooseFile", asks::choose_file),
     ("winc/showDiff", diffs::show_diff),
+    ("winc/openFolder", folders::open_folder),
     ("winc/lspServers", language::servers),
     ("winc/lspRequest", language::forward),
     ("winc/runCommand", commands::run_command),
@@ -845,6 +847,13 @@ pub(super) enum Request {
     },
     /// `winc/applyEdit`：修改文本文档。
     ApplyEdit(EditRequest),
+    /// `winc/openFolder`：打开文件夹。
+    OpenFolder {
+        /// 插件给出的位置。
+        folder: FileRef,
+        /// 是否在新窗口打开。
+        new_window: bool,
+    },
     /// 在工作线程上执行的请求。
     Host(HostRequest),
     /// 请用户选择或输入。

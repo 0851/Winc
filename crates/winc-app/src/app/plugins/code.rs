@@ -17,6 +17,7 @@ mod documents;
 mod editor;
 mod editor_keys;
 mod events;
+mod folders;
 pub(in crate::app) mod format;
 mod host;
 mod language;
@@ -477,6 +478,8 @@ pub(crate) struct CodeProcesses {
     decorations: decorations::Budget,
     /// 仅登记提供文件标记的进程，按插件标识确定优先顺序。
     file_marks: BTreeMap<String, marks::FileMarks>,
+    /// 等待发出的 `winc/worktreeCreated` 的参数。
+    worktrees: Vec<Json>,
     /// 最近告知进程的工作区目录。
     workspace: Option<PathBuf>,
     source: workspace::Workspace,
@@ -754,6 +757,7 @@ impl App {
             documents: documents.iter().map(|&each| each.to_owned()).collect(),
             completion: None,
             formatting: None,
+            worktrees: false,
         };
         if let Some(plugins) = self.plugins.as_mut() {
             plugins.active.code.insert(plugin.to_owned(), code);

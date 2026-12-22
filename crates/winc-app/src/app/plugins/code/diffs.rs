@@ -23,7 +23,7 @@ pub(super) const MAX_RUNNING: usize = 8;
 /// `id` 最多的字符数。
 pub(super) const MAX_ID: usize = 256;
 /// 用户最近没有使用插件，不打开新的差异标签。
-const NOT_ALLOWED: i32 = -32009;
+pub(super) const NOT_ALLOWED: i32 = -32009;
 
 /// 一侧的内容：插件给出的文字，或文件的位置。
 #[derive(Debug, Clone, PartialEq, Eq)]

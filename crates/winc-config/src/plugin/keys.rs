@@ -345,6 +345,7 @@ pub const MAIN_FIELDS: &[&str] = &[
     "binaries",
     "completion",
     "formatting",
+    "worktrees",
 ];
 
 /// `main.completion` 可用的键。

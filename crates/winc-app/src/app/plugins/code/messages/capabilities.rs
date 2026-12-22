@@ -214,7 +214,7 @@ fn limits() -> Json {
 /// 协议版本内新增的字段按名称协商。
 pub(in crate::app::plugins::code) fn capabilities() -> Json {
     Json::object([
-        ("revision", Json::Number(40.0)),
+        ("revision", Json::Number(41.0)),
         ("documentView", code::views::capability()),
         ("fileMarkRemoval", Json::Bool(true)),
         ("largeMessages", names(LARGE_METHODS.iter().copied())),
@@ -237,6 +237,7 @@ pub(in crate::app::plugins::code) fn capabilities() -> Json {
                 "winc/initialize",
                 "winc/settingsChanged",
                 "winc/workspaceChanged",
+                "winc/worktreeCreated",
                 "winc/connectionChanged",
                 "winc/pageOpened",
                 "winc/pageClosed",
@@ -457,6 +458,8 @@ pub(in crate::app::plugins::code) fn capabilities() -> Json {
                 ),
                 ("winc/setColors", "lines"),
                 ("winc/openFile", "view line column"),
+                ("winc/openFolder", "path remote newWindow"),
+                ("winc/worktreeCreated", "worktree repository branch"),
             ]),
         ),
     ])

@@ -207,6 +207,10 @@ impl App {
             Ok(Request::Diff(diff)) => {
                 return self.code_show_diff(plugin, id, method, diff, received, receipt);
             }
+            Ok(Request::OpenFolder { folder, new_window }) => {
+                let target = (&folder, new_window);
+                return self.code_open_folder(plugin, id, target, received, receipt);
+            }
             Ok(Request::Buffers(request)) => {
                 return self.code_buffers(plugin, id, method, request, received, receipt);
             }
