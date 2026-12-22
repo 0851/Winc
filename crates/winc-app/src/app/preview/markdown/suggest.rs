@@ -130,7 +130,7 @@ impl App {
         }
         let Some((id, revision, start, kind, query)) = self.suggest_context() else {
             let suggest = &mut self.preview.markdown.suggest;
-            (suggest.at, suggest.dismissed, suggest.seen) = (None, None, now);
+            (suggest.at, suggest.dismissed, suggest.seen, suggest.rows) = (None, None, now, 0);
             return;
         };
         let suggest = &mut self.preview.markdown.suggest;
@@ -144,12 +144,12 @@ impl App {
         }
         let same = suggest.at == Some((id, start, kind));
         if !same && !typed {
-            suggest.at = None;
+            (suggest.at, suggest.rows) = (None, 0);
             return;
         }
         if !same {
             (suggest.at, suggest.selected, suggest.basis) = (Some((id, start, kind)), 0, None);
-            (suggest.folder, suggest.first) = (None, 0);
+            (suggest.folder, suggest.first, suggest.rows) = (None, 0, 0);
             if matches!(kind, Kind::Link(Target::File | Target::Image)) {
                 self.prepare_index();
             }

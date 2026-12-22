@@ -45,6 +45,7 @@ pub(super) fn draw_suggest(app: &mut App, frame: &mut Frame<'_>) {
     };
     let suggest = &app.preview.markdown.suggest;
     if suggest.at.is_none() || suggest.hits.is_empty() {
+        app.preview.markdown.suggest.rows = 0;
         return;
     }
     let n = suggest.hits.len();

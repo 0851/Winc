@@ -226,10 +226,11 @@ impl App {
         let crlf = doc.line_ending == winc_core::LineEnding::CrLf;
         let at = |byte: usize| from + chars_in(&link, byte, crlf);
         let select = (at(select.start), at(select.end));
-        if let Some(doc) = self.editor.active_mut() {
-            doc.selection = winc_core::Selection::new(from, to);
-        }
-        self.run(winc_editor::Command::Paste(link));
+        self.run_in_range(
+            winc_core::Selection::new(from, to),
+            winc_editor::Command::Paste(link),
+            |doc| doc.selection = winc_core::Selection::new(select.0, select.1),
+        );
         self.finish_writing(select);
     }
 
@@ -307,7 +308,7 @@ impl App {
             return;
         };
         let (before, extra_before) = (doc.selection, doc.extra_selections().to_vec());
-        let version = doc.history.version();
+        let (version, grouped) = (doc.history.version(), doc.history.is_grouped());
         doc.collapse_selections();
         doc.selection = range;
         self.run(command);
@@ -315,13 +316,15 @@ impl App {
             return;
         };
         place(doc);
-        // 修改并入分组等已有的撤销单元时，撤销回到该单元开始时的选区，不改。
-        let own = doc.history.version() != version
-            && doc.history.last().is_some_and(|t| t.before == range);
-        if own {
+        if doc.history.version() != version {
             let (after, extra_after) = (doc.selection, doc.extra_selections().to_vec());
-            doc.history
-                .reselect_last(before, extra_before, after, extra_after);
+            // 修改并入分组等已有的撤销单元时，撤销回到该单元开始时的选区，只更新重做后的选区。
+            if !grouped && doc.history.last().is_some_and(|t| t.before == range) {
+                doc.history
+                    .reselect_last(before, extra_before, after, extra_after);
+            } else {
+                doc.history.reselect_last_after(after, extra_after);
+            }
         }
     }
 

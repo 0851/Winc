@@ -355,7 +355,7 @@ impl App {
         self.clear_completion_doc();
         let suggest = &mut self.preview.markdown.suggest;
         if matches!(suggest.at, Some((_, _, Kind::LanguageServer))) {
-            suggest.at = None;
+            (suggest.at, suggest.rows) = (None, 0);
             suggest.hits.clear();
             self.hits.suggest_card = None;
             self.request_redraw();
@@ -642,13 +642,16 @@ impl App {
             if matches!(suggest.at, Some((_, _, Kind::LanguageServer))) {
                 suggest.at = None;
                 suggest.hits.clear();
-                suggest.selected = 0;
-                suggest.first = 0;
+                (suggest.selected, suggest.first, suggest.rows) = (0, 0, 0);
                 self.hits.suggest_card = None;
             }
             self.clear_completion_doc();
         } else {
-            suggest.at = Some((cursor.doc, cursor.start, Kind::LanguageServer));
+            let next = Some((cursor.doc, cursor.start, Kind::LanguageServer));
+            if suggest.at != next {
+                suggest.rows = 0;
+            }
+            suggest.at = next;
             (suggest.hits, suggest.selected, suggest.first) = (hits, 0, 0);
         }
         self.request_redraw();

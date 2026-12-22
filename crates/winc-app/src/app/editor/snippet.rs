@@ -350,8 +350,7 @@ impl App {
             .cloned()
             .map(Hit::SnippetChoice)
             .collect();
-        suggest.selected = 0;
-        suggest.first = 0;
+        (suggest.selected, suggest.first, suggest.rows) = (0, 0, 0);
     }
 
     /// 用选中的可选文本替换活动制表位中的全部镜像。
