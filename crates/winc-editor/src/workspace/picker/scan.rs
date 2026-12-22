@@ -129,7 +129,7 @@ pub(super) fn collect(root: &Path, limit: usize, cancel: &AtomicBool) -> Files {
 /// 列出 `dir`（相对路径）中不被忽略的文件和目录，相对路径分别放进 `files`、`dirs`；
 /// 被忽略的嵌套版本库放进 `nested`。
 ///
-/// 不跟随符号链接，与 `ignore` 的遍历相同。`scratch` 是拼路径用的缓冲，内容不保留。
+/// 跟随不成环的符号链接，与 `ignore` 的遍历相同。`scratch` 是拼路径用的缓冲，内容不保留。
 fn list(
     root: &Path,
     dir: &str,
@@ -148,12 +148,21 @@ fn list(
             continue;
         };
         let kind = entry.kind;
-        if rules.excludes_child(&parent, name, kind.is_dir()) {
-            continue;
-        }
         // `entry.path()` 需要分配，只为符号链接计算。
-        let file = kind.is_file() || kind.is_symlink() && is_listed_file(kind, &entry.path());
-        if !file && !kind.is_dir() {
+        let (file, dir_entry) = if kind.is_file() {
+            (true, false)
+        } else if kind.is_dir() {
+            (false, true)
+        } else if kind.is_symlink() {
+            let path = entry.path();
+            match is_listed_file(kind, &path) {
+                true => (true, false),
+                false => (false, winc_search::is_listed_dir(kind, root, &path)),
+            }
+        } else {
+            (false, false)
+        };
+        if (!file && !dir_entry) || rules.excludes_child(&parent, name, dir_entry) {
             continue;
         }
         scratch.clear();
@@ -163,9 +172,9 @@ fn list(
         }
         scratch.push_str(name);
         if let Some(matcher) = matcher.as_deref_mut()
-            && matcher.matched(scratch.as_str(), kind.is_dir()).is_ignore()
+            && matcher.matched(scratch.as_str(), dir_entry).is_ignore()
         {
-            if kind.is_dir() && winc_search::is_repository(&root.join(scratch.as_str())) {
+            if dir_entry && winc_search::is_repository(&root.join(scratch.as_str())) {
                 nested.push(scratch.clone());
             }
             continue;

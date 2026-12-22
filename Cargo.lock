@@ -3406,6 +3406,7 @@ dependencies = [
  "x11rb",
  "zbus",
  "zed-xim",
+ "zeno",
 ]
 
 [[package]]

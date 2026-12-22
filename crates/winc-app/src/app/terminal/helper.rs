@@ -47,11 +47,11 @@ impl App {
     /// 面板在 `card` 时终端内容使用的范围（见 [`Self::terminal_content_card`]）。
     pub(crate) fn terminal_content_card_in(&self, card: Rect) -> Rect {
         let card = self.terminal_whole_card_in(card);
-        let Some(tab) = self.terminal.tab().filter(|t| t.pane_count() > 1) else {
+        let Some(split) = self.terminal.tab().and_then(|tab| tab.split.as_ref()) else {
             return card;
         };
-        let cards = super::split::pane_cards(card, &tab.pane_shares(), self.terminal_group_right());
-        cards.get(tab.pane_at()).copied().unwrap_or(card)
+        let geometry = split.layout.geometry(card, self.terminal_group_right());
+        super::area::lifted(geometry.bodies[split.at])
     }
 
     /// 面板中除去竖排标签列表的部分，拆分前的整块。
@@ -361,7 +361,7 @@ impl App {
         let (cwd, name, old, shell) =
             (tab.cwd.clone(), tab.name.clone(), tab.id, tab.shell.clone());
         if t.editor_document().is_some() {
-            t.split_into = Some(old);
+            t.split_into = Some((old, None));
         }
         // 先建新的再关旧的：关掉最后一个标签时辅助进程跟着退出（见 `close_terminal_tab_now`），
         // 只有这一个标签时不必为了重开换一个辅助进程。
@@ -433,33 +433,36 @@ impl App {
     /// 每个标签同时只有一个尺寸在路上。只改正在看的标签：改宽度要重排整个回滚缓冲（一万行约
     /// 11 ms）。
     fn size_terminal_group(&mut self, now: Instant) -> Option<Instant> {
-        let size = self.terminal_size();
-        let slack = self.terminal_slack();
-        for tab in &mut self.terminal.tabs {
-            tab.set_view_size(usize::from(size.rows), slack);
-        }
-        if !self.terminal.ready {
-            return None;
-        }
-        // 拆分过的标签：各终端按自己那一块的大小。
-        let count = self.terminal.tab().map_or(1, TermTab::pane_count);
-        let sizes: Vec<(u16, Size)> = (0..count)
-            .filter_map(|at| {
-                self.with_terminal_pane(at, |app| {
-                    let id = app.terminal.tab()?.id;
-                    Some((id, app.terminal_size()))
-                })
-            })
+        let whole = self.terminal_whole_card();
+        let metrics = |card| {
+            (
+                self.grid_size(card),
+                grid_slack(card, self.fonts.terminal_line_height),
+            )
+        };
+        let (whole_size, whole_slack) = metrics(whole);
+        let sizes: Vec<_> = self
+            .terminal_pane_geometry()
+            .bodies
+            .into_iter()
+            .map(|body| metrics(super::area::lifted(body)))
             .collect();
+        let at = self.terminal.tab()?.pane_at();
+        let size_at = |i: usize| sizes.get(i).copied().unwrap_or((whole_size, whole_slack));
+        let (size, slack) = size_at(at);
         let moving = self.terminal_layout_moving();
         let t = &mut self.terminal;
+        for tab in &mut t.tabs {
+            tab.set_view_size(usize::from(size.rows), slack);
+        }
+        if !t.ready {
+            return None;
+        }
         let client = t.client.as_ref()?;
         let tab = t.tabs.get_mut(t.active)?;
         let mut due = None;
-        let mut resize = |tab: &mut TermTab| {
-            let size = (sizes.iter())
-                .find(|(id, _)| *id == tab.id)
-                .map_or(size, |(_, size)| *size);
+        let mut resize = |at: usize, tab: &mut TermTab| {
+            let (size, slack) = size_at(at);
             tab.set_view_size(usize::from(size.rows), slack);
             let last = tab.settling;
             let changed = last.is_none_or(|(seen, _)| seen != size);
@@ -490,11 +493,31 @@ impl App {
                 }
             }
         };
-        resize(tab);
+        resize(at, tab);
         if let Some(split) = &mut tab.split {
-            split.others.iter_mut().for_each(&mut resize);
+            for (i, pane) in split.others.iter_mut().enumerate() {
+                resize(i + usize::from(i >= at), pane);
+            }
         }
         due
+    }
+
+    fn size_terminal_groups(&mut self) {
+        // 各栏按自己的大小，正在用的一栏最后排。
+        let now = Instant::now();
+        let focused = self.terminal.group_at;
+        let mut due = None;
+        for at in (0..self.terminal.group_count()).filter(|&at| at != focused) {
+            if !self.terminal_group_laid_out(at) {
+                continue;
+            }
+            let next = self.with_terminal_group(at, |app| app.size_terminal_group(now));
+            due = earliest(due, next);
+        }
+        if self.terminal_group_laid_out(focused) {
+            due = earliest(due, self.size_terminal_group(now));
+        }
+        self.terminal.resize_due = due;
     }
 
     /// 排版之后：要新建标签时建；尺寸变了告诉每个标签；往上翻着缺历史行时取回来。
@@ -516,23 +539,12 @@ impl App {
             self.terminal.resync = true;
             return;
         }
-        // 各栏按自己的大小，正在用的一栏最后排。
-        let now = Instant::now();
-        let focused = self.terminal.group_at;
-        let mut due = None;
-        for at in (0..self.terminal.group_count()).filter(|&at| at != focused) {
-            if !self.terminal_group_laid_out(at) {
-                continue;
-            }
-            let next = self.with_terminal_group(at, |app| app.size_terminal_group(now));
-            due = earliest(due, next);
-        }
-        if self.terminal_group_laid_out(focused) {
-            due = earliest(due, self.size_terminal_group(now));
-        }
-        self.terminal.resize_due = due;
         let waiting = !self.terminal.want.is_empty() || !self.terminal.run_queue.is_empty();
-        if !self.terminal.ready || (waiting && self.waiting_for_agent()) {
+        if !self.terminal.ready
+            || self.terminal.client.is_none()
+            || (waiting && self.waiting_for_agent())
+        {
+            self.size_terminal_groups();
             return;
         }
         let size = self.terminal_size();
@@ -566,6 +578,7 @@ impl App {
         let git_editor = self.config.terminal_git_editor == Some(true);
         let outputs_dir = self.terminal_outputs_dir();
         let open_host = self.open_folder_host();
+        let right = self.terminal_right();
         let t = &mut self.terminal;
         // 先拿出来：建标签时要改各栏，最后放回去。
         let Some(owned) = t.client.take() else {
@@ -686,20 +699,24 @@ impl App {
                     .get(i)
                     .copied()
                     .flatten()
-                    .and_then(|id| t.group_of(id).map(|at| (at, id)));
+                    .and_then(|(id, axis)| t.group_of(id).map(|at| (at, id, axis)));
                 match into {
-                    Some((at, into)) => {
+                    Some((at, into, axis)) => {
+                        let dock_column = right ^ (t.group_dock(at) == Dock::Other);
                         let (tabs, active) = if at == t.group_at {
                             (&mut t.tabs, &mut t.active)
                         } else {
                             let group = &mut t.groups[at];
                             (&mut group.tabs, &mut group.active)
                         };
-                        if let Some(index) = tabs
+                        if let Some((index, pane)) = tabs
                             .iter()
-                            .position(|tab| tab.panes().any(|pane| pane.id == into))
+                            .enumerate()
+                            .find_map(|(i, tab)| tab.pane_index(into).map(|pane| (i, pane)))
                         {
-                            super::insert_pane(tabs, index, tab);
+                            tabs[index].rotate_pane(pane);
+                            tabs[index].insert_pane(tab, axis);
+                            tabs[index].even_panes(dock_column);
                             *active = index;
                         }
                     }
@@ -769,6 +786,7 @@ impl App {
             self.move_terminal_tab_to_editor(id, drop);
         }
         self.retire_run_tabs(replaced);
+        self.size_terminal_groups();
         if waiting {
             self.note_active_terminal_tab();
         }

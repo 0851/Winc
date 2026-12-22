@@ -248,8 +248,6 @@ pub struct Config {
     pub restore_window: Option<bool>,
     /// 配色：`auto` 跟随系统，`dark` 或 `light` 强制指定。
     pub theme: Option<ThemeChoice>,
-    /// 应用图标，默认为 [`AppIcon::GraphiteBlue`]。
-    pub app_icon: Option<AppIcon>,
     /// 浅色外观时用的主题（主题的名字，如 `paper`）；没写时用默认的。
     pub light_theme: Option<String>,
     /// 深色外观时用的主题（主题的名字，如 `ember`）；没写时用默认的。
@@ -962,61 +960,6 @@ pub struct VimMapping {
     pub keys: String,
     /// 右侧：按键记法，或命令的英文名或界面上的名称。
     pub to: String,
-}
-
-/// 应用图标的款式（`appIcon`）：底板的颜色，以及右上角的点或最后一笔的点缀色。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum AppIcon {
-    /// 蔚蓝底，白色的点。
-    Blue,
-    /// 石墨底，橙色的点。
-    GraphiteOrange,
-    /// 纯白底，橙色的点。
-    WhiteOrange,
-    /// 纯白底，蓝色的点。
-    WhiteBlueDot,
-    /// 蔚蓝底，最后一笔为青绿色。
-    BlueTeal,
-    /// 石墨底，最后一笔为蓝色。安装包里的默认图标。
-    #[default]
-    GraphiteBlue,
-    /// 纯白底，最后一笔为蓝色。
-    WhiteBlue,
-    /// 纯白底，最后一笔为青绿色。
-    WhiteTeal,
-}
-
-impl AppIcon {
-    /// 全部取值，按设置页中的顺序排列。
-    pub const ALL: [Self; 8] = [
-        Self::Blue,
-        Self::GraphiteOrange,
-        Self::WhiteOrange,
-        Self::WhiteBlueDot,
-        Self::BlueTeal,
-        Self::GraphiteBlue,
-        Self::WhiteBlue,
-        Self::WhiteTeal,
-    ];
-
-    /// 配置中的写法。
-    pub fn key(self) -> &'static str {
-        match self {
-            Self::Blue => "blue",
-            Self::GraphiteOrange => "graphite-orange",
-            Self::WhiteOrange => "white-orange",
-            Self::WhiteBlueDot => "white-blue-dot",
-            Self::BlueTeal => "blue-teal",
-            Self::GraphiteBlue => "graphite-blue",
-            Self::WhiteBlue => "white-blue",
-            Self::WhiteTeal => "white-teal",
-        }
-    }
-
-    /// 配置中写法为 `key` 的款式。
-    pub fn from_key(key: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|icon| icon.key() == key)
-    }
 }
 
 /// 配色方案的选择。

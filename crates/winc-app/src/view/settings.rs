@@ -8,7 +8,7 @@ mod plugins;
 mod themes;
 
 pub(crate) use plugins::CachedMdLayout;
-use themes::{draw_icon_grid, draw_theme_grid};
+use themes::draw_theme_grid;
 
 use std::borrow::Cow;
 
@@ -480,10 +480,7 @@ fn draw_row(
     let tall = row.row.h >= SETTINGS_ROW_TALL;
     match row.setting.control() {
         // 主题的缩略图排满整行，名称是上面的组标题。
-        SettingControl::ThemeList
-        | SettingControl::AppIcons
-        | SettingControl::Product
-        | SettingControl::Preview => {}
+        SettingControl::ThemeList | SettingControl::Product | SettingControl::Preview => {}
         _ if tall => {
             let (top, bottom) = two_lines(row.row);
             let end = ui_text(frame, app, x, top, &label, p.text, clip);
@@ -685,10 +682,6 @@ fn draw_row(
             draw_theme_grid(app, frame, row, clip);
             None
         }
-        SettingControl::AppIcons => {
-            draw_icon_grid(app, frame, row, clip);
-            None
-        }
     }
 }
 
@@ -872,7 +865,7 @@ fn draw_product(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Re
     let built;
     let pixels: &[u8] = match app.about_logo_build() {
         Some(build) if build < 1.0 => {
-            built = crate::app::setup::logo_frame(app.app_icon(), size, build);
+            built = crate::app::setup::logo_frame(size, build);
             &built
         }
         _ => app.product_logo(size),

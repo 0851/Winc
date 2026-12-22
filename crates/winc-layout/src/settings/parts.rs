@@ -87,8 +87,6 @@ pub enum SettingsPart {
     Theme(ThemeChoice),
     /// 深色（`true`）或浅色主题列表里的一张缩略图（连同下方的名称）。
     NamedTheme(bool, usize),
-    /// 应用图标的一个款式（连同下方的名称）。
-    AppIcon(winc_config::AppIcon),
 }
 
 impl SettingsLayout {
@@ -162,7 +160,6 @@ impl SettingsLayout {
                 .find(|&i| theme_segment(row.control, i).contains(x, y))
                 .map(|i| SettingsPart::Theme(THEME_CHOICES[i].0)),
             SettingControl::ThemeList => theme_part(row, themes, x, y),
-            SettingControl::AppIcons => icon_part(row, x, y),
             SettingControl::Product => (ProductParts::new(row.row).version.contains(x, y))
                 .then_some(SettingsPart::Copy(row.setting)),
             SettingControl::Link => Some(SettingsPart::Link(row.setting)),

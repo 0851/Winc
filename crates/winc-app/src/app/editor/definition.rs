@@ -225,11 +225,7 @@ impl App {
     /// 返回预览文字内的着色范围，按原文中的起点换算。
     pub(crate) fn place_highlight(&self, place: &Place) -> Vec<Token> {
         let mut tokens = Vec::new();
-        let open = self
-            .editor
-            .documents
-            .iter()
-            .find(|d| d.path.as_ref() == Some(&place.path));
+        let open = self.result_document(&place.path);
         let indent = match open {
             Some(doc)
                 if place.line < doc.text().line_count()

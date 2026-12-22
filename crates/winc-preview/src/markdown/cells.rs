@@ -19,7 +19,35 @@ pub struct Cell {
 
 /// 切分表格的一行 `line`（不含换行符），返回这一行的各个单元格。
 pub fn cells(line: &str) -> Vec<Cell> {
-    segments(line)
+    let formulas = super::table_math::formulas(line);
+    cells_with(line, &formulas)
+}
+
+/// 按 GFM 原生规则（不跳过公式中的 `|`）计算一行 `line` 中的单元格数。
+pub fn raw_count(line: &str) -> usize {
+    segments_with(line, &[]).count()
+}
+
+/// 公式是否跨列吞掉了列分隔符：一行跳过公式中的 `|` 时有 `masked` 格，少于表头的 `table_cols`
+/// 列，而按原生规则切分的 `raw` 格恰好等于表头列数。
+///
+/// 两种切分都与表头列数不符的行是单元格少于表头的短行，其中的公式保持有效。
+pub(super) fn formulas_cross_cells(masked: usize, raw: usize, table_cols: usize) -> bool {
+    masked < table_cols && raw == table_cols
+}
+
+/// 切分表头为 `table_cols` 列的表格的一行 `line`，公式跨列吞掉列分隔符时退回原生 GFM 切分。
+pub fn cells_for_cols(line: &str, table_cols: usize) -> Vec<Cell> {
+    let masked = cells(line);
+    if formulas_cross_cells(masked.len(), raw_count(line), table_cols) {
+        return cells_with(line, &[]);
+    }
+    masked
+}
+
+/// 用指定的公式范围切分 `line` 中的各个单元格。
+fn cells_with(line: &str, formulas: &[Range<usize>]) -> Vec<Cell> {
+    segments_with(line, formulas)
         .map(|segment| {
             let (start, end) = (segment.start, segment.end);
             let inner = &line[start..end];
@@ -37,7 +65,7 @@ pub fn cells(line: &str) -> Vec<Cell> {
 
 /// 是否为表头下面那一行（`|---|:--:|`）。
 pub fn is_delimiter(line: &str) -> bool {
-    let mut segments = segments(line).peekable();
+    let mut segments = segments_with(line, &[]).peekable();
     segments.peek().is_some()
         && segments.all(|segment| {
             let t = line[segment].trim();
@@ -82,11 +110,13 @@ pub fn is_blank(line: &str) -> bool {
 
 /// 依次返回 `line` 中各单元格两个 `|` 之间的范围（字节偏移）。
 ///
-/// 开头没有 `|` 时第一格从左侧空白之后起，末尾没有 `|` 时最后一格到右侧空白之前止。行内公式
+/// 开头没有 `|` 时第一格从左侧空白之后起，末尾没有 `|` 时最后一格到右侧空白之前止。`formulas`
 /// 中的 `|` 不分隔单元格（见 [`super::table_math`]）。
-fn segments(line: &str) -> impl Iterator<Item = Range<usize>> + '_ {
-    let formulas = super::table_math::formulas(line);
-    let mut math = formulas.into_iter().peekable();
+fn segments_with<'a>(
+    line: &'a str,
+    formulas: &'a [Range<usize>],
+) -> impl Iterator<Item = Range<usize>> + 'a {
+    let mut math = formulas.iter().peekable();
     let bytes = line.as_bytes();
     let prefix = quote_prefix(line);
     let lead = prefix + (line[prefix..].len() - line[prefix..].trim_start().len());
@@ -140,7 +170,12 @@ pub struct Target {
 pub fn step(text: &str, caret: usize, step: Step) -> Option<Target> {
     // 各行：起点、单元格、原文切片；跳过表头下面那一行和末尾的空行。
     let mut rows: Vec<(usize, Vec<Cell>, &str)> = Vec::new();
-    let mut table_cols = 0;
+    let table_cols = text
+        .split('\n')
+        .filter(|line| is_delimiter(line))
+        .map(raw_count)
+        .max()
+        .unwrap_or(0);
     let mut quote = "";
     let mut here = None;
     let mut start = 0;
@@ -148,7 +183,6 @@ pub fn step(text: &str, caret: usize, step: Step) -> Option<Target> {
         let end = start + line.len();
         let on_line = (start..=end).contains(&caret);
         if is_delimiter(line) {
-            table_cols = table_cols.max(cells(line).len());
             if quote.is_empty() {
                 quote = &line[..quote_prefix(line)];
             }
@@ -156,7 +190,7 @@ pub fn step(text: &str, caret: usize, step: Step) -> Option<Target> {
                 return None;
             }
         } else if !is_blank(line) {
-            let cells = cells(line);
+            let cells = cells_for_cols(line, table_cols);
             if on_line {
                 let col = cells
                     .iter()
@@ -287,13 +321,13 @@ pub fn change(text: &str, caret: usize, change: Change) -> Option<(String, usize
         .position(|l| is_blank(l))
         .unwrap_or(lines.len());
     let delim = lines[..end].iter().position(|l| is_delimiter(l))?;
-    let table_cols = cells(lines[delim]).len();
+    let table_cols = raw_count(lines[delim]);
     let quote = &lines[delim][..quote_prefix(lines[delim])];
     let here = (0..end).find(|&i| (starts[i]..=starts[i] + lines[i].len()).contains(&caret))?;
     if here == delim {
         return None;
     }
-    let row = cells(lines[here]);
+    let row = cells_for_cols(lines[here], table_cols);
     let at = caret - starts[here];
     let col = row
         .iter()
@@ -329,7 +363,7 @@ pub fn change(text: &str, caret: usize, change: Change) -> Option<(String, usize
             let new = col + usize::from(change == Change::ColumnRight);
             for (i, line) in out[..end].iter_mut().enumerate() {
                 let fill = if i == delim { "---" } else { "  " };
-                add_column(line, new, fill);
+                add_column(line, new, fill, table_cols);
             }
             (here, new, 0)
         }
@@ -339,7 +373,7 @@ pub fn change(text: &str, caret: usize, change: Change) -> Option<(String, usize
                 return None;
             }
             for line in &mut out[..end] {
-                let Some(cell) = cells(line).into_iter().nth(col) else {
+                let Some(cell) = cells_for_cols(line, table_cols).into_iter().nth(col) else {
                     continue;
                 };
                 let seg = cell.segment;
@@ -373,14 +407,15 @@ pub fn change(text: &str, caret: usize, change: Change) -> Option<(String, usize
         }
     };
     let start: usize = out[..line].iter().map(|l| l.len() + 1).sum();
-    let cell = cells(&out[line]).into_iter().nth(col)?;
+    let new_cols = raw_count(&out[delim]);
+    let cell = cells_for_cols(&out[line], new_cols).into_iter().nth(col)?;
     let caret = start + cell.content.start + offset.min(cell.content.len());
     Some((out.join("\n"), caret))
 }
 
 /// 在表格的一行 `line` 中插入内容为 `fill` 的单元格，作为第 `col` 个单元格。
-fn add_column(line: &mut String, col: usize, fill: &str) {
-    let row = cells(line);
+fn add_column(line: &mut String, col: usize, fill: &str, table_cols: usize) {
+    let row = cells_for_cols(line, table_cols);
     let Some(last) = row.last() else {
         return;
     };

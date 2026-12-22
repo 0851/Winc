@@ -35,7 +35,6 @@ config-debug-draft-invalid = .winc/run.json 的内容有误，请改正后重试
 ## 各项设置的值不符合要求时。
 
 config-theme-invalid = { $name } 的值只能是 auto、dark 或 light，已忽略
-config-app-icon-invalid = { $name } 不是已有的应用图标，已忽略
 config-window-color-invalid = { $name } 的值只能是 #RRGGBB 形式的颜色，已忽略
 config-render-whitespace-invalid = { $name } 的值只能是 none、boundary、selection、leading、trailing 或 all，已忽略
 config-bracket-guides-invalid = { $name } 的值只能是 false、true 或 "active"，已忽略

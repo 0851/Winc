@@ -178,6 +178,23 @@ pub const SERVERS: &[Server] = &[
         auto: true,
         section: Some("Lua"),
     },
+    // 较早的 Qt 6 版本不支持 `--version`。
+    Server {
+        name: "qmlls",
+        args: &[],
+        languages: &["qml"],
+        version: None,
+        auto: true,
+        section: None,
+    },
+    Server {
+        name: "qmlls6",
+        args: &[],
+        languages: &["qml"],
+        version: None,
+        auto: true,
+        section: None,
+    },
 ];
 
 /// 返回名为 `server` 的内置服务器的设置节（见 [`Server::section`]）。不是内置服务器或没有已知
@@ -253,6 +270,8 @@ pub fn root_markers(language: &str) -> &'static [&'static str] {
         }
         // lua-language-server 读取工作区根目录中的 `.luarc.json` 与 `.luarc.jsonc`。
         "lua" => &[".luarc.json", ".luarc.jsonc"],
+        // qmlls 在源码目录读取 `.qmlls.ini`。CMake 项目还有 `CMakeLists.txt`。
+        "qml" => &[".qmlls.ini", "CMakeLists.txt"],
         // texlab 以这些文件所在的目录为编译的根目录。
         "latex" => &[
             ".texlabroot",

@@ -28,6 +28,7 @@ winc-keymap.workspace = true
 winc-layout.workspace = true
 winc-version.workspace = true
 winit.workspace = true
+zeno.workspace = true
 ropey.workspace = true
 arboard.workspace = true
 notify.workspace = true

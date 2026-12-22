@@ -238,9 +238,9 @@ impl App {
                 };
                 match command {
                     MenuCommand::RenameTerminal => self.open_terminal_rename(index),
-                    MenuCommand::SplitTerminal => {
+                    MenuCommand::SplitTerminal(axis) => {
                         self.activate_terminal_tab(index);
-                        self.split_terminal();
+                        self.split_terminal(axis);
                     }
                     MenuCommand::MoveTerminalRight | MenuCommand::MoveTerminalDown => {
                         self.activate_terminal_tab(index);
@@ -968,11 +968,7 @@ impl App {
             .iter()
             .position(|tab| tab.panes().any(|pane| pane.id == id))?;
         let tab = &self.terminal.tabs[index];
-        let offset = tab.panes().position(|pane| pane.id == id)?;
-        let pane = match offset {
-            0 => tab.pane_at(),
-            n => n - 1 + usize::from(n > tab.pane_at()),
-        };
+        let pane = tab.pane_index(id)?;
         self.select_terminal_pane(index, pane);
         Some(index)
     }
@@ -993,7 +989,7 @@ impl App {
             MenuCommand::TerminalMaximize => self.toggle_terminal_maximized(),
             MenuCommand::TerminalDock => self.toggle_terminal_position(),
             MenuCommand::NewTerminal => self.new_terminal_tab(),
-            MenuCommand::SplitTerminal => self.split_terminal(),
+            MenuCommand::SplitTerminal(axis) => self.split_terminal(axis),
             MenuCommand::MoveTerminalRight | MenuCommand::MoveTerminalDown => {
                 self.move_terminal_to_new_group();
             }

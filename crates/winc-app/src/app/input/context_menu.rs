@@ -6,6 +6,7 @@
 
 use std::path::{Path, PathBuf};
 use winc_editor::encoding::CHOICES;
+use winc_editor::panes::Axis;
 
 #[cfg(target_os = "macos")]
 use cpui_render::Snapshot;
@@ -25,6 +26,7 @@ use winc_layout::hit;
 mod block;
 mod checks;
 mod command_label;
+mod font_samples;
 mod labels;
 mod menu_icon;
 mod menus;
@@ -39,6 +41,7 @@ pub use target::MenuTarget;
 
 pub(crate) use block::BlockOp;
 use command_label::command_label;
+pub(crate) use font_samples::{FontSample, FontSamples};
 use labels::submenu_lead;
 pub(crate) use menu_icon::MenuIcon;
 pub use menus::*;
@@ -838,8 +841,8 @@ pub enum MenuCommand {
     /// 标签栏「+」菜单中的一个 shell（`App::terminal_shell_list` 中的序号）：用它在当前窗格
     /// 新建终端。
     NewEditorTerminalShell(usize),
-    /// 终端：拆分标签，新终端在当前终端的目录里启动。
-    SplitTerminal,
+    /// 终端：拆分标签，新终端在当前终端的目录里启动。方向为空时跟随停靠位置。
+    SplitTerminal(Option<Axis>),
     /// 终端：向右分栏（面板在下方时）。
     MoveTerminalRight,
     /// 终端：向下分栏（面板在右侧时）。
@@ -965,7 +968,9 @@ impl MenuCommand {
             MenuCommand::OpenFile => Action::OpenFile,
             MenuCommand::NewEditorTerminal => Action::NewEditorTerminal,
             MenuCommand::NewSshTerminal => Action::NewSshTerminal,
-            MenuCommand::SplitTerminal => Action::SplitTerminal,
+            MenuCommand::SplitTerminal(None) => Action::SplitTerminal,
+            MenuCommand::SplitTerminal(Some(Axis::Row)) => Action::SplitTerminalRight,
+            MenuCommand::SplitTerminal(Some(Axis::Column)) => Action::SplitTerminalDown,
             MenuCommand::MoveTerminalRight | MenuCommand::MoveTerminalDown => {
                 Action::MoveTerminalToGroup
             }

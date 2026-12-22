@@ -1162,15 +1162,11 @@ impl App {
             .filter(|_| key.0.as_os_str().is_empty())
             .map(|pinned| pinned.first);
         let count = self.search_dialog_preview_lines();
-        let open = match untitled {
-            Some(first) => Some(first.and_then(|id| self.editor.document_mut(id))?),
-            None => match winc_editor::untitled_id(&key.0) {
-                Some(id) => self.editor.document_mut(id),
-                None => {
-                    (self.editor.documents.iter_mut()).find(|doc| doc.path.as_ref() == Some(&key.0))
-                }
-            },
+        let open_index = match untitled {
+            Some(first) => Some(first.and_then(|id| self.editor.index_of(id))?),
+            None => self.result_document_index(&key.0),
         };
+        let open = open_index.and_then(|index| self.editor.documents.get_mut(index));
         let document = open.as_ref().map(|doc| {
             (
                 doc.id,

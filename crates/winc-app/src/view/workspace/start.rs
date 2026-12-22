@@ -412,7 +412,7 @@ fn draw_setup(app: &mut App, frame: &mut Frame<'_>, rise: f32) {
         // 图标完整之后（停留、淡出）每帧都是同一张图：用留存的应用图标，不重新渲染。
         let built;
         let pixels: &[u8] = if splash.build < 1.0 {
-            built = crate::app::setup::logo_frame(app.app_icon(), size, splash.build);
+            built = crate::app::setup::logo_frame(size, splash.build);
             &built
         } else {
             app.product_logo(size)

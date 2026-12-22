@@ -56,8 +56,6 @@ pub enum Setting {
     LightTheme,
     /// 深色外观时用的主题。
     DarkTheme,
-    /// 应用图标的款式（`appIcon`）。
-    AppIcon,
     /// 界面语言。
     #[default]
     Language,

@@ -41,7 +41,7 @@ mod others;
 mod parts;
 mod picks;
 mod selection;
-pub(crate) use others::{OtherGroup, OtherRow};
+pub(crate) use others::{OtherGroup, OtherRow, OtherRows};
 mod message;
 mod press;
 mod staging;
@@ -441,7 +441,7 @@ impl CommitMotion {
 #[derive(Debug, Clone)]
 pub(crate) struct FoldMotion {
     /// 动画期间画的各行：展开时是展开以后的，收起时是收起之前的。
-    pub rows: Vec<OtherRow>,
+    pub rows: OtherRows,
     /// 展开或收起的标题行在 `rows` 里的下标。
     pub parent: usize,
     /// 露出或收回的行数；当前仓库一节为 0，收回的是它的改动列表。
@@ -813,7 +813,7 @@ pub(crate) struct CommitState {
     seen_tracked: HashMap<PathBuf, HashSet<PathBuf>>,
     /// 本次勾选式提交正在提交的路径列表，提交成功后据此清理对应记录而不影响其他未勾选列表。
     committed_paths: Vec<PathBuf>,
-    /// 变更列表中正在拖动的文件（仅勾选式且存在自定义列表时启用）。
+    /// 提交视图中按下或正在拖动的文件。
     pub(crate) drag: Option<changelists::CommitDrag>,
     /// 勾选式下在其他仓库中勾上的文件：提交时连同当前仓库勾上的文件，各自提交到所在的仓库。
     /// 其他仓库的文件默认都不勾。
@@ -842,7 +842,7 @@ pub(crate) struct CommitState {
     /// 「没有更改的仓库」一组是否展开；未选过时为 `None`，见 [`App::quiet_repositories_open`]。
     pub(crate) quiet_open: Option<bool>,
     /// 其他仓库各行的缓存（见 [`App::commit_other_rows`]）。
-    other_rows: std::cell::RefCell<Option<(others::OtherRowsKey, Vec<others::OtherRow>)>>,
+    other_rows: RefCell<Option<(others::OtherRowsKey, OtherRows)>>,
     /// 上一次见到的 `HEAD`：变化（切换分支、在别处提交）时按处的勾选作废，记下的行号不再对应。
     head: Option<String>,
     /// 等待写入暂存区的操作，按顺序逐个执行（见 [`App::pump_staging`]）。

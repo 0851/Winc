@@ -20,10 +20,10 @@ mod state;
 mod version;
 
 pub use config::{
-    AiProtocol, AppIcon, AutoPair, AutoPairs, AutoSave, BackgroundFit, Backup, BracketGuides,
-    Config, ConfigFile, CursorStyle, ENVIRONMENT_SELECT, FolderDrop, ForwardPort, Imported,
-    LogPlacement, LspServer, NO_TOOL, OptionAsMeta, OutlinePosition, PathSeparator, PullMode,
-    RemoteHost, RenderWhitespace, Saved, SearchStyle, SmoothCaret, SplitPosition, StartupView,
+    AiProtocol, AutoPair, AutoPairs, AutoSave, BackgroundFit, Backup, BracketGuides, Config,
+    ConfigFile, CursorStyle, ENVIRONMENT_SELECT, FolderDrop, ForwardPort, Imported, LogPlacement,
+    LspServer, NO_TOOL, OptionAsMeta, OutlinePosition, PathSeparator, PullMode, RemoteHost,
+    RenderWhitespace, Saved, SearchStyle, SmoothCaret, SplitPosition, StartupView,
     TerminalRightClick, TextWidth, ThemeChoice, TreeSortOrder, VimClipboard, VimMapMode,
     VimMapping, WorktreeOpen, config_path, export_config, import_config, move_server_options,
     plugins_dir, project_config_path, server_settings_span, set_settings_sections, themes_dir,
