@@ -1088,12 +1088,12 @@ fn exec(frame: &Frame, job: &Arc<Job>, output: &Output) -> io::Result<Vec<u8>> {
         .finish())
 }
 
-/// 按命令实际使用的环境查找程序，带扩展名时只查找原名。
+/// 按命令实际使用的环境查找程序；跳过相对 PATH 项，带非数字扩展名时不再回退 PATHEXT（避免 .bat/.cmd）。
 #[cfg(windows)]
 fn program_path(
     program: std::ffi::OsString,
     env: &[(std::ffi::OsString, std::ffi::OsString)],
-    cwd: Option<&Path>,
+    _cwd: Option<&Path>,
 ) -> io::Result<std::ffi::OsString> {
     let named = Path::new(&program);
     if named.components().count() != 1 || named.has_root() {
@@ -1109,25 +1109,22 @@ fn program_path(
     let extensions = get("PATHEXT").unwrap_or_else(|| ".COM;.EXE;.BAT;.CMD".into());
     let dirs = get("PATH").unwrap_or_default();
     for dir in std::env::split_paths(&dirs) {
-        let dir = if dir.is_absolute() {
-            dir
-        } else {
-            cwd.map_or_else(std::env::current_dir, |path| Ok(path.to_owned()))?
-                .join(dir)
-        };
+        if !dir.is_absolute() {
+            continue;
+        }
         let candidate = dir.join(named);
         if let Some(ext) = named.extension() {
             if candidate.is_file() {
                 return Ok(candidate.into_os_string());
             }
-            let known = extensions.to_string_lossy().split(';').any(|entry| {
-                entry
-                    .strip_prefix('.')
-                    .is_some_and(|e| ext.eq_ignore_ascii_case(std::ffi::OsStr::new(e)))
-            });
-            if known {
-                continue;
+            if ext.to_string_lossy().bytes().all(|b| b.is_ascii_digit()) {
+                let mut exe = candidate.into_os_string();
+                exe.push(".exe");
+                if Path::new(&exe).is_file() {
+                    return Ok(exe);
+                }
             }
+            continue;
         }
         for extension in extensions
             .to_string_lossy()

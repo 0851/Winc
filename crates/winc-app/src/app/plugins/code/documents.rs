@@ -682,33 +682,36 @@ impl App {
         if retained.is_none()
             && wanted
             && let Some(doc) = doc
-            && let Some(path) = &doc.path
         {
             let grants = plugins
                 .active
                 .code
                 .get(plugin)
                 .map_or(&[][..], |code| &code.grants);
-            let followed = plugins
-                .code
-                .running
-                .get(plugin)
-                .and_then(|p| p.followed.get(&doc.id));
-            let attached = grants.contains(&Permission::AllFiles)
-                || followed.is_some_and(|f| {
-                    f.path.as_ref() == Some(path)
-                        && f.folder.as_deref() == folder
-                        && f.stamp == doc.disk_stamp()
-                        && f.source.as_ref().is_some_and(|source| source.matches(doc))
-                });
-            if !attached {
-                let receipt = plugins.code.source.capture().bind(Some(path));
-                let Some(allowed) = receipt.as_ref().map_or(Some(false), |receipt| {
-                    scope::Check::permitted(&mut item.check, grants, folder, doc, receipt)
-                }) else {
-                    return Delivery::Checking;
-                };
-                wanted = allowed;
+            if let Some(path) = &doc.path {
+                let followed = plugins
+                    .code
+                    .running
+                    .get(plugin)
+                    .and_then(|p| p.followed.get(&doc.id));
+                let attached = grants.contains(&Permission::AllFiles)
+                    || followed.is_some_and(|f| {
+                        f.path.as_ref() == Some(path)
+                            && f.folder.as_deref() == folder
+                            && f.stamp == doc.disk_stamp()
+                            && f.source.as_ref().is_some_and(|source| source.matches(doc))
+                    });
+                if !attached {
+                    let receipt = plugins.code.source.capture().bind(Some(path));
+                    let Some(allowed) = receipt.as_ref().map_or(Some(false), |receipt| {
+                        scope::Check::permitted(&mut item.check, grants, folder, doc, receipt)
+                    }) else {
+                        return Delivery::Checking;
+                    };
+                    wanted = allowed;
+                }
+            } else {
+                wanted = scope::untitled_permitted(grants);
             }
         }
         if retained.is_none()

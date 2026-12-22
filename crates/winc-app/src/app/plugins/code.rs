@@ -682,7 +682,9 @@ impl App {
                 }
             }
             PageEvent::Key { id, key } => {
-                self.code_interacted(plugin);
+                if key != "escape" {
+                    self.code_interacted(plugin);
+                }
                 let params = with_tab(&[("page", page), ("id", &id), ("key", key)]);
                 self.code_send(plugin, "winc/key", params);
             }

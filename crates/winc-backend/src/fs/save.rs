@@ -182,7 +182,7 @@ pub(super) fn save_local_bounded(
     })
 }
 
-fn check_version(path: &Path, expected: Option<&Option<Metadata>>) -> io::Result<()> {
+pub(super) fn check_version(path: &Path, expected: Option<&Option<Metadata>>) -> io::Result<()> {
     if let Some(expected) = expected {
         let found = match std::fs::symlink_metadata(path) {
             Ok(meta) => Some(Metadata::from(&meta)),
@@ -203,6 +203,7 @@ pub struct StagedSave {
     temporary: PathBuf,
     expected: Metadata,
     written: Metadata,
+    anchor: Option<super::bounded::anchor::Anchor>,
 }
 
 impl StagedSave {
@@ -232,6 +233,61 @@ impl StagedSave {
             temporary,
             expected,
             written,
+            anchor: None,
+        })
+    }
+
+    /// 在工作区 `root` 内锁定父目录后准备替换，发布时复用同一目录句柄。
+    ///
+    /// # Errors
+    ///
+    /// 目标不在 `root` 内、遇到符号链接、版本不符或写入失败时返回保存错误。
+    pub fn prepare_bounded(
+        target: &Path,
+        root: &Path,
+        options: &SaveOptions<'_>,
+        write: impl FnOnce(&mut dyn Write) -> io::Result<()>,
+    ) -> Result<Self, SaveError> {
+        let Some(&Some(expected)) = options.expected else {
+            return Err(io::Error::from(io::ErrorKind::InvalidInput).into());
+        };
+        if crate::is_remote(target)
+            || crate::is_remote(root)
+            || !target.is_absolute()
+            || !root.is_absolute()
+        {
+            return Err(io::Error::from(io::ErrorKind::InvalidInput).into());
+        }
+        #[allow(
+            clippy::disallowed_methods,
+            reason = "根目录与目标统一使用系统返回的绝对路径"
+        )]
+        let real_root = std::fs::canonicalize(root)?;
+        #[allow(
+            clippy::disallowed_methods,
+            reason = "根目录与目标统一使用系统返回的绝对路径"
+        )]
+        let real = std::fs::canonicalize(target)?;
+        if !super::bounded::anchor::starts_with_root(&real, &real_root)
+            || super::bounded::anchor::same_path(&real, &real_root)
+        {
+            return Err(io::Error::from(io::ErrorKind::PermissionDenied).into());
+        }
+        #[cfg(unix)]
+        let anchor = super::bounded::anchor::pin(&real)?;
+        #[cfg(windows)]
+        let anchor = super::bounded::anchor::pin(&real, &real_root)?;
+        let mut temporary = PathBuf::new();
+        let written = write_local(&anchor.path, options, true, write, |tmp, _| {
+            temporary = tmp.to_owned();
+            Ok(())
+        })?;
+        Ok(Self {
+            target: real,
+            temporary,
+            expected,
+            written,
+            anchor: Some(anchor),
         })
     }
 
@@ -241,6 +297,23 @@ impl StagedSave {
     ///
     /// 临时文件或目标已变化、改名失败时返回错误。
     pub fn publish(mut self) -> io::Result<()> {
+        if let Some(anchor) = &self.anchor {
+            let _guard = super::bounded::publication(&self.target)
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            check_version(&self.temporary, Some(&Some(self.written)))?;
+            check_version(&anchor.path, Some(&Some(self.expected)))?;
+            #[cfg(unix)]
+            {
+                anchor.check_parent(&self.target)?;
+                anchor.replace(&self.temporary)?;
+            }
+            #[cfg(not(unix))]
+            replace_file(&self.temporary, &anchor.path)?;
+            self.temporary.clear();
+            sync_dir(self.target.parent().unwrap_or(Path::new(".")));
+            return Ok(());
+        }
         check_version(&self.temporary, Some(&Some(self.written)))?;
         check_version(&self.target, Some(&Some(self.expected)))?;
         replace_file(&self.temporary, &self.target)?;

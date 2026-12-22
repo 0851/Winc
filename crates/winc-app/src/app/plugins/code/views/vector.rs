@@ -32,6 +32,9 @@ impl Page {
             for a in node.attributes() {
                 if a.name() == "href" && !a.value().starts_with('#')
                     || a.value().split("url(").skip(1).any(|s| !s.starts_with('#'))
+                    || a.name().eq_ignore_ascii_case("filter")
+                    || (a.name().eq_ignore_ascii_case("style")
+                        && a.value().to_ascii_lowercase().contains("filter"))
                 {
                     return None;
                 }
@@ -69,5 +72,17 @@ impl Pages {
     /// 释放指定快照的全部矢量页。
     pub fn forget(&mut self, snapshot: u64) {
         self.0.retain(|(s, _, _)| *s != snapshot);
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn rejects_css_filter_attributes() {
+    for svg in [
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><g filter="blur(10px)"/></svg>"#,
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><g style="filter:blur(5px)"/></svg>"#,
+    ] {
+        let params = Json::object([("svg", Json::String(svg.into()))]);
+        assert!(Page::parse(&params).is_none(), "{svg}");
     }
 }

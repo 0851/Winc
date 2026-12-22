@@ -66,13 +66,50 @@ impl LanguageRequest {
     }
 }
 
-/// 方法是否由 Winc 负责：生命周期、取消与进度，以及文档的打开、修改、保存和关闭。
-fn owned_by_winc(method: &str) -> bool {
-    let last = method.rsplit('/').next().unwrap_or(method);
-    matches!(method, "initialize" | "initialized" | "shutdown" | "exit")
-        || method.starts_with("$/")
-        || last.starts_with("did")
-        || last.starts_with("willSave")
+/// 允许代码插件经 `winc/lspRequest` 转发的标准 LSP 方法白名单。
+fn allowed_lsp_method(method: &str) -> bool {
+    matches!(
+        method,
+        "textDocument/hover"
+            | "textDocument/definition"
+            | "textDocument/declaration"
+            | "textDocument/typeDefinition"
+            | "textDocument/implementation"
+            | "textDocument/references"
+            | "textDocument/documentHighlight"
+            | "textDocument/documentSymbol"
+            | "textDocument/codeAction"
+            | "textDocument/codeLens"
+            | "textDocument/documentLink"
+            | "textDocument/signatureHelp"
+            | "textDocument/completion"
+            | "textDocument/inlayHint"
+            | "textDocument/semanticTokens/full"
+            | "textDocument/semanticTokens/full/delta"
+            | "textDocument/semanticTokens/range"
+            | "textDocument/foldingRange"
+            | "textDocument/selectionRange"
+            | "textDocument/prepareCallHierarchy"
+            | "textDocument/prepareTypeHierarchy"
+            | "textDocument/diagnostic"
+            | "textDocument/formatting"
+            | "textDocument/rangeFormatting"
+            | "textDocument/onTypeFormatting"
+            | "textDocument/prepareRename"
+            | "textDocument/rename"
+            | "callHierarchy/incomingCalls"
+            | "callHierarchy/outgoingCalls"
+            | "typeHierarchy/supertypes"
+            | "typeHierarchy/subtypes"
+            | "workspace/symbol"
+            | "workspace/diagnostic"
+            | "codeAction/resolve"
+            | "completionItem/resolve"
+            | "inlayHint/resolve"
+            | "codeLens/resolve"
+            | "documentLink/resolve"
+            | "workspace/executeCommand"
+    )
 }
 
 /// 读取 `winc/lspServers` 的参数。
@@ -97,7 +134,7 @@ pub(super) fn forward(params: &Json) -> Result<Request, Reason> {
     let method = (params.get("method").and_then(Json::as_str))
         .filter(|method| !method.is_empty())
         .ok_or_else(|| bad("method"))?;
-    if method.len() > MAX_METHOD_BYTES || owned_by_winc(method) {
+    if method.len() > MAX_METHOD_BYTES || !allowed_lsp_method(method) {
         return Err(Reason::LspMethod(messages::clip(method, MAX_METHOD_BYTES)));
     }
     let fields = match params.get("params") {
@@ -203,8 +240,15 @@ impl App {
         let granted = process.edit_grant.as_ref().is_some_and(|(at, documents)| {
             *at <= received && at.elapsed() <= EDIT_WINDOW && documents.contains(&document)
         });
-        if method_name == "workspace/executeCommand" && !granted {
-            return Err(Failure::NoInteraction);
+        if method_name == "workspace/executeCommand" {
+            if !granted {
+                return Err(Failure::NoInteraction);
+            }
+            if let Some(process) =
+                (self.plugins.as_mut()).and_then(|p| p.code.running.get_mut(plugin))
+            {
+                process.edit_grant = None;
+            }
         }
         let servers = self.lsp_attached(document);
         let chosen = match &server {
@@ -214,7 +258,12 @@ impl App {
         let server = chosen
             .cloned()
             .ok_or(Failure::Params(Reason::NoLspServer))?;
-        let params = with_document_uri(params, &method_name, &server.uri).compact();
+        let params = with_document_uri(params, &method_name, &server.uri)
+            .ok_or(Failure::Params(Reason::BadParams {
+                method: REQUEST,
+                field: "params",
+            }))?
+            .compact();
         let Some(process) = (self.plugins.as_mut()).and_then(|p| p.code.running.get_mut(plugin))
         else {
             return Err(Failure::Changed);
@@ -444,9 +493,9 @@ impl App {
     }
 }
 
-/// 在参数 `params` 的 `textDocument` 中写入服务器识别文档所用的 `uri`。方法属于 `textDocument/`
-/// 或参数已有 `textDocument` 时才写入，缺少该字段时补上，其余字段不动。
-fn with_document_uri(Params(mut fields): Params, method: &str, uri: &str) -> Json {
+/// 在参数 `params` 的 `textDocument` 中写入服务器识别文档所用的 `uri`，并拒绝参数其余字段
+/// 中夹带的其他 `file:` URI（防止借 `winc/lspRequest` 探测或读取工作区外文件）。
+fn with_document_uri(Params(mut fields): Params, method: &str, uri: &str) -> Option<Json> {
     if method.starts_with("textDocument/") || fields.contains_key("textDocument") {
         let item = fields
             .entry("textDocument".to_owned())
@@ -455,5 +504,20 @@ fn with_document_uri(Params(mut fields): Params, method: &str, uri: &str) -> Jso
             item.insert("uri".to_owned(), Json::String(uri.to_owned()));
         }
     }
-    Json::Object(fields)
+    let value = Json::Object(fields);
+    if has_foreign_file_uri(&value, uri) {
+        return None;
+    }
+    Some(value)
+}
+
+pub(super) fn has_foreign_file_uri(value: &Json, allowed_uri: &str) -> bool {
+    match value {
+        Json::String(s) => s.len() >= 5 && s[..5].eq_ignore_ascii_case("file:") && s != allowed_uri,
+        Json::Array(items) => items
+            .iter()
+            .any(|item| has_foreign_file_uri(item, allowed_uri)),
+        Json::Object(map) => map.values().any(|v| has_foreign_file_uri(v, allowed_uri)),
+        _ => false,
+    }
 }

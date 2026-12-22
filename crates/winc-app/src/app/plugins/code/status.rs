@@ -155,13 +155,19 @@ impl App {
         })
     }
 
-    /// 序号为 `serial` 的文字项的悬停提示，没有提示时为 `None`。
+    /// 序号为 `serial` 的文字项的悬停提示，始终注明所属插件名称。
     pub(crate) fn code_status_tooltip(&self, serial: u64) -> Option<(Rect, String)> {
         let item = StatusItem::Plugin(serial);
         let rect = self.hits.status.iter().find(|(_, at)| *at == item)?.0;
-        let (_, entry) = self.code_status_entry(serial)?;
+        let (plugin, entry) = self.code_status_entry(serial)?;
+        let name = self.plugin_display_name(plugin);
         let tooltip = &entry.shown.tooltip;
-        (!tooltip.is_empty()).then(|| (rect, tooltip.clone()))
+        let text = if tooltip.is_empty() {
+            name
+        } else {
+            format!("{name}: {tooltip}")
+        };
+        Some((rect, text))
     }
 
     /// 点击了序号为 `serial` 的文字项：记下用户的操作并发出 `winc/statusClicked`。

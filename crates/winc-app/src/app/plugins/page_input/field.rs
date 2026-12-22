@@ -255,7 +255,9 @@ impl App {
         if matches!(key, Key::Named(NamedKey::Enter)) && !self.ime.field_preedit.is_empty() {
             return true;
         }
-        self.page_interaction(Some(doc));
+        if !matches!(key, Key::Named(NamedKey::Escape)) {
+            self.page_interaction(Some(doc));
+        }
         if self.ink_typing(doc) {
             match key {
                 Key::Named(NamedKey::Escape) => {

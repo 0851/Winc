@@ -154,6 +154,19 @@ impl App {
         for item in edit.documents {
             let given = winc_editor::shell::lsp_path(&key.root, &item.uri)?;
             let path = self.editor.document_path(&given);
+            let touches_git = path.components().any(|part| {
+                let name = part.as_os_str();
+                if cfg!(windows) {
+                    name.to_string_lossy()
+                        .trim_end_matches(['.', ' '])
+                        .eq_ignore_ascii_case(".git")
+                } else {
+                    name.eq_ignore_ascii_case(std::ffi::OsStr::new(".git"))
+                }
+            });
+            if !path.starts_with(&key.root) || touches_git {
+                return None;
+            }
             // 另一个窗口中打开的文件可能有未保存的修改，在本窗口中修改会产生两份不同的副本。
             if elsewhere(&item.uri)
                 || self.open_in_other_window(&path)

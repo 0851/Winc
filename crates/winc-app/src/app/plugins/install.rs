@@ -572,14 +572,24 @@ fn same_content(from: &Path, installed: &Path, downloaded: bool) -> bool {
 /// 把压缩包中目录前缀 `prefix` 之下的条目解压到 `into`，其他插件、来源中的其他文件和
 /// [`sources::zip_metadata`] 不解压。
 fn unpack(source: &Path, into: &Path, prefix: &str) -> Result<(), String> {
+    const MAX_ZIP_BYTES: u64 = 260 * 1024 * 1024;
+    let meta = fs::symlink_metadata(source).map_err(path_problem(source))?;
+    if !meta.is_file() || meta.len > MAX_ZIP_BYTES {
+        return Err(invalid());
+    }
     let bytes = fs::read(source).map_err(path_problem(source))?;
     unpack_bytes(&bytes, into, prefix)
 }
 
 /// 同 [`unpack`]，压缩包的内容 `bytes` 已在内存中。
 fn unpack_bytes(bytes: &[u8], into: &Path, prefix: &str) -> Result<(), String> {
+    const MAX_ENTRIES: usize = 10_000;
+    const MAX_FILE_BYTES: usize = 256 * 1024 * 1024;
+    const MAX_TOTAL_BYTES: usize = 512 * 1024 * 1024;
+
     let zip = Archive::open(bytes).map_err(|_| invalid())?;
     let mut seen = std::collections::BTreeSet::new();
+    let mut total = 0usize;
     for (index, name) in zip.names().enumerate() {
         let Some(name) = name.strip_prefix(prefix).filter(|name| !name.is_empty()) else {
             continue;
@@ -591,13 +601,20 @@ fn unpack_bytes(bytes: &[u8], into: &Path, prefix: &str) -> Result<(), String> {
         let name = name.strip_suffix('/').unwrap_or(name);
         let path = relative_path(name)
             .ok_or_else(|| t!("settings-plugin-entry-name", path = shown_name(name)))?;
-        if !seen.insert(name.to_lowercase()) {
+        if seen.len() >= MAX_ENTRIES || !seen.insert(name.to_lowercase()) {
             return Err(invalid());
         }
         let dest = into.join(path);
         if file {
-            if zip.regular_size(index).is_none() {
+            let Some(size) = zip.regular_size(index) else {
                 return Err(t!("settings-plugin-entry-link", path = shown_name(name)));
+            };
+            if size > MAX_FILE_BYTES
+                || total
+                    .checked_add(size)
+                    .is_none_or(|sum| sum > MAX_TOTAL_BYTES)
+            {
+                return Err(invalid());
             }
             if let Some(parent) = dest.parent() {
                 fs::create_dir_all(parent).map_err(io_problem)?;
@@ -606,6 +623,10 @@ fn unpack_bytes(bytes: &[u8], into: &Path, prefix: &str) -> Result<(), String> {
                 .read_at(index)
                 .ok_or_else(invalid)?
                 .map_err(|_| invalid())?;
+            if bytes.len() != size {
+                return Err(invalid());
+            }
+            total += size;
             fs::create_new(&dest, &bytes).map_err(io_problem)?;
             if zip.is_executable(index) {
                 make_executable(&dest).map_err(io_problem)?;
@@ -844,7 +865,13 @@ impl App {
                     && plugin
                         .git_source
                         .as_ref()
-                        .is_some_and(|next| self.same_plugin_origin(&plugin.id, next)) =>
+                        .is_some_and(|next| self.same_plugin_origin(&plugin.id, next))
+                    && plugin.binary.as_ref().is_none_or(|binary| {
+                        plugin.old.as_ref().is_some_and(|(old_dir, _)| {
+                            binaries::installed_digest(old_dir).as_deref()
+                                == Some(binary.sha256.as_str())
+                        })
+                    }) =>
             {
                 self.install_plugin(plugin);
             }
@@ -921,6 +948,17 @@ impl App {
                 if sequenced && !shown {
                     self.next_plugin_update();
                 }
+            }
+            Ok(plugin) if plugin.binary.is_some() => {
+                let message = plugin.name.clone();
+                let detail = plugin.download_line().unwrap_or_default();
+                let buttons = vec![
+                    AlertButton::new(t!("settings-plugin-install")),
+                    AlertButton::cancel(t!("common-cancel")),
+                ];
+                self.show_alert(&message, &detail, buttons, None, move |index, _| {
+                    (index == 0).then(|| UserEvent::PluginReplace(Box::new(plugin.clone())))
+                });
             }
             Ok(plugin) => self.install_plugin(plugin),
             Err(error) => self.plugin_operation(Err(error)),

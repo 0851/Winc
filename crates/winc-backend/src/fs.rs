@@ -14,7 +14,7 @@ mod save;
 #[cfg(test)]
 mod tests;
 
-pub use bounded::FileAccess;
+pub use bounded::{FileAccess, save_bounded};
 pub use change::{
     Destination, copy, copy_symlink, copy_watched, create_dir, create_dir_all, create_new,
     remove_all, remove_file, rename, set_mode, write,

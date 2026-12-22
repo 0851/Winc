@@ -147,7 +147,7 @@ impl SaveJob {
                     changed = found;
                     Err(io::Error::other(t!("editor-original-changed")))
                 } else {
-                    write_rope(&self.target, rope, format, self.private, None, |_| {}).map(
+                    write_rope(&self.target, rope, format, self.private, None, None, |_| {}).map(
                         |(written, remote)| Written {
                             remote,
                             fresh: None,
@@ -295,7 +295,7 @@ pub(in crate::document) fn write_atomic(
     private: bool,
     write: impl FnOnce(&mut dyn Write) -> io::Result<()>,
 ) -> io::Result<(Metadata, Option<PathBuf>)> {
-    write_checked(path, bom, in_memory, private, None, write)
+    write_checked(path, bom, in_memory, private, None, None, write)
 }
 
 fn write_checked(
@@ -304,10 +304,16 @@ fn write_checked(
     in_memory: bool,
     private: bool,
     expected: Option<&Option<Metadata>>,
+    bounded: Option<(&Path, bool)>,
     write: impl FnOnce(&mut dyn Write) -> io::Result<()>,
 ) -> io::Result<(Metadata, Option<PathBuf>)> {
     with_save_options(path, bom, in_memory, private, expected, |options| {
-        winc_backend::fs::save_resolved(path, options, write)
+        if let Some((root, allow_git)) = bounded {
+            winc_backend::fs::save_bounded(path, root, allow_git, options, write)
+                .map(|metadata| (metadata, None))
+        } else {
+            winc_backend::fs::save_resolved(path, options, write)
+        }
     })
 }
 
@@ -349,6 +355,7 @@ pub(super) fn write_rope(
     format: &SaveFormat,
     private: bool,
     expected: Option<&Option<Metadata>>,
+    bounded: Option<(&Path, bool)>,
     mut observe: impl FnMut(&[u8]),
 ) -> io::Result<(Metadata, Option<PathBuf>)> {
     let encoding = format.encoding;
@@ -359,6 +366,7 @@ pub(super) fn write_rope(
             true,
             private,
             expected,
+            bounded,
             |out| {
                 observe(encoding.bom());
                 for chunk in rope.chunks() {
@@ -371,7 +379,7 @@ pub(super) fn write_rope(
     }
     let encoded = format.encode(&rope.to_string())?;
     let bytes = format.payload(&encoded);
-    write_checked(target, false, true, private, expected, |out| {
+    write_checked(target, false, true, private, expected, bounded, |out| {
         out.write_all(bytes)?;
         observe(bytes);
         Ok(())
@@ -400,6 +408,7 @@ impl SaveFormat {
     pub fn stage_text_copy(
         &self,
         path: &Path,
+        root: &Path,
         text: &str,
         private: bool,
         expected: Metadata,
@@ -417,7 +426,7 @@ impl SaveFormat {
             true,
             private,
             Some(&Some(expected)),
-            |options| StagedSave::prepare(path, options, |out| out.write_all(bytes)),
+            |options| StagedSave::prepare_bounded(path, root, options, |out| out.write_all(bytes)),
         )
     }
 }

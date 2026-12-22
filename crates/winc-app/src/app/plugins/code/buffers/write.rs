@@ -80,7 +80,7 @@ pub(super) struct Resolved {
     pub(super) path: PathBuf,
     disk: Disk,
     opened: Option<(DocumentId, u64)>,
-    version: Option<Metadata>,
+    pub(super) version: Option<Metadata>,
     digest: Option<[u8; 32]>,
     diff: Option<Diff>,
 }
@@ -689,7 +689,7 @@ impl App {
                             let format = format.ok_or_else(host::lost)?;
                             let version = resolved.version.ok_or_else(changed)?;
                             let staged = format
-                                .stage_text_copy(&resolved.path, &text, private, version)
+                                .stage_text_copy(&resolved.path, &root, &text, private, version)
                                 .map_err(|e| write_error(&path, &e))?;
                             resolved.disk = Disk::Staged(staged, private);
                         }
@@ -930,15 +930,25 @@ impl App {
         if private && !self.check_user_config_encoding(format.encoding()) {
             return Err(not_text(&key));
         }
+        let root = self.editor.root().ok_or_else(host::lost)?.to_owned();
+        let allow_git = written.is_none();
         let doc = self.editor.document_mut(id).ok_or_else(host::lost)?;
         // UTF-8 直接复用后台的文字摘要。其他编码在写出时计算摘要，避免再次编码整份文档。
         let mut encoded = (written.is_some() && format.encoding() != winc_editor::Encoding::Utf8)
             .then(Sha256::new);
-        doc.save_transaction_with_format(edit, &new, private, format, version, |bytes| {
-            if let Some(hash) = &mut encoded {
-                hash.update(bytes);
-            }
-        })
+        doc.save_transaction_with_format(
+            edit,
+            &new,
+            private,
+            format,
+            version,
+            (&root, allow_git),
+            |bytes| {
+                if let Some(hash) = &mut encoded {
+                    hash.update(bytes);
+                }
+            },
+        )
         .map_err(|error| {
             if error.kind() == io::ErrorKind::AlreadyExists {
                 return changed();

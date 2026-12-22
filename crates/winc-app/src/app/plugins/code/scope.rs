@@ -31,6 +31,28 @@ pub(super) fn inside(path: &Path, dir: &Path) -> bool {
     path.starts_with(dir) && !path.components().any(|part| part == Component::ParentDir)
 }
 
+/// 仅拥有文件访问权限的插件可以读取未命名缓冲区。
+pub(super) fn untitled_permitted(grants: &[Permission]) -> bool {
+    grants.contains(&Permission::AllFiles) || grants.contains(&Permission::WorkspaceFiles)
+}
+
+/// 按插件已批准的文件权限决定路径是否可见。
+pub(super) fn path_visible<'a>(
+    grants: &[Permission],
+    folder: Option<&Path>,
+    path: Option<&'a Path>,
+) -> Option<&'a Path> {
+    let path = path?;
+    if grants.contains(&Permission::AllFiles)
+        || (grants.contains(&Permission::WorkspaceFiles)
+            && folder.is_some_and(|dir| inside(path, dir)))
+    {
+        Some(path)
+    } else {
+        None
+    }
+}
+
 /// 仅复用与文档内容来源一致的核对结果。
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct Identity {
@@ -95,7 +117,7 @@ impl Check {
     ) -> Option<bool> {
         let Some(path) = doc.path.as_deref() else {
             *slot = None;
-            return Some(true);
+            return Some(untitled_permitted(grants));
         };
         let stamp = doc.disk_stamp();
         if slot.as_ref().is_some_and(|check| {

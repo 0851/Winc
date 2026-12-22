@@ -566,3 +566,97 @@ fn choose_file_cancel_does_not_grant_interaction() {
     );
     assert!(!app.code_user_file("acme.a", &chosen));
 }
+
+#[test]
+fn red_team_hardening_guards() {
+    assert!(crate::system::openable_url("https://example.com/path"));
+    assert!(!crate::system::openable_url("http:foo"));
+    assert!(!crate::system::openable_url("https://example.com/\"bad"));
+    assert!(!crate::system::openable_url(
+        "mailto:a@b.com?attach=/etc/passwd"
+    ));
+
+    let bad_method = Json::object([
+        ("document", Json::Number(1.0)),
+        ("revision", Json::Number(1.0)),
+        ("method", Json::String("rust-analyzer/runSingle".into())),
+    ]);
+    assert!(language::forward(&bad_method).is_err());
+
+    let foreign = Json::object([(
+        "item",
+        Json::object([("uri", Json::String("file:///etc/passwd".into()))]),
+    )]);
+    assert!(language::has_foreign_file_uri(
+        &foreign,
+        "file:///work/a.rs"
+    ));
+    assert!(!language::has_foreign_file_uri(
+        &Json::object([("uri", Json::String("file:///work/a.rs".into()))]),
+        "file:///work/a.rs"
+    ));
+
+    // completion additionalEdits: 允许单行导入插入，拒绝跨行删除与超长注入。
+    let doc = ropey::Rope::from_str("line1\nline2\nline3\n");
+    let ok_reply = r#"{"result":{"items":[{"label":"foo","additionalEdits":[{"range":{"start":{"line":1,"column":1},"end":{"line":1,"column":1}},"text":"use a;\n"}]}]}}"#;
+    let parsed = completion::parse_reply(ok_reply, &doc, (0, 0..0)).unwrap();
+    assert_eq!(parsed.reply.items.len(), 1);
+    let multiline_del = r#"{"result":{"items":[{"label":"bad","additionalEdits":[{"range":{"start":{"line":1,"column":1},"end":{"line":3,"column":1}},"text":""}]}]}}"#;
+    let parsed = completion::parse_reply(multiline_del, &doc, (0, 0..0)).unwrap();
+    assert_eq!(parsed.reply.items.len(), 0);
+    assert_eq!(parsed.field, Some("additionalEdits"));
+    let big_insert = format!(
+        r#"{{"result":{{"items":[{{"label":"big","additionalEdits":[{{"range":{{"start":{{"line":1,"column":1}},"end":{{"line":1,"column":1}}}},"text":"{}"}}]}}]}}}}"#,
+        "x".repeat(5000)
+    );
+    let parsed = completion::parse_reply(&big_insert, &doc, (0, 0..0)).unwrap();
+    assert_eq!(parsed.reply.items.len(), 0);
+    assert_eq!(parsed.field, Some("additionalEdits"));
+
+    // scope: 无文件权限的插件不可见未命名缓冲区和外部路径。
+    let root = Path::new("/work");
+    assert!(!scope::untitled_permitted(&[]));
+    assert!(scope::untitled_permitted(&[Permission::WorkspaceFiles]));
+    assert_eq!(
+        scope::path_visible(&[], Some(root), Some(Path::new("/work/a.rs"))),
+        None
+    );
+    assert_eq!(
+        scope::path_visible(
+            &[Permission::WorkspaceFiles],
+            Some(root),
+            Some(Path::new("/work/a.rs"))
+        ),
+        Some(Path::new("/work/a.rs"))
+    );
+    assert_eq!(
+        scope::path_visible(
+            &[Permission::WorkspaceFiles],
+            Some(root),
+            Some(Path::new("/etc/passwd"))
+        ),
+        None
+    );
+
+    // ReplyQueue: 超过 REPLY_BYTES 的后续普通 Ok 应答被降级为 BUSY，page_save 与首条保留。
+    let queue = ReplyQueue::default();
+    let make = |token, page_save, len| Reply {
+        page_save,
+        token,
+        generation: 1,
+        receipt: Receipt::default(),
+        id: Json::Number(token as f64),
+        method: "winc/readFile",
+        result: Ok(Payload::File(Json::object([(
+            "text",
+            Json::String("a".repeat(len)),
+        )]))),
+    };
+    queue.push(make(1, false, REPLY_BYTES / 2));
+    queue.push(make(2, false, REPLY_BYTES));
+    queue.push(make(3, true, REPLY_BYTES));
+    let done = queue.queue.lock().unwrap();
+    assert!(done[0].result.is_ok());
+    assert!(matches!(&done[1].result, Err((code, _)) if *code == BUSY));
+    assert!(done[2].result.is_ok());
+}

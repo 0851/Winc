@@ -5,8 +5,9 @@ use std::io;
 use std::path::{Component, Path, PathBuf};
 
 /// 在文件操作结束前保留目录句柄。
-pub(super) struct Anchor {
-    pub(super) path: PathBuf,
+#[derive(Debug)]
+pub(in crate::fs) struct Anchor {
+    pub(in crate::fs) path: PathBuf,
     #[cfg(unix)]
     parent: File,
     #[cfg(unix)]
@@ -22,7 +23,7 @@ impl Anchor {
     /// # Errors
     ///
     /// 父目录已被替换或无法取得目录信息时拒绝发布。
-    pub(super) fn check_parent(&self, target: &Path) -> io::Result<()> {
+    pub(in crate::fs) fn check_parent(&self, target: &Path) -> io::Result<()> {
         use std::os::unix::fs::MetadataExt;
         let parent = target.parent().ok_or(io::ErrorKind::InvalidInput)?;
         let current = std::fs::symlink_metadata(parent)?;
@@ -100,7 +101,7 @@ impl Anchor {
 
     /// 在已固定的父目录描述符内原子替换目标文件。
     #[allow(unsafe_code)]
-    pub(super) fn replace(&self, tmp: &Path) -> io::Result<()> {
+    pub(in crate::fs) fn replace(&self, tmp: &Path) -> io::Result<()> {
         use std::ffi::CString;
         use std::os::fd::AsRawFd;
         use std::os::unix::ffi::OsStrExt;
@@ -115,11 +116,25 @@ impl Anchor {
             Err(io::Error::last_os_error())
         }
     }
+
+    /// 在已固定的父目录描述符内删除目标文件。
+    #[allow(unsafe_code)]
+    pub(super) fn unlink(&self) -> io::Result<()> {
+        use std::os::fd::AsRawFd;
+        let dir_fd = self.parent.as_raw_fd();
+        // SAFETY: `dir_fd` 是有效的目录描述符，`self.name` 是以 NUL 结尾的有效 C 字符串。
+        let rc = unsafe { libc::unlinkat(dir_fd, self.name.as_ptr(), 0) };
+        if rc == 0 {
+            Ok(())
+        } else {
+            Err(io::Error::last_os_error())
+        }
+    }
 }
 
 /// 比较路径前缀；Windows 上统一普通盘符/UNC 与 verbatim 前缀并忽略普通段大小写。
 #[cfg(windows)]
-fn normalized_components(path: &Path) -> Vec<String> {
+pub(super) fn normalized_components(path: &Path) -> Vec<String> {
     use std::path::Prefix;
     let mut out = Vec::new();
     for component in path.components() {
@@ -146,7 +161,7 @@ fn normalized_components(path: &Path) -> Vec<String> {
     out
 }
 
-pub(super) fn starts_with_root(path: &Path, root: &Path) -> bool {
+pub(in crate::fs) fn starts_with_root(path: &Path, root: &Path) -> bool {
     #[cfg(windows)]
     {
         let p = normalized_components(path);
@@ -159,7 +174,7 @@ pub(super) fn starts_with_root(path: &Path, root: &Path) -> bool {
     }
 }
 
-pub(super) fn same_path(a: &Path, b: &Path) -> bool {
+pub(in crate::fs) fn same_path(a: &Path, b: &Path) -> bool {
     #[cfg(windows)]
     {
         normalized_components(a) == normalized_components(b)
@@ -284,7 +299,7 @@ fn directory(file: &File) -> io::Result<PathBuf> {
 ///
 /// 目录无法打开或已被替换为链接时返回错误。
 #[cfg(unix)]
-pub(super) fn pin(target: &Path) -> io::Result<Anchor> {
+pub(in crate::fs) fn pin(target: &Path) -> io::Result<Anchor> {
     use std::os::unix::fs::OpenOptionsExt;
     let name = target.file_name().ok_or(io::ErrorKind::InvalidInput)?;
     let parent = target.parent().ok_or(io::ErrorKind::InvalidInput)?;
@@ -393,6 +408,66 @@ fn publish_new_file_preserves_existing_and_rejects_dangling_write() {
         cancelled: &|| false,
     };
     assert!(access.check_local_write(&dangling, &[]).is_err());
+    let git_cfg = base.join(".git").join("config");
+    std::fs::create_dir_all(git_cfg.parent().unwrap()).unwrap();
+    assert_eq!(
+        access.check_local_write(&git_cfg, &[]).unwrap_err().kind(),
+        io::ErrorKind::PermissionDenied
+    );
+    let nested = base.join("a").join("b").join("new.txt");
+    let created = super::save_bounded(
+        &nested,
+        &base,
+        false,
+        &super::SaveOptions {
+            in_memory: true,
+            expected: Some(&None),
+            ..Default::default()
+        },
+        |out| out.write_all(b"bounded"),
+    )
+    .unwrap();
+    assert_eq!(std::fs::read(&nested).unwrap(), b"bounded");
+    let outside = base.with_file_name(format!("winc-pub-out-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&outside);
+    std::fs::create_dir_all(&outside).unwrap();
+    let esc_link = base.join("esc");
+    std::os::unix::fs::symlink(&outside, &esc_link).unwrap();
+    assert!(matches!(
+        super::save_bounded(
+            &esc_link.join("x"),
+            &base,
+            false,
+            &super::SaveOptions::default(),
+            |out| out.write_all(b"x"),
+        ),
+        Err(super::SaveError::Io(e)) if e.kind() == io::ErrorKind::PermissionDenied
+    ));
+    assert!(matches!(
+        super::save_bounded(
+            &git_cfg,
+            &base,
+            false,
+            &super::SaveOptions::default(),
+            |out| out.write_all(b"x"),
+        ),
+        Err(super::SaveError::Io(e)) if e.kind() == io::ErrorKind::PermissionDenied
+    ));
+    let stale = super::Metadata {
+        len: created.len + 1,
+        ..created
+    };
+    assert_eq!(
+        access
+            .remove_file_checked(&nested, Some(stale))
+            .unwrap_err()
+            .kind(),
+        io::ErrorKind::AlreadyExists
+    );
+    assert!(nested.exists());
+    access.remove_file_checked(&nested, Some(created)).unwrap();
+    assert!(!nested.exists());
+    std::fs::remove_dir_all(&outside).unwrap();
     std::fs::remove_dir_all(base).unwrap();
 }
 
@@ -402,10 +477,11 @@ fn publish_new_file_preserves_existing_and_rejects_dangling_write() {
 ///
 /// 无法锁定目录或遇到符号链接/挂载点时拒绝访问。
 #[cfg(windows)]
-pub(super) fn pin(target: &Path, root: &Path) -> io::Result<Anchor> {
+pub(in crate::fs) fn pin(target: &Path, root: &Path) -> io::Result<Anchor> {
     use std::os::windows::fs::OpenOptionsExt;
     use windows_sys::Win32::Storage::FileSystem::{
-        FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_READ, FILE_SHARE_WRITE,
+        FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_LIST_DIRECTORY,
+        FILE_SHARE_READ, FILE_SHARE_WRITE,
     };
 
     let target_parent = target.parent().ok_or(io::ErrorKind::InvalidInput)?;
@@ -416,9 +492,9 @@ pub(super) fn pin(target: &Path, root: &Path) -> io::Result<Anchor> {
     let root_count = normalized_components(root).len();
     let mut path = root.to_path_buf();
     let open_dir = |dir: &Path| -> io::Result<File> {
-        // 共享读与写、仅禁止删除，避免因并发元数据访问触发 `ERROR_SHARING_VIOLATION`。
+        // 请求 `FILE_LIST_DIRECTORY` 使 NT 内核实际执行共享模式检查；共享读写、仅禁删除。
         let handle = OpenOptions::new()
-            .access_mode(0)
+            .access_mode(FILE_LIST_DIRECTORY)
             .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
             .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
             .open(dir)?;

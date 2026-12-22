@@ -23,6 +23,12 @@ pub(in crate::app) const MAX_SENT: usize = 2000;
 pub(in crate::app) const MAX_REPLY: usize = 256 << 10;
 /// 一个候选的 `additionalEdits` 的项数上限。
 pub(in crate::app) const MAX_EDITS: usize = 16;
+/// 一个候选的 `additionalEdits` 累计最多删除的字符数。
+const MAX_ADDITIONAL_DELETE: usize = 256;
+/// 一个候选的 `additionalEdits` 累计最多插入的字节数。
+const MAX_ADDITIONAL_BYTES: usize = 4096;
+/// 候选 `insertText` 或 `documentation` 的字节数上限。
+const MAX_INSERT_BYTES: usize = 16 << 10;
 /// 插件应答补全请求的时限。
 pub(in crate::app) const TIMEOUT: Duration = Duration::from_millis(1000);
 /// 转换模式下插件应答的时限。
@@ -195,14 +201,28 @@ fn entry(item: &Json, text: &Rope, (head, word): (usize, &Word)) -> Result<Entry
     let additional = additional_edits(item.get("additionalEdits"), text)
         .filter(|edits| no_overlap(edits, range.as_ref().unwrap_or(word)))
         .ok_or("additionalEdits")?;
+    let documentation = optional_text(item, "documentation")?;
+    if documentation
+        .as_ref()
+        .is_some_and(|text| text.len() > MAX_INSERT_BYTES)
+    {
+        return Err("documentation");
+    }
+    let insert_text = optional_text(item, "insertText")?;
+    if insert_text
+        .as_ref()
+        .is_some_and(|text| text.len() > MAX_INSERT_BYTES)
+    {
+        return Err("insertText");
+    }
     Ok(Entry {
-        label: label.to_owned(),
+        label: messages::plain(label, 256, false),
         kind,
-        detail: optional_text(item, "detail")?,
-        documentation: optional_text(item, "documentation")?,
+        detail: optional_text(item, "detail")?.map(|s| messages::plain(&s, 256, false)),
+        documentation,
         filter_text: optional_text(item, "filterText")?,
         sort_text: optional_text(item, "sortText")?,
-        insert_text: optional_text(item, "insertText")?,
+        insert_text,
         snippet,
         range,
         additional,
@@ -225,18 +245,35 @@ fn range_in(value: &Json, text: &Rope) -> Option<Range<usize>> {
     (start <= end).then_some(start..end)
 }
 
-/// 读取 `additionalEdits`：没有时为空。不是 `{range, text}` 的数组或超过 [`MAX_EDITS`] 项时为
-/// `None`。
+/// 读取 `additionalEdits`：没有时为空。不是 `{range, text}` 的数组、超过数量或体量上限、
+/// 包含跨行删除或 NUL 字符时为 `None`。
 fn additional_edits(value: Option<&Json>, text: &Rope) -> Option<Vec<(Range<usize>, String)>> {
     let list = match value {
         None | Some(Json::Null) => return Some(Vec::new()),
         Some(Json::Array(list)) if list.len() <= MAX_EDITS => list,
         Some(_) => return None,
     };
+    let mut deleted = 0usize;
+    let mut inserted = 0usize;
     (list.iter())
         .map(|edit| {
             let range = range_in(edit.get("range")?, text)?;
-            Some((range, edit.get("text")?.as_str()?.to_owned()))
+            if text.char_to_line(range.start) != text.char_to_line(range.end) {
+                return None;
+            }
+            deleted = deleted.checked_add(range.end - range.start)?;
+            if deleted > MAX_ADDITIONAL_DELETE {
+                return None;
+            }
+            let edit_text = edit.get("text")?.as_str()?;
+            if edit_text.contains('\0') {
+                return None;
+            }
+            inserted = inserted.checked_add(edit_text.len())?;
+            if inserted > MAX_ADDITIONAL_BYTES {
+                return None;
+            }
+            Some((range, edit_text.to_owned()))
         })
         .collect()
 }

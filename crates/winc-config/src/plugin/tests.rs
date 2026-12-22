@@ -614,6 +614,10 @@ fn hardened_main_manifest_and_activation() {
         r"https://evil.com\\@github.com/a.zip",
         "https://user:pass@github.com/a.zip",
         "https:///missing-host",
+        "https://127.0.0.1/a.zip",
+        "https://[::1]/a.zip",
+        "https://localhost/a.zip",
+        "https://169.254.169.254/a.zip",
     ] {
         let bin = format!(
             r#","binaries":{{"macos-arm64":{{"url":"{bad_url}","sha256":"{sha}","size":10}}}}"#

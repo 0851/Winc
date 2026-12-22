@@ -1,6 +1,12 @@
 use std::sync::Arc;
 
-use fancy_regex::{Captures, Regex};
+use fancy_regex::{Captures, Regex, RegexBuilder};
+
+const MAX_REGEX_BYTES: usize = 256;
+const MAX_FORMAT_BYTES: usize = 1024;
+const MAX_OUTPUT_BYTES: usize = 1 << 20;
+const REGEX_BACKTRACK_LIMIT: usize = 10_000;
+const REGEX_SIZE_LIMIT: usize = 256 << 10;
 
 /// 在变量求值或离开制表位时执行的正则替换。
 #[derive(Clone, Debug)]
@@ -37,13 +43,20 @@ enum Case {
 
 impl Transform {
     pub(super) fn new(regex: &str, format: &str, flags: &str) -> Option<Self> {
-        let modes: String = flags.chars().filter(|&ch| ch != 'g').collect();
-        let regex = if modes.is_empty() {
-            Regex::new(regex)
-        } else {
-            Regex::new(&format!("(?{modes}){regex}"))
+        if regex.len() > MAX_REGEX_BYTES || format.len() > MAX_FORMAT_BYTES {
+            return None;
         }
-        .ok()?;
+        let modes: String = flags.chars().filter(|&ch| ch != 'g').collect();
+        let pattern = if modes.is_empty() {
+            regex.to_owned()
+        } else {
+            format!("(?{modes}){regex}")
+        };
+        let regex = RegexBuilder::new(&pattern)
+            .backtrack_limit(REGEX_BACKTRACK_LIMIT)
+            .delegate_size_limit(REGEX_SIZE_LIMIT)
+            .build()
+            .ok()?;
         Some(Self(Arc::new(Replacement {
             regex,
             format: Format::parse(format),
@@ -51,8 +64,13 @@ impl Transform {
         })))
     }
 
-    /// 对 `value` 执行替换并返回结果。
+    /// 对 `value` 执行替换并返回结果（默认上限 1 MiB）。
     pub fn apply(&self, value: &str) -> String {
+        self.apply_bounded(value, MAX_OUTPUT_BYTES)
+    }
+
+    /// 对 `value` 执行有界替换，输出达到 `max_bytes` 时立即截断并返回。
+    pub fn apply_bounded(&self, value: &str, max_bytes: usize) -> String {
         let Replacement {
             regex,
             format,
@@ -61,32 +79,87 @@ impl Transform {
         let render = |caps: Option<&Captures<'_, str>>| {
             let mut text = String::new();
             for piece in format {
+                if text.len() >= max_bytes {
+                    break;
+                }
                 match piece {
-                    Format::Text(s) => text.push_str(s),
+                    Format::Text(s) => push_bounded(&mut text, s, max_bytes),
                     Format::Capture(group, modifier) => {
                         let value = caps
                             .and_then(|caps| caps.get(*group))
                             .map_or("", |m| m.as_str());
-                        modifier.write(value, &mut text);
+                        let mut piece_text = String::new();
+                        modifier.write(value, &mut piece_text);
+                        push_bounded(&mut text, &piece_text, max_bytes);
                     }
                 }
             }
             text
         };
-        match regex.try_replacen(value, usize::from(!global), |caps: &Captures<'_, str>| {
-            render(Some(caps))
-        }) {
-            Ok(std::borrow::Cow::Borrowed(_))
-                if format.iter().any(|part| {
-                    matches!(part, Format::Capture(_, Modifier::Conditional(_, Some(s))) if !s.is_empty())
-                }) =>
-            {
-                render(None)
+        let mut out = String::new();
+        let mut pos = 0;
+        let mut matched = false;
+        while pos <= value.len() && out.len() < max_bytes {
+            let Ok(Some(caps)) = regex.captures_from_pos(value, pos) else {
+                break;
+            };
+            let Some(m) = caps.get(0) else {
+                break;
+            };
+            matched = true;
+            push_bounded(&mut out, &value[pos..m.start()], max_bytes);
+            if out.len() < max_bytes {
+                push_bounded(&mut out, &render(Some(&caps)), max_bytes);
             }
-            Ok(text) => text.into_owned(),
-            Err(_) => value.into(),
+            if !*global {
+                pos = m.end();
+                break;
+            }
+            if m.start() == m.end() {
+                let Some(ch) = value[m.end()..].chars().next() else {
+                    pos = value.len();
+                    break;
+                };
+                push_bounded(
+                    &mut out,
+                    &value[m.end()..m.end() + ch.len_utf8()],
+                    max_bytes,
+                );
+                pos = m.end() + ch.len_utf8();
+            } else {
+                pos = m.end();
+            }
         }
+        if !matched {
+            if format.iter().any(|part| {
+                matches!(part, Format::Capture(_, Modifier::Conditional(_, Some(s))) if !s.is_empty())
+            }) {
+                return render(None);
+            }
+            push_bounded(&mut out, value, max_bytes);
+            return out;
+        }
+        if pos < value.len() && out.len() < max_bytes {
+            push_bounded(&mut out, &value[pos..], max_bytes);
+        }
+        out
     }
+}
+
+fn push_bounded(out: &mut String, slice: &str, max_bytes: usize) {
+    let room = max_bytes.saturating_sub(out.len());
+    if room == 0 {
+        return;
+    }
+    if slice.len() <= room {
+        out.push_str(slice);
+        return;
+    }
+    let mut end = room;
+    while !slice.is_char_boundary(end) {
+        end -= 1;
+    }
+    out.push_str(&slice[..end]);
 }
 
 impl Format {
@@ -233,4 +306,15 @@ fn until(rest: &mut &str, end: char) -> Option<String> {
         }
     }
     Some(text)
+}
+
+#[cfg(test)]
+#[test]
+fn apply_bounded_caps_global_expansion_and_handles_zero_len_matches() {
+    let t = Transform::new("a", "xxxxxxxxxxxxxxxxxxxx", "g").unwrap();
+    let out = t.apply_bounded(&"a".repeat(200), 64);
+    assert_eq!(out.len(), 64);
+    let zero = Transform::new("", "y", "g").unwrap();
+    let out = zero.apply_bounded("abc", 5);
+    assert!(out.len() <= 5);
 }

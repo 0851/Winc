@@ -47,30 +47,49 @@ impl App {
             return;
         };
         let doc = &self.editor.documents[index];
-        let (path, remote) = file_fields(doc.path.as_deref());
-        let params = Json::object([
-            ("document", Json::Number(id.0 as f64)),
-            ("revision", Json::Number(revision as f64)),
-            ("path", path),
-            ("remote", remote),
-            (
-                "language",
-                Json::String(doc.highlighter.language().id.to_owned()),
-            ),
-        ]);
-        let body: Arc<str> = messages::notification("winc/documentSaved", params).into();
+        let folder = self.editor.root();
+        let make_saved = |shown_path: Option<&Path>| -> Arc<str> {
+            let (path, remote) = file_fields(shown_path);
+            let params = Json::object([
+                ("document", Json::Number(id.0 as f64)),
+                ("revision", Json::Number(revision as f64)),
+                ("path", path),
+                ("remote", remote),
+                (
+                    "language",
+                    Json::String(doc.highlighter.language().id.to_owned()),
+                ),
+            ]);
+            messages::notification("winc/documentSaved", params).into()
+        };
+        let mut full: Option<Arc<str>> = None;
+        let mut redacted: Option<Arc<str>> = None;
+        let active_code = &plugins.active.code;
         let code = &mut plugins.code;
         for (plugin, process) in &mut code.running {
-            if live(process) {
-                code.documents.saved(
-                    plugin,
-                    process,
-                    (doc, index),
-                    (revision, snapshot),
-                    &code.source,
-                    Arc::clone(&body),
-                );
+            if !live(process) {
+                continue;
             }
+            let grants = active_code
+                .get(plugin.as_str())
+                .map_or(&[][..], |c| &c.grants);
+            let visible = scope::path_visible(grants, folder, doc.path.as_deref());
+            if doc.path.is_some() && visible.is_none() && !process.followed.contains_key(&id) {
+                continue;
+            }
+            let body = if visible.is_some() {
+                full.get_or_insert_with(|| make_saved(doc.path.as_deref()))
+            } else {
+                redacted.get_or_insert_with(|| make_saved(None))
+            };
+            code.documents.saved(
+                plugin,
+                process,
+                (doc, index),
+                (revision, snapshot),
+                &code.source,
+                Arc::clone(body),
+            );
         }
     }
 
@@ -85,31 +104,81 @@ impl App {
         }
         let active = self.editor.active();
         let doc = active.filter(|doc| text_document(doc));
+        let pages = &plugins.pages;
         let page = active
             .filter(|d| d.reading == Some(winc_editor::Reading::Page))
-            .and_then(|d| plugins.pages.get(d.id));
-        let key = doc
-            .map(|doc| (doc.id, doc.path.as_deref(), doc.highlighter.language().id))
-            .or_else(|| page.map(|p| (p.doc, p.file.as_deref(), "")));
-        let mut body: Option<Arc<str>> = None;
-        for process in plugins.code.running.values_mut().filter(|p| live(p)) {
+            .and_then(|d| pages.get(d.id));
+        let page_path = page.and_then(|p| {
+            p.preview
+                .as_ref()
+                .and_then(|source| source.path.as_deref())
+                .or(p.file.as_deref())
+        });
+        let folder = self.editor.root();
+        let active_code = &plugins.active.code;
+        let running = &mut plugins.code.running;
+        let mut full_body: Option<Arc<str>> = None;
+        let mut redacted_body: Option<Arc<str>> = None;
+        for (plugin, process) in running.iter_mut().filter(|(_, p)| live(p)) {
+            let grants = active_code
+                .get(plugin.as_str())
+                .map_or(&[][..], |c| &c.grants);
+            let visible = if let Some(doc) = doc {
+                scope::path_visible(grants, folder, doc.path.as_deref())
+            } else if let Some(page) = page {
+                if page.plugin == *plugin {
+                    page_path
+                } else {
+                    scope::path_visible(grants, folder, page_path)
+                }
+            } else {
+                None
+            };
+            let key = doc
+                .map(|doc| (doc.id, visible, doc.highlighter.language().id))
+                .or_else(|| page.map(|p| (p.doc, visible, "")));
             if same(process.active.as_ref(), key) {
                 continue;
             }
             process.active =
                 Some(key.map(|(id, path, language)| (id, path.map(Path::to_path_buf), language)));
-            let body = body.get_or_insert_with(|| {
-                let params = match (doc, page) {
-                    (Some(doc), _) => Json::Object(describe(doc)),
-                    (_, Some(page)) => {
-                        let mut fields = targets::page_target(page);
-                        fields.insert("document".into(), Json::Null);
-                        Json::Object(fields)
-                    }
-                    _ => Json::object([("document", Json::Null)]),
-                };
-                messages::notification("winc/activeEditorChanged", params).into()
-            });
+            let is_redacted = doc.is_some_and(|d| d.path.is_some() && visible.is_none())
+                || (doc.is_none() && page.is_some() && page_path.is_some() && visible.is_none());
+            let body = if is_redacted {
+                redacted_body.get_or_insert_with(|| {
+                    let params = match (doc, page) {
+                        (Some(doc), _) => {
+                            let mut fields = describe(doc);
+                            fields.insert("path".into(), Json::Null);
+                            fields.insert("remote".into(), Json::Null);
+                            fields.insert("name".into(), Json::String(String::new()));
+                            Json::Object(fields)
+                        }
+                        (_, Some(page)) => {
+                            let mut fields = targets::page_target(page);
+                            fields.insert("document".into(), Json::Null);
+                            fields.insert("path".into(), Json::Null);
+                            fields.insert("remote".into(), Json::Null);
+                            Json::Object(fields)
+                        }
+                        _ => Json::object([("document", Json::Null)]),
+                    };
+                    messages::notification("winc/activeEditorChanged", params).into()
+                })
+            } else {
+                full_body.get_or_insert_with(|| {
+                    let params = match (doc, page) {
+                        (Some(doc), _) => Json::Object(describe(doc)),
+                        (_, Some(page)) => {
+                            let mut fields = targets::page_target(page);
+                            fields.insert("document".into(), Json::Null);
+                            Json::Object(fields)
+                        }
+                        _ => Json::object([("document", Json::Null)]),
+                    };
+                    messages::notification("winc/activeEditorChanged", params).into()
+                })
+            };
             process.broadcast(Arc::clone(body));
         }
     }

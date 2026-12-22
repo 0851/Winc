@@ -90,8 +90,12 @@ impl Icon {
     }
 
     fn parse(text: String) -> Option<Self> {
+        const MAX_ICON_STORAGE: usize = 512 * 1024;
         let drawing = Drawing::parse_icon(&text).ok()?;
-        if !drawing.width.is_finite() || !drawing.height.is_finite() {
+        if !drawing.width.is_finite()
+            || !drawing.height.is_finite()
+            || drawing.storage() > MAX_ICON_STORAGE
+        {
             return None;
         }
         use std::hash::{Hash, Hasher};

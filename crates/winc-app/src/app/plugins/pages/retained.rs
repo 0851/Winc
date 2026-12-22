@@ -86,8 +86,11 @@ impl PluginPage {
                 slot.disabled = caption.disabled;
                 slot.language.clone_from(language);
                 if slot.multiline != *multiline || slot.kind != *kind {
+                    let was_password = slot.kind == InputKind::Password;
                     let input = &mut **slot;
-                    let text = if *multiline {
+                    let text = if was_password && *kind != InputKind::Password {
+                        Arc::new(String::new())
+                    } else if *multiline {
                         input.field.snapshot()
                     } else {
                         Arc::new(input.field.text().replace('\n', " "))

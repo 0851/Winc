@@ -477,7 +477,7 @@ impl Drawing {
     ///
     /// XML 语法错误或根元素不是 `<svg>` 时返回原因。
     pub fn parse_icon(text: &str) -> Result<Drawing, String> {
-        Self::parse_with_images(text, None, None, false, BLACK, None)
+        Self::parse_with_images(text, None, None, false, BLACK, Some(0))
     }
 
     /// 根元素继承的 `color` 取 `current`（RGBA），不指定目录时只允许内嵌位图。

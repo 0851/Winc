@@ -16,10 +16,13 @@ fn push(parts: &mut Vec<Part>, ch: char) {
     }
 }
 
+const MAX_TRANSFORMS: usize = 16;
+
 pub(super) fn parse(source: &str) -> (Vec<Part>, bool) {
     let mut parser = Parser {
         rest: source,
         invalid: false,
+        transforms: 0,
     };
     let parts = parser.parts(false, 0);
     (parts, parser.invalid)
@@ -28,6 +31,7 @@ pub(super) fn parse(source: &str) -> (Vec<Part>, bool) {
 struct Parser<'a> {
     rest: &'a str,
     invalid: bool,
+    transforms: usize,
 }
 
 impl<'a> Parser<'a> {
@@ -114,6 +118,10 @@ impl<'a> Parser<'a> {
             } else if number.is_some() && self.eat('|') {
                 choices = self.choices()?;
             } else if self.eat('/') {
+                if self.transforms >= MAX_TRANSFORMS {
+                    return None;
+                }
+                self.transforms += 1;
                 let regex = self.regex()?;
                 let format = self.format()?;
                 let flags = self.prefix(|ch| matches!(ch, 'g' | 'i' | 'm' | 's'));

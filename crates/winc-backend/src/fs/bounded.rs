@@ -1,10 +1,11 @@
 //! 在文件所在的主机上核对访问范围和文件大小。
 
-mod anchor;
+pub(super) mod anchor;
 
+use std::ffi::OsStr;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::{self, Read};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 use std::time::Instant;
 
@@ -12,7 +13,7 @@ use super::{Metadata, SaveError, SaveOptions, save};
 use crate::remote::Session;
 
 /// 同一真实路径共用发布锁，锁的数量不随写入的文件数增加。
-fn publication(path: &Path) -> &'static Mutex<()> {
+pub(super) fn publication(path: &Path) -> &'static Mutex<()> {
     static LOCKS: [Mutex<()>; 64] = [const { Mutex::new(()) }; 64];
     let mut hash = DefaultHasher::new();
     path.hash(&mut hash);
@@ -98,6 +99,12 @@ impl FileAccess<'_> {
         if !anchor::starts_with_root(&dir, &base_root) {
             return Err(io::ErrorKind::PermissionDenied.into());
         }
+        if self.root.is_some()
+            && let Ok(relative) = parent.strip_prefix(&base_root)
+            && touches_git(relative)
+        {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
         for component in parent
             .strip_prefix(ancestor)
             .map_err(io::Error::other)?
@@ -154,6 +161,71 @@ impl FileAccess<'_> {
             Err(error) => return Err(error),
         };
         self.exclude(&resolved, current.as_ref(), reserved)
+    }
+
+    /// 锁定父目录后按预期版本删除本机普通文件，文件已不存在时视为成功。
+    ///
+    /// # Errors
+    ///
+    /// 路径越界、遇到符号链接、目标不是普通文件、版本不符或删除失败时返回错误。
+    pub fn remove_file_checked(&self, path: &Path, expected: Option<Metadata>) -> io::Result<()> {
+        self.check()?;
+        crate::ensure_local(path)?;
+        if path.components().any(|part| part == Component::ParentDir) {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        let real = match canonical(path) {
+            Ok(real) => real,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Err(error) => return Err(error),
+        };
+        #[cfg_attr(not(windows), allow(unused_variables))]
+        let real_root = match self.root {
+            Some(root) => {
+                let real_root = canonical(root)?;
+                if !anchor::starts_with_root(&real, &real_root)
+                    || anchor::same_path(&real, &real_root)
+                    || relative_touches_git(&real, &real_root)
+                {
+                    return Err(io::ErrorKind::PermissionDenied.into());
+                }
+                Some(real_root)
+            }
+            None => None,
+        };
+        #[cfg(unix)]
+        let anchor = anchor::pin(&real)?;
+        #[cfg(windows)]
+        let anchor = {
+            let base = match real_root.as_deref() {
+                Some(root) => root,
+                None => real.parent().ok_or(io::ErrorKind::InvalidInput)?,
+            };
+            anchor::pin(&real, base)?
+        };
+        let _guard = publication(&real)
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let meta = match std::fs::symlink_metadata(&anchor.path) {
+            Ok(meta) => meta,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Err(error) => return Err(error),
+        };
+        if !meta.is_file() {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        if expected.is_some_and(|exp| Metadata::from(&meta) != exp) {
+            return Err(io::ErrorKind::AlreadyExists.into());
+        }
+        #[cfg(unix)]
+        {
+            anchor.check_parent(&real)?;
+            anchor.unlink()
+        }
+        #[cfg(windows)]
+        {
+            std::fs::remove_file(&anchor.path)
+        }
     }
 
     fn exclude(
@@ -239,6 +311,12 @@ impl FileAccess<'_> {
         let target = resolve(path, create)?;
         crate::ensure_local(&target)?;
         if !anchor::starts_with_root(&target, &dir) || anchor::same_path(&target, &dir) {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        if create
+            && let Ok(relative) = target.strip_prefix(&dir)
+            && touches_git(relative)
+        {
             return Err(io::ErrorKind::PermissionDenied.into());
         }
         #[cfg(unix)]
@@ -599,6 +677,173 @@ fn windows_file_id(path: &Path) -> Option<(u32, u32, u32)> {
         info.nFileIndexHigh,
         info.nFileIndexLow,
     ))
+}
+
+/// 工作区内的相对路径是否经过 `.git` 目录；Windows 上裁剪尾部点号与空格并忽略大小写。
+fn component_is_git(name: &OsStr) -> bool {
+    if cfg!(windows) {
+        name.to_string_lossy()
+            .trim_end_matches(['.', ' '])
+            .eq_ignore_ascii_case(".git")
+    } else {
+        name.eq_ignore_ascii_case(OsStr::new(".git"))
+    }
+}
+
+fn touches_git(relative: &Path) -> bool {
+    relative
+        .components()
+        .any(|part| component_is_git(part.as_os_str()))
+}
+
+fn relative_touches_git(target: &Path, real_root: &Path) -> bool {
+    #[cfg(windows)]
+    {
+        let p = anchor::normalized_components(target);
+        let r = anchor::normalized_components(real_root);
+        p.len() >= r.len()
+            && p[..r.len()] == r[..]
+            && p[r.len()..].iter().any(|part| {
+                part.trim_end_matches(['.', ' '])
+                    .eq_ignore_ascii_case(".git")
+            })
+    }
+    #[cfg(not(windows))]
+    {
+        target.strip_prefix(real_root).is_ok_and(touches_git)
+    }
+}
+
+/// 解析 `path` 中已有的部分，不存在的部分原样接在后面；悬空符号链接会被拒绝。
+fn resolve_nested(path: &Path) -> io::Result<PathBuf> {
+    let mut tail: Vec<&OsStr> = Vec::new();
+    let mut head = path;
+    loop {
+        match canonical(head) {
+            Ok(mut real) => {
+                real.extend(tail.iter().rev());
+                return Ok(real);
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                if std::fs::symlink_metadata(head).is_ok() {
+                    return Err(io::ErrorKind::PermissionDenied.into());
+                }
+                tail.push(head.file_name().ok_or(error)?);
+                head = head.parent().ok_or(io::ErrorKind::NotFound)?;
+            }
+            Err(error) => return Err(error),
+        }
+    }
+}
+
+/// 逐级锁定并按需创建位于 `real_root` 下的目录，拒绝任何符号链接与 `.git` 段。
+fn ensure_dir_bounded(parent: &Path, real_root: &Path, allow_git: bool) -> io::Result<()> {
+    if !anchor::starts_with_root(parent, real_root) {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
+    if anchor::same_path(parent, real_root) {
+        return Ok(());
+    }
+    let mut dir = real_root.to_path_buf();
+    let mut parts: Vec<std::path::Component<'_>> = Vec::new();
+    #[cfg(windows)]
+    {
+        let root_count = anchor::normalized_components(real_root).len();
+        let mut seen = 0usize;
+        for component in parent.components() {
+            if component == Component::CurDir {
+                continue;
+            }
+            seen += 1;
+            if seen > root_count {
+                parts.push(component);
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let relative = parent
+            .strip_prefix(real_root)
+            .map_err(|_| io::ErrorKind::PermissionDenied)?;
+        parts.extend(relative.components());
+    }
+    for component in parts {
+        let Component::Normal(name) = component else {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        };
+        if !allow_git && component_is_git(name) {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        let child = dir.join(name);
+        #[cfg(unix)]
+        let pin = anchor::pin(&child)?;
+        #[cfg(windows)]
+        let pin = anchor::pin(&child, real_root)?;
+        match std::fs::create_dir(&pin.path) {
+            Ok(()) => {}
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(error),
+        }
+        let info = std::fs::symlink_metadata(&pin.path)?;
+        if !info.is_dir() || info.is_symlink() || !anchor::same_path(&canonical(&child)?, &child) {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        dir = child;
+    }
+    Ok(())
+}
+
+/// 在工作区 `root` 内锁定父目录并原子保存本机文件，消除检查与发布之间的竞争窗口。
+///
+/// # Errors
+///
+/// 目标越界、遇到符号链接、未获允许经过 `.git`、版本不符或写入发布失败时返回保存错误。
+pub fn save_bounded(
+    path: &Path,
+    root: &Path,
+    allow_git: bool,
+    options: &SaveOptions<'_>,
+    write: impl FnOnce(&mut dyn io::Write) -> io::Result<()>,
+) -> Result<Metadata, SaveError> {
+    crate::ensure_local(path)?;
+    crate::ensure_local(root)?;
+    if path.components().any(|part| part == Component::ParentDir) {
+        return Err(io::Error::from(io::ErrorKind::PermissionDenied).into());
+    }
+    let real_root = canonical(root)?;
+    let real = resolve_nested(path)?;
+    if !anchor::starts_with_root(&real, &real_root) || anchor::same_path(&real, &real_root) {
+        return Err(io::Error::from(io::ErrorKind::PermissionDenied).into());
+    }
+    if !allow_git && relative_touches_git(&real, &real_root) {
+        return Err(io::Error::from(io::ErrorKind::PermissionDenied).into());
+    }
+    let parent = real
+        .parent()
+        .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidInput))?;
+    ensure_dir_bounded(parent, &real_root, allow_git)?;
+    #[cfg(unix)]
+    let anchor = anchor::pin(&real)?;
+    #[cfg(windows)]
+    let anchor = anchor::pin(&real, &real_root)?;
+    save::save_local_bounded(&anchor.path, options, write, |tmp, dest| {
+        let _guard = publication(&real)
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        #[cfg(unix)]
+        anchor.check_parent(&real)?;
+        save::check_version(dest, options.expected)?;
+        if options.expected == Some(&None) {
+            #[cfg(unix)]
+            return anchor.publish_new(tmp);
+            #[cfg(not(unix))]
+            return crate::local::publish_new_file(tmp, dest);
+        }
+        #[cfg(unix)]
+        return anchor.replace(tmp);
+        #[cfg(not(unix))]
+        return crate::local::replace_file(tmp, dest);
+    })
 }
 
 #[allow(

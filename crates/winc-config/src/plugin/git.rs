@@ -43,6 +43,57 @@ pub fn valid_git_url(url: &str) -> bool {
     validate_git_url(url).is_ok()
 }
 
+/// 校验预编译程序下载地址：在 [`valid_git_url`] 基础上拒绝回环、内网、链路本地与未指定地址。
+pub(super) fn valid_binary_url(url: &str) -> bool {
+    if !valid_git_url(url) {
+        return false;
+    }
+    let rest = &url["https://".len()..];
+    let authority_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let authority = &rest[..authority_end];
+    let host = if let Some(rest) = authority.strip_prefix('[') {
+        let Some((ipv6, _)) = rest.split_once(']') else {
+            return false;
+        };
+        ipv6
+    } else {
+        authority.split_once(':').map_or(authority, |(h, _)| h)
+    };
+    let lower = host.trim_end_matches('.').to_ascii_lowercase();
+    if lower == "localhost" || lower.ends_with(".localhost") {
+        return false;
+    }
+    if let Ok(ip) = host.parse::<std::net::IpAddr>() {
+        return !is_private_or_local(ip);
+    }
+    true
+}
+
+fn is_private_or_local(ip: std::net::IpAddr) -> bool {
+    match ip {
+        std::net::IpAddr::V4(v4) => {
+            let [a, b, ..] = v4.octets();
+            v4.is_loopback()
+                || v4.is_private()
+                || v4.is_link_local()
+                || v4.is_unspecified()
+                || v4.is_broadcast()
+                || a == 0
+                || (a == 100 && (64..=127).contains(&b))
+        }
+        std::net::IpAddr::V6(v6) => {
+            if let Some(v4) = v6.to_ipv4_mapped() {
+                return is_private_or_local(std::net::IpAddr::V4(v4));
+            }
+            let seg0 = v6.segments()[0];
+            v6.is_loopback()
+                || v6.is_unspecified()
+                || (seg0 & 0xfe00) == 0xfc00
+                || (seg0 & 0xffc0) == 0xfe80
+        }
+    }
+}
+
 fn valid_authority(authority: &str) -> bool {
     if let Some(rest) = authority.strip_prefix('[') {
         let Some((ipv6, tail)) = rest.split_once(']') else {

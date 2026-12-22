@@ -249,6 +249,14 @@ pub(crate) fn fetch_with(
     request(url, headers, timeout, limit, false, None)
 }
 
+/// 仅允许 HTTPS 且限制跳转，防止插件二进制下载被重定向降级到 HTTP 或其他协议。
+pub(crate) fn fetch_https(url: &str, timeout: u64, limit: Option<u64>) -> Result<Vec<u8>, Failure> {
+    if !url.starts_with("https://") {
+        return Err(Failure::Invalid);
+    }
+    request_inner(url, &[], timeout, limit, false, true, None)
+}
+
 /// 同 [`fetch`]，让 `curl` 协商压缩并自动解压。不支持压缩或使用 `wget` 时读取原文。
 ///
 /// # Errors
@@ -281,9 +289,31 @@ fn request(
     timeout: u64,
     limit: Option<u64>,
     compressed: bool,
+    on_progress: Option<&mut dyn FnMut(u8)>,
+) -> Result<Vec<u8>, Failure> {
+    request_inner(url, headers, timeout, limit, compressed, false, on_progress)
+}
+
+fn request_inner(
+    url: &str,
+    headers: &[&str],
+    timeout: u64,
+    limit: Option<u64>,
+    compressed: bool,
+    https_only: bool,
     mut on_progress: Option<&mut dyn FnMut(u8)>,
 ) -> Result<Vec<u8>, Failure> {
     let mut curl = curl_request(headers, timeout, limit);
+    if https_only {
+        curl.args([
+            "--proto",
+            "=https",
+            "--proto-redir",
+            "=https",
+            "--max-redirs",
+            "5",
+        ]);
+    }
     let proxied = winc_editor::proxy::configured(&curl);
     curl.arg(url).stdin(Stdio::null());
     if compressed && supports_compression() {
@@ -294,6 +324,9 @@ fn request(
         Err(e) if e.kind() == io::ErrorKind::NotFound => {
             let mut wget = wget();
             wget.args(["-q", "-T", &timeout.to_string(), "-O", "-"]);
+            if https_only {
+                wget.args(["--https-only", "--max-redirect=5"]);
+            }
             if streaming || limit.is_some() {
                 // 静默模式下也输出 HTTP 状态行，以区分文件缺失与服务错误。
                 wget.arg("-S");

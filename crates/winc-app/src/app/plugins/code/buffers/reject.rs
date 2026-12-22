@@ -63,14 +63,24 @@ impl App {
             let text = t!("plugin-log-code-open-elsewhere", target = target);
             return Err((super::super::editor::DOCUMENT_CHANGED, text));
         }
-        let removed = match (self.trash)(key) {
+        resolved.check_version(key)?;
+        let removed = match (self.trash)(&resolved.path) {
             Err(error) if !winc_backend::fs::is_absent(&error) => {
                 resolved.check_version(key)?;
-                winc_backend::fs::remove_file(key)
+                let root = self.editor.root().ok_or_else(host::lost)?;
+                let access = winc_backend::fs::FileAccess {
+                    root: Some(root),
+                    limit: usize::MAX,
+                    session: None,
+                    deadline: Instant::now() + host::FILE_TIMEOUT,
+                    cancelled: &|| false,
+                };
+                access.remove_file_checked(&resolved.path, resolved.version)
             }
             result => result,
         };
         match removed {
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => Err(changed()),
             Err(error) if !winc_backend::fs::is_absent(&error) => {
                 Err(host::io_failure(key, &error))
             }

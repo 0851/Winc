@@ -603,18 +603,26 @@ fn clean_text(text: &str, max: usize, multiline: bool, tabs: bool) -> String {
         let Some(c) = chars.next() else {
             break;
         };
-        kept.push(match c {
+        match c {
             '\r' if multiline => {
                 chars.next_if_eq(&'\n');
-                '\n'
+                kept.push('\n');
             }
-            '\n' if multiline => '\n',
-            '\t' if tabs => '\t',
-            c if c.is_control() => ' ',
-            c => c,
-        });
+            '\n' if multiline => kept.push('\n'),
+            '\t' if tabs => kept.push('\t'),
+            c if is_bidi_control(c) => {}
+            c if c.is_control() => kept.push(' '),
+            c => kept.push(c),
+        }
     }
     kept
+}
+
+fn is_bidi_control(c: char) -> bool {
+    matches!(
+        c,
+        '\u{061C}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}'
+    )
 }
 
 /// 按钮和链接的标识是否有效：非空，不超过 [`MAX_ID`] 个字符，且不以网址链接的焦点键
@@ -642,7 +650,7 @@ fn notify(params: &Json) -> Result<Inbound, Reason> {
         })?;
     let error = params.get("level").and_then(Json::as_str) == Some("error");
     Ok(Inbound::Notify {
-        message: clip(message, MAX_NOTICE),
+        message: plain(message, MAX_NOTICE, false),
         error,
     })
 }

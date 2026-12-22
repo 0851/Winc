@@ -286,12 +286,16 @@ impl Document {
         Ok(())
     }
 
-    /// 按保留的编码和转义规则应用并保存一次编辑。`observe` 依次接收保存的字节（含 BOM），
-    /// 仅保存成功时结果有效。
+    /// 按保留的编码和转义规则应用并保存一次编辑。`bounded` 指定工作区根目录及是否允许经过
+    /// `.git`。`observe` 依次接收保存的字节（含 BOM），仅保存成功时结果有效。
     ///
     /// # Errors
     ///
     /// 文档只读、状态不适合保存、编码无法表示文字或写入失败时返回错误，编辑不会计入历史。
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "单次事务保存需要同时传入编辑、格式、版本及边界信息"
+    )]
     pub fn save_transaction_with_format(
         &mut self,
         edit: Transaction,
@@ -299,6 +303,7 @@ impl Document {
         private: bool,
         format: &SaveFormat,
         expected: Option<Metadata>,
+        bounded: (&Path, bool),
         observe: impl FnMut(&[u8]),
     ) -> io::Result<()> {
         if let Some(reason) = self.readonly_reason() {
@@ -316,8 +321,15 @@ impl Document {
             return Err(io::ErrorKind::AlreadyExists.into());
         }
         let target = winc_config::files::canonicalize(path).unwrap_or_else(|_| path.clone());
-        let (written, remote) =
-            write_rope(&target, &next, format, private, Some(&expected), observe)?;
+        let (written, remote) = write_rope(
+            &target,
+            &next,
+            format,
+            private,
+            Some(&expected),
+            Some(bounded),
+            observe,
+        )?;
         if !edit.changes.is_empty() {
             self.history.seal();
             self.apply(edit);
@@ -372,9 +384,15 @@ impl Document {
         let bom = self.encoding == Encoding::Utf8Bom;
 
         let written = match &self.text {
-            Content::Rope(rope) => {
-                write_rope(target, rope, &self.save_format(), private, None, |_| {})?
-            }
+            Content::Rope(rope) => write_rope(
+                target,
+                rope,
+                &self.save_format(),
+                private,
+                None,
+                None,
+                |_| {},
+            )?,
             Content::Large(large) => {
                 // 改动表中的片段引用原文件的字节范围；原文件被其他程序原地修改后，按这些范围
                 // 写出的内容是错误的。

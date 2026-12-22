@@ -127,12 +127,20 @@ pub(super) struct ReplyQueue {
 }
 
 impl ReplyQueue {
-    pub(super) fn push(&self, reply: Reply) {
-        self.bytes.fetch_add(reply.bytes(), Ordering::AcqRel);
-        self.queue
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .push_back(reply);
+    pub(super) fn push(&self, mut reply: Reply) {
+        let mut queue = self.queue.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut size = reply.bytes();
+        let current = self.bytes.load(Ordering::Acquire);
+        if !reply.page_save
+            && reply.result.is_ok()
+            && current > 0
+            && current.saturating_add(size) > REPLY_BYTES
+        {
+            reply.result = Err((BUSY, t!("plugin-log-code-reply-full").to_owned()));
+            size = reply.bytes();
+        }
+        self.bytes.fetch_add(size, Ordering::AcqRel);
+        queue.push_back(reply);
     }
 
     pub(super) fn bytes(&self) -> usize {
@@ -783,13 +791,24 @@ fn output_text(head: &winc_editor::shell::Head) -> Json {
 /// 在工作线程上调用。
 fn run_program(
     shell: &Shell,
-    place: &Place,
+    (place, cwd_root): (&Place, Option<&Path>),
     request: RunRequest,
     cancel: &Cancel,
     session: Option<&Session>,
     grants: &[Permission],
     deadline: Instant,
 ) -> Result<Payload, Failure> {
+    if let (Some(root), Place::Local(Some(dir))) = (cwd_root, place) {
+        let Ok(real_root) = winc_config::files::canonicalize(root) else {
+            return Err(denied());
+        };
+        let Ok(real_dir) = winc_config::files::canonicalize(dir) else {
+            return Err(denied());
+        };
+        if !scope::inside(&real_dir, &real_root) {
+            return Err(denied());
+        }
+    }
     let RunRequest { argv, stdin, .. } = request;
     let windows = session.map_or(cfg!(windows), |session| session.host().is_windows());
     let program = &argv[0];
@@ -957,6 +976,24 @@ impl App {
                     Ok(place) => place,
                     Err(error) => return self.code_answer(plugin, id, method, Err(error)),
                 };
+                let cwd_root = if run.cwd.is_some() && !grants.contains(&Permission::AllFiles) {
+                    let Some(root) = self.editor.root() else {
+                        return self.code_answer(plugin, id, method, Err(denied()));
+                    };
+                    let dir = match &place {
+                        Place::Remote(dir) => dir.as_path(),
+                        Place::Local(Some(dir)) => dir.as_path(),
+                        Place::Local(None) => {
+                            return self.code_answer(plugin, id, method, Err(denied()));
+                        }
+                    };
+                    if !scope::inside(dir, root) {
+                        return self.code_answer(plugin, id, method, Err(denied()));
+                    }
+                    Some(root.to_path_buf())
+                } else {
+                    None
+                };
                 let dir = match &place {
                     Place::Remote(dir) => Some(dir.as_path()),
                     Place::Local(_) => None,
@@ -975,7 +1012,7 @@ impl App {
                     move |cancel, bound| {
                         run_program(
                             &shell,
-                            &place,
+                            (&place, cwd_root.as_deref()),
                             run,
                             cancel,
                             bound.session.as_ref(),
@@ -1139,6 +1176,12 @@ impl App {
         winc_editor::background::spawn_blocking(move || {
             let result = if cancel.is_cancelled() || !receipt.valid() {
                 Err(lost())
+            } else if !page_save
+                && replies
+                    .upgrade()
+                    .is_some_and(|queue| queue.bytes() >= REPLY_BYTES)
+            {
+                Err((BUSY, t!("plugin-log-code-reply-full").to_owned()))
             } else {
                 work(&cancel, &receipt)
             };

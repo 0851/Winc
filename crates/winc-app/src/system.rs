@@ -40,6 +40,12 @@ pub fn reveal_label() -> &'static str {
 pub fn open_with_default_app(path: &Path) -> io::Result<()> {
     // 交给本机的程序，只接受本机路径：远端主机上的文件无法由本机的程序打开。
     winc_backend::ensure_local(path)?;
+    let safe = if !path.is_absolute() && path.to_str().is_some_and(|s| s.starts_with('-')) {
+        std::borrow::Cow::Owned(std::path::PathBuf::from(".").join(path))
+    } else {
+        std::borrow::Cow::Borrowed(path)
+    };
+    let path = safe.as_ref();
     if cfg!(target_os = "macos") {
         spawn(Command::new("open").arg(path))
     } else if cfg!(windows) {
@@ -106,10 +112,36 @@ pub(crate) fn no_browser() -> io::Error {
 /// 应用。因此只放行网页和邮件，本地文件由调用方在编辑区中打开。
 const URL_SCHEMES: &[&str] = &["http", "https", "mailto"];
 
-/// 链接 `url` 的协议是否在 [`URL_SCHEMES`] 中（不区分大小写）。
+/// 链接 `url` 的协议是否在 [`URL_SCHEMES`] 中（不区分大小写）且格式合法。
 pub fn openable_url(url: &str) -> bool {
-    url.split_once(':')
-        .is_some_and(|(scheme, _)| URL_SCHEMES.iter().any(|s| s.eq_ignore_ascii_case(scheme)))
+    if url.is_empty()
+        || url
+            .chars()
+            .any(|c| c.is_control() || c.is_whitespace() || matches!(c, '"' | '\'' | '\\'))
+    {
+        return false;
+    }
+    let Some((scheme, rest)) = url.split_once(':') else {
+        return false;
+    };
+    if !URL_SCHEMES.iter().any(|s| s.eq_ignore_ascii_case(scheme)) {
+        return false;
+    }
+    if scheme.eq_ignore_ascii_case("mailto") {
+        if let Some((_, query)) = rest.split_once('?') {
+            for pair in query.split('&') {
+                let key = pair.split_once('=').map_or(pair, |(k, _)| k);
+                if key.eq_ignore_ascii_case("attach") || key.eq_ignore_ascii_case("attachment") {
+                    return false;
+                }
+            }
+        }
+        return !rest.is_empty();
+    }
+    rest.strip_prefix("//").is_some_and(|after| {
+        let end = after.find(['/', '?', '#']).unwrap_or(after.len());
+        !after[..end].is_empty()
+    })
 }
 
 /// 用系统的默认应用打开链接 `url`，只打开 [`URL_SCHEMES`] 中的协议。

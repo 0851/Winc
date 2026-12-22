@@ -796,7 +796,8 @@ impl App {
             }
         }
         let command = item.command.clone();
-        let Some((accepted, span, applied)) = self.apply_lsp_completion(&origin, cursor, item)
+        let Some((accepted, span, applied)) =
+            self.apply_lsp_completion(&origin, cursor, item, server.is_some())
         else {
             return;
         };
@@ -875,6 +876,7 @@ impl App {
         origin: &Origin,
         cursor: Cursor,
         item: CompletionItem,
+        allow_clipboard: bool,
     ) -> Option<(Rope, std::ops::Range<usize>, Option<u64>)> {
         let encoding = origin.encoding;
         let doc = self.editor.active_mut().filter(|doc| {
@@ -917,7 +919,11 @@ impl App {
         }
         let other = edits::changes(&rope, encoding, combined.clone())?;
         if snippet {
-            self.insert_code_snippet(&inserted, Some(span.clone()), other)?;
+            if allow_clipboard {
+                self.insert_code_snippet(&inserted, Some(span.clone()), other)?;
+            } else {
+                self.insert_code_snippet_without_clipboard(&inserted, Some(span.clone()), other)?;
+            }
             let doc = self.editor.active()?;
             self.lsp.completion.seen = Some(completion_position(doc));
             return Some((
@@ -978,7 +984,10 @@ impl App {
             }
         }
         let command = item.command.clone();
-        if self.apply_lsp_completion(&origin, cursor, item).is_some() {
+        if self
+            .apply_lsp_completion(&origin, cursor, item, true)
+            .is_some()
+        {
             self.execute_completion_command(cursor.doc, &source, command);
         }
     }

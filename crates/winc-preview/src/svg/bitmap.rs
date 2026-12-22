@@ -88,6 +88,10 @@ impl<'a, 'input> Parser<'a, 'input> {
     ///
     /// 网络上的图片、嵌入的 SVG 图片、找不到或无法解码的图片不绘制，并记入 `missing`。
     fn load_image(&mut self, link: &str) -> Option<Pixels> {
+        if self.image_limit == Some(0) {
+            self.miss(winc_i18n::t!("preview-svg-missing-image-undecodable"));
+            return None;
+        }
         let bytes = if let Some(data) = link.strip_prefix("data:") {
             let (meta, payload) = data.split_once(',')?;
             if meta.ends_with(";base64") {
