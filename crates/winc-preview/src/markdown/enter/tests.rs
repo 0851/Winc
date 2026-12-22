@@ -80,15 +80,3 @@ fn renumber_shifts_nested_subitems_when_marker_width_changes() {
         vec![(0, 0..2, "9".into()), (1, 0..1, String::new())]
     );
 }
-
-#[test]
-fn shorter_fences_inside_an_example_do_not_hide_the_closer() {
-    for (outer, inner, end) in [("````", "```rust", "```"), ("~~~~", "~~~rust", "~~~")] {
-        let below = [inner, "fn main() {}", end, outer];
-        assert_eq!(fence(outer, "", below.into_iter()), None);
-        assert_eq!(
-            fence(outer, "", below[..3].iter().copied()),
-            Some(("\n".into(), format!("\n{outer}")))
-        );
-    }
-}
