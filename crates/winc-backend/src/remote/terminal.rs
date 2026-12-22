@@ -98,8 +98,10 @@ pub fn open_terminal(
     running.forward_stderr(move |bytes| {
         counts.extend_from_slice(bytes);
         let (whole, rest) = counts.as_chunks::<4>();
-        written(whole.iter().map(|n| u32::from_le_bytes(*n) as usize).sum());
-        counts = rest.to_vec();
+        if !whole.is_empty() {
+            written(whole.iter().map(|n| u32::from_le_bytes(*n) as usize).sum());
+            counts = rest.to_vec();
+        }
     });
     let input = TerminalInput(running.input());
     Ok((running, input))

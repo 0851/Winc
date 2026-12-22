@@ -174,7 +174,7 @@ fn hang_up(master: File, shell: libc::pid_t, ended: BorrowedFd<'_>) {
     // SAFETY: `tcgetpgrp` 只查询，主端的描述符有效。
     let job = unsafe { libc::tcgetpgrp(master.as_raw_fd()) };
     // 开着作业控制的 shell 把前台的程序放在单独的进程组中。
-    let job = (job > 0 && job != shell).then_some(job);
+    let job = (job > 1 && job != shell).then_some(job);
     signal_group(shell, libc::SIGHUP);
     if let Some(job) = job {
         signal_group(job, libc::SIGHUP);
@@ -200,6 +200,9 @@ fn hang_up(master: File, shell: libc::pid_t, ended: BorrowedFd<'_>) {
 
 /// 向进程组 `group` 发信号，返回组中是否有进程。信号 0 只检查，不发送。
 fn signal_group(group: libc::pid_t, signal: libc::c_int) -> bool {
+    if group <= 1 {
+        return false;
+    }
     // SAFETY: `kill` 只发送信号，不访问内存。`group` 大于 1，取负后表示整个进程组。
     unsafe { libc::kill(-group, signal) == 0 }
 }

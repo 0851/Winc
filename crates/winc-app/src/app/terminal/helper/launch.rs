@@ -318,7 +318,7 @@ pub(in crate::app::terminal) fn remote_command_launch(
             false => command,
         };
         return Launch {
-            program: Some(b"ssh".to_vec()),
+            program: None,
             args: vec![command.into_bytes()],
             login: false,
             cwd: Vec::new(),

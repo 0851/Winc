@@ -77,8 +77,7 @@ impl Message for ToHelper {
             } => {
                 w.u8(kind::SPAWN);
                 w.u16(*tab);
-                w.bool(program.is_some());
-                w.bytes(program.as_deref().unwrap_or_default());
+                w.opt_bytes(program.as_deref());
                 w.u32(args.len() as u32);
                 for arg in args {
                     w.bytes(arg);
@@ -92,12 +91,10 @@ impl Message for ToHelper {
                 }
                 w.u32(*scrollback);
                 w.size(*size);
-                w.bool(integration.is_some());
-                w.bytes(integration.as_deref().unwrap_or_default());
+                w.opt_bytes(integration.as_deref());
                 w.bytes(banner);
                 w.bytes(replay);
-                w.bool(record.is_some());
-                w.bytes(record.as_deref().unwrap_or_default());
+                w.opt_bytes(record.as_deref());
             }
             ToHelper::Input { tab, bytes, rest } => {
                 w.u8(kind::INPUT);
@@ -180,8 +177,7 @@ impl Message for ToHelper {
                 w.size(*size);
                 w.bytes(banner);
                 w.bytes(replay);
-                w.bool(record.is_some());
-                w.bytes(record.as_deref().unwrap_or_default());
+                w.opt_bytes(record.as_deref());
             }
             ToHelper::Remote { tab, event } => {
                 w.u8(kind::REMOTE_EVENT);
@@ -212,8 +208,7 @@ impl Message for ToHelper {
         let message = match r.u8()? {
             kind::SPAWN => {
                 let tab = r.u16()?;
-                let has_program = r.bool()?;
-                let program = r.bytes()?.to_vec();
+                let program = r.opt_bytes()?;
                 let args = (0..r.count()?)
                     .map(|_| r.bytes().map(<[u8]>::to_vec))
                     .collect::<Result<_, _>>()?;
@@ -224,25 +219,17 @@ impl Message for ToHelper {
                     .collect::<Result<_, _>>()?;
                 ToHelper::Spawn {
                     tab,
-                    program: has_program.then_some(program),
+                    program,
                     args,
                     login,
                     cwd,
                     env,
                     scrollback: r.u32()?,
                     size: r.size()?,
-                    integration: {
-                        let has = r.bool()?;
-                        let dir = r.bytes()?.to_vec();
-                        has.then_some(dir)
-                    },
+                    integration: r.opt_bytes()?,
                     banner: r.bytes()?.to_vec(),
                     replay: r.bytes()?.to_vec(),
-                    record: {
-                        let has = r.bool()?;
-                        let path = r.bytes()?.to_vec();
-                        has.then_some(path)
-                    },
+                    record: r.opt_bytes()?,
                 }
             }
             kind::INPUT => ToHelper::Input {
@@ -296,11 +283,7 @@ impl Message for ToHelper {
                 size: r.size()?,
                 banner: r.bytes()?.to_vec(),
                 replay: r.bytes()?.to_vec(),
-                record: {
-                    let has = r.bool()?;
-                    let path = r.bytes()?.to_vec();
-                    has.then_some(path)
-                },
+                record: r.opt_bytes()?,
             },
             kind::REMOTE_EVENT => ToHelper::Remote {
                 tab: r.u16()?,

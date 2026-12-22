@@ -206,7 +206,13 @@ fn write(mut to: TerminalInput, channel: &Channel) {
         let (input, size) = (std::mem::take(&mut state.input), state.size.take());
         drop(state);
         let resized = size.map_or(Ok(()), |size| to.resize(dimensions(size)));
-        if resized.and_then(|()| to.write(&input)).is_err() {
+        if resized
+            .and_then(|()| match input.is_empty() {
+                true => Ok(()),
+                false => to.write(&input),
+            })
+            .is_err()
+        {
             return;
         }
     }
