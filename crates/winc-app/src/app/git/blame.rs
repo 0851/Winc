@@ -507,14 +507,12 @@ impl App {
         // 工作区追溯依赖仓库 `HEAD`：`HEAD` 变化（提交、撤销提交、变基、切换分支等）时丢弃过时的
         // 后台任务，并立即安排重算（保留旧结果直到新结果到达，避免界面闪烁）。
         if let Some(pending) = self.git.blame.computing.get(&key)
-            && matches!(pending.source.version, BlameVersion::Worktree(_))
-            && self.blame_head(&pending.source.root) != pending.head
+            && self.blame_head_stale(&pending.source, &pending.head)
         {
             self.git.blame.computing.remove(&key);
         }
         if let Some(entry) = self.git.blame.data.get(&key)
-            && matches!(entry.source.version, BlameVersion::Worktree(_))
-            && self.blame_head(&entry.source.root) != entry.head
+            && self.blame_head_stale(&entry.source, &entry.head)
         {
             self.git.blame.due.insert(key, Instant::now());
         }
@@ -596,21 +594,22 @@ impl App {
         self.status_in(root, |s| s.oid.clone()).flatten()
     }
 
+    /// 工作区追溯对应的仓库 `HEAD` 是否已与缓存/任务记录的不同。
+    fn blame_head_stale(&self, source: &BlameSource, head: &Option<String>) -> bool {
+        matches!(source.version, BlameVersion::Worktree(_))
+            && self.blame_head(&source.root) != *head
+    }
+
     /// 仓库状态刷新后，重新计算 `HEAD` 已变化的工作区追溯（含当前行追溯与逐行追溯栏）。
     pub(super) fn refresh_git_blame(&mut self) {
         let mut stale = Vec::new();
         for (&key, pending) in &self.git.blame.computing {
-            if matches!(pending.source.version, BlameVersion::Worktree(_))
-                && self.blame_head(&pending.source.root) != pending.head
-            {
+            if self.blame_head_stale(&pending.source, &pending.head) {
                 stale.push(key);
             }
         }
         for (&key, entry) in &self.git.blame.data {
-            if matches!(entry.source.version, BlameVersion::Worktree(_))
-                && self.blame_head(&entry.source.root) != entry.head
-                && !stale.contains(&key)
-            {
+            if self.blame_head_stale(&entry.source, &entry.head) && !stale.contains(&key) {
                 stale.push(key);
             }
         }

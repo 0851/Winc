@@ -560,12 +560,7 @@ impl App {
                     .editor
                     .active()
                     .is_some_and(|d| !d.selection.is_empty());
-                let file_entries = link
-                    .as_ref()
-                    .and_then(|l| l.path.as_deref())
-                    .map(|path| self.local_file_link_menu(path))
-                    .unwrap_or_default();
-                let mut menu = markdown_link_menu(link.as_ref(), file_entries);
+                let mut menu = self.markdown_link_menu_for(link.as_ref());
                 menu.extend([
                     MenuEntry::Item(MenuCommand::Cut, selected),
                     MenuEntry::Item(MenuCommand::Copy, selected),
@@ -620,12 +615,7 @@ impl App {
                 menu
             }
             MenuTarget::Markdown(link) => {
-                let file_entries = link
-                    .as_ref()
-                    .and_then(|l| l.path.as_deref())
-                    .map(|path| self.local_file_link_menu(path))
-                    .unwrap_or_default();
-                let mut menu = markdown_link_menu(link.as_ref(), file_entries);
+                let mut menu = self.markdown_link_menu_for(link.as_ref());
                 let has_selection = self.markdown_selected_text().is_some();
                 menu.push(MenuEntry::Item(MenuCommand::Copy, has_selection));
                 if self.markdown_selected_source().is_some() {
@@ -1534,6 +1524,15 @@ impl App {
             self.overlays.menu_button = None;
         }
         self.request_redraw();
+    }
+
+    /// 返回预览/所见即所得 Markdown 菜单顶部的链接复制项与本地文件快捷项。
+    fn markdown_link_menu_for(&self, link: Option<&MarkdownMenuLink>) -> Vec<MenuEntry> {
+        let file_entries = link
+            .and_then(|l| l.path.as_deref())
+            .map(|path| self.local_file_link_menu(path))
+            .unwrap_or_default();
+        markdown_link_menu(link, file_entries)
     }
 
     /// 返回指向本地/工作区文件的链接右键菜单项。

@@ -767,8 +767,7 @@ fn draw_language_rows(app: &App, frame: &mut Frame<'_>, parts: &PickerParts) {
     }
 }
 
-/// 绘制 WSL 发行版列表：每行开头是目录图标，名字中命中查询的字标出。
-/// 绘制项目图标选择对话框：顶部实时徽章预览 + 10 色色板 + 6×4 内置图标网格 + 底部操作栏。
+/// 绘制项目图标选择对话框：顶部实时徽章预览 + 10 色色板 + 8×6 内置图标网格 + 底部操作栏。
 pub(super) fn draw_project_icon_dialog(app: &App, frame: &mut Frame<'_>) {
     use cpui_render::StrokeStyle;
 
@@ -921,43 +920,35 @@ pub(super) fn draw_project_icon_dialog(app: &App, frame: &mut Frame<'_>) {
         panel,
     );
 
+    let mut draw_text_button = |rect: Rect, label: &str, bg: Color, fg: Color| {
+        frame.rounded(rect, 6.0, bg);
+        let tw = frame.measure(Font::ui(app.fonts.ui_small), label);
+        ui_text_small(
+            frame,
+            app,
+            rect.x + (rect.w - tw) / 2.0,
+            rect,
+            label,
+            fg,
+            panel,
+        );
+    };
     let cancel_bg = if layout.cancel.contains(mx, my) {
         p.hover
     } else {
         p.group_bg
     };
-    frame.rounded(layout.cancel, 6.0, cancel_bg);
-    let cancel_label = t!("common-cancel");
-    let cancel_w = frame.measure(Font::ui(app.fonts.ui_small), cancel_label);
-    ui_text_small(
-        frame,
-        app,
-        layout.cancel.x + (layout.cancel.w - cancel_w) / 2.0,
-        layout.cancel,
-        cancel_label,
-        p.text,
-        panel,
-    );
+    draw_text_button(layout.cancel, t!("common-cancel"), cancel_bg, p.text);
 
     let apply_bg = if layout.apply.contains(mx, my) {
         p.accent_fill.alpha(0.9)
     } else {
         p.accent_fill
     };
-    frame.rounded(layout.apply, 6.0, apply_bg);
-    let apply_label = t!("common-save");
-    let apply_w = frame.measure(Font::ui(app.fonts.ui_small), apply_label);
-    ui_text_small(
-        frame,
-        app,
-        layout.apply.x + (layout.apply.w - apply_w) / 2.0,
-        layout.apply,
-        apply_label,
-        p.text_on_accent,
-        panel,
-    );
+    draw_text_button(layout.apply, t!("common-save"), apply_bg, p.text_on_accent);
 }
 
+/// 绘制 WSL 发行版列表：每行开头是目录图标，名字中命中查询的字标出。
 fn draw_wsl_rows(app: &App, frame: &mut Frame<'_>, parts: &PickerParts) {
     let p = &*app.palette;
     let list = parts.list;

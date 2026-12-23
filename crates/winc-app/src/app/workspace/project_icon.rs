@@ -629,9 +629,7 @@ impl App {
             _ => {}
         }
     }
-}
 
-impl App {
     /// 移除当前项目 `.winc/icon.*` 图标并恢复默认首字母徽章。
     pub(in crate::app) fn reset_project_icon(&mut self) {
         self.run_project_icon_task(|root| remove_project_icons(&root, None));
