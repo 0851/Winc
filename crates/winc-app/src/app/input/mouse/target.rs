@@ -151,6 +151,7 @@ impl App {
     pub(in crate::app) fn tab_bar_controls(&self) -> Vec<cpui_render::Rect> {
         let l = &self.layout;
         let mut controls = vec![self.tabs.new_tab];
+        controls.extend(self.tabs.nav.into_iter().flatten());
         controls.extend(self.tabs.list);
         controls.extend(self.bar_button_rects());
         controls.extend(
@@ -320,6 +321,7 @@ impl App {
             Target::TreeTool(tool) => Hover::TreeTool(tool),
             Target::ProjectName => Hover::ProjectName,
             Target::SidebarButton => Hover::SidebarButton,
+            Target::TabNav(forward) => Hover::TabNav(forward),
             Target::NewTab => Hover::NewTab,
             Target::TabList => Hover::TabList,
             Target::Preview(mode) => Hover::Preview(mode),
@@ -629,6 +631,14 @@ impl App {
         // 不再显示的按钮在收起的动画过程中不响应点击。
         if let Some(id) = self.bar_button_at(x, y) {
             return Target::BarButton(id);
+        }
+        if let Some([back, forward]) = self.tabs.nav {
+            if back.contains(x, y) {
+                return Target::TabNav(false);
+            }
+            if forward.contains(x, y) {
+                return Target::TabNav(true);
+            }
         }
         if self.tabs.new_tab.contains(x, y) {
             return Target::NewTab;
@@ -1253,6 +1263,8 @@ pub(super) enum Target {
     TreeTool(winc_layout::TreeTool),
     ProjectName,
     SidebarButton,
+    /// 标签栏最左端的「后退」（`false`）或「前进」（`true`）按钮。
+    TabNav(bool),
     NewTab,
     /// 标签栏无法容纳全部标签时显示在最右端的「⌄」。
     TabList,
