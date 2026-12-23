@@ -5,7 +5,7 @@ use super::*;
 
 /// 按变化的路径更新文件表，返回新表；表不需要变化时返回 `None`。
 fn updated(root: &Path, base: &Files, paths: &[PathBuf], cancel: &AtomicBool) -> Option<Files> {
-    patch(root, base, paths, cancel)
+    patch(root, &[], base, paths, cancel)
         .expect("本机的目录总能查看")
         .files
 }
@@ -295,4 +295,68 @@ fn file_index_follows_symlinked_directories_and_skips_cycles() {
     let _ = std::fs::remove_dir_all(&root);
     let _ = std::fs::remove_dir_all(&ext_a);
     let _ = std::fs::remove_dir_all(&ext_b);
+}
+
+#[test]
+fn extra_folder_changes_patch_incrementally_and_rescan_defers_when_idle() {
+    let root = crate::test_util::scratch("index-extra-root");
+    let extra = crate::test_util::scratch("index-extra-dir");
+    write(&root, "main.rs");
+    write(&extra, "lib.rs");
+    write(&extra, "gone.rs");
+
+    let (sender, woken) = mpsc::channel();
+    let mut index = FileIndex::spawn_with(&root, std::slice::from_ref(&extra), move || {
+        let _ = sender.send(());
+    });
+    while !index.is_ready() {
+        woken
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .expect("initial index walk timed out");
+        index.poll();
+    }
+
+    write(&extra, "new.rs");
+    std::fs::remove_file(extra.join("gone.rs")).unwrap();
+    let label = extra.file_name().unwrap().to_string_lossy().into_owned();
+    let stale = index.apply_when(
+        Changes {
+            paths: vec![extra.join("new.rs"), extra.join("gone.rs")],
+            ..Default::default()
+        },
+        false,
+    );
+    assert!(!stale);
+    while !index.is_ready() {
+        woken
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .expect("extra folder patch timed out");
+        index.poll();
+    }
+    let mut paths: Vec<String> = (0..index.len())
+        .map(|i| index.file(i).unwrap().path.to_owned())
+        .collect();
+    paths.sort();
+    assert_eq!(
+        paths,
+        [
+            "main.rs".to_owned(),
+            format!("{label}/lib.rs"),
+            format!("{label}/new.rs"),
+        ]
+    );
+    assert_eq!(index.take_missing(), vec![extra.join("gone.rs")]);
+
+    let deferred = index.apply_when(
+        Changes {
+            rescan: true,
+            ..Default::default()
+        },
+        false,
+    );
+    assert!(deferred);
+    assert!(index.is_ready());
+
+    let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::remove_dir_all(&extra);
 }
