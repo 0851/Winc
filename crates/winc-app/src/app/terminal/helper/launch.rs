@@ -223,7 +223,7 @@ pub(super) fn remote_launch(
             dir,
         ),
         (_, Some(shell), _) => format!("exec {} -l", winc_pty::scripts::single_quoted(shell)),
-        (_, None, _) if at.target.is_container() => {
+        (_, None, _) if !at.target.is_ssh() => {
             r#"exec "${SHELL:-$(command -v bash || echo /bin/sh)}""#.to_owned()
         }
         (_, None, _) => "exec $SHELL -l".to_owned(),
