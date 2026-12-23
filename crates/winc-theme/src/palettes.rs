@@ -205,7 +205,8 @@ pub(super) const EMBER_TOKENS: Tokens = Tokens {
 pub(super) const fn adjust_ember(palette: Palette) -> Palette {
     Palette {
         search_match: hex(0x32593D),
-        search_current: hex(0x3F7F4E),
+        search_ruler: hex(0x3F7F4E),
+        search_outline: hex(0x5FA873),
         match_brace: hex(0x3B514D),
         occurrence: hex(0x344134),
         ..palette

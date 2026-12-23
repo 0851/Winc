@@ -139,8 +139,10 @@ pub struct Palette {
     pub indent_guide_active: Color,
     /// 查找结果中非当前匹配的底色。
     pub search_match: Color,
-    /// 查找结果中当前匹配的底色，比 `search_match` 浓。
-    pub search_current: Color,
+    /// 滚动条标尺上查找结果的颜色，比 `search_match` 浓。
+    pub search_ruler: Color,
+    /// 查找结果中当前匹配的描边，底色与其他匹配相同。
+    pub search_outline: Color,
     /// 配对括号的底色。
     pub match_brace: Color,
     /// 光标所在的词在其他位置的出现；比选区淡得多，并与括号匹配的灰色区分开。
@@ -556,7 +558,8 @@ impl Palette {
             // 查找结果取主题的 Git 新增色（绿）：黄色压低浓度叠在深色卡片上偏褐，蓝色又与选区、
             // 选中行撞色，只有绿色既能看清又不与已有的标记混淆。
             search_match: t.git[1].alpha(if dark { 0.34 } else { 0.24 }),
-            search_current: t.git[1].alpha(if dark { 0.62 } else { 0.46 }),
+            search_ruler: t.git[1].alpha(if dark { 0.62 } else { 0.46 }),
+            search_outline: t.git[1],
             match_brace: ink.alpha(if dark { 0.12 } else { 0.1 }),
             occurrence: t.accent.alpha(if dark { 0.14 } else { 0.1 }),
             scrollbar: ink.alpha(if dark { 0.16 } else { 0.18 }),

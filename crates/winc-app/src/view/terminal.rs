@@ -445,6 +445,7 @@ fn draw_content(app: &mut App, frame: &mut Frame<'_>, focused: bool) {
         };
         // ⌘↑ ⌘↓ 跳到的命令行、选区和查找的匹配：绘制在样式的底色之上、字的下面。
         let mut marks = Vec::new();
+        let mut current = None;
         if jumped.is_some_and(|b| b.command == number) {
             marks.push((0, usize::from(tab.size.cols), p.current_line));
         }
@@ -465,22 +466,22 @@ fn draw_content(app: &mut App, frame: &mut Frame<'_>, focused: bool) {
                 .iter()
                 .take_while(|(start, _)| start.line <= number);
             for (i, &(start, end)) in (first..).zip(here) {
-                let color = if find.current == Some(i) {
-                    p.search_current
-                } else {
-                    p.search_match
-                };
                 let from = if start.line == number { start.col } else { 0 };
                 let to = if end.line == number {
                     end.col
                 } else {
                     usize::from(tab.size.cols)
                 };
-                marks.push((from, to, color));
+                if find.current == Some(i) {
+                    current = Some((from, to));
+                }
+                marks.push((from, to, p.search_match));
             }
         }
         let baseline = baseline_in(row, ascent, descent);
-        draw_line(app, frame, &colors, line, row, baseline, &marks, view);
+        draw_line(
+            app, frame, &colors, line, row, baseline, &marks, current, view,
+        );
         // 按住 ⌘ 时鼠标下的链接：强调色的下划线。
         if let Some(link) = app
             .terminal
@@ -742,7 +743,7 @@ fn draw_sticky(
     );
     match tab.sticky_line(index) {
         Some(line) => {
-            draw_line(app, frame, colors, line, row, baseline, &[], clip);
+            draw_line(app, frame, colors, line, row, baseline, &[], None, clip);
             draw_outcome(app, frame, block, line, row, clip);
         }
         None => {
@@ -1343,7 +1344,7 @@ fn draw_find_marks(
     };
     let step = (find.matches.len() / MAX_MARKS).max(1);
     for at in (0..find.matches.len()).step_by(step) {
-        mark(frame, at, p.search_current);
+        mark(frame, at, p.search_ruler);
     }
     if let Some(current) = find.current.filter(|&i| i < find.matches.len()) {
         mark(frame, current, p.accent);

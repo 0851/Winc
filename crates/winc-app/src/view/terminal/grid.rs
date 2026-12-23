@@ -224,7 +224,8 @@ pub(super) fn segments(line: &Line) -> Vec<Segment<'_>> {
 
 /// 绘制一行。
 ///
-/// `marks` 是要铺的底色（选区、查找的匹配）：（起始格，结束格，颜色）。
+/// `marks` 是要铺的底色（选区、查找的匹配）：（起始格，结束格，颜色）。`current` 是查找的当前匹配
+/// 所在的格，加上描边。
 #[allow(clippy::too_many_arguments)]
 pub(super) fn draw_line(
     app: &App,
@@ -234,6 +235,7 @@ pub(super) fn draw_line(
     row: Rect,
     baseline: f32,
     marks: &[(usize, usize, Color)],
+    current: Option<(usize, usize)>,
     clip: Rect,
 ) {
     let (cell, size) = (app.metrics.terminal_cell, app.fonts.terminal);
@@ -260,6 +262,9 @@ pub(super) fn draw_line(
         let end = end.min(start + 10_000).max(start);
         let rect = Rect::new(x_of(start), row.y, (end - start) as f32 * cell, row.h);
         frame.rect_clipped(rect, 0.0, color, clip);
+        if current == Some((start, end)) {
+            outline_match(frame, &app.palette, rect, 0.0, (true, true), clip);
+        }
     }
 
     let ligatures = app.config.editor_font_ligatures == Some(true);

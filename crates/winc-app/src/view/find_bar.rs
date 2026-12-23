@@ -1,11 +1,46 @@
 //! 查找条：浮在编辑区右上角，第一行是查找输入框和选项、翻页按钮，展开后第二行是替换输入框。
 
+use cpui_render::StrokeStyle;
 use winc_i18n::t;
 
 use super::*;
 use crate::app::Focus;
 use crate::icons::Direction;
 use winc_layout::SearchButton;
+
+/// 绘制一处匹配的底色，`current` 为真时是当前匹配，加上描边。
+pub(in crate::view) fn draw_match(
+    frame: &mut Frame<'_>,
+    p: &Palette,
+    rect: Rect,
+    radius: f32,
+    current: bool,
+    clip: Rect,
+) {
+    frame.rect_clipped(rect, radius, p.search_match, clip);
+    if current {
+        outline_match(frame, p, rect, radius, (true, true), clip);
+    }
+}
+
+/// 为当前匹配的一段描边。`ends` 表示匹配是否在这一段的左、右边缘结束：没有结束的一侧不封口，
+/// 相邻的几段连成一个框。
+pub(in crate::view) fn outline_match(
+    frame: &mut Frame<'_>,
+    p: &Palette,
+    rect: Rect,
+    radius: f32,
+    ends: (bool, bool),
+    clip: Rect,
+) {
+    let (left, right) = (
+        if ends.0 { 0.0 } else { 8.0 },
+        if ends.1 { 0.0 } else { 8.0 },
+    );
+    let line = Rect::new(rect.x - left, rect.y, rect.w + left + right, rect.h).inset(0.5, 0.5);
+    let style = StrokeStyle::new(1.0);
+    frame.stroke_rounded(line, radius, style, p.search_outline, rect.intersect(clip));
+}
 
 /// 绘制查找条或全局搜索面板的搜索历史下拉按钮。
 pub(super) fn draw_history_button(

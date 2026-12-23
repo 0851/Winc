@@ -15,6 +15,7 @@ use crate::app::preview::markdown::resize::ImageAt;
 use crate::app::preview::markdown::{ImageSlot, TableBar};
 use crate::app::{App, Focus, ScrollArea};
 use crate::icons;
+use crate::view::find_bar::{draw_match, outline_match};
 use crate::view::preview::typeset_items::draw_check;
 use winc_theme::{PROSE_FONT, Palette};
 
@@ -496,30 +497,36 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                         if let Some(span) = span {
                             let from = laid.starts[i] + span.start;
                             let to = from + span.advances.len();
-                            let mut mark = |a: usize, b: usize, color: Color, point: bool| {
-                                let (a, b) = (a.max(from), b.min(to));
-                                if a > b || (a == b && !point) {
-                                    return;
-                                }
-                                let (a, b) = (a - from, b - from);
-                                let x0: f32 = span.advances[..a].iter().sum();
-                                let x1: f32 = x0 + span.advances[a..b].iter().sum::<f32>();
-                                let (y0, h) = line_box(top + baseline, font.size);
-                                let width = if point { 2.0 } else { x1 - x0 };
-                                let r = Rect::new(left + x + x0, y0, width, h);
-                                frame.rect_clipped(r, 2.0, color, area);
-                            };
+                            // `ends` 仅用于查找的当前匹配：它是否在这一段的左、右边缘之内结束。
+                            let mut mark =
+                                |a: usize,
+                                 b: usize,
+                                 color: Color,
+                                 point: bool,
+                                 ends: Option<(bool, bool)>| {
+                                    let (a, b) = (a.max(from), b.min(to));
+                                    if a > b || (a == b && !point) {
+                                        return;
+                                    }
+                                    let (a, b) = (a - from, b - from);
+                                    let x0: f32 = span.advances[..a].iter().sum();
+                                    let x1: f32 = x0 + span.advances[a..b].iter().sum::<f32>();
+                                    let (y0, h) = line_box(top + baseline, font.size);
+                                    let width = if point { 2.0 } else { x1 - x0 };
+                                    let r = Rect::new(left + x + x0, y0, width, h);
+                                    frame.rect_clipped(r, 2.0, color, area);
+                                    if let Some(ends) = ends {
+                                        outline_match(frame, p, r, 2.0, ends, area);
+                                    }
+                                };
                             if let Some((a, b)) = selection {
-                                mark(a, b, p.selection, false);
+                                mark(a, b, p.selection, false, None);
                             }
                             if let Some((search, current)) = matches {
                                 for &(a, b) in search.matches_in(from, to) {
-                                    let color = if current == Some((a, b)) {
-                                        p.search_current
-                                    } else {
-                                        p.search_match
-                                    };
-                                    mark(a, b, color, a == b);
+                                    let current = current == Some((a, b));
+                                    let ends = current.then_some((a >= from, b <= to));
+                                    mark(a, b, p.search_match, a == b, ends);
                                 }
                             }
                             let start = laid.ranges.get(i).map_or(0, |r| r.start);
@@ -527,7 +534,13 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                             if span.source.is_some() {
                                 for (a, b) in live_marks.into_iter().flatten() {
                                     if a < b {
-                                        mark(from + local(a), from + local(b), p.selection, false);
+                                        mark(
+                                            from + local(a),
+                                            from + local(b),
+                                            p.selection,
+                                            false,
+                                            None,
+                                        );
                                     }
                                 }
                             }
@@ -539,16 +552,13 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                                 let byte = |c: usize| rope.char_to_byte(c.min(rope.len_chars()));
                                 let (c0, c1) = (chars(start + first), chars(start + last));
                                 for &(a, b) in search.matches_in(c0, c1) {
-                                    let color = if current == Some((a, b)) {
-                                        p.search_current
-                                    } else {
-                                        p.search_match
-                                    };
+                                    let current = current == Some((a, b));
                                     mark(
                                         from + local(byte(a)),
                                         from + local(byte(b)),
-                                        color,
+                                        p.search_match,
                                         a == b,
+                                        current.then_some((a >= c0, b <= c1)),
                                     );
                                 }
                             }
@@ -796,13 +806,8 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     if let Some((search, current)) = matches {
         let end = (laid.chars, laid.chars);
         if search.matches_in(end.0, end.1).contains(&end) && laid.has_trailing_empty_line() {
-            let color = if current == Some(end) {
-                p.search_current
-            } else {
-                p.search_match
-            };
             let rect = Rect::new(left, origin_y + laid.height, 2.0, app.fonts.line_height);
-            frame.rect_clipped(rect, 2.0, color, body);
+            draw_match(frame, p, rect, 2.0, current == Some(end), body);
         }
     }
     // 显示滚动条的表格：鼠标所在的表格，其次是最近一次横向滚动的表格。
@@ -988,7 +993,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     if let Some(rows) = app.markdown_find_marks() {
         use winc_layout::{MARK_LANE, Ruler};
         let ruler = Ruler::new(area, content.round() as usize);
-        ruler.runs(frame, MARK_LANE, rows.iter().copied(), p.search_current);
+        ruler.runs(frame, MARK_LANE, rows.iter().copied(), p.search_ruler);
     }
     crate::view::draw_scrollbar(
         app,

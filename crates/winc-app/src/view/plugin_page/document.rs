@@ -59,12 +59,13 @@ pub(super) fn draw(
                 // 文字在图块像素里，标记用半透明色叠在上面，字形仍可辨认。
                 let color = if selected {
                     p.selection.alpha(MARK_ALPHA)
-                } else if current {
-                    p.search_current.alpha(MARK_ALPHA)
                 } else {
                     p.search_match.alpha(MARK_ALPHA)
                 };
                 frame.rect_clipped(r, 0., color, clip);
+                if current {
+                    outline_match(frame, &p, r, 0., (true, true), clip);
+                }
             }
         },
     );
