@@ -385,26 +385,35 @@ fn hex_prefix(b: u8) -> bool {
         )
 }
 
-/// 十六进制颜色之后的剩余字节是否以合法边界开头（包含 CSS 的 `!important`）。
-fn hex_suffix(rest: &[u8]) -> bool {
+/// 十六进制颜色（或 CSS `!important`）之后的剩余字节是否以合法结束边界开头。
+fn hex_end(rest: &[u8]) -> bool {
     match rest.first() {
         None => true,
         Some(&b)
             if b.is_ascii_whitespace()
                 || matches!(
                     b,
-                    b'"' | b'\'' | b'`' | b')' | b']' | b'}' | b',' | b';' | b':' | b'\\'
+                    b'"' | b'\'' | b'`' | b')' | b']' | b'}' | b',' | b';' | b':'
                 ) =>
         {
             true
         }
-        Some(b'!') => {
-            rest.get(..10)
-                .is_some_and(|head| head.eq_ignore_ascii_case(b"!important"))
-                && !rest.get(10).is_some_and(|&b| word(b))
-        }
+        // 字符串内的转义引号与空白转义（如 `\"#00ff00\"`、`"#ff0000\n"`）。
+        Some(b'\\') => matches!(rest.get(1), Some(b'"' | b'\'' | b'n' | b'r' | b't')),
+        // CSS 紧跟块注释（如 `color: #fff/*comment*/;`）。
+        Some(b'/') => rest.get(1) == Some(&b'*'),
         Some(_) => false,
     }
+}
+
+/// 十六进制颜色之后的剩余字节是否以合法边界开头（包含 CSS 的 `!important`）。
+fn hex_suffix(rest: &[u8]) -> bool {
+    if hex_end(rest) {
+        return true;
+    }
+    rest.get(..10)
+        .is_some_and(|head| head.eq_ignore_ascii_case(b"!important"))
+        && hex_end(&rest[10..])
 }
 
 /// 解析从第 `i` 个字节（`#`）开始的十六进制颜色，返回（字面量的字节数，颜色）。
@@ -630,12 +639,14 @@ mod tests {
             ("a.yaml", "password: \"#1234!abc\"", &[]),
             ("a.yaml", "url: http://example.com/#1234", &[]),
             ("a.yaml", "id: \"#1234-5678\"", &[]),
+            ("a.yaml", "path: \"#1234\\foo\"", &[]),
+            ("a.yaml", "flag: \"#1234!important-abc\"", &[]),
             ("a.yaml", "color: \"#ff0000\"", &[red]),
             ("a.yaml", "color: '#0f0'", &[green]),
             (
                 "a.css",
-                "a { color: #fff!important; background: linear-gradient(#f00,#0f0); }",
-                &[white, red, green],
+                "a { color: #fff!important; border-color: #f00/*c*/; background: linear-gradient(#f00,#0f0); }",
+                &[white, red, red, green],
             ),
             (
                 "a.js",
