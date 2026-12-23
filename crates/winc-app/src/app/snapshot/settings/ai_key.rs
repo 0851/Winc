@@ -1,9 +1,9 @@
 //! Git 页中的「API 密钥」：保存到系统凭据存储，兼容配置文件中的 `ai.apiKey`。
 
 use super::*;
-use crate::app::plugins::secrets::{AppSecret, AppSecretChange, DOTS, SecretsDone};
+use crate::app::plugins::secrets::{AppSecretChange, DOTS, SecretsDone};
 use crate::app::settings::ai_key::effective;
-use crate::credentials;
+use crate::credentials::{self, AppSecret};
 
 /// 配置文件中的密钥在保存新密钥之前一直有效，写入凭据存储失败时保留；保存成功后从配置文件中
 /// 去掉，其他设置不变。留空提交不改变密钥，「清除」同时删除两处的密钥。
@@ -16,7 +16,7 @@ fn saving_the_api_key_moves_it_out_of_the_config_file() {
     app.config = Config::load_from(&path).0;
     app.store.saved_config = app.config.clone();
     app.store.config_path = Some(path.clone());
-    credentials::forget_ai_api_key();
+    credentials::forget_app_secret(AppSecret::AiApiKey);
     let configured = |app: &App| effective(app.config.ai_api_key.clone());
     let row = Setting::AiApiKey;
 

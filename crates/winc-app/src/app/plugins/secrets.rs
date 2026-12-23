@@ -13,7 +13,7 @@ use winc_config::plugin::{self, Reference};
 use super::background::BackgroundCommand;
 use super::*;
 use crate::app::terminal::run::RunEntry;
-use crate::credentials;
+use crate::credentials::{self, AppSecret};
 
 /// 代替机密值显示的固定圆点，长度与值无关。
 pub(crate) const DOTS: &str = "••••••••";
@@ -31,17 +31,35 @@ pub(crate) enum SecretState {
     Unavailable,
 }
 
-/// 应用自身保存在系统凭据存储中的密钥，每项只有一个值。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum AppSecret {
-    /// 读取 GitHub 仓库说明所用的令牌。
-    GithubToken,
-    /// 模型服务的密钥。
-    AiApiKey,
-}
-
 impl AppSecret {
-    const ALL: [AppSecret; 2] = [AppSecret::GithubToken, AppSecret::AiApiKey];
+    /// 设置项 `setting` 填写的密钥，不是密钥时返回 `None`。
+    pub(in crate::app) fn of(setting: Setting) -> Option<Self> {
+        Self::ALL.into_iter().find(|s| s.setting() == setting)
+    }
+
+    /// 填写这项密钥的设置项。
+    pub(in crate::app) fn setting(self) -> Setting {
+        match self {
+            AppSecret::GithubToken => Setting::GithubToken,
+            AppSecret::AiApiKey => Setting::AiApiKey,
+        }
+    }
+
+    /// 设置项的标题。
+    fn title(self) -> &'static str {
+        match self {
+            AppSecret::GithubToken => t!("settings-plugin-github-token"),
+            AppSecret::AiApiKey => t!("settings-ai-api-key"),
+        }
+    }
+
+    /// 写入或删除之后，使各处缓存的旧值失效。在凭据线程中调用。
+    fn written(self) {
+        if self == AppSecret::GithubToken {
+            super::community::token::forget_cached();
+        }
+        note_secret_change();
+    }
 }
 
 /// 对 [`AppSecret`] 的一次读写的结果。
@@ -68,7 +86,7 @@ struct AppSecretLookup {
 static REVISION: AtomicU64 = AtomicU64::new(0);
 
 /// 记下一次机密设置或 [`AppSecret`] 的写入或删除。在凭据线程中写入或删除之后调用。
-pub(in crate::app) fn note_secret_change() {
+fn note_secret_change() {
     REVISION.fetch_add(1, Ordering::AcqRel);
 }
 
@@ -102,7 +120,7 @@ impl SecretCache {
     }
 
     /// 返回密钥 `secret` 在界面上的状态。
-    pub(crate) fn app_state(&self, secret: AppSecret) -> SecretState {
+    fn app_state(&self, secret: AppSecret) -> SecretState {
         match (self.available, self.app[secret as usize].stored) {
             (Some(false), _) => SecretState::Unavailable,
             (_, None) => SecretState::Unknown,
@@ -113,7 +131,7 @@ impl SecretCache {
 
     /// 开始查找密钥 `secret` 是否已保存，返回是否需要查找：已经查到或正在查找时不需要。凭据存储
     /// 不可用时每次都重新检查。
-    pub(in crate::app) fn start_app_lookup(&mut self, secret: AppSecret) -> bool {
+    fn start_app_lookup(&mut self, secret: AppSecret) -> bool {
         let lookup = &mut self.app[secret as usize];
         let known = lookup.stored.is_some() && self.available != Some(false);
         if known || lookup.pending {
@@ -135,7 +153,7 @@ impl SecretCache {
     }
 
     /// 记下密钥 `secret` 是否已保存。
-    pub(in crate::app) fn mark_app(&mut self, secret: AppSecret, stored: bool) {
+    fn mark_app(&mut self, secret: AppSecret, stored: bool) {
         self.app[secret as usize].stored = Some(stored);
     }
 
@@ -537,6 +555,66 @@ impl App {
         });
     }
 
+    /// 返回保存在系统凭据存储中的密钥 `secret` 的状态。
+    pub(crate) fn app_secret_state(&self, secret: AppSecret) -> SecretState {
+        self.plugin_runtime.secrets.app_state(secret)
+    }
+
+    /// 在凭据线程中查找是否已保存密钥 `secret`，已经查到时使用缓存。
+    pub(in crate::app) fn look_up_app_secret(&mut self, secret: AppSecret) {
+        if self.plugin_runtime.secrets.start_app_lookup(secret) {
+            self.query_app_secret(secret);
+        }
+    }
+
+    /// 在凭据线程中查找是否已保存密钥 `secret`。
+    fn query_app_secret(&mut self, secret: AppSecret) {
+        self.credential_task(move || {
+            let available = credentials::available();
+            let stored = available && credentials::has_app_secret(secret);
+            SecretsDone::app(secret, available, stored, AppSecretChange::None)
+        });
+    }
+
+    /// 在凭据线程中把密钥 `secret` 保存为 `value`，整体替换原来的值。
+    pub(in crate::app) fn save_app_secret(&mut self, secret: AppSecret, value: String) {
+        self.plugin_runtime.secrets.mark_app(secret, true);
+        self.credential_task(move || {
+            let saved = credentials::save_app_secret(secret, &value);
+            secret.written();
+            let stored = saved || credentials::has_app_secret(secret);
+            let change = if saved {
+                AppSecretChange::Saved
+            } else {
+                AppSecretChange::Failed
+            };
+            SecretsDone::app(secret, credentials::available(), stored, change)
+        });
+        self.app_secret_changed();
+    }
+
+    /// 在凭据线程中删除已保存的密钥 `secret`。
+    pub(in crate::app) fn clear_app_secret(&mut self, secret: AppSecret) {
+        self.plugin_runtime.secrets.mark_app(secret, false);
+        self.credential_task(move || {
+            credentials::forget_app_secret(secret);
+            secret.written();
+            let available = credentials::available();
+            SecretsDone::app(secret, available, false, AppSecretChange::None)
+        });
+        self.app_secret_changed();
+    }
+
+    /// 密钥是否已保存的状态变化后，更新「清除」链接和界面。
+    fn app_secret_changed(&mut self) {
+        if self.settings.open {
+            self.refresh_changed_settings();
+            self.settings.cache = None;
+            self.settings.scroll_base = None;
+        }
+        self.request_redraw();
+    }
+
     /// 其他窗口写入或删除过机密设置或 [`AppSecret`] 时，重新查找本窗口查过的插件和密钥。查到之前
     /// 仍显示原来的状态。窗口获得焦点时调用。
     pub(in crate::app) fn refresh_plugin_secrets(&mut self) {
@@ -555,10 +633,7 @@ impl App {
         }
         for secret in AppSecret::ALL {
             if self.plugin_runtime.secrets.restart_app_lookup(secret) {
-                match secret {
-                    AppSecret::GithubToken => self.query_github_token(),
-                    AppSecret::AiApiKey => self.query_ai_api_key(),
-                }
+                self.query_app_secret(secret);
             }
         }
     }
@@ -642,12 +717,15 @@ impl App {
                     stored: available.then_some(stored),
                     pending: false,
                 };
-                match secret {
-                    AppSecret::GithubToken => {
-                        self.github_token_done(change == AppSecretChange::Failed);
-                    }
-                    AppSecret::AiApiKey => self.ai_api_key_done(change),
+                if change == AppSecretChange::Saved && secret == AppSecret::AiApiKey {
+                    self.remove_configured_ai_api_key();
                 }
+                if change == AppSecretChange::Failed {
+                    let title = secret.title();
+                    let message = t!("settings-plugin-secret-save-failed", title = title);
+                    self.notify(NoticeKind::Error, message);
+                }
+                self.app_secret_changed();
             }
         }
     }

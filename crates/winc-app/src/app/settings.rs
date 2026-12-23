@@ -38,6 +38,7 @@ use winc_syntax::Language;
 use super::editor::format::{host_command, task_commands, task_commands_mut};
 use super::input::context_menu::{MenuTarget, menu_below, tool_setting as tool_setting_of};
 use super::*;
+use crate::credentials::AppSecret;
 use winc_keymap::{Os, Stroke};
 use winc_layout::{KeyRows, KeysLayout, Listed, SettingsText, SettingsView, theme_tile};
 
@@ -838,11 +839,10 @@ impl App {
     /// 的查找没有覆盖到。
     fn look_up_found_secrets(&mut self) {
         let items = self.settings_items();
-        if items.contains(&Setting::AiApiKey) {
-            self.look_up_ai_api_key();
-        }
-        if items.contains(&Setting::GithubToken) {
-            self.look_up_github_token();
+        for secret in AppSecret::ALL {
+            if items.contains(&secret.setting()) {
+                self.look_up_app_secret(secret);
+            }
         }
     }
 
@@ -909,10 +909,10 @@ impl App {
             self.settings.listed.refresh_plugin_filter();
             self.community_page_opened();
             self.plugin_updates_page_opened();
-            self.look_up_github_token();
+            self.look_up_app_secret(AppSecret::GithubToken);
         }
         if page == SettingsPage::Git {
-            self.look_up_ai_api_key();
+            self.look_up_app_secret(AppSecret::AiApiKey);
         }
     }
 

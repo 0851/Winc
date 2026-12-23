@@ -1,6 +1,7 @@
 //! 设置项的输入框：开始编辑、键入时的字体预览、提交与放弃；字体的检查和选择见 `fonts`。
 
 use super::*;
+use crate::credentials::AppSecret;
 
 impl App {
     /// 开始编辑文本设置，输入框中是当前的设置并全选，直接键入即替换。
@@ -126,7 +127,13 @@ impl App {
                 self.commit_plugin_field(setting)
             }
             None if setting == Setting::GithubToken => self.commit_github_token(),
-            None if setting == Setting::AiApiKey => self.commit_ai_api_key(value),
+            // 留空提交不改变已保存的密钥。
+            None if setting == Setting::AiApiKey => {
+                self.settings_cancel_field();
+                if let Some(key) = value {
+                    self.save_app_secret(AppSecret::AiApiKey, key);
+                }
+            }
             None if let Setting::LspCommand(id, slot) = setting => {
                 self.settings_commit_lsp(id, slot, value)
             }

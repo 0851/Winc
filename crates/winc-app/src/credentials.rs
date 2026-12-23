@@ -296,43 +296,52 @@ pub(crate) fn forget_plugin_secrets(plugin: &str) -> usize {
     keys.len()
 }
 
-/// 返回已保存的 GitHub 令牌，没有保存或无法读取时返回 `None`。
+/// 应用自身保存在系统凭据存储中的密钥，每项只有一个条目。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum AppSecret {
+    /// 读取 GitHub 仓库说明所用的令牌。
+    GithubToken,
+    /// 模型服务的密钥。
+    AiApiKey,
+}
+
+impl AppSecret {
+    /// 全部密钥，顺序与枚举值相同。
+    pub(crate) const ALL: [AppSecret; 2] = [AppSecret::GithubToken, AppSecret::AiApiKey];
+
+    /// 条目的服务名和条目名。
+    fn entry(self) -> (&'static str, &'static str) {
+        match self {
+            AppSecret::GithubToken => (GITHUB, GITHUB_ENTRY),
+            AppSecret::AiApiKey => (AI, AI_ENTRY),
+        }
+    }
+}
+
+/// 返回已保存的密钥 `secret`，没有保存或无法读取时返回 `None`。
 ///
 /// 访问系统的凭据存储，可能等待用户解锁钥匙串：应在后台线程调用。
-pub(crate) fn find_github_token() -> Option<String> {
-    imp::get(GITHUB, GITHUB_ENTRY)
+pub(crate) fn find_app_secret(secret: AppSecret) -> Option<String> {
+    let (service, name) = secret.entry();
+    imp::get(service, name)
 }
 
-/// 保存 GitHub 令牌，返回是否成功。应在后台线程调用。
-pub(crate) fn save_github_token(token: &str) -> bool {
-    imp::set(GITHUB, GITHUB_ENTRY, token)
+/// 是否已保存密钥 `secret`。只读取条目名，不读取内容。应在后台线程调用。
+pub(crate) fn has_app_secret(secret: AppSecret) -> bool {
+    let (service, name) = secret.entry();
+    imp::names(service).iter().any(|saved| saved == name)
 }
 
-/// 删除已保存的 GitHub 令牌。应在后台线程调用。
-pub(crate) fn forget_github_token() {
-    imp::delete(GITHUB, GITHUB_ENTRY);
+/// 把密钥 `secret` 保存为 `value`，返回是否成功。应在后台线程调用。
+pub(crate) fn save_app_secret(secret: AppSecret, value: &str) -> bool {
+    let (service, name) = secret.entry();
+    imp::set(service, name, value)
 }
 
-/// 返回已保存的模型服务的密钥，没有保存或无法读取时返回 `None`。
-///
-/// 访问系统的凭据存储，可能等待用户解锁钥匙串：应在后台线程调用。
-pub(crate) fn find_ai_api_key() -> Option<String> {
-    imp::get(AI, AI_ENTRY)
-}
-
-/// 是否已保存模型服务的密钥。只读取条目名，不读取内容。应在后台线程调用。
-pub(crate) fn has_ai_api_key() -> bool {
-    imp::names(AI).iter().any(|name| name == AI_ENTRY)
-}
-
-/// 保存模型服务的密钥，返回是否成功。应在后台线程调用。
-pub(crate) fn save_ai_api_key(key: &str) -> bool {
-    imp::set(AI, AI_ENTRY, key)
-}
-
-/// 删除已保存的模型服务的密钥。应在后台线程调用。
-pub(crate) fn forget_ai_api_key() {
-    imp::delete(AI, AI_ENTRY);
+/// 删除已保存的密钥 `secret`。应在后台线程调用。
+pub(crate) fn forget_app_secret(secret: AppSecret) {
+    let (service, name) = secret.entry();
+    imp::delete(service, name);
 }
 
 /// 返回条目 `names` 涉及的地址数：同一地址的两个条目只计一次。
