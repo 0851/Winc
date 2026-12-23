@@ -668,9 +668,11 @@ impl TermTab {
                 };
                 match name.contains(&*target.host()) {
                     true => name.to_owned(),
-                    false => {
-                        winc_i18n::t!("terminal-tab-remote", name = name, host = target.as_str())
-                    }
+                    false => winc_i18n::t!(
+                        "terminal-tab-remote",
+                        name = name,
+                        host = target.display_name()
+                    ),
                 }
             }
             _ => String::new(),

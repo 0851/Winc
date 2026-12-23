@@ -92,6 +92,10 @@ impl App {
         if self.alert_key(&event.logical_key, cmd) || self.lsp_tip_key(event) {
             return;
         }
+        if self.overlays.project_icon_dialog.is_some() {
+            self.project_icon_dialog_key(&event.logical_key);
+            return;
+        }
         if self.overlays.color_picker.is_some() {
             match &event.logical_key {
                 Key::Named(NamedKey::Escape) => {

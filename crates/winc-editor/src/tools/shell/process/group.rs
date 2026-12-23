@@ -109,7 +109,6 @@ pub(super) fn spawn(
         return Err(RunError::Cancelled);
     }
     let pipes = pipe::PipeStop::new().map_err(RunError::Spawn)?;
-    crate::wsl::drop_unset(command);
     #[cfg(unix)]
     let mut child = {
         const TEXT_BUSY: i32 = 26;

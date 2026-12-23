@@ -69,8 +69,8 @@
           <Component Id="ConsoleHost" Guid="*" Win64="yes">
             <File Source="$(var.Source)\OpenConsole.exe" KeyPath="yes"/>
           </Component>
-          <Component Id="WslWatcher" Guid="*" Win64="yes">
-            <File Id="WincWatch" Source="$(var.Source)\winc-watch" KeyPath="yes"/>
+          <Component Id="WslServer" Guid="*" Win64="yes">
+            <File Id="WincServer" Source="$(var.Source)\$(var.WslServer)" KeyPath="yes"/>
           </Component>
           <Component Id="InstallationKind" Guid="*" Win64="yes">
             <File Source="$(var.Source)\msi\winc-installation" KeyPath="yes"/>
@@ -313,7 +313,7 @@
       <ComponentRef Id="Application"/><ComponentRef Id="TerminalHelper"/><ComponentRef Id="InstallationKind"/>
       <ComponentRef Id="ConptyLibrary"/><ComponentRef Id="ConsoleHost"/>
       <ComponentRef Id="FileAssociations"/><ComponentRef Id="UrlScheme"/><ComponentRef Id="AppPath"/>
-      <ComponentRef Id="CommandLine"/><ComponentRef Id="CommandLineCmd"/><ComponentRef Id="WslWatcher"/>
+      <ComponentRef Id="CommandLine"/><ComponentRef Id="CommandLineCmd"/><ComponentRef Id="WslServer"/>
       <ComponentRef Id="License"/><ComponentRef Id="Notice"/><ComponentRef Id="StartMenu"/>
       <ComponentRef Id="Icon_markdown"/><ComponentRef Id="Icon_json"/><ComponentRef Id="Icon_config"/><ComponentRef Id="Icon_yaml"/><ComponentRef Id="Icon_markup"/><ComponentRef Id="Icon_vue"/><ComponentRef Id="Icon_style"/><ComponentRef Id="Icon_script"/><ComponentRef Id="Icon_table"/><ComponentRef Id="Icon_text"/><ComponentRef Id="Icon_javascript"/><ComponentRef Id="Icon_typescript"/><ComponentRef Id="Icon_python"/><ComponentRef Id="Icon_rust"/><ComponentRef Id="Icon_go"/><ComponentRef Id="Icon_c"/><ComponentRef Id="Icon_cpp"/><ComponentRef Id="Icon_csharp"/><ComponentRef Id="Icon_java"/><ComponentRef Id="Icon_kotlin"/><ComponentRef Id="Icon_swift"/><ComponentRef Id="Icon_php"/><ComponentRef Id="Icon_ruby"/><ComponentRef Id="Icon_sql"/><ComponentRef Id="Icon_lua"/><ComponentRef Id="Icon_zig"/><ComponentRef Id="Icon_code"/><ComponentRef Id="Icon_project"/><ComponentRef Id="Icon_file"/>
     </Feature>

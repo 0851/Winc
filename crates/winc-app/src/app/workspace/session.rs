@@ -59,6 +59,20 @@ impl App {
     /// `path` 可以是项目文件（见 [`super::project`]），按其第一个目录判断；该目录位于未连接的
     /// 远端主机时先连接，再打开项目。
     pub(in crate::app) fn open_folder(&mut self, path: &Path) {
+        if let Some((target, folder, virtual_root)) = self.wsl_remote_folder(path) {
+            if winc_backend::remote::is_connected(&target)
+                || self
+                    .link
+                    .shared
+                    .window_with(&virtual_root, self.link.key)
+                    .is_some()
+            {
+                self.open_folder(&virtual_root);
+            } else {
+                self.remote_open(target, folder, crate::app::remote::After::Open);
+            }
+            return;
+        }
         let Some((root, project)) = self.folder_target(path) else {
             return;
         };
@@ -266,6 +280,14 @@ impl App {
     ///
     /// 不处理当前已打开的目录和其他标签，调用方须先完成这些处理。`path` 为项目文件时打开项目。
     pub(crate) fn open_folder_now(&mut self, path: &Path) {
+        if let Some((target, folder, virtual_root)) = self.wsl_remote_folder(path) {
+            if winc_backend::remote::is_connected(&target) {
+                self.open_folder_now(&virtual_root);
+            } else {
+                self.remote_open(target, folder, crate::app::remote::After::Open);
+            }
+            return;
+        }
         let Some((folder, project)) = self.folder_target(path) else {
             return;
         };

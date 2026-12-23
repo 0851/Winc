@@ -189,7 +189,7 @@ impl App {
                 } else {
                     let message = t!(
                         "terminal-port-forward-failed",
-                        host = target.as_str(),
+                        host = target.display_name(),
                         remote = remote,
                         error = error
                     );
@@ -369,7 +369,7 @@ impl App {
                 self.flash(t!(
                     "workspace-port-forgotten",
                     remote = remote,
-                    host = target.as_str()
+                    host = target.display_name()
                 ));
             }
             _ => {}

@@ -845,13 +845,19 @@ impl TextField {
 
     /// 替换整个文字并全选，此后键入的文字替换选区；该操作可以撤销。
     ///
+    /// 多行输入框会把 `\r\n` 和单独的 `\r` 统一为 `\n`（与 [`Self::insert`] 一致）。
     /// 文字与现有的相同时只全选，不记撤销步骤，也不清掉重做记录。
     pub fn set_text(&mut self, text: &str) {
+        let text = if self.multiline {
+            normalize_newlines(text)
+        } else {
+            std::borrow::Cow::Borrowed(text)
+        };
         self.select_all();
         if text == self.text() {
             return;
         }
-        self.replace_selection(text, false);
+        self.replace_selection(&text, false);
         self.anchor = 0;
     }
 
@@ -1029,16 +1035,9 @@ impl TextField {
         let tabs = self.tabs;
         let keep = |c: char| (c == '\t' && tabs) || (!c.is_control() && accept(c));
         if self.multiline {
-            let mut cr = false;
-            text.chars()
-                .filter_map(|c| {
-                    let previous = std::mem::replace(&mut cr, c == '\r');
-                    match c {
-                        '\n' if previous => None,
-                        '\r' | '\n' => Some('\n'),
-                        _ => keep(c).then_some(c),
-                    }
-                })
+            normalize_newlines(text)
+                .chars()
+                .filter(|&c| c == '\n' || keep(c))
                 .take(limit)
                 .collect()
         } else {
@@ -1256,6 +1255,15 @@ impl TextField {
                     .map_or(0, |(start, _)| start)
             }
         }
+    }
+}
+
+/// 将多行输入框文本中的 `\r\n` 和单独的 `\r` 统一为 `\n`。
+fn normalize_newlines(text: &str) -> std::borrow::Cow<'_, str> {
+    if text.contains('\r') {
+        std::borrow::Cow::Owned(text.replace("\r\n", "\n").replace('\r', "\n"))
+    } else {
+        std::borrow::Cow::Borrowed(text)
     }
 }
 

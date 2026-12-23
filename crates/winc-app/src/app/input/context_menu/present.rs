@@ -475,6 +475,15 @@ impl App {
                 if let Some(view) = doc.hex.as_deref() {
                     break 'editor hex_menu(view.size() > 0);
                 }
+                // 三栏合并/审阅的左右只读栏：只给「复制」和该栏的「逐行追溯」，不混入编辑区命令。
+                if let Some(part) = self
+                    .git
+                    .merge
+                    .menu_part
+                    .filter(|&p| p != 1 && self.merge_panes_for(*id).is_some())
+                {
+                    break 'editor self.merge_side_menu(*id, part);
+                }
                 let bookmarked = doc
                     .bookmarks()
                     .lines()
@@ -508,9 +517,18 @@ impl App {
                     let toggle = MenuEntry::Item(MenuCommand::ToggleBreakpoint, true);
                     menu.insert(at + 1, toggle);
                 }
-                // 光标在链接上时第一项是「打开链接」。
-                if self.link_at_caret().is_some() {
-                    menu.insert(0, MenuEntry::Item(MenuCommand::OpenLink, true));
+                // 光标在链接上时第一项是「打开链接」；指向本地文件时附带路径复制、默认应用打开和定位项。
+                if let Some(link) = self.link_at_caret() {
+                    let mut top = vec![MenuEntry::Item(MenuCommand::OpenLink, true)];
+                    if let Some(path) = link
+                        .url
+                        .as_deref()
+                        .and_then(|url| self.resolve_link_path(url))
+                    {
+                        top.extend(self.local_file_link_menu(&path));
+                    }
+                    top.push(MenuEntry::Separator);
+                    menu.splice(0..0, top);
                 }
                 let lsp = self.lsp_menu(*id, false);
                 if !lsp.is_empty() {
@@ -518,13 +536,13 @@ impl App {
                     menu.extend(lsp);
                     menu.extend(self.lsp_editor_commands(*id));
                 }
-                // 三栏审阅：右键在哪一栏就只给那一栏的「逐行追溯」，与并排差异同一个入口。
-                if let Some(part) = self
+                // 三栏合并/审阅：右键落在支持独立追溯的栏时，给出该栏的「逐行追溯」开关。
+                let merge_blame = self
                     .git
                     .merge
                     .menu_part
-                    .filter(|_| self.review_panes(*id).is_some())
-                {
+                    .filter(|_| self.merge_panes_for(*id).is_some());
+                if let Some(part) = merge_blame {
                     menu.extend([
                         MenuEntry::Separator,
                         MenuEntry::Item(MenuCommand::MergeBlame(part), true),
@@ -537,8 +555,10 @@ impl App {
                         MenuEntry::Separator,
                         MenuEntry::Item(MenuCommand::GitAction(Action::GitFileHistory), true),
                         MenuEntry::Item(MenuCommand::GitAction(history), true),
-                        MenuEntry::Item(MenuCommand::ToggleBlame, true),
                     ]);
+                    if merge_blame.is_none() {
+                        menu.push(MenuEntry::Item(MenuCommand::ToggleBlame, true));
+                    }
                 }
                 menu
             }
@@ -548,7 +568,7 @@ impl App {
                     .editor
                     .active()
                     .is_some_and(|d| !d.selection.is_empty());
-                let mut menu = markdown_link_menu(link.as_ref());
+                let mut menu = self.markdown_link_menu_for(link.as_ref());
                 menu.extend([
                     MenuEntry::Item(MenuCommand::Cut, selected),
                     MenuEntry::Item(MenuCommand::Copy, selected),
@@ -603,7 +623,7 @@ impl App {
                 menu
             }
             MenuTarget::Markdown(link) => {
-                let mut menu = markdown_link_menu(link.as_ref());
+                let mut menu = self.markdown_link_menu_for(link.as_ref());
                 let has_selection = self.markdown_selected_text().is_some();
                 menu.push(MenuEntry::Item(MenuCommand::Copy, has_selection));
                 if self.markdown_selected_source().is_some() {

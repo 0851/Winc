@@ -702,6 +702,12 @@ impl Focus {
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Drag {
     None,
+    /// 拖选三栏合并只读一侧的文字。
+    MergeSelectSide {
+        side: usize,
+        unit: crate::app::diff::SelectUnit,
+        origin: (usize, usize),
+    },
     /// 拖动设置卡片的标题行；`grab` 是按下处相对卡片左上角的位置。
     SettingsCard {
         grab: (f32, f32),
@@ -1393,16 +1399,6 @@ impl App {
         self.overlays.tooltip.pointer_x = self.mouse().0;
         self.overlays.tooltip.shown = false;
         self.request_redraw();
-    }
-
-    /// 同时结束指针和页面上的滑钮拖动。
-    fn end_pointer_drag(&mut self) {
-        if let Drag::PageSlider { doc, .. } = self.pointer.drag
-            && let Some(page) = self.plugin_page_mut(doc)
-        {
-            page.controls.drag = None;
-        }
-        self.pointer.drag = Drag::None;
     }
 
     /// 立即取消待显示和已显示的悬停提示（点击鼠标、弹出菜单等交互时调用）。

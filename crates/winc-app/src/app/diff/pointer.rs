@@ -36,12 +36,7 @@ impl App {
         let editable = editable_side.is_some();
         if !editable_side.is_some_and(|side| self.diff_source_open(index, side)) {
             let view = self.editor.documents[index].diff.as_deref()?;
-            let parts = self.diff_parts(view);
-            let side = match self.diff_unified_side_at(y) {
-                Some(side) => side,
-                None if parts.panes[RIGHT].text.contains(x, y) => RIGHT,
-                None => LEFT,
-            };
+            let side = self.diff_text_side_at(view, x, y);
             let pos = self.diff_read_pos_at(side, x, y);
             let view = self.editor.documents[index].diff.as_deref_mut()?;
             view.editing = None;
@@ -532,6 +527,25 @@ impl App {
             view.read_selection = Some(ReadSelection { side, range });
             self.reset_blink();
             self.request_redraw();
+        }
+    }
+
+    /// 鼠标位于差异文字上时，返回所在侧（`LEFT` 或 `RIGHT`）与该侧文本中的字符偏移。
+    pub(in crate::app) fn diff_side_and_pos_at(&self, x: f32, y: f32) -> Option<(usize, usize)> {
+        if !self.over_diff_text(x, y) {
+            return None;
+        }
+        let view = self.editor.active()?.diff.as_deref()?;
+        let side = self.diff_text_side_at(view, x, y);
+        let pos = self.diff_read_pos_at(side, x, y)?;
+        Some((side, pos))
+    }
+
+    fn diff_text_side_at(&self, view: &DiffView, x: f32, y: f32) -> usize {
+        match self.diff_unified_side_at(y) {
+            Some(side) => side,
+            None if self.diff_parts(view).panes[RIGHT].text.contains(x, y) => RIGHT,
+            None => LEFT,
         }
     }
 

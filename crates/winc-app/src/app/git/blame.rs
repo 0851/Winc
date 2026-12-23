@@ -54,9 +54,17 @@ struct Entry {
     revision: u64,
     /// 追溯的来源：差异标签换了内容（另一个文件、另一个版本）时不再沿用。
     source: Arc<BlameSource>,
+    /// 计算工作区追溯时仓库的 `HEAD` 提交号；`HEAD` 变化（提交、切换分支等）时重新计算。
+    head: Option<String>,
     blame: Arc<Blame>,
     /// 计算该结果时的文本，下一次原地平移时与新文本比较。
     text: Rope,
+}
+
+/// 正在后台计算中的逐行追溯任务元数据。
+struct PendingBlame {
+    source: Arc<BlameSource>,
+    head: Option<String>,
 }
 
 /// 逐行追溯的对象：一个文档，或差异标签中的一侧（左侧 0、右侧 1）。
@@ -73,6 +81,7 @@ struct Computed {
     key: BlameKey,
     revision: u64,
     source: Arc<BlameSource>,
+    head: Option<String>,
     text: Rope,
     result: Result<Blame, String>,
 }
@@ -99,8 +108,8 @@ pub(crate) struct BlameState {
     on: HashSet<DocumentId>,
     /// 各文档、各差异一侧最近一次的结果（后台计算的结果，或按改动原地平移后的结果）。
     data: HashMap<BlameKey, Entry>,
-    /// 正在计算的来源。每次请求独占一个标识，关闭或换文件后不接收旧任务的结果。
-    computing: HashMap<BlameKey, Arc<BlameSource>>,
+    /// 正在计算的来源与 `HEAD`。每次请求独占一个 `Arc`，关闭、换文件或 `HEAD` 变化后不接收旧任务的结果。
+    computing: HashMap<BlameKey, PendingBlame>,
     /// 已原地平移、需要在对应时刻重新运行 `git blame` 的对象；过了时刻的等到再次需要结果时计算。
     due: HashMap<BlameKey, Instant>,
     results: (Sender<Computed>, Receiver<Computed>),
@@ -165,14 +174,22 @@ impl BlameState {
 }
 
 impl App {
+    /// 文档 `id` 正在显示三栏合并或三栏审阅时返回三栏。
+    pub(in crate::app) fn merge_panes_for(
+        &self,
+        id: DocumentId,
+    ) -> Option<&crate::app::git::merge::MergePanes> {
+        let shown = self.editor.document(id).is_some_and(|d| d.diff.is_none());
+        (self.git.merge.panes.as_ref()).filter(|p| shown && p.doc == id)
+    }
+
     /// 文档 `id` 正以三栏审阅合并提交时返回三栏；放不下三栏、显示两栏差异时为 `None`。
     pub(in crate::app) fn review_panes(
         &self,
         id: DocumentId,
     ) -> Option<&crate::app::git::merge::MergePanes> {
-        let shown = self.editor.document(id).is_some_and(|d| d.diff.is_none());
-        (self.git.merge.panes.as_ref())
-            .filter(|p| shown && p.doc == id && p.kind == PanesKind::Review)
+        self.merge_panes_for(id)
+            .filter(|p| p.kind == PanesKind::Review)
     }
 
     /// 三栏中第 `part` 栏（左 0、结果 1、右 2）逐行追溯的键。
@@ -247,8 +264,8 @@ impl App {
     fn blame_side(&self, key: BlameKey) -> Option<(&Rope, u64, &BlameSource)> {
         let (view, side) = match key {
             BlameKey::Side(id, side) => {
-                // 审阅三栏没有差异视图：两侧的开关记在三栏上，版本号取文档的（换文件时递增）。
-                if let Some(panes) = self.review_panes(id) {
+                // 三栏合并/审阅没有差异视图：两侧的开关记在三栏上，版本号取文档的（换文件时递增）。
+                if let Some(panes) = self.merge_panes_for(id) {
                     let half = panes.sides.get(side)?;
                     let on = *panes.blamed.get(MergePanes::part_of(side))?;
                     let source = half.blame.as_ref().filter(|_| on)?;
@@ -489,10 +506,23 @@ impl App {
             .blame
             .computing
             .get(&key)
+            .map(|pending| &pending.source)
             .or_else(|| self.git.blame.data.get(&key).map(|entry| &entry.source))
             && !self.blame_source_matches(key, previous)
         {
             self.git.blame.drop_key(key);
+        }
+        // 工作区追溯依赖仓库 `HEAD`：`HEAD` 变化（提交、撤销提交、变基、切换分支等）时丢弃过时的
+        // 后台任务，并立即安排重算（保留旧结果直到新结果到达，避免界面闪烁）。
+        if let Some(pending) = self.git.blame.computing.get(&key)
+            && self.blame_head_stale(&pending.source, &pending.head)
+        {
+            self.git.blame.computing.remove(&key);
+        }
+        if let Some(entry) = self.git.blame.data.get(&key)
+            && self.blame_head_stale(&entry.source, &entry.head)
+        {
+            self.git.blame.due.insert(key, Instant::now());
         }
         let Some((rope, revision)) = self.blame_text(key) else {
             if let BlameKey::Doc(id) = key {
@@ -539,8 +569,17 @@ impl App {
         } else {
             None
         };
+        let head = matches!(source.version, BlameVersion::Worktree(_))
+            .then(|| self.blame_head(&source.root))
+            .flatten();
         let source = Arc::new(source);
-        self.git.blame.computing.insert(key, source.clone());
+        self.git.blame.computing.insert(
+            key,
+            PendingBlame {
+                source: source.clone(),
+                head: head.clone(),
+            },
+        );
         let sender = self.git.blame.results.0.clone();
         self.spawn_git(UserEvent::GitBlame, move |tool| {
             let cancel = Cancel::default();
@@ -551,10 +590,45 @@ impl App {
                 key,
                 revision,
                 source,
+                head,
                 text: rope,
                 result,
             });
         });
+    }
+
+    /// 返回仓库 `root` 当前已知的 `HEAD` 提交号；尚未读到状态或空仓库时为 `None`。
+    fn blame_head(&self, root: &Path) -> Option<String> {
+        self.status_in(root, |s| s.oid.clone()).flatten()
+    }
+
+    /// 工作区追溯对应的仓库 `HEAD` 是否已与缓存/任务记录的不同。
+    fn blame_head_stale(&self, source: &BlameSource, head: &Option<String>) -> bool {
+        matches!(source.version, BlameVersion::Worktree(_))
+            && self.blame_head(&source.root) != *head
+    }
+
+    /// 仓库状态刷新后，重新计算 `HEAD` 已变化的工作区追溯（含当前行追溯与逐行追溯栏）。
+    pub(super) fn refresh_git_blame(&mut self) {
+        let mut stale = Vec::new();
+        for (&key, pending) in &self.git.blame.computing {
+            if self.blame_head_stale(&pending.source, &pending.head) {
+                stale.push(key);
+            }
+        }
+        for (&key, entry) in &self.git.blame.data {
+            if self.blame_head_stale(&entry.source, &entry.head) && !stale.contains(&key) {
+                stale.push(key);
+            }
+        }
+        let now = Instant::now();
+        for key in stale {
+            self.git.blame.computing.remove(&key);
+            self.git.blame.due.insert(key, now);
+            if self.blame_wanted(key) {
+                self.update_blame_of(key);
+            }
+        }
     }
 
     /// `key` 现在的文字和版本号：文档的文字，或差异那一侧的文字。
@@ -647,7 +721,7 @@ impl App {
                 .blame
                 .computing
                 .get(&done.key)
-                .is_none_or(|pending| !Arc::ptr_eq(pending, &done.source))
+                .is_none_or(|pending| !Arc::ptr_eq(&pending.source, &done.source))
             {
                 continue;
             }
@@ -668,6 +742,7 @@ impl App {
                     let entry = Entry {
                         revision: done.revision,
                         source: done.source,
+                        head: done.head,
                         blame: Arc::new(blame),
                         text: done.text,
                     };

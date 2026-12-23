@@ -57,6 +57,7 @@ impl App {
                 | Target::NoticeClose(_)
                 | Target::TreeTool(_)
                 | Target::SidebarButton
+                | Target::TabNav(_)
                 | Target::NewTab
                 | Target::Preview(_)
                 | Target::LatexStatus
@@ -218,6 +219,7 @@ impl App {
         let (x, y) = self.pointer.mouse;
         if button == MouseButton::Left
             && !self.picker_chooses_form_base()
+            && !self.overlays.has_dialog()
             && self
                 .hits
                 .lsp_actions
@@ -239,6 +241,16 @@ impl App {
             || self.popup_mouse_down(button)
             || self.tab_switch_mouse_down(button)
         {
+            return;
+        }
+        // 项目图标选择弹窗为模态对话框：在窗格、终端、差异与鼠标快捷键之前拦截全部点击。
+        if self.overlays.project_icon_dialog.is_some() {
+            if button == MouseButton::Left {
+                let double = self.click_count(x, y) >= 2;
+                self.press_project_icon_dialog(x, y, double);
+            } else {
+                self.close_project_icon_dialog();
+            }
             return;
         }
 
@@ -628,6 +640,7 @@ impl App {
             Target::TreeMore => self.open_tree_tools_menu(),
             Target::ProjectName => self.open_project_menu(),
             Target::SidebarButton => self.toggle_sidebar(),
+            Target::TabNav(forward) => self.navigate_history(forward),
             Target::NewTab => self.press_new_tab(),
             Target::TabList => self.open_tab_list_menu(),
             Target::PreviewProviders => self.preview_menu(),

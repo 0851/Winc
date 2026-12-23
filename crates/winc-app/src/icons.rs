@@ -153,6 +153,23 @@ pub fn external(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: R
     draw(frame, icon, center, extent, CHEVRON_STROKE, color, clip);
 }
 
+/// 绘制标签栏的后退、前进水平箭头（`forward` 为 `true` 时朝右）。
+pub fn nav_arrow(
+    frame: &mut Frame<'_>,
+    center: (f32, f32),
+    forward: bool,
+    color: Color,
+    clip: Rect,
+) {
+    let icon = if forward {
+        Icon::ArrowRight
+    } else {
+        Icon::ArrowLeft
+    };
+    let extent = fit(10.0, 12.0);
+    draw(frame, icon, center, extent, STROKE, color, clip);
+}
+
 /// 绘制提醒图标，12×11：三角形内一个感叹号。
 pub fn warning(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
     let (icon, extent) = (Icon::Warning, 2.0 * RING);
@@ -326,7 +343,7 @@ fn shape(
 }
 
 /// 绘制图标 `icon`：外形约 `extent` 逻辑像素见方，中心在 `center`，笔宽 `width`。
-fn draw(
+pub(crate) fn draw(
     frame: &mut Frame<'_>,
     icon: Icon,
     center: (f32, f32),

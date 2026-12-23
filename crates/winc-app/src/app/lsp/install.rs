@@ -88,6 +88,7 @@ impl Install {
                 .iter()
                 .map(|path| ("PATH".to_owned(), path.clone()))
                 .collect(),
+            ..RunConfig::default()
         })
     }
 
@@ -166,16 +167,7 @@ impl App {
         let mut asked = self.link.shared.lsp_asked.borrow_mut();
         let record = match ToolPlace::of(&install.dir) {
             ToolPlace::Local => format!("install:{server}:local"),
-            ToolPlace::Remote(target) => format!("install:{server}:ssh:{}", target.as_str()),
-            ToolPlace::Wsl(distro) => {
-                let record = format!("install:{server}:wsl:{distro}");
-                if asked.contains(&record)
-                    || asked.iter().any(|old| old.eq_ignore_ascii_case(&record))
-                {
-                    return false;
-                }
-                record
-            }
+            ToolPlace::Remote(target) => format!("install:{server}:remote:{}", target.as_str()),
         };
         asked.insert(record)
     }

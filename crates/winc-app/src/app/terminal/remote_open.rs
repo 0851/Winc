@@ -97,7 +97,7 @@ impl App {
         if !winc_backend::remote::is_connected(&target) {
             self.notify(
                 NoticeKind::Error,
-                t!("workspace-remote-lost", host = target.as_str()),
+                t!("workspace-remote-lost", host = target.display_name()),
             );
             return;
         }

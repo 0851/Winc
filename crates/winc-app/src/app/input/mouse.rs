@@ -449,6 +449,16 @@ impl App {
             self.clamp_scroll();
         }
     }
+
+    /// 同时结束指针和页面上的滑钮拖动。
+    pub(in crate::app) fn end_pointer_drag(&mut self) {
+        if let Drag::PageSlider { doc, .. } = self.pointer.drag
+            && let Some(page) = self.plugin_page_mut(doc)
+        {
+            page.controls.drag = None;
+        }
+        self.pointer.drag = Drag::None;
+    }
 }
 
 /// 按住主修饰键滚动时调整的对象。

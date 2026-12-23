@@ -762,6 +762,10 @@ impl App {
         if self.click_diff(x, y) {
             return;
         }
+        if self.click_merge_side(x, y) {
+            return;
+        }
+        self.clear_merge_side_selection();
         if self.hex_active() {
             return self.hex_press(x, y);
         }

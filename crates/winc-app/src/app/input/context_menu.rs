@@ -1053,35 +1053,51 @@ impl MenuCommand {
     }
 }
 
-/// 右键点击时记录的预览链接文字和可复制的地址。
+/// 右键点击时记录的预览链接文字、可复制的地址和解析出的本地文件路径。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MarkdownMenuLink {
     text: std::sync::Arc<str>,
     url: Option<String>,
+    path: Option<PathBuf>,
 }
 
 impl MarkdownMenuLink {
     fn at(app: &App, x: f32, y: f32) -> Option<Self> {
         let index = app.markdown_link_at(x, y)?;
-        let (_, url, text, _) = app.hits.markdown_links.get(index)?;
+        let (_, raw_url, text, _) = app.hits.markdown_links.get(index)?;
         let text = text.clone()?;
         // 脚注的地址和 EPUB 的书内锚点由预览生成，只复制显示的文字。
-        let footnote = url
+        let footnote = raw_url
             .strip_prefix("#fn-")
-            .or_else(|| url.strip_prefix("#fnref-"))
+            .or_else(|| raw_url.strip_prefix("#fnref-"))
             .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
-        let book_anchor = url.starts_with('#')
+        let book_anchor = raw_url.starts_with('#')
             && app
                 .editor
                 .active()
                 .is_some_and(|doc| doc.unsupported == Some(winc_editor::Unsupported::Epub));
-        let url = url
+        let path = (!footnote && !book_anchor)
+            .then(|| app.resolve_link_path(raw_url))
+            .flatten();
+        let url = raw_url
             .strip_prefix(winc_preview::markdown::syntax::WIKI)
-            .unwrap_or(url);
+            .unwrap_or(raw_url);
         Some(Self {
             text,
             url: (!footnote && !book_anchor).then(|| url.to_owned()),
+            path,
         })
+    }
+}
+
+impl App {
+    /// 将链接地址（含维基链接和相对/本地路径）解析为目标文件路径；外链或页内锚点返回 `None`。
+    pub(in crate::app) fn resolve_link_path(&self, url: &str) -> Option<PathBuf> {
+        if let Some(name) = url.strip_prefix(winc_preview::markdown::syntax::WIKI) {
+            return self.wiki_target(name);
+        }
+        let doc = self.editor.active()?.path.as_deref()?;
+        crate::app::preview::markdown::local_target(doc, url)
     }
 }
 
@@ -1184,5 +1200,49 @@ impl App {
             self.overlays.menu_button = None;
         }
         self.request_redraw();
+    }
+
+    /// 三栏合并/审阅的左右只读栏菜单：只提供「复制」和该栏的「逐行追溯」。
+    fn merge_side_menu(&self, id: DocumentId, part: usize) -> Vec<MenuEntry> {
+        let mut menu = vec![MenuEntry::Item(
+            MenuCommand::Copy,
+            self.merge_side_has_selection(part / 2),
+        )];
+        let can_blame = self.merge_panes_for(id).is_some_and(|panes| {
+            panes.kind == crate::app::git::merge::PanesKind::Review
+                || panes.sides[part / 2].blame.is_some()
+        });
+        if can_blame {
+            menu.extend([
+                MenuEntry::Separator,
+                MenuEntry::Item(MenuCommand::MergeBlame(part), true),
+            ]);
+        }
+        menu
+    }
+
+    /// 返回预览/所见即所得 Markdown 菜单顶部的链接复制项与本地文件快捷项。
+    fn markdown_link_menu_for(&self, link: Option<&MarkdownMenuLink>) -> Vec<MenuEntry> {
+        let file_entries = link
+            .and_then(|l| l.path.as_deref())
+            .map(|path| self.local_file_link_menu(path))
+            .unwrap_or_default();
+        markdown_link_menu(link, file_entries)
+    }
+
+    /// 返回指向本地/工作区文件的链接右键菜单项。
+    fn local_file_link_menu(&self, path: &Path) -> Vec<MenuEntry> {
+        let remote = winc_backend::is_remote(path);
+        let exists = if remote {
+            self.known_folder(path).is_some()
+        } else {
+            winc_backend::fs::metadata(path).is_ok()
+        };
+        let in_workspace = self
+            .editor
+            .workspace
+            .as_ref()
+            .is_some_and(|ws| ws.folder_of(path).is_some());
+        local_file_link_entries(exists, remote, in_workspace)
     }
 }

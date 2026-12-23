@@ -25,14 +25,14 @@ impl App {
         }) else {
             return;
         };
-        // 连接对话框开着时不抢它的位置：那里的连接结束后，下一次获得焦点再试。
-        let busy = self.remote.connecting.is_some() || self.remote.form.is_some();
-        if busy || self.remote.paused || !self.remote_enabled() {
-            return;
-        }
         let Some(location) = winc_backend::locate(&root) else {
             return;
         };
+        // 连接对话框开着时不抢它的位置：那里的连接结束后，下一次获得焦点再试。
+        let busy = self.remote.connecting.is_some() || self.remote.form.is_some();
+        if busy || self.remote.paused || !self.target_allowed(&location.target) {
+            return;
+        }
         let path = String::from_utf8_lossy(&location.path).into_owned();
         self.remote_open(location.target, path, After::Restore);
     }
@@ -84,8 +84,12 @@ impl App {
         remote::disconnect(&target);
     }
 
-    /// 关闭远程模块时调用：断开全部连接。
+    /// 关闭 SSH 远程模块时调用：断开全部非 WSL 的远端连接（WSL 为本机子系统，不受该开关影响）。
     pub(in crate::app) fn stop_remote(&mut self) {
-        remote::disconnect_all();
+        for target in remote::connected() {
+            if target.distro().is_none() {
+                remote::disconnect(&target);
+            }
+        }
     }
 }

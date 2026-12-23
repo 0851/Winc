@@ -1004,15 +1004,53 @@ impl App {
         self.turn_card(Card::Dialog);
     }
 
+    /// 连接目标 `target` 当前是否允许使用：WSL 发行版属于本机子系统，不依赖 SSH 远程模块开关。
+    pub(crate) fn target_allowed(&self, target: &Target) -> bool {
+        target.distro().is_some() || self.remote_enabled()
+    }
+
+    /// 经 `winc-server` 连接并浏览 WSL 发行版 `distro` 中的目录；发行版名无法作为远端目标时
+    /// 退回系统目录选择框。
+    pub(in crate::app) fn browse_wsl_distro(&mut self, distro: String) {
+        if let Some(target) = Target::wsl(&distro) {
+            self.remote_open(target, String::new(), After::Browse);
+        } else {
+            self.pick(crate::app::Pick::WslFolder(distro));
+        }
+    }
+
+    /// Windows 上 `\\wsl$\<发行版>\...` 目录对应的 `winc-server` 目标、Linux 路径与虚拟路径。
+    ///
+    /// 仅在有事件循环（非无头测试）时升级，避免测试在无 WSL 环境里拉起后台连接。
+    pub(in crate::app) fn wsl_remote_folder(
+        &self,
+        path: &Path,
+    ) -> Option<(Target, String, PathBuf)> {
+        self.link.proxy.as_ref()?;
+        let place = winc_editor::wsl::locate_here(path)?;
+        let target = Target::wsl(&place.distro)?;
+        let folder = if place.path.is_empty() {
+            "/".to_owned()
+        } else {
+            place.path
+        };
+        let virtual_root = winc_backend::virtual_path(&target, folder.as_bytes());
+        Some((target, folder, virtual_root))
+    }
+
     /// 最近列表中的目录 `folder` 在远端主机上时，在后台连接（已有连接时沿用）并打开，返回真；
     /// 本机的目录返回假，由调用方按通常的方式打开。
     ///
     /// 远端的目录是否存在要向远端查询，不能在界面线程上判断。
     pub(in crate::app) fn reopen_remote(&mut self, folder: &Path) -> bool {
+        if let Some((target, path, _)) = self.wsl_remote_folder(folder) {
+            self.remote_open(target, path, After::Open);
+            return true;
+        }
         let Some(location) = winc_backend::locate(folder) else {
             return false;
         };
-        if self.remote_enabled() {
+        if self.target_allowed(&location.target) {
             let path = String::from_utf8_lossy(&location.path).into_owned();
             self.remote_open(location.target, path, After::Open);
         } else {
@@ -1037,13 +1075,13 @@ impl App {
             self.open_files(&open.files);
             return;
         }
-        if !self.remote_enabled() {
-            self.notify(NoticeKind::Warning, t!("workspace-remote-disabled"));
-            return;
-        }
         let Some(at) = winc_backend::locate(&open.folder) else {
             return;
         };
+        if !self.target_allowed(&at.target) {
+            self.notify(NoticeKind::Warning, t!("workspace-remote-disabled"));
+            return;
+        }
         // 已有连接在进行时 `remote_open` 只提示，这次的文件不记下。
         if self.remote.connecting.is_none() {
             self.remote.files = Some((open.folder, open.files));
@@ -1052,11 +1090,17 @@ impl App {
         self.remote_open(at.target, path, After::Open);
     }
 
-    /// 启动时调用：上次退出时开着的目录在远端主机上时，重新连接并打开它，标签按那个目录的
-    /// 现场恢复，返回是否开始了连接。连接在后台进行，窗口先显示开始页；需要口令时仍然询问。
+    /// 启动时调用：上次退出时开着的目录在远端主机或 WSL 发行版上时，重新连接并打开它，标签按那个
+    /// 目录的现场恢复，返回是否开始了连接。连接在后台进行，窗口先显示开始页；需要口令时仍然询问。
     pub(crate) fn restore_remote_folder(&mut self) -> bool {
-        let wanted = self.editor.root().is_none() && self.remote_enabled();
-        let folder = self.state.last.clone().filter(|_| wanted);
+        if self.editor.root().is_some() {
+            return false;
+        }
+        let folder = self.state.last.clone().filter(|folder| {
+            self.wsl_remote_folder(folder).is_some()
+                || winc_backend::locate(folder)
+                    .is_some_and(|location| self.target_allowed(&location.target))
+        });
         if let Some(folder) = &folder {
             self.reopen_remote(folder);
         }
@@ -1065,16 +1109,16 @@ impl App {
 
     /// 在后台连接 `target`（已有连接时沿用）并取得其上目录 `folder` 的真实路径（空表示主目录），
     /// 完成后按 `after` 打开它或从它开始浏览；同时只进行一次连接。
-    fn remote_open(&mut self, target: Target, folder: String, after: After) {
+    pub(in crate::app) fn remote_open(&mut self, target: Target, folder: String, after: After) {
         // 提示留在右上角并带「取消」：登录可能在等待网络，没有时限。
         if let Some(busy) = &self.remote.connecting {
-            let message = t!("workspace-remote-connecting", host = busy.as_str());
+            let message = t!("workspace-remote-connecting", host = busy.display_name());
             self.pin_notice(NoticeKey::Connect, message, NoticeAction::CancelConnect);
             return;
         }
         // 经对话框连接时进度和取消都在对话框里，不另外提示。
         if self.remote.form.is_none() {
-            let host = target.as_str();
+            let host = target.display_name();
             let message = match after {
                 After::Restore => t!("workspace-remote-reconnecting", host = host),
                 After::Open | After::Browse | After::Terminal => {
@@ -1289,7 +1333,8 @@ impl App {
             other => other,
         };
         self.settle_remote_password(target.as_str(), outcome.is_ok());
-        if outcome.is_ok() && self.remote_enabled() {
+        let allowed = self.target_allowed(&target);
+        if outcome.is_ok() && allowed {
             self.restore_port_forwards(&target);
         }
         // 连接的提示到此为止；它的按钮已经没有可取消的对象。
@@ -1313,7 +1358,7 @@ impl App {
                 wanted,
                 home,
                 nearest,
-            }) if self.remote_enabled() && self.remote.after == After::Open => {
+            }) if allowed && self.remote.after == After::Open => {
                 // 与本机最近列表中找不到的目录相同：移出最近列表；连接保留，从最近一级上级目录
                 // 开始选择别的目录。
                 self.remote.lost = false;
@@ -1329,7 +1374,7 @@ impl App {
                 let native = |path: &Path| winc_backend::native_lossy(path).into_owned();
                 self.browse_remote_folder(target, native(&home), native(&nearest));
             }
-            Ok(reached) if self.remote_enabled() && self.remote.after == After::Terminal => {
+            Ok(reached) if allowed && self.remote.after == After::Terminal => {
                 // 下一步：关闭连接对话框，在主机的主目录新建终端。
                 self.remote.form = None;
                 self.connect_dialog_steps_aside();
@@ -1338,7 +1383,7 @@ impl App {
                 }
                 self.new_terminal_on_host(&reached.into_folder());
             }
-            Ok(reached) if self.remote_enabled() && self.remote.after == After::Browse => {
+            Ok(reached) if allowed && self.remote.after == After::Browse => {
                 let folder = reached.into_folder();
                 // 下一步：关闭连接对话框，在面板中选择目录。
                 self.remote.form = None;
@@ -1349,7 +1394,7 @@ impl App {
                 let home = winc_backend::native_lossy(&folder).into_owned();
                 self.open_remote_browser(target, home);
             }
-            Ok(Reached::Project(project)) if self.remote_enabled() => {
+            Ok(Reached::Project(project)) if allowed => {
                 self.remote.lost = false;
                 let file = project.file.clone();
                 *self.link.shared.remote_project.borrow_mut() = Some(project);
@@ -1358,7 +1403,7 @@ impl App {
                     self.open_files(&files);
                 }
             }
-            Ok(reached) if self.remote_enabled() => {
+            Ok(reached) if allowed => {
                 let folder = reached.into_folder();
                 self.remote.lost = false;
                 if self.editor.root() == Some(folder.as_path()) {
@@ -1389,7 +1434,7 @@ impl App {
                     self.remote.lost = true;
                     self.notify_with(
                         NoticeKind::Error,
-                        t!("workspace-remote-lost", host = target.as_str()),
+                        t!("workspace-remote-lost", host = target.display_name()),
                         NoticeAction::Reconnect(root),
                     );
                 }
@@ -1402,7 +1447,7 @@ impl App {
                 } else {
                     let message = t!(
                         "workspace-remote-failed",
-                        host = target.as_str(),
+                        host = target.display_name(),
                         error = connection_summary(&error)
                     );
                     self.notify_with(

@@ -103,6 +103,12 @@ impl App {
             return;
         }
         // 对话框和设置浮层覆盖整个窗口：下方的按钮和文件树不响应悬停，只判断浮层内的各部分。
+        if self.overlays.project_icon_dialog.is_some() {
+            self.set_hover(Hover::None);
+            self.update_cursor_icon();
+            self.request_redraw();
+            return;
+        }
         if self.overlays.plugin_input.is_some() {
             self.hover_plugin_input(x, y);
             if self.pointer.drag == Drag::Field
@@ -230,6 +236,9 @@ impl App {
             }
             Drag::DiffSelectRead { side, unit, origin } => {
                 self.drag_diff_select_read(x, y, side, unit, origin);
+            }
+            Drag::MergeSelectSide { side, unit, origin } => {
+                self.drag_merge_side(side, unit, origin, x, y);
             }
             Drag::Splitter {
                 start_x,
@@ -628,6 +637,12 @@ impl App {
                     && let Some(doc) = self.editor.active_mut()
                 {
                     doc.scroll_x = scroll_for_thumb(track.x, track.w, thumb.w, x, grab, bars.max);
+                } else if let Some((track, scroll_x, max_x)) = self.merge_side_hscroll(side)
+                    && let Some(thumb) = hscrollbar_thumb(track, scroll_x, track.w + max_x)
+                    && let Some(panes) = self.git.merge.panes.as_mut()
+                {
+                    panes.scroll_x[side] =
+                        scroll_for_thumb(track.x, track.w, thumb.w, x, grab, max_x);
                 }
                 self.request_redraw();
             }

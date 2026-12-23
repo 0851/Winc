@@ -307,7 +307,7 @@ fn write_checked(
     bounded: Option<(&Path, bool)>,
     write: impl FnOnce(&mut dyn Write) -> io::Result<()>,
 ) -> io::Result<(Metadata, Option<PathBuf>)> {
-    with_save_options(path, bom, in_memory, private, expected, |options| {
+    with_save_options(bom, in_memory, private, expected, |options| {
         if let Some((root, allow_git)) = bounded {
             winc_backend::fs::save_bounded(path, root, allow_git, options, write)
                 .map(|metadata| (metadata, None))
@@ -318,21 +318,18 @@ fn write_checked(
 }
 
 fn with_save_options<T>(
-    path: &Path,
     bom: bool,
     in_memory: bool,
     private: bool,
     expected: Option<&Option<Metadata>>,
     save: impl FnOnce(&SaveOptions<'_>) -> Result<T, SaveError>,
 ) -> io::Result<T> {
-    let in_distro = crate::wsl::locate_here(path).is_some();
-    let keep_identity = |target: &Path, temp: &Path| crate::wsl::keep_identity(target, temp);
     let options = SaveOptions {
         bom,
         in_memory,
         private,
-        prefer_in_place: in_distro,
-        before_replace: in_distro.then_some(&keep_identity),
+        prefer_in_place: false,
+        before_replace: None,
         expected,
     };
     match save(&options) {
@@ -422,7 +419,6 @@ impl SaveFormat {
             self.payload(&encoded)
         };
         with_save_options(
-            path,
             self.encoding == Encoding::Utf8Bom,
             true,
             private,

@@ -502,7 +502,13 @@ pub fn expand_selection(text: &impl Lines, selection: Selection) -> Option<Selec
     let mut budget = SCAN_LIMIT;
     while let Some(open) = enclosing_open(text, at) {
         let Some((first, close)) = movement::matching_bracket(text, open + 1, budget) else {
-            break;
+            let scanned = (text.end_pos() - (open + 1)).min(budget);
+            budget = budget.saturating_sub(scanned);
+            if budget == 0 {
+                break;
+            }
+            at = open;
+            continue;
         };
         budget = budget.saturating_sub(close.abs_diff(first));
         // `matching_bracket` 先看左边、再看右边的字符：`open` 本身没有配对（括号还没写完）时，

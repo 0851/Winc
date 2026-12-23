@@ -32,9 +32,7 @@ impl App {
         let config = RunConfig {
             name,
             command,
-            args: Vec::new(),
-            cwd: None,
-            env: Vec::new(),
+            ..RunConfig::default()
         };
         self.start_run(entry(folder, config));
     }
@@ -119,6 +117,7 @@ impl App {
             args,
             cwd: Some(cwd),
             env: set,
+            ..RunConfig::default()
         };
         // 程序在新的终端标签中运行，调试标签原本显示着时保持显示。
         let shown = self.debug_tab_shown();
@@ -132,10 +131,7 @@ impl App {
     pub(in crate::app) fn stop_run_tab(&mut self, folder: &Path, name: &str) {
         let config = RunConfig {
             name: name.to_owned(),
-            command: String::new(),
-            args: Vec::new(),
-            cwd: None,
-            env: Vec::new(),
+            ..RunConfig::default()
         };
         let entry = entry(folder, config);
         (self.terminal.run_queue).retain(|start| !start.entry.matches(&entry));

@@ -107,10 +107,15 @@ impl ApplicationHandler<UserEvent> for App {
         {
             use winit::platform::windows::{IconExtWindows, WindowAttributesExtWindows};
             // 图标由构建脚本嵌入可执行文件；窗口类没有默认图标，需要在此处指定。
-            if let Ok(icon) = winit::window::Icon::from_resource(1, None) {
-                attributes = attributes
-                    .with_window_icon(Some(icon.clone()))
-                    .with_taskbar_icon(Some(icon));
+            // 小图标（ICON_SMALL）与任务栏图标（ICON_BIG）按各自系统尺寸分别加载，避免任务管理器拉伸。
+            let small = crate::windows::small_icon_size()
+                .and_then(|size| winit::window::Icon::from_resource(1, Some(size)).ok());
+            let large = winit::window::Icon::from_resource(1, None).ok();
+            if let Some(icon) = small.or_else(|| large.clone()) {
+                attributes = attributes.with_window_icon(Some(icon));
+            }
+            if let Some(icon) = large {
+                attributes = attributes.with_taskbar_icon(Some(icon));
             }
             // 文件由窗口自己的放下目标接收（见 `crate::windows::FileDrop`）。
             attributes = attributes.with_drag_and_drop(false);
