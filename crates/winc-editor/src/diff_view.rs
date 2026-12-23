@@ -48,6 +48,11 @@ pub struct DiffSide {
     ///
     /// 为 `true` 时文本为空，标题已说明原因，界面不再显示「空文件」。
     pub missing: bool,
+    /// 该侧文字的第一行在原文件中的行号偏移（从 0 起）：文本从原文件的第 `first_line + 1`
+    /// 行开始，绘制行号时加上它。通常为 0（文本从第 1 行开始）。
+    ///
+    /// 只显示文件中的一段（例如行历史中某个提交对那几行的改动）时使用，使行号与原文件一致。
+    pub first_line: usize,
     /// 该侧可以逐行追溯时的来源；不是 Git 中的版本（比较两个文件、合并冲突）时为 `None`。
     pub blame: Option<BlameSource>,
     /// 语法着色的增量状态，绘制时推进。
@@ -73,12 +78,19 @@ impl DiffSide {
             text: Rope::from_str(text),
             path,
             missing: false,
+            first_line: 0,
             blame: None,
             highlighter: Highlighter::new(language),
             revision: 0,
             sticky_memo: ScopeMemo::default(),
             fold_cache: None,
         }
+    }
+
+    /// 设置该侧文字第一行在原文件中的行号偏移（从 0 起），见 [`DiffSide::first_line`]。
+    pub fn with_first_line(mut self, first: usize) -> DiffSide {
+        self.first_line = first;
+        self
     }
 
     /// 设置该侧对应的文件在该版本中是否不存在（见 [`DiffSide::missing`]）。

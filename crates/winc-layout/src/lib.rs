@@ -23,6 +23,34 @@ pub const PLACES_FOOTER: f32 = 28.0;
 /// 标签栏和插件工具栏上内置按钮的数量，不含预览切换和「移至面板」。
 pub const BAR_BUTTONS: usize = 3;
 
+/// 提交视图里互相独立的历史面板。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum HistorySlot {
+    /// 当前分支的提交历史（「提交历史」一组）。
+    Branch,
+    /// 文件历史（当前选中的文件）。
+    File,
+    /// 行历史（编辑器中光标所在的行，有选区时为选中的行）。
+    Lines,
+}
+
+impl HistorySlot {
+    /// 全部面板，按从上到下的顺序。
+    pub const ALL: [HistorySlot; 3] = [Self::Branch, Self::File, Self::Lines];
+
+    /// 从上到下摆放的顺序；布局时从下往上放，行历史紧贴工作树。
+    pub const BOTTOM_UP: [HistorySlot; 3] = [Self::Lines, Self::File, Self::Branch];
+
+    /// 在 [`HistorySlot::ALL`] 中的下标，也是侧栏历史区域的下标。
+    pub fn index(self) -> usize {
+        match self {
+            Self::Branch => 0,
+            Self::File => 1,
+            Self::Lines => 2,
+        }
+    }
+}
+
 mod dialog;
 mod overlays;
 mod plugin_input;
@@ -614,8 +642,8 @@ pub enum Scrollbar {
     Commit,
     /// 文件视图底部大纲符号列表的竖直滚动条。
     Outline,
-    /// 提交视图中提交历史一组的竖直滚动条。
-    CommitHistory,
+    /// 提交视图中历史面板的竖直滚动条（哪个面板）。
+    CommitHistory(HistorySlot),
     /// Git 面板中日志提交列表的竖直滚动条。
     GitPanel,
     /// Git 日志左侧的分支面板。

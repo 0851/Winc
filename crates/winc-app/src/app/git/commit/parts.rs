@@ -98,15 +98,46 @@ impl App {
             .min((bottom - list_y).max(0.0));
         let h = worktrees_raw.min(worktree_cap);
         let worktrees = (h > 0.0).then(|| Rect::new(panel.x, bottom - h, panel.w, h));
-        // 提交历史一组在工作树上面，同样没有间隔。侧栏较矮时它先让出高度：给改动列表留足
-        // `HISTORY_LIST_KEEP`，组内露出的行变少（可以滚动）；连标题都放不下时不显示。
-        let bottom = worktrees.or(stashes).map_or(stash_bottom, |rect| rect.y);
-        let room = bottom - list_y - HISTORY_LIST_KEEP;
-        let h = self.history_section_height().min(room);
-        let history =
-            (h > 0.0 && room >= DRAWER_CLOSED).then(|| Rect::new(panel.x, bottom - h, panel.w, h));
-        let list_end = (history.or(worktrees).or(stashes)).map_or(above, |rect| rect.y);
-        let list = Rect::new(panel.x, list_y, panel.w, (list_end - list_y).max(0.0));
+        // 历史面板在工作树上面，按行历史、文件历史、提交历史自下而上堆叠，之间没有间隔。
+        // 侧栏较矮时先保证下方的历史面板；每个面板至少保留标题的高度，连标题都放不下时不再
+        // 显示更上面的面板。给改动列表留足 `HISTORY_LIST_KEEP`。
+        let stack_bottom = stashes
+            .map(|rect| rect.bottom())
+            .or_else(|| worktrees.map(|rect| rect.bottom()))
+            .unwrap_or(above);
+        let mut cursor = worktrees.or(stashes).map_or(above, |rect| rect.y);
+        let available = (cursor - list_y - HISTORY_LIST_KEEP).max(0.0);
+        let shown: Vec<HistorySlot> = HistorySlot::BOTTOM_UP
+            .into_iter()
+            .filter(|slot| self.git.commit.histories.get(*slot).recent.is_some())
+            .collect();
+        let mut remaining = available;
+        let mut remaining_closed = shown.len() as f32 * DRAWER_CLOSED;
+        let mut history = [None; 3];
+        for slot in shown {
+            remaining_closed -= DRAWER_CLOSED;
+            let room = remaining - remaining_closed;
+            if room < DRAWER_CLOSED {
+                // 空间放不下上方所有面板的标题：不再显示更上面的面板，这个面板只按剩余空间
+                // 显示；连它自己的标题也放不下时同样不显示。
+                if remaining >= DRAWER_CLOSED {
+                    let h = self.history_section_height(slot).min(remaining);
+                    if h > 0.0 {
+                        history[slot.index()] = Some(Rect::new(panel.x, cursor - h, panel.w, h));
+                        cursor -= h;
+                    }
+                }
+                break;
+            }
+            let h = self.history_section_height(slot).min(room);
+            if h <= 0.0 {
+                continue;
+            }
+            history[slot.index()] = Some(Rect::new(panel.x, cursor - h, panel.w, h));
+            cursor -= h;
+            remaining -= h;
+        }
+        let list = Rect::new(panel.x, list_y, panel.w, (cursor - list_y).max(0.0));
         CommitParts {
             header,
             tools,
@@ -124,7 +155,8 @@ impl App {
             undo,
             stashes,
             worktrees,
-            history,
+            histories: history,
+            stack_bottom,
             list,
         }
     }

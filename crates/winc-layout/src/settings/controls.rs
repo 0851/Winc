@@ -210,6 +210,8 @@ impl Setting {
             | Setting::GitTrustAllRepositories
             | Setting::GitInlineBlame
             | Setting::GitCommitHistory
+            | Setting::GitFileHistory
+            | Setting::GitLineHistory
             | Setting::GitLineCounts
             | Setting::GitAutoFetch
             | Setting::GitLogAllBranches

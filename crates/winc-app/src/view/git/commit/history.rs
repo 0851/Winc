@@ -1,9 +1,9 @@
-//! 提交历史一组的绘制：提交图、说明、引用徽章、时间，以及尚未推送、尚未拉取的标记。
+//! 提交历史面板的绘制：提交图、说明、引用徽章、时间，以及尚未推送、尚未拉取的标记。
 
 use winc_editor::git::recent::{Recent, Side};
 
 use super::*;
-use crate::app::{HistoryLine, HistoryTarget};
+use crate::app::{HistoryLine, HistorySlot, HistoryTarget};
 use crate::view::git::log::{
     BADGE_GAP, GraphStyle, badges, badges_width, draw_badges, draw_graph_row, fit_badges,
 };
@@ -30,28 +30,47 @@ const HISTORY_BADGE_SHARE: f32 = 0.3;
 /// 说明区窄于该宽度（逻辑像素）时不显示时间，先保证说明可读。取自调参：约六个汉字。
 const TIME_MIN_ROOM: f32 = 140.0;
 
-/// 绘制提交历史一组：上沿一条分隔线，标题是箭头和「提交历史」，悬停时右端是「在日志中显示」；
-/// 展开时每个提交一行，正在查看的提交铺选中的底色，还有更早的提交时最后一行在日志中查看。行多于
-/// 显示的行数时在组内滚动，上下两端有内容未显示时渐隐。
+/// 绘制三个历史面板（提交历史、文件历史、行历史）。
 pub(super) fn draw_history(
     app: &App,
     frame: &mut Frame<'_>,
     parts: &CommitParts,
     hits: &mut Vec<(Rect, CommitTarget)>,
 ) {
-    let (Some(area), Some(recent)) = (parts.history, app.git.commit.history.recent.as_ref()) else {
+    for slot in HistorySlot::ALL {
+        draw_history_panel(app, frame, slot, parts, hits);
+    }
+}
+
+/// 绘制一个历史面板：上沿一条分隔线，标题是箭头和面板的名字，悬停时右端是「在日志中显示」，
+/// 文件历史、行历史时还有一个关闭的「×」；展开时每个提交一行，正在查看的提交铺选中的底色，
+/// 还有更早的提交时最后一行读取下一批。行多于显示的行数时在组内滚动，上下两端有内容未显示时
+/// 渐隐。
+fn draw_history_panel(
+    app: &App,
+    frame: &mut Frame<'_>,
+    slot: HistorySlot,
+    parts: &CommitParts,
+    hits: &mut Vec<(Rect, CommitTarget)>,
+) {
+    let (Some(area), Some(recent)) = (
+        parts.histories[slot.index()],
+        app.git.commit.histories.get(slot).recent.as_ref(),
+    ) else {
         return;
     };
+    let history = app.git.commit.histories.get(slot);
     let p = &*app.palette;
     let clip = app.layout.sidebar.intersect(area);
-    let active_divider = app.commit_drawer_divider_active(crate::app::CommitDrawer::History);
+    let active_divider = app.commit_drawer_divider_active(crate::app::CommitDrawer::History(slot));
+    let line = Rect::new(
+        area.x,
+        area.y,
+        area.w,
+        if active_divider { 2.0 } else { 1.0 },
+    );
     frame.rect_clipped(
-        Rect::new(
-            area.x,
-            area.y,
-            area.w,
-            if active_divider { 2.0 } else { 1.0 },
-        ),
+        line,
         0.0,
         if active_divider {
             p.accent
@@ -64,31 +83,33 @@ pub(super) fn draw_history(
     let shade = |band: Rect| Rect::new(band.x, band.y + 1.0, band.w, band.h - 2.0);
 
     let head = band(area.y + crate::app::DRAWER_TOP);
-    let title_target = CommitTarget::History(HistoryTarget::Title);
-    let log_target = CommitTarget::History(HistoryTarget::Log);
+    let title_target = CommitTarget::History(slot, HistoryTarget::Title);
+    let log_target = CommitTarget::History(slot, HistoryTarget::Log);
+    let clear_target = CommitTarget::History(slot, HistoryTarget::Clear);
     let on_title = matches!(
         app.pointer.hover,
-        Hover::Commit(t) if t == title_target || t == log_target
+        Hover::Commit(t) if t == title_target || t == log_target || t == clear_target
     );
     if on_title {
         frame.rect_clipped(shade(head), RADIUS_ROW, p.hover, clip);
     }
     let cy = head.y + head.h / 2.0;
-    let turned = app.history_chevron() * FRAC_PI_2;
+    let turned = app.history_chevron(slot) * FRAC_PI_2;
     icons::chevron_turned(frame, (head.x + ARROW, cy), 6.0, turned, p.text_dim, clip);
     let size = app.fonts.ui_small;
     let at = (head.x + STASH_TITLE, head);
-    label(
-        frame,
-        app,
-        size,
-        at,
-        t!("git-history-group"),
-        p.text_muted,
-        clip,
-    );
+    let title = app.history_group_title(slot);
+    label(frame, app, size, at, &title, p.text_muted, clip);
     if on_title {
         let button = end_slot(head);
+        if slot != HistorySlot::Branch {
+            let on = app.pointer.hover == Hover::Commit(clear_target);
+            let clear = Rect::new(button.x - ACTION - 2.0, button.y, ACTION, ACTION);
+            draw_button(frame, p, clear, clip, on, false);
+            let color = if on { p.text } else { p.text_muted };
+            icons::close(frame, center(clear), 6.0, color, clip);
+            hits.push((clear, clear_target));
+        }
         let on = app.pointer.hover == Hover::Commit(log_target);
         draw_button(frame, p, button, clip, on, false);
         let color = if on { p.text } else { p.text_muted };
@@ -96,14 +117,14 @@ pub(super) fn draw_history(
         hits.push((button, log_target));
     }
     hits.push((head, title_target));
-    let moving = app.git.commit.history.drawer.motion.is_some();
-    if !app.git.commit.history.drawer.open && !moving {
+    let moving = history.drawer.motion.is_some();
+    if !history.drawer.open && !moving {
         return;
     }
     // 展开、收起的途中各行还没停稳，不响应点击。
     let mut still = Vec::new();
     let hits = if moving { &mut still } else { hits };
-    let Some(rows) = app.history_rows_area() else {
+    let Some(rows) = app.history_rows_area(slot) else {
         return;
     };
     let rows_clip = clip.intersect(rows);
@@ -122,15 +143,15 @@ pub(super) fn draw_history(
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs() as i64);
-    for (n, line) in app.history_lines().into_iter().enumerate() {
-        let row = band(rows.y + n as f32 * COMMIT_ROW - app.git.commit.history.drawer.scroll);
+    for (n, line) in app.history_lines(slot).into_iter().enumerate() {
+        let row = band(rows.y + n as f32 * COMMIT_ROW - history.drawer.scroll);
         if row.bottom() <= rows_clip.y || row.y >= rows_clip.bottom() {
             continue;
         }
         let grab = row.intersect(rows_clip);
         match line {
             HistoryLine::Commit(i) => {
-                let target = CommitTarget::History(HistoryTarget::Commit(i));
+                let target = CommitTarget::History(slot, HistoryTarget::Commit(i));
                 let hovered = app.pointer.hover == Hover::Commit(target);
                 let selected = viewing == Some(recent.commits[i].oid.as_str());
                 let fill = row_color(p, selected, false, hovered);
@@ -150,28 +171,32 @@ pub(super) fn draw_history(
                 hits.push((grab, target));
             }
             HistoryLine::More => {
-                let target = CommitTarget::History(HistoryTarget::More);
+                let target = CommitTarget::History(slot, HistoryTarget::More);
                 if app.pointer.hover == Hover::Commit(target) {
                     frame.rect_clipped(shade(row), RADIUS_ROW, p.hover, rows_clip);
                 }
-                let text = t!("git-history-more");
+                let text = match history.running {
+                    true => t!("git-history-loading-more"),
+                    false => t!("git-history-load-more"),
+                };
                 ui_text_small(frame, app, text_x(1), row, text, p.text_muted, rows_clip);
                 hits.push((grab, target));
             }
         }
     }
-    draw_history_fades(app, frame, rows_clip);
+    draw_history_fades(app, frame, slot, rows_clip);
 }
 
 /// 组内的行上下有内容未露出时，在 `rows` 的上沿、下沿画渐隐，表明可以滚动。
-fn draw_history_fades(app: &App, frame: &mut Frame<'_>, rows: Rect) {
+fn draw_history_fades(app: &App, frame: &mut Frame<'_>, slot: HistorySlot, rows: Rect) {
     use crate::view::workspace::top_bar::TAB_FADE;
     let height = TAB_FADE.min(rows.h / 2.0);
     if height <= 0.0 {
         return;
     }
-    let scroll = app.git.commit.history.drawer.scroll;
-    let below = app.history_max_scroll() - scroll;
+    let history = app.git.commit.histories.get(slot);
+    let scroll = history.drawer.scroll;
+    let below = app.history_max_scroll(slot) - scroll;
     let color = app.palette.sidebar_bg;
     frame.within(rows, |frame| {
         let top = Rect::new(rows.x, rows.y, rows.w, height);
@@ -277,16 +302,22 @@ const CARD_OFFSET: f32 = 6.0;
 /// 卡片不超过侧栏高度的一半。
 const CARD_MESSAGE_LINES: usize = 12;
 
-/// 绘制鼠标停在第 `i` 个提交上时的详情卡片：首行是作者、时间和短提交号，之后是完整的说明，
-/// 分隔线下是改动的统计。
+/// 绘制鼠标停在 `slot` 面板第 `i` 个提交上时的详情卡片：首行是作者、时间和短提交号，之后是
+/// 完整的说明，分隔线下是改动的统计。
 ///
 /// 卡片放在侧栏旁（右侧放不下时在左侧），首行与该行对齐，不超出窗口；宽度随内容、不超过
 /// [`CARD_W`]。说明的首段用正文色，其余段落用次要色。说明和统计尚未读取完时先写说明的首行。
-pub(in crate::view) fn draw_history_card(app: &App, frame: &mut Frame<'_>, i: usize, opacity: f32) {
-    let Some((commit, _)) = app.git.commit.history.commit(i) else {
+pub(in crate::view) fn draw_history_card(
+    app: &App,
+    frame: &mut Frame<'_>,
+    slot: HistorySlot,
+    i: usize,
+    opacity: f32,
+) {
+    let Some((commit, _)) = app.git.commit.histories.get(slot).commit(i) else {
         return;
     };
-    let target = CommitTarget::History(HistoryTarget::Commit(i));
+    let target = CommitTarget::History(slot, HistoryTarget::Commit(i));
     let Some(&(row, _)) = app.hits.commit.iter().find(|(_, t)| *t == target) else {
         return;
     };
@@ -294,7 +325,7 @@ pub(in crate::view) fn draw_history_card(app: &App, frame: &mut Frame<'_>, i: us
     let size = app.fonts.ui_small;
     let window = app.layout.window;
     let room = CARD_W.min(window.w - 8.0) - 2.0 * CARD_PAD;
-    let state = app.history_card(i);
+    let state = app.history_card(slot, i);
     let card = match state {
         Some(crate::app::CardState::Ready(card)) => Some(card),
         _ => None,
@@ -344,7 +375,7 @@ pub(in crate::view) fn draw_history_card(app: &App, frame: &mut Frame<'_>, i: us
         false => sidebar.x - CARD_OFFSET - width,
     };
     // 换到另一个提交时从原来的行滑过来。
-    let slide = (app.git.commit.history.card_slide)
+    let slide = (app.git.commit.histories.get(slot).card_slide)
         .map_or(0.0, |(offset, clock)| offset * (1.0 - clock.progress()));
     let y = row.y + row.h / 2.0 - CARD_PAD - CARD_LINE / 2.0 + slide;
     let bottom = (window.bottom() - height - 4.0).max(4.0);

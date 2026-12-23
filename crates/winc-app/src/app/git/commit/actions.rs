@@ -1244,7 +1244,7 @@ impl App {
             motion: None,
             ..old.worktrees
         };
-        self.git.commit.history = old.history.switched();
+        self.git.commit.histories = old.histories.switched();
         self.git.commit.card = old.card;
         self.git.commit.undo = old.undo;
         self.git.commit.undo_drawn = old.undo_drawn;

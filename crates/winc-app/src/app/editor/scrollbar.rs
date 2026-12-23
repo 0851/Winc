@@ -13,8 +13,8 @@ use std::time::{Duration, Instant};
 use cpui_render::Color;
 
 use super::*;
-use winc_layout::DebugPane;
 use winc_layout::scrollbar_thumb;
+use winc_layout::{DebugPane, HistorySlot};
 
 /// 滚动停止（或鼠标离开滚动条）后，滚动条保持完全显示的时长（取自调参）。
 const SCROLLBAR_HOLD: Duration = Duration::from_millis(800);
@@ -48,8 +48,8 @@ pub(crate) enum ScrollArea {
     SearchResults,
     /// 提交视图的改动列表。
     Commit,
-    /// 提交视图中提交历史一组的各行。
-    CommitHistory,
+    /// 提交视图中历史面板的各行（哪个面板）。
+    CommitHistory(HistorySlot),
     /// Git 面板中日志的提交列表。
     GitPanel,
     /// 文件视图底部大纲的符号列表。
@@ -99,8 +99,18 @@ pub(crate) enum ScrollArea {
 }
 
 impl ScrollArea {
+    /// 在 [`ScrollArea::ALL`] 中的下标，也是滚动条显示状态数组的下标。
+    fn index(self) -> usize {
+        ScrollArea::ALL
+            .iter()
+            .position(|area| *area == self)
+            .unwrap_or(0)
+    }
+}
+
+impl ScrollArea {
     /// 全部区域，遍历时用。浮在其他区域之上的选择面板和查找对话框排在前面，悬停时先匹配。
-    const ALL: [ScrollArea; 34] = [
+    const ALL: [ScrollArea; 36] = [
         ScrollArea::PluginInput,
         ScrollArea::Picker,
         ScrollArea::SearchResults,
@@ -112,7 +122,9 @@ impl ScrollArea {
         ScrollArea::TreeHorizontal,
         ScrollArea::Panel,
         ScrollArea::Commit,
-        ScrollArea::CommitHistory,
+        ScrollArea::CommitHistory(HistorySlot::Branch),
+        ScrollArea::CommitHistory(HistorySlot::File),
+        ScrollArea::CommitHistory(HistorySlot::Lines),
         ScrollArea::GitPanel,
         ScrollArea::Outline,
         ScrollArea::DebugStack,
@@ -151,7 +163,7 @@ impl ScrollArea {
             ScrollArea::SearchResults => Some(Scrollbar::SearchResults),
             ScrollArea::SearchPreview => Some(Scrollbar::SearchPreview),
             ScrollArea::Commit => Some(Scrollbar::Commit),
-            ScrollArea::CommitHistory => Some(Scrollbar::CommitHistory),
+            ScrollArea::CommitHistory(slot) => Some(Scrollbar::CommitHistory(slot)),
             ScrollArea::GitPanel => Some(Scrollbar::GitPanel),
             ScrollArea::Outline => Some(Scrollbar::Outline),
             ScrollArea::LogBranches => Some(Scrollbar::LogBranches),
@@ -266,7 +278,7 @@ impl Scrollbars {
     /// 和 `other` 交换 `areas` 的显示状态。
     pub(crate) fn exchange(&mut self, other: &mut Scrollbars, areas: &[ScrollArea]) {
         for &area in areas {
-            let at = area as usize;
+            let at = area.index();
             std::mem::swap(&mut self.reveals[at], &mut other.reveals[at]);
         }
     }
@@ -319,7 +331,7 @@ impl App {
         let now = Instant::now();
         let active = area.bar().is_some_and(|bar| self.scrollbar_active(bar));
         let held = self.scroll.bars.hovered == Some(area) || active;
-        let reveal = &mut self.scroll.bars.reveals[area as usize];
+        let reveal = &mut self.scroll.bars.reveals[area.index()];
 
         let changed = reveal.seen.is_some_and(|(o, _)| o != owner);
         let scrolled = matches!(reveal.seen, Some((o, s)) if o == owner && s != scroll);
@@ -347,7 +359,7 @@ impl App {
         let heated = active || (area == ScrollArea::PluginInput && held);
         let heat = self.retarget(heat, if heated { 1.0 } else { 0.0 }, SCROLLBAR_HEAT);
 
-        let reveal = &mut self.scroll.bars.reveals[area as usize];
+        let reveal = &mut self.scroll.bars.reveals[area.index()];
         reveal.opacity = opacity;
         reveal.heat = heat;
         ThumbLook {
@@ -396,7 +408,7 @@ impl App {
             if area == ScrollArea::Commit && self.over_commit_overflow_row(y) {
                 return false;
             }
-            self.scroll.bars.reveals[area as usize]
+            self.scroll.bars.reveals[area.index()]
                 .area
                 .is_some_and(|r| {
                     r.contains(x, y)

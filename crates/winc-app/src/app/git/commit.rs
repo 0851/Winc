@@ -20,8 +20,8 @@ pub use ignore::IgnoreKind;
 mod history;
 mod list;
 pub(crate) use history::HISTORY_LIST_KEEP;
-pub use history::HistoryTarget;
-pub(crate) use history::{CardState, HistoryLine};
+pub(crate) use history::{CardState, Histories, HistoryLine};
+pub use history::{HistoryMode, HistorySlot, HistoryTarget};
 pub(crate) use list::CommitOverflow;
 mod peek;
 pub(crate) use peek::PeekView;
@@ -533,8 +533,8 @@ pub enum CommitTarget {
     GroupCheck(CommitGroup),
     /// 组标题上的回滚按钮：回滚这一组的全部文件，暂存区视图中回滚到暂存区。
     GroupRevert(CommitGroup),
-    /// 提交历史一组中的位置。
-    History(HistoryTarget),
+    /// 提交历史面板中的位置（哪个面板，面板中的哪个位置）。
+    History(HistorySlot, HistoryTarget),
     /// 储藏一组的标题：收起或展开。
     Stashes,
     /// 删除储藏组中的全部条目。
@@ -693,8 +693,11 @@ pub(crate) struct CommitParts {
     pub stashes: Option<Rect>,
     /// 工作树一组，在改动列表和储藏之间；当前仓库只有一个工作树时为 `None`。
     pub worktrees: Option<Rect>,
-    /// 提交历史一组，在改动列表和工作树之间；仓库没有提交时为 `None`。
-    pub history: Option<Rect>,
+    /// 提交历史面板的位置（下标同 [`HistorySlot::index`]）：提交历史、文件历史、行历史，
+    /// 各自在改动列表与工作树之间；没有内容时为 `None`。
+    pub histories: [Option<Rect>; 3],
+    /// 改动列表和底部各组所占区域的下沿：储藏最下面时是储藏的底，否则是提交卡片上方的留白。
+    pub stack_bottom: f32,
     /// 改动列表。
     pub list: Rect,
 }
@@ -932,8 +935,8 @@ pub(crate) struct CommitState {
     pub(crate) stashes: Drawer,
     /// 工作树一组的展开状态和高度的过渡，默认展开。
     pub(crate) worktrees: Drawer,
-    /// 提交历史一组。
-    pub(crate) history: history::History,
+    /// 提交历史面板：提交历史、文件历史、行历史各自独立。
+    pub(crate) histories: Histories,
     /// 上一帧绘制时是否已读到仓库的状态：读到之后底部各组的高度变化才过渡。
     pub(crate) sections_known: bool,
     /// 在预览标签 `peek_preview` 里查看的一条储藏或一个提交。
@@ -1092,7 +1095,7 @@ impl Default for CommitState {
             labels: CommitLabels::default(),
             stashes: Drawer::new(false),
             worktrees: Drawer::new(true),
-            history: Default::default(),
+            histories: Default::default(),
             sections_known: false,
             peek: None,
             peek_folded: false,

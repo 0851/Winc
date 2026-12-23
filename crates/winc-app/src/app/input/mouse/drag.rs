@@ -484,15 +484,15 @@ impl App {
                 self.request_redraw();
             }
             Drag::Scrollbar {
-                bar: Scrollbar::CommitHistory,
+                bar: Scrollbar::CommitHistory(slot),
                 grab,
             } => {
-                let max = self.history_max_scroll();
-                if let Some(rows) = self.history_rows_area()
+                let max = self.history_max_scroll(slot);
+                if let Some(rows) = self.history_rows_area(slot)
                     && let Some(thumb) = scrollbar_thumb(rows, 0.0, max + rows.h)
                 {
                     let scroll = scroll_for_thumb(rows.y, rows.h, thumb.h, y, grab, max);
-                    self.set_pane_scroll(ScrollTarget::CommitHistory, scroll);
+                    self.set_pane_scroll(ScrollTarget::CommitHistory(slot), scroll);
                 }
                 self.request_redraw();
             }

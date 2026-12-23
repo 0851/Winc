@@ -73,18 +73,20 @@ impl App {
         self.combined_tab()?.source.commit()
     }
 
-    /// 在预览标签中依次显示提交 `oid`（说明的首行为 `subject`）相对第一个父提交 `parent` 的
-    /// 全部更改；已经在显示该提交时切换过去。
+    /// 在预览标签中依次显示仓库 `root` 里提交 `oid`（说明的首行为 `subject`）相对第一个父
+    /// 提交 `parent` 的全部更改；已经在显示该提交时切换过去。
     pub(in crate::app) fn open_commit_changes(
         &mut self,
+        root: PathBuf,
         oid: &str,
         parent: Option<&str>,
         subject: &str,
     ) {
-        let Some(root) = self.git.root.clone() else {
-            return;
-        };
-        if self.combined_commit().is_some_and(|c| c.oid == oid) {
+        self.git.preview_seq += 1;
+        if self
+            .combined_commit()
+            .is_some_and(|c| c.oid == oid && c.root == root)
+        {
             if let Some(index) = self.combined_index() {
                 self.activate_tab(index);
             }

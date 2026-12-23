@@ -1,4 +1,4 @@
-//! 提交视图底部可收起的一组行（提交历史、工作树、储藏）共用的状态：是否展开、拖动高度、滚动和
+//! 提交视图底部可收起的一组行（储藏、工作树、历史面板）共用的状态：是否展开、拖动高度、滚动和
 //! 高度过渡。
 //!
 //! 展开、收起的时长与文件树展开目录相同（`TREE_ANIMATION`）。
@@ -16,12 +16,12 @@ pub(crate) const DRAWER_MIN_OPEN: f32 = DRAWER_CLOSED + COMMIT_ROW;
 /// 提交视图中支持拖动调整高度的区域。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CommitDrawer {
-    /// 提交历史一组。
-    History,
     /// 工作树一组。
     Worktrees,
     /// 储藏一组。
     Stashes,
+    /// 历史面板：提交历史、文件历史或行历史。
+    History(HistorySlot),
 }
 
 /// 一组的展开状态、用户拖动高度、滚动偏移和高度的过渡。
@@ -99,9 +99,12 @@ impl App {
         }
         let parts = self.commit_parts();
         let (area, state) = match drawer {
-            CommitDrawer::History => (parts.history, &self.git.commit.history.drawer),
             CommitDrawer::Worktrees => (parts.worktrees, &self.git.commit.worktrees),
             CommitDrawer::Stashes => (parts.stashes, &self.git.commit.stashes),
+            CommitDrawer::History(slot) => (
+                parts.histories[slot.index()],
+                &self.git.commit.histories.get(slot).drawer,
+            ),
         };
         let Some(area) = area else {
             return Rect::default();
@@ -121,21 +124,26 @@ impl App {
     }
 
     /// 返回窗口坐标 (`x`, `y`) 处命中的可拖动区域分隔线。
+    ///
+    /// 从下往上检查：相邻两组的交界线上优先调整下面的一组。
     pub(crate) fn commit_drawer_divider_at(&self, x: f32, y: f32) -> Option<CommitDrawer> {
-        [
+        let drawers = [
             CommitDrawer::Stashes,
             CommitDrawer::Worktrees,
-            CommitDrawer::History,
-        ]
-        .into_iter()
-        .find(|&drawer| self.commit_drawer_divider(drawer).contains(x, y))
+            CommitDrawer::History(HistorySlot::Lines),
+            CommitDrawer::History(HistorySlot::File),
+            CommitDrawer::History(HistorySlot::Branch),
+        ];
+        drawers
+            .into_iter()
+            .find(|&drawer| self.commit_drawer_divider(drawer).contains(x, y))
     }
 
     fn commit_drawer_mut(&mut self, drawer: CommitDrawer) -> &mut Drawer {
         match drawer {
-            CommitDrawer::History => &mut self.git.commit.history.drawer,
             CommitDrawer::Worktrees => &mut self.git.commit.worktrees,
             CommitDrawer::Stashes => &mut self.git.commit.stashes,
+            CommitDrawer::History(slot) => &mut self.git.commit.histories.get_mut(slot).drawer,
         }
     }
 
@@ -148,13 +156,13 @@ impl App {
         y: f32,
     ) {
         let max = self.commit_drawer_max_height(drawer);
-        let height = (size - (y - start)).clamp(DRAWER_MIN_OPEN, max);
+        let height = (size - (y - start)).clamp(DRAWER_MIN_OPEN.min(max), max);
         let state = self.commit_drawer_mut(drawer);
         state.custom_height = Some(height);
         state.motion = None;
         state.settled = height;
         let max_scroll = match drawer {
-            CommitDrawer::History => self.history_max_scroll(),
+            CommitDrawer::History(slot) => self.history_max_scroll(slot),
             CommitDrawer::Worktrees => self.worktree_max_scroll(),
             CommitDrawer::Stashes => self.stash_max_scroll(),
         };
@@ -168,7 +176,7 @@ impl App {
     pub(in crate::app) fn reset_commit_drawer_height(&mut self, drawer: CommitDrawer) {
         let clock = self.clock(crate::app::animation::TREE_ANIMATION);
         let from = match drawer {
-            CommitDrawer::History => self.history_section_height(),
+            CommitDrawer::History(slot) => self.history_section_height(slot),
             CommitDrawer::Worktrees => self.worktree_section_height(),
             CommitDrawer::Stashes => self.stash_section_height(),
         };
@@ -176,7 +184,7 @@ impl App {
         state.custom_height = None;
         state.scroll = 0.0;
         let settled = match drawer {
-            CommitDrawer::History => self.history_settled_height(),
+            CommitDrawer::History(slot) => self.history_settled_height(slot),
             CommitDrawer::Worktrees => self.worktree_settled_height(),
             CommitDrawer::Stashes => self.stash_settled_height(),
         };
@@ -188,20 +196,39 @@ impl App {
     }
 
     /// 计算指定区域在当前侧栏高度下允许拖动到的最大高度（逻辑像素）。
+    ///
+    /// 拖动历史面板时，其他各组保持当前高度，只占用改动列表下方的空间；拖动储藏或工作树时，
+    /// 历史面板可以压到只剩标题。
     fn commit_drawer_max_height(&self, drawer: CommitDrawer) -> f32 {
         let parts = self.commit_parts();
-        let bottom = (parts.stashes.or(parts.worktrees).or(parts.history))
-            .map_or(parts.list.bottom(), |r| r.bottom());
-        let total_room = (bottom - parts.list.y - HISTORY_LIST_KEEP).max(DRAWER_CLOSED);
-        let height = |area: Option<Rect>| area.map_or(0.0, |r| r.h);
-        // 提交历史随另外两组增高而让出高度，展开时至少保留一行内容。
-        let history_reserve = height(parts.history).min(DRAWER_MIN_OPEN);
-        let others = match drawer {
-            CommitDrawer::History => height(parts.worktrees) + height(parts.stashes),
-            CommitDrawer::Worktrees => height(parts.stashes) + history_reserve,
-            CommitDrawer::Stashes => height(parts.worktrees) + history_reserve,
+        let total_room = (parts.stack_bottom - parts.list.y - HISTORY_LIST_KEEP).max(DRAWER_CLOSED);
+        let mut reserved = 0.0;
+        if drawer != CommitDrawer::Stashes
+            && let Some(rect) = parts.stashes
+        {
+            reserved += rect.h;
+        }
+        if drawer != CommitDrawer::Worktrees
+            && let Some(rect) = parts.worktrees
+        {
+            reserved += rect.h;
+        }
+        let history_slot = match drawer {
+            CommitDrawer::History(slot) => Some(slot),
+            CommitDrawer::Worktrees | CommitDrawer::Stashes => None,
         };
-        // 侧栏容不下一行内容时仍记为该高度，绘制时另按剩余空间收束，侧栏变高后各行重新露出。
-        (total_room - others).max(DRAWER_MIN_OPEN)
+        for slot in HistorySlot::ALL {
+            if history_slot == Some(slot) {
+                continue;
+            }
+            let Some(rect) = parts.histories[slot.index()] else {
+                continue;
+            };
+            reserved += match history_slot {
+                Some(_) => rect.h,
+                None => DRAWER_CLOSED,
+            };
+        }
+        (total_room - reserved).max(DRAWER_CLOSED)
     }
 }

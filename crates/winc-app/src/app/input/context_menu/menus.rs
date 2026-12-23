@@ -683,8 +683,9 @@ pub fn ignore_menus(kinds: &[crate::app::git::commit::IgnoreKind]) -> Vec<MenuEn
     files.into_iter().map(submenu).collect()
 }
 
-/// 返回提交视图里一个文件的菜单项：显示差异、打开文件，回滚、储藏、加入忽略规则，在文件树中
-/// 显示、在文件管理器中显示，复制路径、相对路径和文件名。
+/// 返回提交视图里一个文件的菜单项：显示差异、打开文件，显示文件历史、与上一版本比较、与分支
+/// 比较，回滚、储藏、加入忽略规则，在文件树中显示、在文件管理器中显示，复制路径、相对路径和
+/// 文件名。
 ///
 /// `exists`、`in_workspace` 和 `reveal` 的含义同 [`log_file_menu`]。`ignore` 是可以加入
 /// 忽略规则的各种范围（见 [`ignore_menus`]）。
@@ -702,6 +703,10 @@ pub fn commit_file_menu(
     let mut menu = vec![
         Item(GitShowDiff, true),
         Item(GitOpenFile, exists),
+        Separator,
+        Item(FileHistory, true),
+        Item(CompareWithPrevious, true),
+        Item(CompareWithBranch, true),
         Separator,
     ];
     menu.extend(changes);

@@ -88,8 +88,9 @@ pub(super) fn draw_tooltip(app: &mut App, frame: &mut Frame<'_>) {
     }
 
     // 提交历史中的提交：画详情卡片，不画一行提示。
-    if let Hover::Commit(CommitTarget::History(HistoryTarget::Commit(i))) = app.pointer.hover {
-        git::commit::draw_history_card(app, frame, i, app.tooltip_opacity());
+    if let Hover::Commit(CommitTarget::History(slot, HistoryTarget::Commit(i))) = app.pointer.hover
+    {
+        git::commit::draw_history_card(app, frame, slot, i, app.tooltip_opacity());
         return;
     }
     let tip = workspace::panel::tooltip(app)
@@ -574,10 +575,13 @@ fn git_tip(app: &App) -> Option<(Rect, String)> {
             };
             Some((rect, label))
         }
-        Hover::Commit(target @ CommitTarget::History(HistoryTarget::Log)) => {
+        Hover::Commit(target @ CommitTarget::History(_, HistoryTarget::Log)) => {
             let tip = t!("menu-log-show-in-log");
             let label = winc_layout::with_key(tip, Some(Action::GitShowLog));
             Some((commit_hit(target)?, label))
+        }
+        Hover::Commit(target @ CommitTarget::History(_, HistoryTarget::Clear)) => {
+            Some((commit_hit(target)?, t!("git-history-clear").to_owned()))
         }
         Hover::Log(
             target @ (crate::app::git::log::LogTarget::Refresh

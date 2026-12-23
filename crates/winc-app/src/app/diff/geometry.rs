@@ -110,7 +110,8 @@ pub(crate) fn diff_parts(area: Rect, view: &DiffView, cell: f32, share: Option<f
     if view.image.is_some() {
         return image::parts(banner, files, full, header, body);
     }
-    let lines = view.old.text.len_lines().max(view.new.text.len_lines());
+    let lines = (view.old.text.len_lines() + view.old.first_line)
+        .max(view.new.text.len_lines() + view.new.first_line);
     let digits = lines.to_string().len().max(2) as f32;
     let gutter_w = (digits * cell + 2.0 * DIFF_GUTTER_PAD).round();
     let column = |x: f32, w: f32| Rect::new(x, body.y, w, body.h);

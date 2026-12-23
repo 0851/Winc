@@ -479,6 +479,13 @@ impl App {
             MenuCommand::CommitChangelistMove(target) => {
                 self.move_paths_to_changelist(root, paths, target)
             }
+            MenuCommand::FileHistory if paths.len() == 1 => self.git_file_history(path),
+            MenuCommand::CompareWithPrevious if paths.len() == 1 => {
+                self.git_compare_with_previous(path.clone());
+            }
+            MenuCommand::CompareWithBranch if paths.len() == 1 => {
+                self.open_compare_branch_picker(path.clone());
+            }
             MenuCommand::CommitCheck(on) => self.check_commit_paths(&root, &paths, on),
             MenuCommand::GitIgnore(file, kind) => self.git_ignore(path, file, kind),
             MenuCommand::CopyPath | MenuCommand::CopyRelativePath => {

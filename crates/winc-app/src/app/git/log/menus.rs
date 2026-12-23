@@ -16,6 +16,39 @@ pub(in crate::app) fn tag_name(reference: &Ref) -> Option<&str> {
     }
 }
 
+/// 提交菜单的数据来源；历史面板以弹出菜单时的仓库和面板定位，不按提交号猜仓库。
+#[derive(Clone, Copy)]
+pub(in crate::app) enum CommitMenuSource<'a> {
+    Log,
+    History {
+        slot: winc_layout::HistorySlot,
+        root: &'a Path,
+    },
+}
+
+impl<'a> CommitMenuSource<'a> {
+    pub(in crate::app) fn from_target(target: &'a MenuTarget) -> Option<(&'a str, Self)> {
+        match target {
+            MenuTarget::LogCommit(oid) => Some((oid, Self::Log)),
+            MenuTarget::HistoryCommit { slot, root, oid } => {
+                Some((oid, Self::History { slot: *slot, root }))
+            }
+            _ => None,
+        }
+    }
+
+    pub(in crate::app) fn in_log(self) -> bool {
+        matches!(self, Self::Log)
+    }
+
+    pub(in crate::app) fn root(self, app: &'a App) -> Option<&'a Path> {
+        match self {
+            Self::Log => app.active_log_root(),
+            Self::History { root, .. } => Some(root),
+        }
+    }
+}
+
 impl App {
     /// 返回当前日志详情中文件所对应的提交/版本（与工作区比较时为旧的一侧，比较两个版本时为新的一侧）。
     pub(in crate::app) fn log_file_revision(&self) -> Option<String> {
@@ -219,7 +252,10 @@ impl App {
         let Some(view) = self.log_view() else {
             return false;
         };
-        let actions = self.log_commit_actions(oids.first().map_or("", String::as_str), true);
+        let actions = self.log_commit_actions(
+            oids.first().map_or("", String::as_str),
+            CommitMenuSource::Log,
+        );
         let same = self.active_log_root() == self.git.root.as_deref();
         let on_head = oids
             .iter()
@@ -233,7 +269,10 @@ impl App {
         let Some(view) = self.log_view() else {
             return false;
         };
-        let actions = self.log_commit_actions(oids.first().map_or("", String::as_str), true);
+        let actions = self.log_commit_actions(
+            oids.first().map_or("", String::as_str),
+            CommitMenuSource::Log,
+        );
         let same = self.active_log_root() == self.git.root.as_deref();
         let plain = oids.iter().all(|oid| {
             let commit = view.commit_row(oid).map(|row| &view.commits[row]);
@@ -268,13 +307,21 @@ impl App {
         });
     }
 
-    /// 提交号是 `oid` 的提交：`in_log` 时在显示着的日志里找，否则在提交视图的提交历史里找。
-    pub(in crate::app) fn log_commit(&self, oid: &str, in_log: bool) -> Option<Commit> {
-        if !in_log {
-            return self.history_commit(oid).map(|(commit, _)| commit);
+    /// 从实际打开菜单的日志或历史面板中查找提交。
+    pub(in crate::app) fn log_commit(
+        &self,
+        oid: &str,
+        source: CommitMenuSource<'_>,
+    ) -> Option<Commit> {
+        match source {
+            CommitMenuSource::Log => {
+                let view = self.log_view()?;
+                view.commits.get(view.commit_row(oid)?).cloned()
+            }
+            CommitMenuSource::History { slot, root } => self
+                .history_commit(slot, root, oid)
+                .map(|(commit, _)| commit.clone()),
         }
-        let view = self.log_view()?;
-        view.commits.get(view.commit_row(oid)?).cloned()
     }
 
     /// 当前分支名；分离的 `HEAD` 时是「HEAD」。
@@ -286,31 +333,40 @@ impl App {
             .map_or_else(|| "HEAD".to_owned(), |b| b.name.clone())
     }
 
-    /// 签出提交 `oid` 时签出的本地分支（菜单里写「签出「dev」」用）；`in_log` 见
-    /// [`Self::log_commit`]。
-    pub(in crate::app) fn log_checkout_branch(&self, oid: &str, in_log: bool) -> Option<String> {
-        local_branch(&self.log_commit(oid, in_log)?)
+    /// 签出提交 `oid` 时签出的本地分支（供签出菜单的文案使用）。
+    pub(in crate::app) fn log_checkout_branch(
+        &self,
+        oid: &str,
+        source: CommitMenuSource<'_>,
+    ) -> Option<String> {
+        local_branch(&self.log_commit(oid, source)?)
     }
 
-    /// 日志（`in_log`）或提交历史里提交 `oid` 的菜单里哪些操作可用。
+    /// 日志或提交历史里提交 `oid` 的菜单里哪些操作可用。
     ///
-    /// 另一个 Git 操作还在运行，或者正停在合并、变基中间时，会修改仓库的操作都不可用；撤销、推送、
-    /// 修正和压缩只在日志与提交视图是同一个仓库时可用。提交历史属于提交视图所在的仓库，其中只有
-    /// 尚未拉取的提交不在当前分支上。
-    pub(in crate::app) fn log_commit_actions(&self, oid: &str, in_log: bool) -> CommitActions {
+    /// Git 操作正在运行或停在合并、变基中间时，修改仓库的操作都不可用。文件或行历史属于
+    /// 其他仓库时只提供读取操作，不从历史面板隐式切换仓库执行写入。
+    pub(in crate::app) fn log_commit_actions(
+        &self,
+        oid: &str,
+        source: CommitMenuSource<'_>,
+    ) -> CommitActions {
+        let in_log = source.in_log();
         let status = self.git.status.as_ref();
         let busy =
             self.git.branch.running.is_some() || status.is_some_and(|s| s.operation.is_some());
-        let same = !in_log || self.active_log_root() == self.git.root.as_deref();
+        let same = source.root(self) == self.git.root.as_deref();
         let on_branch = self.git.branches.iter().any(|b| b.current && !b.remote);
         let view = (self.log_view()).filter(|_| in_log);
         let commit = view.and_then(|v| v.commits.get(v.commit_row(oid)?));
-        let on_head = match view {
-            Some(view) => view.on_head(oid),
-            None => (self.history_commit(oid)).map(|(_, side)| side != Side::Incoming),
+        let on_head = match source {
+            CommitMenuSource::Log => view.and_then(|view| view.on_head(oid)),
+            CommitMenuSource::History { slot, root } => self
+                .history_commit(slot, root, oid)
+                .map(|(_, side)| side != Side::Incoming),
         };
         CommitActions {
-            enabled: !busy,
+            enabled: !busy && (in_log || same),
             undo: same && self.commit_undoable().is_some_and(|l| l.oid == oid),
             push: same && on_branch && !self.git.remotes.is_empty(),
             on_head,
@@ -320,7 +376,7 @@ impl App {
             parent: commit.is_some_and(|c| !c.parents.is_empty()),
             changes: same && status.is_some_and(|s| !s.entries.is_empty()),
             in_log,
-            // 网页按提交视图所在仓库的远程拼出：日志属于别的仓库时没有。
+            // 网页按当前仓库的远程拼出：提交来自别的仓库时不提供。
             web: same && self.web_repo(None).is_some(),
         }
     }
@@ -331,15 +387,15 @@ impl App {
         let Some(oid) = view.and_then(|v| v.selected_oid()).map(str::to_owned) else {
             return;
         };
-        let actions = self.log_commit_actions(&oid, true);
+        let actions = self.log_commit_actions(&oid, CommitMenuSource::Log);
         if actions.on_head == Some(false) {
             self.notify(NoticeKind::Warning, t!("git-rebase-not-on-branch"));
         } else if actions.enabled {
-            self.run_log_commit_command(MenuCommand::LogReword, &oid, true);
+            self.run_log_commit_command(MenuCommand::LogReword, &oid, CommitMenuSource::Log);
         }
     }
 
-    /// 日志（`in_log`）或提交历史里提交 `oid` 的右键菜单选了 `command`。
+    /// 日志或提交历史里提交 `oid` 的右键菜单选了 `command`。
     ///
     /// 会改仓库的事走分支操作同一套：后台运行、同一时刻只做一件、状态栏说结论、失败右上角说
     /// 原因；做完仓库状态一刷新，日志和提交历史自己重取。
@@ -347,11 +403,25 @@ impl App {
         &mut self,
         command: MenuCommand,
         oid: &str,
-        in_log: bool,
+        source: CommitMenuSource<'_>,
     ) {
-        let Some(commit) = self.log_commit(oid, in_log) else {
+        let Some(commit) = self.log_commit(oid, source) else {
             return;
         };
+        let in_log = source.in_log();
+        if let CommitMenuSource::History { root, .. } = source
+            && self.git.root.as_deref() != Some(root)
+            && !matches!(
+                command,
+                MenuCommand::LogCopyOid
+                    | MenuCommand::LogCopyShortOid
+                    | MenuCommand::LogCopyMessage
+                    | MenuCommand::LogCopyPatch
+                    | MenuCommand::LogShowInLog
+            )
+        {
+            return;
+        }
         let reads = matches!(
             command,
             MenuCommand::LogCopyOid
@@ -458,17 +528,21 @@ impl App {
             MenuCommand::LogCompareRevision => self.open_compare_revision(oid),
             MenuCommand::LogShowRefs => self.open_log_refs_popover_for_oid(&oid),
             MenuCommand::LogCopyPatch => {
-                let root = match in_log {
-                    true => self.active_log_root().map(Path::to_path_buf),
-                    false => self.git.root.clone(),
-                };
-                if let Some(root) = root {
+                if let Some(root) = source.root(self).map(Path::to_path_buf) {
                     self.copy_log_patch(root, oid);
                 }
             }
-            MenuCommand::LogShowInLog => self.git_show_log_at(&oid),
-            // 提交历史中没有读取过完整的说明：在后台读取后复制。
-            MenuCommand::LogCopyMessage if !in_log => self.copy_history_message(oid),
+            MenuCommand::LogShowInLog => {
+                if let Some(root) = source.root(self).map(Path::to_path_buf) {
+                    self.show_log_commit(root, &oid, false);
+                }
+            }
+            // 提交历史中没有读取过完整的说明：从菜单的仓库在后台读取后复制。
+            MenuCommand::LogCopyMessage if !in_log => {
+                if let Some(root) = source.root(self).map(Path::to_path_buf) {
+                    self.copy_history_message(root, oid);
+                }
+            }
             MenuCommand::LogCopyMessage => {
                 let message = self
                     .log_doc()

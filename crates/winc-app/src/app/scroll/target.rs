@@ -6,6 +6,7 @@
 use super::*;
 use winc_layout::DebugPane;
 
+use crate::app::HistorySlot;
 use crate::app::workspace::picker::picker_span;
 
 /// 滚轮、触控板和触摸惯性滚动的区域。
@@ -33,8 +34,8 @@ pub(crate) enum ScrollTarget {
     FindField(bool),
     /// 提交视图的更改列表。
     Commit,
-    /// 提交视图中提交历史一组的各行。
-    CommitHistory,
+    /// 提交视图中历史面板的各行（哪个面板）。
+    CommitHistory(HistorySlot),
     /// 提交视图中工作树一组的各行。
     CommitWorktrees,
     /// 提交视图中储藏一组的各行。
@@ -89,7 +90,7 @@ impl ScrollTarget {
             Self::Picker
                 | Self::Tabs
                 | Self::Commit
-                | Self::CommitHistory
+                | Self::CommitHistory(_)
                 | Self::CommitWorktrees
                 | Self::CommitStashes
                 | Self::Outline
@@ -202,9 +203,12 @@ impl App {
         } else if self.commit_shown() && in_list(self) {
             ScrollTarget::Commit
         } else if self.commit_shown()
-            && (self.history_rows_area()).is_some_and(|rows| rows.contains(x, y))
+            && let Some(slot) = HistorySlot::ALL.into_iter().find(|&slot| {
+                self.history_rows_area(slot)
+                    .is_some_and(|rows| rows.contains(x, y))
+            })
         {
-            ScrollTarget::CommitHistory
+            ScrollTarget::CommitHistory(slot)
         } else if self.commit_shown()
             && (self.worktree_rows_area()).is_some_and(|rows| rows.contains(x, y))
         {
@@ -362,7 +366,7 @@ impl App {
             ScrollTarget::GitPanel => self.scroll_panel_log(dy),
             ScrollTarget::Picker
             | ScrollTarget::Commit
-            | ScrollTarget::CommitHistory
+            | ScrollTarget::CommitHistory(_)
             | ScrollTarget::CommitWorktrees
             | ScrollTarget::CommitStashes
             | ScrollTarget::OpenEditors
@@ -407,7 +411,9 @@ impl App {
             ScrollTarget::Picker => Some(self.overlays.picker.scroll),
             ScrollTarget::Tabs => Some(self.tabs.scroll),
             ScrollTarget::Commit => Some(self.git.commit.scroll),
-            ScrollTarget::CommitHistory => Some(self.git.commit.history.drawer.scroll),
+            ScrollTarget::CommitHistory(slot) => {
+                Some(self.git.commit.histories.get(slot).drawer.scroll)
+            }
             ScrollTarget::CommitWorktrees => Some(self.git.commit.worktrees.scroll),
             ScrollTarget::CommitStashes => Some(self.git.commit.stashes.scroll),
             ScrollTarget::OpenEditors => Some(self.panels.open_editors.scroll),
@@ -442,7 +448,7 @@ impl App {
             }
             ScrollTarget::Tabs => self.tabs.max_scroll(),
             ScrollTarget::Commit => self.commit_max_scroll(),
-            ScrollTarget::CommitHistory => self.history_max_scroll(),
+            ScrollTarget::CommitHistory(slot) => self.history_max_scroll(slot),
             ScrollTarget::CommitWorktrees => self.worktree_max_scroll(),
             ScrollTarget::CommitStashes => self.stash_max_scroll(),
             ScrollTarget::OpenEditors => self.open_editors_max_scroll(),
@@ -485,7 +491,9 @@ impl App {
             ScrollTarget::Picker => self.overlays.picker.scroll = scroll,
             ScrollTarget::Tabs => self.tabs.scroll = scroll,
             ScrollTarget::Commit => self.git.commit.scroll = scroll,
-            ScrollTarget::CommitHistory => self.git.commit.history.drawer.scroll = scroll,
+            ScrollTarget::CommitHistory(slot) => {
+                self.git.commit.histories.get_mut(slot).drawer.scroll = scroll;
+            }
             ScrollTarget::CommitWorktrees => self.git.commit.worktrees.scroll = scroll,
             ScrollTarget::CommitStashes => self.git.commit.stashes.scroll = scroll,
             ScrollTarget::OpenEditors => self.panels.open_editors.scroll = scroll,

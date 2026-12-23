@@ -577,7 +577,7 @@ impl App {
                 bar,
                 Scrollbar::Panel
                     | Scrollbar::Commit
-                    | Scrollbar::CommitHistory
+                    | Scrollbar::CommitHistory(_)
                     | Scrollbar::GitPanel
                     | Scrollbar::Outline
                     | Scrollbar::LogBranches
@@ -974,15 +974,22 @@ impl App {
                 return Some((Scrollbar::Problems, grab(y, thumb.y, thumb.h)));
             }
         }
-        // 提交视图中提交历史一组的各行。
-        if self.commit_shown()
-            && let Some(rows) = self.history_rows_area()
-            && rows.contains(x, y)
-            && x >= rows.right() - SCROLLBAR_HIT
-        {
-            let content = self.history_max_scroll() + rows.h;
-            let thumb = scrollbar_thumb(rows, self.git.commit.history.drawer.scroll, content)?;
-            return Some((Scrollbar::CommitHistory, grab(y, thumb.y, thumb.h)));
+        // 提交视图中各历史面板的行。
+        if self.commit_shown() {
+            for slot in crate::app::HistorySlot::ALL {
+                if let Some(rows) = self.history_rows_area(slot)
+                    && rows.contains(x, y)
+                    && x >= rows.right() - SCROLLBAR_HIT
+                {
+                    let content = self.history_max_scroll(slot) + rows.h;
+                    let thumb = scrollbar_thumb(
+                        rows,
+                        self.git.commit.histories.get(slot).drawer.scroll,
+                        content,
+                    )?;
+                    return Some((Scrollbar::CommitHistory(slot), grab(y, thumb.y, thumb.h)));
+                }
+            }
         }
         // Git 侧栏里正在显示的改动列表。
         if self.commit_shown() {

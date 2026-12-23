@@ -224,8 +224,12 @@ pub enum MenuTarget {
     LogCommit(String),
     /// 日志里选中的一段提交（完整的提交号，新的在前）。
     LogCommits(Vec<String>),
-    /// 提交视图中提交历史里的一个提交（完整的提交号）。
-    HistoryCommit(String),
+    /// 提交历史里的一个提交及其来源，以免同一个提交号在多个仓库中时用错仓库。
+    HistoryCommit {
+        slot: winc_layout::HistorySlot,
+        root: PathBuf,
+        oid: String,
+    },
     /// 日志详情（或比较）里改动的一个文件：文件列表里的下标和文件的路径。
     LogFile(usize, PathBuf),
     /// 终端标签栏上的一个标签（编号）。
@@ -260,7 +264,7 @@ impl MenuTarget {
                 | Self::StatusPlaces(_)
                 | Self::LogCommit(_)
                 | Self::LogCommits(_)
-                | Self::HistoryCommit(_)
+                | Self::HistoryCommit { .. }
                 | Self::LogFile(..)
         )
     }

@@ -111,7 +111,7 @@ impl App {
                 Scrollbar::Panel
                     | Scrollbar::Commit
                     | Scrollbar::Outline
-                    | Scrollbar::CommitHistory
+                    | Scrollbar::CommitHistory(_)
                     | Scrollbar::GitPanel
                     | Scrollbar::LogBranches,
                 _
@@ -526,7 +526,7 @@ impl App {
                 bar @ (Scrollbar::Panel
                 | Scrollbar::Commit
                 | Scrollbar::Outline
-                | Scrollbar::CommitHistory
+                | Scrollbar::CommitHistory(_)
                 | Scrollbar::GitPanel
                 | Scrollbar::LogBranches
                 | Scrollbar::Debug(_)
@@ -921,9 +921,9 @@ impl App {
             Target::CommitDrawerDivider(drawer) => {
                 let parts = self.commit_parts();
                 let area = match drawer {
-                    crate::app::CommitDrawer::History => parts.history,
                     crate::app::CommitDrawer::Worktrees => parts.worktrees,
                     crate::app::CommitDrawer::Stashes => parts.stashes,
+                    crate::app::CommitDrawer::History(slot) => parts.histories[slot.index()],
                 };
                 if let Some(area) = area {
                     self.pointer.drag = Drag::CommitDrawerDivider {

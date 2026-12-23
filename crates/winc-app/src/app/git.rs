@@ -664,6 +664,7 @@ impl GitState {
     /// 未找到 `git` 的结论同样清除，下次重新查找。
     fn clear(&mut self) {
         self.cancel_refresh();
+        self.preview_seq += 1;
         self.conflict_preview = None;
         self.recheck_due = None;
         self.refs_wanted = false;
@@ -1095,7 +1096,7 @@ impl App {
                     if forced_reload || head_moved {
                         self.git.log_reload_due = None;
                         self.reload_logs();
-                        self.git.commit.history.outdate();
+                        self.git.commit.histories.outdate();
                     } else if refs_moved {
                         // 仅其他分支/标签变动（如后台 Agent 提交）：合并短时间内的连续变动再重拉日志。
                         if self.window.handle.is_none() {
@@ -1103,7 +1104,7 @@ impl App {
                         } else if self.git.log_reload_due.is_none() {
                             self.git.log_reload_due = Some(Instant::now() + LOG_RELOAD_COALESCE);
                         }
-                        self.git.commit.history.outdate();
+                        self.git.commit.histories.outdate();
                     }
                 }
                 Err(e) => {

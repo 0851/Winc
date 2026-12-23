@@ -309,7 +309,10 @@ impl Hover {
                 )
                 | Hover::Commit(
                     CommitTarget::Log
-                        | CommitTarget::History(HistoryTarget::Log | HistoryTarget::Commit(_))
+                        | CommitTarget::History(
+                            _,
+                            HistoryTarget::Log | HistoryTarget::Clear | HistoryTarget::Commit(_)
+                        )
                         | CommitTarget::Sync
                         | CommitTarget::Location
                         | CommitTarget::StashDropAll

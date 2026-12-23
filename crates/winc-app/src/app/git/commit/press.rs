@@ -22,17 +22,21 @@ impl App {
                 | CommitTarget::StashFile(_)
                 | CommitTarget::StashApply(_)
                 | CommitTarget::StashMenu(_)
-                | CommitTarget::History(HistoryTarget::Commit(_))
+                | CommitTarget::History(_, HistoryTarget::Commit(_))
         );
-        let history = matches!(target, CommitTarget::History(_));
         let stale = self.git.commit.hits_generation != self.git.generation
-            || (history && !self.git.commit.history.hits_current());
+            || match target {
+                CommitTarget::History(slot, _) => {
+                    !self.git.commit.histories.get(slot).hits_current()
+                }
+                _ => false,
+            };
         if indexed && stale {
             self.request_redraw();
             return;
         }
         match target {
-            CommitTarget::History(target) => self.press_history(target),
+            CommitTarget::History(slot, target) => self.press_history(slot, target),
             CommitTarget::Stashes
             | CommitTarget::StashDropAll
             | CommitTarget::Stash(_)

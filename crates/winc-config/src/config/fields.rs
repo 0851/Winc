@@ -807,6 +807,8 @@ const GIT: &[Field] = &[
     bool_field!("trustAllRepositories", git_trust_all_repositories),
     bool_field!("inlineBlame", git_inline_blame),
     bool_field!("commitHistory", git_commit_history),
+    bool_field!("fileHistory", git_file_history),
+    bool_field!("lineHistory", git_line_history),
     bool_field!("lineCounts", git_line_counts),
     bool_field!("autoFetch", git_auto_fetch),
     bool_field!("logAllBranches", git_log_all_branches),

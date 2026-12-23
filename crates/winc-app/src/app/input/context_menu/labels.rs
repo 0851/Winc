@@ -375,19 +375,22 @@ impl App {
             let branch = self.current_branch_label();
             return MenuLabel::plain(&t!("menu-log-cherry-pick-onto", branch = branch));
         }
-        let (oid, in_log) = match target {
-            MenuTarget::LogCommit(oid) => (oid, true),
-            MenuTarget::HistoryCommit(oid) => (oid, false),
-            _ => return MenuLabel::plain(command.label()),
+        use crate::app::git::log::menus::CommitMenuSource;
+        let Some((oid, source)) = CommitMenuSource::from_target(target) else {
+            return MenuLabel::plain(command.label());
         };
+        let in_log = source.in_log();
+        if !in_log && source.root(self) != self.git.root.as_deref() {
+            return MenuLabel::plain(command.label());
+        }
         match command {
-            MenuCommand::LogCheckout => match self.log_checkout_branch(oid, in_log) {
+            MenuCommand::LogCheckout => match self.log_checkout_branch(oid, source) {
                 Some(branch) => MenuLabel::plain(&t!("menu-log-checkout-branch", branch = branch)),
                 None => MenuLabel::plain(command.label()),
             },
             // 有能签出的本地分支指着它时签出那个分支，否则游离地签出提交；建在哪里写在悬停提示里。
             MenuCommand::LogNewWorktree => {
-                let branch = self.log_checkout_branch(oid, in_log);
+                let branch = self.log_checkout_branch(oid, source);
                 let branch = branch.and_then(|b| self.log_worktree_branch(&b));
                 let (title, dir) = match branch {
                     Some(b) => (t!("menu-log-new-worktree-branch", branch = &b.name), b.name),

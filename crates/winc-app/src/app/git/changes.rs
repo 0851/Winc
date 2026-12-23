@@ -488,6 +488,15 @@ impl App {
         let Some(index) = self.editor.active else {
             return;
         };
+        let doc = &self.editor.documents[index];
+        let (id, revision, epoch) = (doc.id, doc.revision, self.git.changes.epoch);
+        // 改动已按当前的文本版本算好：不必再取基准（整份 `HEAD` 文本）来判断是否最新。
+        // 光标移动、选区变化都会调用这里，同一文本版本内不重复计算。
+        if (self.git.changes.marks.get(&id))
+            .is_some_and(|m| m.revision == revision && m.epoch == epoch)
+        {
+            return;
+        }
         let BaseState::Ready(base, kind) = self.line_change_base(index) else {
             return;
         };

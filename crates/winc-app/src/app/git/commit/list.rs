@@ -129,6 +129,7 @@ impl App {
         self.git.commit.anchor = Some(path.clone());
         self.git.commit.selected = Some(path.clone());
         self.reveal_commit_selection();
+        self.history_preview_file(&path);
         // 合并差异视图列出全部文件，未跟踪的文件同样滚到它那一段。
         let compare = compare || self.config.git_combined_diff == Some(true);
         if compare || !self.preview_untracked(&path) {

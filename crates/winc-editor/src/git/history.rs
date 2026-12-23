@@ -635,6 +635,45 @@ impl Git {
         Ok(String::from_utf8_lossy(&stdout).trim_end().to_owned())
     }
 
+    /// 行历史中提交 `oid` 对 `path` 的 `start`–`end` 行（`HEAD` 中的行号，从 1 起，含两端）
+    /// 的改动：`git log -L` 为它输出的那块差异的旧、新两侧行范围和行数。
+    ///
+    /// 返回的是该提交在整段行的历史里改动的位置（沿改名追踪）；提交没有改过这几行时返回
+    /// `Ok(None)`。
+    ///
+    /// # Errors
+    ///
+    /// `git` 运行失败、超时或被取消时返回原因。
+    pub fn line_history_hunk(
+        &self,
+        root: &Path,
+        path: &Path,
+        start: usize,
+        end: usize,
+        oid: &str,
+        cancel: &Cancel,
+    ) -> Result<Option<LineHistoryHunk>, String> {
+        let relative = slash_path(root, path)?;
+        let mut range = OsString::from(format!("-L{start},{end}:"));
+        range.push(&relative);
+        let mut command = self.command(root);
+        // 每个提交前写分隔符和完整提交号，之后是它的差异；不加 `-s` 才输出这段行的差异。
+        // 路径固定用 `a/`、`b/` 前缀并强制按 `core.quotePath` 转义（覆盖仓库配置），解析出的
+        // 旧、新路径才能还原成仓库中的文件名。
+        command.args([
+            "-c",
+            "core.quotePath=true",
+            "log",
+            "--no-color",
+            "--src-prefix=a/",
+            "--dst-prefix=b/",
+            "--format=%x1e%H",
+        ]);
+        command.arg(range).arg("HEAD");
+        let stdout = self.run(&mut command, SHOW_TIMEOUT, cancel)?;
+        Ok(parse_line_history_hunk(&stdout, oid))
+    }
+
     /// 返回提交 `oid` 相对于 `parent`（根提交传 `None`）改动的文件及各文件的增删行数，按路径
     /// 排序。
     ///
@@ -654,6 +693,8 @@ impl Git {
     }
 
     /// 返回版本 `rev` 与当前工作区之间改动的文件及各文件的增删行数，按路径排序。
+    ///
+    /// 工作区中已暂存和未暂存的改动都算在内，未跟踪的文件不在其中。
     ///
     /// # Errors
     ///
@@ -877,5 +918,210 @@ fn add_revisions(command: &mut Command, query: &LogQuery) {
                 .args(["--ignore-missing", "--end-of-options"])
                 .args(branches);
         }
+    }
+}
+
+/// 行历史中一个提交对某几行的改动：`git log -L` 为它输出的那块差异的两个行范围
+/// （`@@ -旧起点,旧行数 +新起点,新行数 @@`），以及两侧的文件路径（相对仓库根目录）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LineHistoryHunk {
+    /// 旧侧（父提交）改动所在的第一行（从 1 起）；该侧没有改动行时为插入位置之后的那一行
+    /// （0 表示文件开头之前）。
+    pub old_start: usize,
+    /// 旧侧改动的行数；为 0 表示只在旧侧插入（没有删掉的行）。
+    pub old_len: usize,
+    /// 新侧（该提交）改动所在的第一行（从 1 起）。
+    pub new_start: usize,
+    /// 新侧改动的行数；为 0 表示只删掉了旧侧的行。
+    pub new_len: usize,
+    /// 旧侧（父提交）文件的路径；这一侧没有文件（根提交新增文件）时为 `None`。
+    pub old_path: Option<PathBuf>,
+    /// 新侧（该提交）文件的路径。
+    pub new_path: PathBuf,
+}
+
+/// 从 `git log -L --format=%x1e%H` 的输出中取出提交 `oid` 那一段的第一块 hunk 的行范围。
+///
+/// 每段以分隔符 `\x1e` 和完整提交号开头；行范围取那段里的第一行 `@@ ... @@`。找不到这个提交
+/// 或它的差异时返回 `None`。
+fn parse_line_history_hunk(output: &[u8], oid: &str) -> Option<LineHistoryHunk> {
+    let text = String::from_utf8_lossy(output);
+    let mut rest = text.as_ref();
+    while let Some(at) = rest.find('\x1e') {
+        let after = &rest[at + 1..];
+        let end = after.find('\x1e').unwrap_or(after.len());
+        let section = &after[..end];
+        if let Some((header, body)) = section.split_once('\n')
+            && header.trim() == oid
+        {
+            return parse_first_hunk(body);
+        }
+        if end == after.len() {
+            break;
+        }
+        rest = &after[end..];
+    }
+    None
+}
+
+/// 一段 `git log -L` 的差异中第一块 hunk 的旧、新行范围和两侧文件的路径。
+fn parse_first_hunk(section: &str) -> Option<LineHistoryHunk> {
+    let mut header = None;
+    let mut old_path: Option<Option<PathBuf>> = None;
+    let mut new_path: Option<Option<PathBuf>> = None;
+    for line in section.lines() {
+        if line.starts_with("@@ ") {
+            header = Some(line);
+            break;
+        }
+        if let Some(raw) = line.strip_prefix("--- ") {
+            old_path = parse_diff_path(raw, "a/");
+        } else if let Some(raw) = line.strip_prefix("+++ ") {
+            new_path = parse_diff_path(raw, "b/");
+        }
+    }
+    let mut ranges = header?.split("@@").nth(1)?.split_whitespace();
+    let (old_start, old_len) = parse_range(ranges.next()?.strip_prefix('-')?)?;
+    let (new_start, new_len) = parse_range(ranges.next()?.strip_prefix('+')?)?;
+    Some(LineHistoryHunk {
+        old_start,
+        old_len,
+        new_start,
+        new_len,
+        old_path: old_path?,
+        new_path: new_path??,
+    })
+}
+
+/// 解析 `---` / `+++` 行中的路径（相对仓库根目录）。
+///
+/// 返回 `Some(None)` 表示 `/dev/null`（这一侧没有文件）；路径含特殊字符或非 ASCII 字节时
+/// `git` 用 C 风格引号转义（见 `core.quotePath`），路径含空格时行尾会多一个制表符。
+fn parse_diff_path(raw: &str, prefix: &str) -> Option<Option<PathBuf>> {
+    let raw = raw.strip_suffix('\t').unwrap_or(raw);
+    if raw == "/dev/null" {
+        return Some(None);
+    }
+    let bytes = unquoted(raw)?;
+    let rest = bytes.strip_prefix(prefix.as_bytes())?;
+    #[cfg(unix)]
+    let path = {
+        use std::os::unix::ffi::OsStringExt;
+        OsString::from_vec(rest.to_vec())
+    };
+    #[cfg(not(unix))]
+    let path = OsString::from(String::from_utf8(rest.to_vec()).ok()?);
+    Some(Some(PathBuf::from(path)))
+}
+
+/// 去掉 `git` 给路径加的 C 风格引号并解码其中的转义；没有引号时按原样返回字节。
+fn unquoted(text: &str) -> Option<Vec<u8>> {
+    let Some(inner) = text.strip_prefix('"') else {
+        return Some(text.as_bytes().to_vec());
+    };
+    let bytes = inner.strip_suffix('"')?.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        let byte = bytes[i];
+        i += 1;
+        if byte != b'\\' {
+            if byte == b'"' {
+                return None;
+            }
+            out.push(byte);
+            continue;
+        }
+        let escaped = *bytes.get(i)?;
+        i += 1;
+        match escaped {
+            b'a' => out.push(0x07),
+            b'b' => out.push(0x08),
+            b't' => out.push(b'\t'),
+            b'n' => out.push(b'\n'),
+            b'v' => out.push(0x0b),
+            b'f' => out.push(0x0c),
+            b'r' => out.push(b'\r'),
+            b'"' => out.push(b'"'),
+            b'\\' => out.push(b'\\'),
+            b'0'..=b'7' => {
+                let mut value = u16::from(escaped - b'0');
+                for _ in 0..2 {
+                    let digit = *bytes.get(i)?;
+                    if !(b'0'..=b'7').contains(&digit) {
+                        return None;
+                    }
+                    value = value * 8 + u16::from(digit - b'0');
+                    i += 1;
+                }
+                out.push(u8::try_from(value).ok()?);
+            }
+            _ => return None,
+        }
+    }
+    Some(out)
+}
+
+/// 解析 hunk 头里的一侧范围：`起点,行数`，省略行数时为 1 行。
+fn parse_range(text: &str) -> Option<(usize, usize)> {
+    match text.split_once(',') {
+        Some((start, len)) => Some((start.parse().ok()?, len.parse().ok()?)),
+        None => Some((text.parse().ok()?, 1)),
+    }
+}
+
+#[cfg(test)]
+mod line_hunk_tests {
+    use super::{LineHistoryHunk, parse_line_history_hunk};
+    use std::path::PathBuf;
+
+    /// 从 `git log -L` 的输出里取出指定提交的那段 hunk 的行范围与两侧路径。
+    #[test]
+    fn picks_the_commit_section() {
+        let output = b"\x1eaaa111\n\ndiff --git a/f b/f\n--- a/f\n+++ b/f\n@@ -2,1 +2,1 @@\n-b\n+B\n\x1ebbb222\n\ndiff --git a/f b/f\nnew file mode 100644\n--- /dev/null\n+++ b/f\n@@ -0,0 +1,1 @@\n+a\n";
+        assert_eq!(
+            parse_line_history_hunk(output, "aaa111"),
+            Some(LineHistoryHunk {
+                old_start: 2,
+                old_len: 1,
+                new_start: 2,
+                new_len: 1,
+                old_path: Some(PathBuf::from("f")),
+                new_path: PathBuf::from("f"),
+            })
+        );
+        assert_eq!(
+            parse_line_history_hunk(output, "bbb222"),
+            Some(LineHistoryHunk {
+                old_start: 0,
+                old_len: 0,
+                new_start: 1,
+                new_len: 1,
+                old_path: None,
+                new_path: PathBuf::from("f"),
+            })
+        );
+        assert_eq!(parse_line_history_hunk(output, "ccc333"), None);
+    }
+
+    /// 改名前的提交按当时的路径；路径里的空格、非 ASCII 字节按 `git` 的引号与转义还原。
+    #[test]
+    fn picks_paths_from_rename_and_quoted_headers() {
+        let output = b"\x1erename\n\ndiff --git a/old.rs b/new.rs\nsimilarity index 90%\nrename from old.rs\nrename to new.rs\n--- a/old.rs\n+++ b/new.rs\n@@ -1 +1 @@\n-a\n+b\n\x1equoted\n\ndiff --git \"a/\\346\\227\\247.txt\" \"b/\\346\\226\\260.txt\"\n--- \"a/\\346\\227\\247.txt\"\n+++ \"b/\\346\\226\\260.txt\"\t\n@@ -2,1 +2,1 @@\n-a\n+b\n";
+        let renamed = parse_line_history_hunk(output, "rename").unwrap();
+        assert_eq!(renamed.old_path, Some(PathBuf::from("old.rs")));
+        assert_eq!(renamed.new_path, PathBuf::from("new.rs"));
+        let quoted = parse_line_history_hunk(output, "quoted").unwrap();
+        assert_eq!(quoted.old_path, Some(PathBuf::from("旧.txt")));
+        assert_eq!(quoted.new_path, PathBuf::from("新.txt"));
+    }
+
+    /// 没有完整提交号的段落、没有 hunk 的段落、缺少路径头的段落都返回 `None`。
+    #[test]
+    fn ignores_sections_without_hunk() {
+        let output = b"\x1eaaa111\n\ndiff --git a/f b/f\n";
+        assert_eq!(parse_line_history_hunk(output, "aaa111"), None);
+        let headers = b"\x1eaaa111\n\n@@ -2,1 +2,1 @@\n-b\n+B\n";
+        assert_eq!(parse_line_history_hunk(headers, "aaa111"), None);
     }
 }

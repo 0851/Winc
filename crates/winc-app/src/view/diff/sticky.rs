@@ -161,9 +161,25 @@ fn draw_side(
             let line = rows[i].line;
             let row = view.row_of(side, line);
             if let Some(old) = unified_old_line(view, side, row, view.pos_of(side, row as f64)) {
-                draw_line_number(app, frame, &parts.panes[LEFT], old, baseline, &mut number);
+                draw_line_number(
+                    app,
+                    frame,
+                    &parts.panes[LEFT],
+                    old,
+                    view.old.first_line,
+                    baseline,
+                    &mut number,
+                );
             }
-            draw_line_number(app, frame, &pane, line, baseline, &mut number);
+            draw_line_number(
+                app,
+                frame,
+                &pane,
+                line,
+                source.first_line,
+                baseline,
+                &mut number,
+            );
             line_chars(source, line, &mut chars);
             source.highlighter.known_tokens(line, &mut tokens);
             draw_glyphs(

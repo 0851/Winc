@@ -408,6 +408,10 @@ pub enum Setting {
     GitInlineBlame,
     /// 提交视图中的提交历史（`git.commitHistory`）。
     GitCommitHistory,
+    /// 提交视图中的文件历史（`git.fileHistory`）。
+    GitFileHistory,
+    /// 提交视图中的行历史（`git.lineHistory`）。
+    GitLineHistory,
     /// 提交视图中的增删行数（`git.lineCounts`）。
     GitLineCounts,
     /// 定时在后台获取（`git.autoFetch`）。

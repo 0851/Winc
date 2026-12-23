@@ -6,16 +6,19 @@
 
 use super::*;
 
+use crate::app::HistorySlot;
 use crate::app::animation::SCROLL_GLIDE;
 use crate::app::git::commit::COMMIT_ROW;
 use crate::app::scroll::editor::GLIDE_MIN_ROWS;
 
 /// 只保存一个竖直滚动位置的区域，见 [`App::pane_scroll`]；绘制前逐一对齐。
-const PANES: [ScrollTarget; 12] = [
+const PANES: [ScrollTarget; 14] = [
     ScrollTarget::Picker,
     ScrollTarget::Tabs,
     ScrollTarget::Commit,
-    ScrollTarget::CommitHistory,
+    ScrollTarget::CommitHistory(HistorySlot::Branch),
+    ScrollTarget::CommitHistory(HistorySlot::File),
+    ScrollTarget::CommitHistory(HistorySlot::Lines),
     ScrollTarget::CommitWorktrees,
     ScrollTarget::CommitStashes,
     ScrollTarget::Outline,
@@ -123,7 +126,7 @@ impl App {
         match target {
             ScrollTarget::Picker => PICKER_ROW,
             ScrollTarget::Commit
-            | ScrollTarget::CommitHistory
+            | ScrollTarget::CommitHistory(_)
             | ScrollTarget::CommitWorktrees
             | ScrollTarget::CommitStashes => COMMIT_ROW,
             ScrollTarget::Markdown | ScrollTarget::Pdf | ScrollTarget::LogDetails => {

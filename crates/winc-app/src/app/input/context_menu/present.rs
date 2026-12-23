@@ -144,8 +144,8 @@ impl App {
             MenuTarget::DebugVariable(value)
         } else if let Some(i) = self.stash_context_target(x, y) {
             MenuTarget::StashRow(i)
-        } else if let Some(oid) = self.history_context_target(x, y) {
-            MenuTarget::HistoryCommit(oid)
+        } else if let Some(target) = self.history_context_target(x, y) {
+            target
         } else if let Some(root) = self.commit_repository_target(x, y) {
             MenuTarget::Repository(root)
         } else if let Some((root, group)) = self.commit_group_target(x, y) {
@@ -754,7 +754,7 @@ impl App {
                     return;
                 }
                 let blame = self.diff_blamable();
-                if self.file_pair_active() {
+                let mut menu = if self.file_pair_active() {
                     let on_hunk = self.file_pair_hunk().is_some();
                     vec![
                         MenuEntry::Item(MenuCommand::Copy, true),
@@ -764,7 +764,24 @@ impl App {
                     ]
                 } else {
                     diff_menu(right, self.diff_caret_hunk().is_some(), blame)
+                };
+                // 差异对应的文件在仓库中：末尾列出文件历史、与上一版本比较和与分支比较。
+                let path = self
+                    .editor
+                    .document(id)
+                    .and_then(|d| d.diff.as_deref())
+                    .and_then(|v| v.file_path())
+                    .map(Path::to_path_buf)
+                    .filter(|p| self.in_repo(p));
+                if path.is_some() {
+                    menu.extend([
+                        MenuEntry::Separator,
+                        MenuEntry::Item(MenuCommand::FileHistory, true),
+                        MenuEntry::Item(MenuCommand::CompareWithPrevious, true),
+                        MenuEntry::Item(MenuCommand::CompareWithBranch, true),
+                    ]);
                 }
+                menu
             }
             MenuTarget::Blame(_) => self.blamed_line_menu(),
             &MenuTarget::DiffGutter(id) => {
@@ -1189,17 +1206,21 @@ impl App {
                 }
                 menu
             }
-            MenuTarget::LogCommit(oid) | MenuTarget::HistoryCommit(oid) => {
-                let in_log = matches!(target, MenuTarget::LogCommit(_));
-                let commit = self.log_commit(oid, in_log);
-                let tags: Vec<&str> = (commit.iter().flat_map(|c| &c.refs))
-                    .filter_map(crate::app::git::log::menus::tag_name)
+            MenuTarget::LogCommit(_) | MenuTarget::HistoryCommit { .. } => {
+                use crate::app::git::log::menus::{CommitMenuSource, tag_name};
+                let Some((oid, source)) = CommitMenuSource::from_target(&target) else {
+                    return;
+                };
+                let in_log = source.in_log();
+                let same = source.root(self) == self.git.root.as_deref();
+                let commit = self.log_commit(oid, source);
+                let tags: Vec<&str> = (commit.iter().filter(|_| in_log || same))
+                    .flat_map(|c| &c.refs)
+                    .filter_map(tag_name)
                     .collect();
-                // 指向这个提交的分支，各自的操作与分支面板中相同；分支列表属于提交视图所在的
-                // 仓库，还没换过去（日志没有仓库）时不列出；提交历史就在该仓库中。
+                // 分支列表属于当前仓库；其他仓库的提交即使有同名引用也不能用它。
                 let (held, stale) = (self.git.held_branches(), self.git.stale_branches());
                 let all = &self.git.branches;
-                let same = !in_log || self.active_log_root() == self.git.root.as_deref();
                 let web = self.web_repo(None).is_some();
                 let branches = (commit.iter().filter(|_| same).flat_map(|c| &c.refs))
                     .filter_map(|r| match r {
@@ -1223,7 +1244,7 @@ impl App {
                         (all[i].name.clone(), ops)
                     })
                     .collect();
-                let actions = self.log_commit_actions(oid, in_log);
+                let actions = self.log_commit_actions(oid, source);
                 let branch = if same {
                     self.current_branch_label()
                 } else {
@@ -1385,7 +1406,7 @@ impl App {
             MenuTarget::BranchOps(_) | MenuTarget::CommitMore => {
                 (self.git.branches.clone(), self.git.stashes.clone())
             }
-            MenuTarget::LogCommit(_) | MenuTarget::HistoryCommit(_) => {
+            MenuTarget::LogCommit(_) | MenuTarget::HistoryCommit { .. } => {
                 (self.git.branches.clone(), Vec::new())
             }
             MenuTarget::StashRow(_) | MenuTarget::StashList => {

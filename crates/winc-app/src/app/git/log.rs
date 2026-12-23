@@ -905,7 +905,11 @@ impl App {
                         .and_then(|v| v.selected_oid())
                         .map(str::to_owned)
                 {
-                    self.run_log_commit_command(MenuCommand::LogCherryPick, &oid, true);
+                    self.run_log_commit_command(
+                        MenuCommand::LogCherryPick,
+                        &oid,
+                        menus::CommitMenuSource::Log,
+                    );
                 }
             }
             LogTarget::LocateHead => self.locate_log_head(),

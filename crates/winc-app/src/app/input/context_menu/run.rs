@@ -63,17 +63,25 @@ impl App {
                 self.run_commit_group_command(command, root, group);
             }
             MenuTarget::Repository(root) => self.run_repository_command(command, &root),
-            // 提交上的分支子菜单：分支按弹出菜单时的列表解释。
-            MenuTarget::LogCommit(_) | MenuTarget::HistoryCommit(_)
-                if let MenuCommand::GitBranch(op, i) = command =>
-            {
-                if (menu.log_root.is_none() || menu.log_root == self.git.root)
-                    && let Some(branch) = menu.branches.get(i).cloned()
-                {
-                    self.run_branch_op(op, branch);
+            target @ (MenuTarget::LogCommit(_) | MenuTarget::HistoryCommit { .. }) => {
+                use crate::app::git::log::menus::CommitMenuSource;
+                let Some((oid, source)) = CommitMenuSource::from_target(&target) else {
+                    return;
+                };
+                if let MenuCommand::GitBranch(op, i) = command {
+                    // 分支列表属于弹出菜单时的仓库，不把下标或分支名带到另一个仓库。
+                    if source
+                        .root(self)
+                        .is_some_and(|root| self.git.root.as_deref() == Some(root))
+                        && self.log_commit(oid, source).is_some()
+                        && let Some(branch) = menu.branches.get(i).cloned()
+                    {
+                        self.run_branch_op(op, branch);
+                    }
+                } else {
+                    self.run_log_commit_command(command, oid, source);
                 }
             }
-            MenuTarget::LogCommit(oid) => self.run_log_commit_command(command, &oid, true),
             MenuTarget::LogCommits(oids) => match command {
                 MenuCommand::LogCherryPick if self.log_commits_pickable(&oids) => {
                     self.cherry_pick_commits(oids)
@@ -87,7 +95,6 @@ impl App {
                 MenuCommand::LogCompareCommits => self.compare_log_commits(&oids),
                 _ => {}
             },
-            MenuTarget::HistoryCommit(oid) => self.run_log_commit_command(command, &oid, false),
             MenuTarget::LogFile(i, path) => {
                 if self.log_file(i).is_some_and(|f| f.path == path) {
                     self.run_log_file_command(command, i, path);
@@ -248,10 +255,27 @@ impl App {
             }
             // 和快捷键走同一条路：光标在右侧时由右侧的文档执行，只读的一侧有选区时复制这一侧。
             MenuTarget::Diff(id, _) => {
-                if self.editor.active().map(|d| d.id) == Some(id)
-                    && let Some(action) = command.action()
-                {
-                    self.run_action(action);
+                if self.editor.active().map(|d| d.id) == Some(id) {
+                    let path = self
+                        .editor
+                        .document(id)
+                        .and_then(|d| d.diff.as_deref())
+                        .and_then(|v| v.file_path())
+                        .map(Path::to_path_buf);
+                    match (command, path) {
+                        (MenuCommand::FileHistory, Some(path)) => self.git_file_history(&path),
+                        (MenuCommand::CompareWithPrevious, Some(path)) => {
+                            self.git_compare_with_previous(path);
+                        }
+                        (MenuCommand::CompareWithBranch, Some(path)) => {
+                            self.open_compare_branch_picker(path);
+                        }
+                        (_, _) => {
+                            if let Some(action) = command.action() {
+                                self.run_action(action);
+                            }
+                        }
+                    }
                 }
             }
             MenuTarget::Recent(path, folder) => match command {

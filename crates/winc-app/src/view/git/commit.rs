@@ -19,8 +19,8 @@ use crate::app::animation::stage;
 use crate::app::git::log::display_local;
 use crate::app::{
     ActionStrip, COMMIT_ROW, CommitGroup, CommitLabels, CommitName, CommitOverflow, CommitParts,
-    CommitRow, CommitRows, CommitScope, CommitTarget, Focus, LabelCause, LabelView, MESSAGE_LINE,
-    MESSAGE_PAD, PeekView, StashLine, SyncState, WorktreeLine,
+    CommitRow, CommitRows, CommitScope, CommitTarget, Focus, HistorySlot, LabelCause, LabelView,
+    MESSAGE_LINE, MESSAGE_PAD, PeekView, StashLine, SyncState, WorktreeLine,
 };
 use crate::icons::Direction;
 use crate::view::workspace::diagnostics::draw_diag_wave;
@@ -155,20 +155,22 @@ pub(in crate::view) fn draw_commit(app: &mut App, frame: &mut Frame<'_>) -> Opti
     draw_context(app, frame, &parts, widths, &mut hits);
     draw_banner(app, frame, &parts, &mut hits);
     draw_history(app, frame, &parts, &mut hits);
-    // 提交历史一组的滚动条贴在组内各行的右边，放得下时没有。
-    if let Some(rows) = app.history_rows_area() {
-        let scroll = drawn_scroll(app.git.commit.history.drawer.scroll);
-        let content = app.history_max_scroll() + rows.h;
-        let track = rows.intersect(app.layout.sidebar);
-        draw_scrollbar(
-            app,
-            frame,
-            ScrollArea::CommitHistory,
-            0,
-            track,
-            scroll,
-            content,
-        );
+    // 各个历史面板的滚动条贴在组内各行的右边，放得下时没有。
+    for slot in HistorySlot::ALL {
+        if let Some(rows) = app.history_rows_area(slot) {
+            let scroll = drawn_scroll(app.git.commit.histories.get(slot).drawer.scroll);
+            let content = app.history_max_scroll(slot) + rows.h;
+            let track = rows.intersect(app.layout.sidebar);
+            draw_scrollbar(
+                app,
+                frame,
+                ScrollArea::CommitHistory(slot),
+                0,
+                track,
+                scroll,
+                content,
+            );
+        }
     }
     draw_worktrees(app, frame, &parts, &mut hits);
     draw_stashes(app, frame, &parts, &mut hits);
@@ -176,7 +178,7 @@ pub(in crate::view) fn draw_commit(app: &mut App, frame: &mut Frame<'_>) -> Opti
     let caret = draw_compose(app, frame, &parts, wrap, &mut hits);
     app.hits.commit = hits;
     app.git.commit.hits_generation = app.git.generation;
-    app.git.commit.history.hits_drawn();
+    app.git.commit.histories.hits_drawn();
     caret
 }
 

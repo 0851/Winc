@@ -1,20 +1,16 @@
-//! 提交视图中的提交历史：当前分支和它的上游最近的提交、提交图，以及每个提交只在本地、只在
-//! 上游还是两边都有。
+//! 提交视图中的提交历史：当前分支与上游的提交、提交图，以及每个提交只在本地、只在上游还是
+//! 两边都有。文件历史、行历史只列出提交，不画提交图，也不标尚未推送、尚未拉取。
 //!
-//! 只读取最近的 [`RECENT_COMMITS`] 个提交，更早的提交在日志中查看。
+//! 提交由提交视图分批读取：先列最近的提交，滚动到末尾时继续读更早的提交，直到读完整个历史。
+
+#[cfg(test)]
+mod tests;
 
 use std::collections::HashMap;
-use std::path::Path;
 
 use winc_core::graph::{Graph, GraphRow};
 
-use super::{Commit, Git, LogQuery, Ref};
-
-/// 提交历史最多读取的提交数（个）。
-///
-/// 一组展开时露出约 8 行，滚动查看最近的一百个提交已足够，更早的提交在日志中查看；
-/// 一条记录约几百字节，一次读取约几十 KB。
-pub const RECENT_COMMITS: usize = 100;
+use super::{Commit, Ref};
 
 /// 一个提交相对当前分支与上游的位置。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -27,16 +23,16 @@ pub enum Side {
     Incoming,
 }
 
-/// 当前分支和上游最近的提交。
+/// 提交视图中的历史：当前分支与上游（或某个文件、某几行）的提交。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Recent {
     /// 提交，子提交在前（`git log --date-order`）。
     pub commits: Vec<Commit>,
-    /// 每个提交一行的提交图，与 `commits` 一一对应。
+    /// 每个提交一行的提交图，与 `commits` 一一对应；文件历史、行历史为空。
     pub graph: Vec<GraphRow>,
     /// 每个提交的位置，与 `commits` 一一对应。
     pub sides: Vec<Side>,
-    /// 是否还有更早的提交没有读取。
+    /// 是否可能还有更早的提交没有读取。
     pub more: bool,
 }
 
@@ -57,27 +53,29 @@ impl Recent {
             more,
         }
     }
-}
 
-impl Git {
-    /// 读取 `HEAD` 与上游 `upstream`（`origin/main`；没有上游时为 `None`）最近的
-    /// [`RECENT_COMMITS`] 个提交。应在后台线程调用。
-    ///
-    /// # Errors
-    ///
-    /// `git` 无法启动、报错（还没有提交、上游不存在）或超时时返回原因。
-    pub fn recent(&self, root: &Path, upstream: Option<&str>) -> Result<Recent, String> {
-        let mut branches = vec!["HEAD".to_owned()];
-        branches.extend(upstream.map(str::to_owned));
-        let query = LogQuery {
-            branches,
-            ..LogQuery::default()
-        };
-        // 多读一个，据此判断是否还有更早的提交。
-        let mut commits = self.log_stream(root, &query)?.next(RECENT_COMMITS + 1)?;
-        let more = commits.len() > RECENT_COMMITS;
-        commits.truncate(RECENT_COMMITS);
-        Ok(Recent::new(commits, upstream, more))
+    /// 文件历史或行历史：只有提交，不画提交图，也不标尚未推送、尚未拉取。
+    pub fn plain(commits: Vec<Commit>, more: bool) -> Recent {
+        Recent {
+            sides: vec![Side::Both; commits.len()],
+            commits,
+            graph: Vec::new(),
+            more,
+        }
+    }
+
+    /// 接上更早的一批提交：提交图和每个提交的位置按全部提交重新计算。`upstream`、`more` 的
+    /// 含义同 [`Recent::new`]。
+    pub fn append(&mut self, commits: Vec<Commit>, upstream: Option<&str>, more: bool) {
+        self.commits.extend(commits);
+        *self = Recent::new(std::mem::take(&mut self.commits), upstream, more);
+    }
+
+    /// 接上更早的一批提交（文件历史或行历史）：不画提交图，也不标尚未推送、尚未拉取。
+    pub fn append_plain(&mut self, commits: Vec<Commit>, more: bool) {
+        self.commits.extend(commits);
+        self.more = more;
+        self.sides.resize(self.commits.len(), Side::Both);
     }
 }
 

@@ -375,6 +375,31 @@ fn current_locale_switches_messages_and_slots_cache_each_language() {
 }
 
 #[test]
+fn missing_messages_use_builtin_fallback_or_return_the_id() {
+    let _guard = LocaleGuard::new();
+    let sources = [(
+        "git.ftl".to_owned(),
+        "git-history-clear = 關閉歷史面板\n".to_owned(),
+    )];
+    set_external_locale("zh-Hant", "繁體中文", &sources).unwrap();
+    assert_eq!(locale(), Locale::ZhCn);
+    assert_eq!(t!("git-history-clear"), "關閉歷史面板");
+    assert_eq!(
+        t!("git-history-file-group", name = "a.rs"),
+        "File History · a.rs"
+    );
+    assert_eq!(lookup_active("no-such-message", None), "no-such-message");
+
+    set_locale(Locale::ZhCn);
+    assert_eq!(t!("git-history-clear"), "关闭历史面板");
+    assert_eq!(
+        t!("git-history-file-group", name = "a.rs"),
+        "文件历史 · a.rs"
+    );
+    assert_eq!(lookup_active("no-such-message", None), "no-such-message");
+}
+
+#[test]
 fn lookup_selects_the_platform_word_and_substitutes_arguments() {
     let _guard = LocaleGuard::new();
     let (en, zh) = trash_words();

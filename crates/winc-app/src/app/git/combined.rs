@@ -442,6 +442,7 @@ impl App {
             self.flash(t!("git-not-a-repository"));
             return;
         }
+        self.git.preview_seq += 1;
         match self.combined_index() {
             Some(index) if self.combined_commit().is_none() => self.activate_tab(index),
             // 正在显示一个提交：换回未提交的更改。

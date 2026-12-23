@@ -113,7 +113,7 @@ impl App {
     /// 打开文件 `path` 的历史：一个只看改过这个文件的提交的日志标签（跟着改名往前找）；已经
     /// 开着就切过去。
     pub(in crate::app) fn git_file_history(&mut self, path: &Path) {
-        self.open_log_history(path, None);
+        self.show_sidebar_history(path, None);
     }
 
     /// 当前文件中选中的几行（没有选区时是光标所在的一行）的历史（命令「Git：显示所选代码的
@@ -140,7 +140,28 @@ impl App {
         };
         let hunks = self.git.changes.hunks(doc.id);
         let range = (head_line(hunks, first) + 1, head_line(hunks, last) + 1);
-        self.open_log_history(&path, Some(range));
+        self.show_sidebar_history(&path, Some(range));
+    }
+
+    /// 在 Git 侧栏的提交视图中显示文件 `path` 的历史；`lines` 是只看的行范围。文件所在的仓库
+    /// 不一定是当前仓库：与自动跟随一样按文件所在的仓库读取，不切换当前仓库。
+    fn show_sidebar_history(&mut self, path: &Path, lines: Option<(usize, usize)>) {
+        let Some((_, path)) = self.repo_of(path) else {
+            self.flash(match self.git.root {
+                Some(_) => t!("git-file-outside-repository"),
+                None => t!("git-not-a-repository"),
+            });
+            return;
+        };
+        let mode = match lines {
+            Some((start, end)) => crate::app::HistoryMode::Lines { path, start, end },
+            None => crate::app::HistoryMode::File(path),
+        };
+        // 设置中关闭了文件历史、行历史时没打开面板，也不记下自动跟随的目标：开启设置后再
+        // 按当前文件和光标打开。
+        if self.show_history_mode(mode) {
+            self.note_history_context();
+        }
     }
 
     /// 打开文件 `path` 的历史日志标签（提交历史一组标题上的「在日志中显示」）：一个只看改过

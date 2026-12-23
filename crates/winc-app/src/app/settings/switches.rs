@@ -101,6 +101,8 @@ impl App {
             }
             Setting::GitInlineBlame => self.config.git_inline_blame != Some(false),
             Setting::GitCommitHistory => self.config.git_commit_history == Some(true),
+            Setting::GitFileHistory => self.config.git_file_history == Some(true),
+            Setting::GitLineHistory => self.config.git_line_history == Some(true),
             Setting::GitLineCounts => self.config.git_line_counts != Some(false),
             Setting::GitAutoFetch => self.config.git_auto_fetch == Some(true),
             Setting::GitLogAllBranches => self.config.git_log_all_branches != Some(false),
@@ -299,6 +301,8 @@ impl App {
             Setting::GitCombinedDiff => self.config.git_combined_diff = Some(on),
             Setting::GitInlineBlame => self.config.git_inline_blame = Some(on),
             Setting::GitCommitHistory => self.config.git_commit_history = Some(on),
+            Setting::GitFileHistory => self.config.git_file_history = Some(on),
+            Setting::GitLineHistory => self.config.git_line_history = Some(on),
             Setting::GitLineCounts => self.config.git_line_counts = Some(on),
             Setting::GitAutoFetch => self.config.git_auto_fetch = Some(on),
             Setting::GitLogAllBranches => self.config.git_log_all_branches = Some(on),

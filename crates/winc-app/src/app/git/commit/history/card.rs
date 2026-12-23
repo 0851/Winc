@@ -29,24 +29,33 @@ pub(crate) struct CommitCard {
 impl App {
     /// 每帧绘制之前调用：鼠标停在一个提交上、该提交的详情尚未读取时在后台读取。
     pub(super) fn track_history_card(&mut self) {
-        let Hover::Commit(CommitTarget::History(HistoryTarget::Commit(i))) = self.pointer.hover
+        let Hover::Commit(CommitTarget::History(slot, HistoryTarget::Commit(i))) =
+            self.pointer.hover
         else {
             return;
         };
-        let Some((commit, _)) = self.git.commit.history.commit(i) else {
+        let Some((commit, _)) = self.git.commit.histories.get(slot).commit(i) else {
             return;
         };
-        if self.git.commit.history.cards.contains_key(&commit.oid) {
+        let (oid, parent) = (commit.oid.clone(), commit.parents.first().cloned());
+        if self.git.commit.histories.cards.contains_key(&oid) {
             return;
         }
-        let (oid, parent) = (commit.oid.clone(), commit.parents.first().cloned());
-        (self.git.commit.history.cards).insert(oid.clone(), CardState::Loading);
+        // 文件历史、行历史可能属于当前仓库以外的仓库：在提交所在的那个仓库读取。
+        let Some(root) = self.history_root(slot) else {
+            return;
+        };
+        self.git
+            .commit
+            .histories
+            .cards
+            .insert(oid.clone(), CardState::Loading);
         let sender = self.git.commit.results.0.clone();
-        self.run_git_job(move |git, root| {
+        self.spawn_git(UserEvent::GitCommit, move |tool| {
             let cancel = winc_editor::format::Cancel::default();
-            let card = git.and_then(|git| {
-                let message = git.commit_message(root, &oid, &cancel)?;
-                let files = git.commit_files(root, parent.as_deref(), &oid, &cancel)?;
+            let card = tool.as_ref().map_err(unusable).and_then(|git| {
+                let message = git.commit_message(&root, &oid, &cancel)?;
+                let files = git.commit_files(&root, parent.as_deref(), &oid, &cancel)?;
                 let lines = files.iter().filter_map(|f| f.lines);
                 let (added, removed) = lines.fold((0, 0), |(a, r), (x, y)| (a + x, r + y));
                 Ok(CommitCard {
@@ -67,12 +76,13 @@ impl App {
         card: Result<CommitCard, String>,
     ) {
         let state = card.map_or(CardState::Failed, CardState::Ready);
-        self.git.commit.history.cards.insert(oid, state);
+        self.git.commit.histories.cards.insert(oid, state);
     }
 
-    /// 第 `i` 个提交的详情卡片的读取状态；尚未开始读取时为 `None`。
-    pub(crate) fn history_card(&self, i: usize) -> Option<&CardState> {
-        let (commit, _) = self.git.commit.history.commit(i)?;
-        self.git.commit.history.cards.get(&commit.oid)
+    /// `slot` 面板第 `i` 个提交的详情卡片的读取状态；尚未开始读取时为 `None`。
+    pub(crate) fn history_card(&self, slot: HistorySlot, i: usize) -> Option<&CardState> {
+        let histories = &self.git.commit.histories;
+        let (commit, _) = histories.get(slot).commit(i)?;
+        histories.cards.get(&commit.oid)
     }
 }
