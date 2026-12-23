@@ -180,7 +180,8 @@ fn normalize_local(path: &Path) -> PathBuf {
         match component {
             Component::CurDir => {}
             Component::ParentDir => {
-                if !out.pop() {
+                if matches!(out.components().next_back(), Some(Component::ParentDir)) || !out.pop()
+                {
                     out.push(component);
                 }
             }
@@ -241,4 +242,13 @@ fn native_path(path: &Path) -> Option<String> {
         return Some(at.path);
     }
     path.to_str().map(str::to_owned)
+}
+
+#[test]
+fn relative_plugin_paths_keep_leading_parent_components() {
+    assert_eq!(
+        normalize_local(Path::new("../../src/./a")),
+        Path::new("../../src/a")
+    );
+    assert_eq!(normalize_local(Path::new("../src/../a")), Path::new("../a"));
 }

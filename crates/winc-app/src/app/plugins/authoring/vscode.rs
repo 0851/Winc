@@ -131,10 +131,27 @@ fn read_inside(root: &Path, relative: &str) -> Result<String, String> {
         return Err(outside());
     }
     let limit = LIMIT_MIB * 1024 * 1024;
-    let (data, _) =
-        fs::read_range(&canonical, 0, (limit + 1) as u32).map_err(|error| error.to_string())?;
-    if data.len() > limit {
-        return Err(t!("cmd-cli-plugin-import-too-large", limit = LIMIT_MIB));
+    let too_large = || t!("cmd-cli-plugin-import-too-large", limit = LIMIT_MIB);
+    let metadata = fs::symlink_metadata(&canonical).map_err(|error| error.to_string())?;
+    if metadata.len > limit as u64 {
+        return Err(too_large());
+    }
+    // 后端单次读取可能不足所请求的长度。读满整份文件，但文件增长时也不超过上限加一个字节。
+    let mut data = Vec::new();
+    loop {
+        let offset = data.len();
+        let (part, end) = fs::read_range(&canonical, offset as u64, (limit + 1 - offset) as u32)
+            .map_err(|error| error.to_string())?;
+        if part.is_empty() && !end {
+            return Err(io::Error::from(io::ErrorKind::UnexpectedEof).to_string());
+        }
+        data.extend(part);
+        if data.len() > limit {
+            return Err(too_large());
+        }
+        if end {
+            break;
+        }
     }
     String::from_utf8(data).map_err(|error| error.to_string())
 }
@@ -457,4 +474,24 @@ fn summarize(output: &Path, result: &Output, out: &mut dyn Write) -> io::Result<
         )?;
     }
     Ok(())
+}
+
+#[test]
+fn import_resource_reads_past_one_chunk_and_enforces_its_limit() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = winc_config::files::canonicalize(temp.path()).unwrap();
+    let file = root.join("resource.json");
+    let contents = format!("{}end", "x".repeat(1024 * 1024));
+    fs::write(&file, &contents).unwrap();
+    assert_eq!(read_inside(&root, "resource.json").unwrap(), contents);
+    std::fs::File::options()
+        .write(true)
+        .open(&file)
+        .unwrap()
+        .set_len((LIMIT_MIB * 1024 * 1024 + 1) as u64)
+        .unwrap();
+    assert_eq!(
+        read_inside(&root, "resource.json").unwrap_err(),
+        t!("cmd-cli-plugin-import-too-large", limit = LIMIT_MIB)
+    );
 }
