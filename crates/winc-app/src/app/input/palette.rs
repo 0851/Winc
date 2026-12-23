@@ -88,14 +88,24 @@ pub(in crate::app) fn rate(needle: &[char], text: &str) -> Option<u32> {
 
 /// 返回 `typed` 与 `pinyin` 中以空格分隔的全拼、首字母的匹配得分，不匹配时返回 `None`。
 ///
-/// 只认连续出现的匹配。从词首开始的排在 [`rate`] 的连续匹配之后、分散匹配之前；从词中开始的
-/// 排在最后，否则输入英文缩写 `gb` 时，拼音 `guangbiao` 会排到 `Go Back` 前面。
+/// 只认连续出现的匹配，非 ASCII 查询直接跳过。从词首开始的排在 [`rate`] 的连续匹配之后、
+/// 分散匹配之前，且精确匹配和更短的词排在前面（避免 `dakai` / `shanchu` 被列表靠前的更长词
+/// 挤到后面）；从词中开始的排在最后，避免输入英文缩写 `gb` 时 `guangbiao` 压过 `Go Back`。
 fn rate_pinyin(typed: &str, pinyin: &str) -> Option<u32> {
-    let at = pinyin
+    if !typed.is_ascii() {
+        return None;
+    }
+    pinyin
         .split(' ')
-        .filter_map(|word| word.find(typed))
-        .min()?;
-    Some(if at == 0 { 500 } else { 2000 + at as u32 })
+        .filter_map(|word| {
+            let at = word.find(typed)?;
+            Some(if at == 0 {
+                500 + (word.len() - typed.len()).min(499) as u32
+            } else {
+                2000 + at as u32
+            })
+        })
+        .min()
 }
 
 fn palette_score(query: &[char], names: &[&str]) -> Option<u32> {
@@ -442,6 +452,9 @@ mod tests {
         };
         assert_eq!(rank("dakailianjie", Action::OpenLink), 0);
         assert_eq!(rank("dklj", Action::OpenLink), 0);
+        // 精确全拼/首字母优先于更长的前缀词，不受 `ACTIONS` 声明顺序影响。
+        assert!(rank("dakai", Action::OpenFile) < rank("dakai", Action::OpenLink));
+        assert!(rank("dk", Action::OpenFile) < rank("dk", Action::OpenLink));
         // `tianjiaguangbiao` 的中间含有 `gb`。
         assert!(rank("gb", Action::GoBack) < rank("gb", Action::AddCursorAbove));
     }
