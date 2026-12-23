@@ -249,58 +249,76 @@ impl Rasters {
     }
 }
 
-pub(in crate::app::plugins) fn load_icons(folder: &Path, plugin: &mut Plugin) -> Vec<Option<Icon>> {
+fn load_svg_icons<'a>(
+    folder: &Path,
+    paths: impl Iterator<Item = Option<&'a Path>>,
+    max_bytes: Option<usize>,
+    problems: &mut Vec<String>,
+) -> Vec<Option<Icon>> {
     let mut by_path = BTreeMap::new();
-    plugin
-        .buttons
-        .iter()
-        .map(|button| {
-            let ButtonIcon::File(path) = button.icon.as_ref()? else {
-                return None;
-            };
+    let mut used = 0usize;
+    paths
+        .map(|path| {
+            let path = path?;
             by_path
                 .entry(path)
                 .or_insert_with(|| {
-                    let icon = Icon::load(folder, path);
-                    if icon.is_none() {
-                        plugin.problems.push(t!(
+                    let Some(icon) = Icon::load(folder, path) else {
+                        problems.push(t!(
                             "settings-plugin-button-icon",
                             path = path.to_string_lossy(),
                             reason = Icon::unusable(folder, path)
                         ));
+                        return None;
+                    };
+                    if let Some(limit) = max_bytes {
+                        let bytes = icon.bytes();
+                        if used.saturating_add(bytes) > limit {
+                            problems.push(t!(
+                                "settings-plugin-button-icon",
+                                path = path.to_string_lossy(),
+                                reason = t!("settings-plugin-icon-too-large", limit = limit / 1024)
+                            ));
+                            return None;
+                        }
+                        used += bytes;
                     }
-                    icon
+                    Some(icon)
                 })
                 .clone()
         })
         .collect()
 }
 
-/// 读取各文件图标条目的 SVG 文件，顺序同清单中的条目。无法读取的图标记为插件的问题。
+pub(in crate::app::plugins) fn load_icons(folder: &Path, plugin: &mut Plugin) -> Vec<Option<Icon>> {
+    let mut problems = Vec::new();
+    let paths = plugin.buttons.iter().map(|button| match &button.icon {
+        Some(ButtonIcon::File(path)) => Some(path.as_path()),
+        _ => None,
+    });
+    let icons = load_svg_icons(folder, paths, None, &mut problems);
+    plugin.problems.extend(problems);
+    icons
+}
+
+/// 读取各文件图标条目的 SVG 文件，顺序同清单中的条目。无法读取或超出单个插件内存预算的图标
+/// 记为插件的问题。
 pub(in crate::app::plugins) fn load_file_icons(
     folder: &Path,
     plugin: &mut Plugin,
 ) -> Vec<Option<Icon>> {
-    let mut by_path = BTreeMap::new();
+    const MAX_PLUGIN_FILE_ICON_BYTES: usize = 8 * 1024 * 1024;
     let mut problems = Vec::new();
-    let icons = (plugin.file_icons.iter())
-        .map(|entry| {
-            by_path
-                .entry(&entry.icon)
-                .or_insert_with(|| {
-                    let icon = Icon::load(folder, &entry.icon);
-                    if icon.is_none() {
-                        problems.push(t!(
-                            "settings-plugin-button-icon",
-                            path = entry.icon.to_string_lossy(),
-                            reason = Icon::unusable(folder, &entry.icon)
-                        ));
-                    }
-                    icon
-                })
-                .clone()
-        })
-        .collect();
+    let paths = plugin
+        .file_icons
+        .iter()
+        .map(|entry| Some(entry.icon.as_path()));
+    let icons = load_svg_icons(
+        folder,
+        paths,
+        Some(MAX_PLUGIN_FILE_ICON_BYTES),
+        &mut problems,
+    );
     plugin.problems.extend(problems);
     icons
 }
@@ -312,22 +330,11 @@ pub(in crate::app::plugins) fn load_page_icons(
     plugin: &mut Plugin,
 ) -> Vec<Option<Icon>> {
     let mut problems = Vec::new();
-    let icons = (plugin.pages.iter())
-        .map(|page| {
-            let Some(ButtonIcon::File(path)) = &page.icon else {
-                return None;
-            };
-            let icon = Icon::load(folder, path);
-            if icon.is_none() {
-                problems.push(t!(
-                    "settings-plugin-button-icon",
-                    path = path.to_string_lossy(),
-                    reason = Icon::unusable(folder, path)
-                ));
-            }
-            icon
-        })
-        .collect();
+    let paths = plugin.pages.iter().map(|page| match &page.icon {
+        Some(ButtonIcon::File(path)) => Some(path.as_path()),
+        _ => None,
+    });
+    let icons = load_svg_icons(folder, paths, None, &mut problems);
     plugin.problems.extend(problems);
     icons
 }

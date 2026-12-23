@@ -96,6 +96,19 @@ const EDIT_WINDOW: Duration = Duration::from_secs(30);
 /// `winc/getEditor` 与 `winc/getSymbols` 每个插件每秒至多读取的字节数。
 const READ_RATE: u64 = 32 << 20;
 
+/// 当前焦点是否位于文本编辑区或插件页面（含页面内输入框）。
+fn editor_or_page(focus: Focus) -> bool {
+    matches!(
+        focus,
+        Focus::Editor
+            | Focus::SidebarPage
+            | Focus::PanelPage
+            | Focus::DockPage
+            | Focus::SectionPage(_)
+            | Focus::PageField
+    )
+}
+
 /// 进程所处的阶段。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Phase {
@@ -361,6 +374,7 @@ impl Process {
             && self.status.is_empty()
             && self.badges.is_empty()
             && self.problems.is_empty()
+            && self.secrets == 0
             && self.selection.is_none()
             && self.projects.is_none()
             && self.watching.is_none()
@@ -436,6 +450,18 @@ impl Process {
         self.send_or_defer(bytes, encode)
     }
 
+    /// 进程是否在启动中或运行中（且对端尚未结束）。
+    fn live(&self) -> bool {
+        matches!(self.phase, Phase::Starting | Phase::Running)
+            && !self.peer.as_ref().is_some_and(Peer::ended)
+    }
+
+    /// 延后发送队列是否还能容纳 `bytes` 字节的一条消息。
+    fn can_defer(&self, bytes: usize) -> bool {
+        let (count, limit) = Peer::<messages::Parsed>::OUTBOX_LIMITS;
+        self.outgoing.len() < count && bytes <= limit.saturating_sub(self.deferred_bytes)
+    }
+
     fn send_or_defer(
         &mut self,
         bytes: usize,
@@ -447,8 +473,7 @@ impl Process {
         if self.ready(bytes) {
             return self.write(bytes, encode);
         }
-        let (count, limit) = Peer::<messages::Parsed>::OUTBOX_LIMITS;
-        if self.outgoing.len() == count || bytes > limit.saturating_sub(self.deferred_bytes) {
+        if !self.can_defer(bytes) {
             self.phase = Phase::Failed;
             return false;
         }

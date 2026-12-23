@@ -232,8 +232,17 @@ pub(super) struct RunStart {
     pub(super) replaces: Option<u16>,
     /// 事先为标签保留的编号，没有时启动时再分配。
     pub(super) reserved: Option<u16>,
+    /// 事先为标签保留的单调实例号，没有时启动时再分配。
+    pub(super) instance: Option<u64>,
     /// 新标签放在后面，不切换面板正在看的标签。
     pub(super) quiet: bool,
+}
+
+impl RunStart {
+    /// 是否是保留句柄为 `handle` 的插件终端。
+    pub(super) fn matches_handle(&self, (tab, instance): (u16, u64)) -> bool {
+        self.reserved == Some(tab) && self.instance == Some(instance)
+    }
 }
 
 /// 运行命令行用的 shell 属于哪一类：决定启动参数和引号规则。
@@ -996,6 +1005,7 @@ impl App {
             label,
             replaces: old.map(|(_, id, _)| id),
             reserved: None,
+            instance: None,
             quiet: false,
         });
         self.reveal_run_panel();
@@ -1194,8 +1204,9 @@ impl App {
     /// 编号是 `id` 的运行配置标签的程序退出了：不在眼前时用标签上的小点提醒，失败时再提示一声。
     pub(super) fn run_tab_exited(&mut self, id: u16, code: i32, signal: Option<u8>) {
         self.debug_build_exited(id, code);
-        self.code_terminal_exited(id, Some(code), signal);
-        if self.code_owns_terminal(id) {
+        let instance = self.terminal.by_id(id).map(|tab| tab.instance);
+        self.code_terminal_exited(id, instance, Some(code), signal);
+        if self.code_owns_terminal(id, instance) {
             return;
         }
         let ran = (code == 0)

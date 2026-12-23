@@ -15,7 +15,6 @@ use winc_editor::shell::PLUGIN_TEXT_LIMIT;
 pub(super) use changes::Changes;
 use write::Kind;
 pub(super) use write::Writing;
-pub(in crate::app::plugins::code) use write::unify;
 
 use super::editor::text_document;
 use super::host::{self, HostRequest};
@@ -117,7 +116,7 @@ fn read_paths(params: &Json, method: &'static str) -> Result<Option<Vec<FileRef>
         Some(_) => return Err(bad),
     };
     let path = |item: &Json| match item {
-        Json::String(path) if !path.is_empty() && !path.contains('\0') => {
+        Json::String(path) if super::place::valid_local_path(path) => {
             Some(FileRef::Local(path.clone()))
         }
         _ => None,
@@ -147,7 +146,7 @@ fn no_baseline(path: &std::path::Path) -> (i32, String) {
 }
 
 /// 空对象。
-fn empty() -> Json {
+pub(super) fn empty() -> Json {
     Json::object(std::iter::empty::<(&str, Json)>())
 }
 

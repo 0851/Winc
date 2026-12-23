@@ -47,16 +47,7 @@ impl App {
     }
 
     fn page_with_keyboard(&self) -> Option<DocumentId> {
-        if !matches!(
-            self.focus,
-            Focus::PageField
-                | Focus::Editor
-                | Focus::SidebarPage
-                | Focus::PanelPage
-                | Focus::DockPage
-                | Focus::SectionPage(_)
-        ) || self.page_covered()
-        {
+        if !editor_or_page(self.focus) || self.page_covered() {
             return None;
         }
         self.keyboard_page()
@@ -273,15 +264,7 @@ impl App {
     }
 
     fn page_control(&self) -> Option<(DocumentId, Arc<str>)> {
-        if !matches!(
-            self.focus,
-            Focus::Editor
-                | Focus::PageField
-                | Focus::SidebarPage
-                | Focus::PanelPage
-                | Focus::DockPage
-                | Focus::SectionPage(_)
-        ) {
+        if !editor_or_page(self.focus) {
             return None;
         }
         let doc = self.keyboard_page()?;

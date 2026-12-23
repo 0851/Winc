@@ -222,34 +222,19 @@ fn draw_panel(app: &mut App, frame: &mut Frame<'_>) {
             Vec::new()
         };
     }
-    if app.docked_search_shown() {
-        let dock = app.aux_tab_dock(crate::app::AuxTab::Result(None));
-        frame.with_opacity(dock_fade(app, dock), |frame| {
-            workspace::search_dialog::draw_dock(app, frame);
-        });
-    }
-    if app.outline_tab_shown() {
-        let dock = app.aux_tab_dock(crate::app::AuxTab::Outline);
-        frame.with_opacity(dock_fade(app, dock), |frame| {
-            workspace::outline::draw_outline(app, frame);
-        });
-    }
-    if let Some(doc) = app.shown_dock_page() {
-        let area = app.dock_page_area();
-        frame.with_opacity(dock_fade(app, Dock::Primary), |frame| {
-            super::plugin_page::draw_panel(app, frame, doc, area);
-        });
-    }
-    if app.debug_tab_shown() {
-        let dock = app.aux_tab_dock(crate::app::AuxTab::Debug);
-        frame.with_opacity(dock_fade(app, dock), |frame| {
-            debug::draw(app, frame);
-        });
-    }
-    if app.problems_tab_shown() {
-        let dock = app.aux_tab_dock(crate::app::AuxTab::Problems);
-        frame.with_opacity(dock_fade(app, dock), |frame| {
-            problems::draw(app, frame);
+    for dock in Dock::ALL {
+        let Some(tab) = app.shown_aux_tab_in(dock) else {
+            continue;
+        };
+        frame.with_opacity(dock_fade(app, dock), |frame| match tab {
+            crate::app::AuxTab::Result(_) => workspace::search_dialog::draw_dock(app, frame),
+            crate::app::AuxTab::Outline => workspace::outline::draw_outline(app, frame),
+            crate::app::AuxTab::Page(doc) => {
+                let area = app.dock_page_area();
+                super::plugin_page::draw_panel(app, frame, doc, area);
+            }
+            crate::app::AuxTab::Debug => debug::draw(app, frame),
+            crate::app::AuxTab::Problems => problems::draw(app, frame),
         });
     }
     // 分栏之间的分隔线，悬停或拖动时加深。

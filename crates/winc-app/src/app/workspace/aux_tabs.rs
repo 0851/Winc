@@ -202,20 +202,12 @@ impl App {
                 self.show_result_tab(result);
             }
             AuxTab::Page(doc) => {
-                // 同一面板里的大纲和结果标签换下来。
-                let dock = self.aux_tab_dock(tab);
-                if self.aux_tab_dock(AuxTab::Outline) == dock {
-                    self.panels.outline.in_panel = false;
-                }
-                if self.aux_tab_dock(AuxTab::Result(self.search_dialog.pinned)) == dock {
-                    self.search_dialog.in_panel = false;
-                }
+                self.clear_aux_panel(self.aux_tab_dock(tab));
                 self.show_dock_tab(doc);
             }
         }
     }
 
-    /// 关闭辅助标签 `tab`：大纲放回文件树下方，结果标签关掉，停靠页面关闭并告诉插件。
     /// 在辅助栏中显示不接受键盘焦点的标签 `tab`（调试面板或问题面板），焦点不进入面板。
     pub(in crate::app) fn show_passive_tab(&mut self, tab: AuxTab) {
         let dock = self.aux_tab_dock(tab);
@@ -395,7 +387,15 @@ impl App {
                 sides.push((result, right));
                 self.update_state(move |state| state.search_panel_right = Some(right));
             }
-            AuxTab::Page(_) => return self.toggle_terminal_position(),
+            AuxTab::Page(doc) => {
+                self.toggle_terminal_position();
+                if shown {
+                    self.show_aux_tab(AuxTab::Page(doc));
+                }
+                self.relayout();
+                self.request_redraw();
+                return;
+            }
         }
         if shown {
             self.show_aux_tab(tab);

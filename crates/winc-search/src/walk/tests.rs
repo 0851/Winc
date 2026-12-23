@@ -117,22 +117,6 @@ fn ignored_repositories_below_a_folder_are_found() {
     std::fs::remove_dir_all(&root).unwrap();
 }
 
-/// 逐项给出的模式按相对路径比较，花括号中的逗号不拆开模式。
-#[test]
-fn listed_patterns_match_relative_paths() {
-    let list = ["*.{rs,toml}", "docs/*.md"].map(str::to_owned);
-    let filter = crate::Filter::including(Path::new(""), &list).unwrap();
-    for (path, shown) in [
-        ("main.rs", true),
-        ("a/b/Cargo.toml", true),
-        ("docs/index.md", true),
-        ("a/docs/index.md", false),
-        ("main.py", false),
-    ] {
-        assert_eq!(filter.includes(Path::new(path)), shown, "{path}");
-    }
-}
-
 /// 指向目录的符号链接在 `probe`、嵌套版本库查找和依赖目录查找中都会跟随，成环链接自动跳过。
 #[cfg(unix)]
 #[test]

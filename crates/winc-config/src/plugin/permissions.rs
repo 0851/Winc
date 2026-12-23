@@ -23,9 +23,18 @@ const LOOKUP_ENV: &[&str] = &[
     "ComSpec",
     "PSModulePath",
     "HOME",
+    "USERPROFILE",
+    "APPDATA",
+    "LOCALAPPDATA",
     "ZDOTDIR",
     "ENV",
     "BASH_ENV",
+    "SHELL",
+    "EDITOR",
+    "VISUAL",
+    "PAGER",
+    "BROWSER",
+    "SSH_ASKPASS",
     "SHELLOPTS",
     "BASHOPTS",
     "PS4",
@@ -33,15 +42,24 @@ const LOOKUP_ENV: &[&str] = &[
     "XDG_CONFIG_DIRS",
     "XDG_DATA_DIRS",
     "GCONV_PATH",
+    "MAKEFLAGS",
+    "GNUMAKEFLAGS",
+    "GOENV",
+    "CC",
+    "CXX",
+    "RUSTC",
+    "RUSTC_WRAPPER",
     "NODE_OPTIONS",
     "NODE_PATH",
     "VSCODE_INSPECTOR_OPTIONS",
     "PYTHONPATH",
     "PYTHONHOME",
     "PYTHONSTARTUP",
+    "PYTHONUSERBASE",
     "PERL5OPT",
     "PERL5LIB",
     "PERLLIB",
+    "PERL5DB",
     "RUBYOPT",
     "RUBYLIB",
     "LUA_INIT",
@@ -50,9 +68,22 @@ const LOOKUP_ENV: &[&str] = &[
     "_JAVA_OPTIONS",
 ];
 
-/// 以这些前缀开头的环境变量同样只能在有 `process` 权限时设置：动态链接器的变量，以及 bash 从
-/// 环境中导入的函数。
-const LOOKUP_ENV_PREFIXES: &[&str] = &["LD_", "DYLD_", "BASH_FUNC_"];
+/// 以这些前缀开头的环境变量同样只能在有 `process` 权限时设置：动态链接器的变量、语言工具链的
+/// 配置变量，以及 bash 从环境中导入的函数。
+const LOOKUP_ENV_PREFIXES: &[&str] = &[
+    "LD_",
+    "DYLD_",
+    "BASH_FUNC_",
+    "GIT_",
+    "CARGO_",
+    "RUSTC_",
+    "LUA_",
+    "NPM_CONFIG_",
+    "CORECLR_",
+    "COR_",
+    "DOTNET_",
+    "PHP",
+];
 
 /// 环境变量 `name` 是否会改变启动的程序或程序加载的代码，设置它须有 `process` 权限。
 pub fn changes_program_lookup(name: &str) -> bool {

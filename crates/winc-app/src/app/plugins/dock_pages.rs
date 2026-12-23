@@ -11,7 +11,7 @@ use crate::app::terminal::{Dock, header_height};
 
 /// 终端停靠栏中打开的页面和选中的页面。
 #[derive(Debug, Default)]
-pub(crate) struct DockPages {
+pub(super) struct DockPages {
     /// 按打开顺序排列的页面，其中已关闭的在下一次打开页面时去掉。
     tabs: Vec<DocumentId>,
     /// 停靠栏选中的页面。
@@ -20,21 +20,21 @@ pub(crate) struct DockPages {
 
 impl App {
     /// 插件 `plugin` 的页面 `page` 是否声明放在终端停靠栏中。
-    pub(in crate::app) fn code_page_in_dock(&self, plugin: &str, page: &str) -> bool {
+    pub(super) fn code_page_in_dock(&self, plugin: &str, page: &str) -> bool {
         (self.contributions())
             .and_then(|all| all.code.get(plugin))
             .is_some_and(|code| code.pages.iter().any(|each| each.dock && each.id == page))
     }
 
     /// 终端停靠栏中打开着的页面，按打开顺序排列。
-    pub(crate) fn dock_page_tabs(&self) -> impl Iterator<Item = DocumentId> + '_ {
+    pub(in crate::app) fn dock_page_tabs(&self) -> impl Iterator<Item = DocumentId> + '_ {
         (self.plugins.as_deref().into_iter()).flat_map(|plugins| {
             (plugins.dock.tabs.iter().copied()).filter(|&doc| plugins.pages.get(doc).is_some())
         })
     }
 
     /// 终端停靠栏正在显示的页面，停靠栏收起或显示的是别的标签时为 `None`。
-    pub(crate) fn shown_dock_page(&self) -> Option<DocumentId> {
+    pub(in crate::app) fn shown_dock_page(&self) -> Option<DocumentId> {
         let plugins = self.plugins.as_ref()?;
         let doc = plugins.dock.shown?;
         (plugins.pages.get(doc).is_some() && self.terminal.dock_visible(Dock::Primary))
@@ -49,7 +49,7 @@ impl App {
     }
 
     /// 窗口坐标 (`x`, `y`) 落在停靠栏正在显示的页面内时返回页面的标识。
-    pub(in crate::app) fn dock_page_at(&self, x: f32, y: f32) -> Option<DocumentId> {
+    pub(super) fn dock_page_at(&self, x: f32, y: f32) -> Option<DocumentId> {
         let doc = self.shown_dock_page()?;
         self.dock_page_area().contains(x, y).then_some(doc)
     }
@@ -67,7 +67,7 @@ impl App {
 
     /// 打开终端停靠栏并选中插件 `plugin` 的停靠页面 `page` 的标签，键盘焦点交给页面。页面第一次
     /// 显示时登记页面，进程已在运行时告诉进程页面已打开，没有运行时启动它。
-    pub(in crate::app) fn show_plugin_dock_page(&mut self, plugin: &str, page: &str) {
+    pub(super) fn show_plugin_dock_page(&mut self, plugin: &str, page: &str) {
         if !self.code_page_in_dock(plugin, page) {
             return;
         }
@@ -144,7 +144,7 @@ impl App {
     }
 
     /// 插件提供的页面变了：不再声明放在停靠栏中的页面关掉它的标签。
-    pub(in crate::app) fn dock_pages_changed(&mut self) {
+    pub(super) fn dock_pages_changed(&mut self) {
         let gone: Vec<DocumentId> = self
             .dock_page_tabs()
             .filter(|&doc| {

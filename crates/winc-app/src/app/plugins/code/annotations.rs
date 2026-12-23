@@ -53,7 +53,7 @@ pub(crate) struct NoteKey {
     /// 在该次标注中的序号。
     index: usize,
     /// 当前文本中的行，从 0 起。
-    pub(crate) line: usize,
+    line: usize,
 }
 
 /// `winc/setDecorations` 的内容。

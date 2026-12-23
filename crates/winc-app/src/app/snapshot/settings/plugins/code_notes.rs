@@ -76,6 +76,7 @@ fn decorations_follow_their_line() {
 fn reported_problems_end_with_the_process() {
     let dir = sample_folder("settings-plugin-problems");
     let mut app = app_with_document(&dir);
+    app.code_fake_grants("acme.a", &[]);
     let doc = app.editor.active().unwrap();
     let path = Json::String(doc.path.as_ref().unwrap().to_string_lossy().into_owned());
     let params = format!(
@@ -91,6 +92,34 @@ fn reported_problems_end_with_the_process() {
         )
     };
     assert_eq!(shown(&app), (1, 1));
+    let in_workspace = Json::String(dir.join("other.rs").to_string_lossy().into_owned());
+    let in_workspace_params = format!(
+        r#"{{"files":[{{"path":{},"items":[{{"start":{{"line":1,"column":1}},"message":"ok"}}]}}]}}"#,
+        in_workspace.compact()
+    );
+    app.code_message(
+        "acme.a",
+        &message(None, "winc/setDiagnostics", &in_workspace_params),
+    );
+    assert_eq!(shown(&app), (1, 2));
+    let outside = dir.join("../outside-secret.rs");
+    let outside_json = Json::String(outside.to_string_lossy().into_owned());
+    let outside_params = format!(
+        r#"{{"files":[{{"path":{},"items":[{{"start":{{"line":1,"column":1}},"message":"no"}}]}}]}}"#,
+        outside_json.compact()
+    );
+    app.code_message(
+        "acme.a",
+        &message(None, "winc/setDiagnostics", &outside_params),
+    );
+    assert_eq!(shown(&app), (1, 2));
+    let huge = Json::String(format!("/{}", "a".repeat(4096)));
+    let huge_params = format!(r#"{{"files":[{{"path":{},"items":[]}}]}}"#, huge.compact());
+    app.code_message(
+        "acme.a",
+        &message(None, "winc/setDiagnostics", &huge_params),
+    );
+    assert_eq!(shown(&app), (1, 2));
     app.code_fake_stop("acme.a");
     assert_eq!(shown(&app), (0, 0));
     delete_for_test(&dir).unwrap();

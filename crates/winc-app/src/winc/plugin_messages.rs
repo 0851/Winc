@@ -7,15 +7,15 @@ use super::{Shared, Winc, WindowKey};
 
 /// 插件发给它在其他窗口中的进程的消息。
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PluginMessage {
+pub(crate) struct PluginMessage {
     /// 发出消息的窗口。
-    pub from: Option<WindowKey>,
+    pub(crate) from: Option<WindowKey>,
     /// 接收窗口的编号（见 [`WindowKey::number`]），`None` 时为其他所有窗口。
-    pub to: Option<u32>,
+    pub(crate) to: Option<u32>,
     /// 插件标识。
-    pub plugin: String,
+    pub(crate) plugin: String,
     /// 消息内容的 JSON 文字。
-    pub message: Arc<str>,
+    pub(crate) message: Arc<str>,
 }
 
 impl WindowKey {
@@ -27,7 +27,7 @@ impl WindowKey {
 
 impl Shared {
     /// 开着目录的各窗口及其现场的键（见 `App::session_key`）。
-    pub fn open_projects(&self) -> Vec<(WindowKey, PathBuf)> {
+    pub(crate) fn open_projects(&self) -> Vec<(WindowKey, PathBuf)> {
         let projects = self.projects.borrow();
         let open = |(key, root): &(WindowKey, PathBuf)| {
             let project = projects.iter().find(|(window, _)| window == key);

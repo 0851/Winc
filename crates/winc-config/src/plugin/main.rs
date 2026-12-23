@@ -341,24 +341,39 @@ fn read_languages(value: &Json) -> Result<Vec<String>, Issue> {
     Ok(languages)
 }
 
-/// 读取 `main.completion`，没有时为 `None`。`languages` 必须写出且不为空。
-fn read_completion(item: &Json, notes: &mut Vec<Issue>) -> Result<Option<CompletionSpec>, Issue> {
-    let Some(value) = item.get("completion") else {
+/// 读取声明了非空 `languages` 的 `main.<key>` 对象，没有时返回 `None`。
+fn read_language_section<'a>(
+    item: &'a Json,
+    key: &'static str,
+    fields: &'static [&'static str],
+    notes: &mut Vec<Issue>,
+) -> Result<Option<(&'a Json, Vec<String>)>, Issue> {
+    let Some(value) = item.get(key) else {
         return Ok(None);
     };
     if value.as_object().is_none() {
         return Err(Reason::Type(Expected::Object).into());
     }
     notes.extend(
-        unknown_keys(value, COMPLETION_FIELDS)
+        unknown_keys(value, fields)
             .into_iter()
-            .map(|issue| issue.at("completion")),
+            .map(|issue| issue.at(key)),
     );
     let languages =
         read_languages(required(value, "languages")?).map_err(|issue| issue.at("languages"))?;
     if languages.is_empty() {
         return Err(Issue::from(Reason::Empty).at("languages"));
     }
+    Ok(Some((value, languages)))
+}
+
+/// 读取 `main.completion`，没有时为 `None`。`languages` 必须写出且不为空。
+fn read_completion(item: &Json, notes: &mut Vec<Issue>) -> Result<Option<CompletionSpec>, Issue> {
+    let Some((value, languages)) =
+        read_language_section(item, "completion", COMPLETION_FIELDS, notes)?
+    else {
+        return Ok(None);
+    };
     let trigger_characters = read_triggers(value).map_err(|issue| issue.at("triggerCharacters"))?;
     let transform = optional_bool(value, "transform")?.unwrap_or_default();
     Ok(Some(CompletionSpec {
@@ -370,22 +385,10 @@ fn read_completion(item: &Json, notes: &mut Vec<Issue>) -> Result<Option<Complet
 
 /// 读取 `main.formatting`，没有时为 `None`。`languages` 必须写出且不为空。
 fn read_formatting(item: &Json, notes: &mut Vec<Issue>) -> Result<Option<FormattingSpec>, Issue> {
-    let Some(value) = item.get("formatting") else {
+    let Some((_, languages)) = read_language_section(item, "formatting", FORMATTING_FIELDS, notes)?
+    else {
         return Ok(None);
     };
-    if value.as_object().is_none() {
-        return Err(Reason::Type(Expected::Object).into());
-    }
-    notes.extend(
-        unknown_keys(value, FORMATTING_FIELDS)
-            .into_iter()
-            .map(|issue| issue.at("formatting")),
-    );
-    let languages =
-        read_languages(required(value, "languages")?).map_err(|issue| issue.at("languages"))?;
-    if languages.is_empty() {
-        return Err(Issue::from(Reason::Empty).at("languages"));
-    }
     Ok(Some(FormattingSpec { languages }))
 }
 

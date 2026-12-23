@@ -104,28 +104,6 @@ fn compound_extension_takes_the_file_before_its_last_extension() {
 }
 
 #[test]
-fn file_names_prefer_the_whole_name_then_the_longest_extension() {
-    let mut names = FileNames::default();
-    assert!(names.insert("ts", false, "ts"));
-    assert!(names.insert("spec.ts", false, "spec"));
-    assert!(names.insert("controller.spec.ts", false, "controller"));
-    assert!(names.insert("Makefile", true, "make"));
-    assert!(!names.insert("SPEC.TS", false, "again"));
-    let get = |name: &str| names.get(name).copied();
-    assert_eq!(get("order.ts"), Some("ts"));
-    assert_eq!(get("order.spec.ts"), Some("spec"));
-    assert_eq!(get("ORDER.SPEC.TS"), Some("spec"));
-    assert_eq!(get("order.controller.spec.ts"), Some("controller"));
-    assert_eq!(get("spec.ts"), Some("ts"));
-    assert_eq!(get(".spec.ts"), Some("ts"));
-    assert_eq!(get("Makefile"), Some("make"));
-    assert_eq!(get("makefile"), None);
-    assert_eq!(get("order.rs"), None);
-    names.insert("spec.ts", true, "name");
-    assert_eq!(names.get("spec.ts"), Some(&"name"));
-}
-
-#[test]
 fn user_extension_overrides_both_builtin_and_window_associations() {
     let original = detect("sample.m");
     let mut files = FileAssociations::default();

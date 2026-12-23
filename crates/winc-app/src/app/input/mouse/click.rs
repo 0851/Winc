@@ -901,12 +901,24 @@ impl App {
             }
             Target::TerminalHeader(hit) => {
                 use crate::app::terminal::HeaderHit;
+                let terminal_focus = !matches!(
+                    hit,
+                    HeaderHit::AuxTab(_)
+                        | HeaderHit::AuxClose(_)
+                        | HeaderHit::OutlineFold
+                        | HeaderHit::SearchDialog
+                        | HeaderHit::Position
+                        | HeaderHit::Maximize
+                        | HeaderHit::Hide
+                );
                 if matches!(hit, HeaderHit::Tab(_) | HeaderHit::New)
                     && self.aux_tab_group(self.terminal.group_at)
                 {
                     self.hide_aux_tab(self.terminal.group_dock(self.terminal.group_at));
                 }
-                self.set_focus(Focus::Terminal);
+                if terminal_focus {
+                    self.set_focus(Focus::Terminal);
+                }
                 match hit {
                     HeaderHit::AuxTab(tab) => {
                         self.show_aux_tab(tab);
@@ -946,7 +958,10 @@ impl App {
                         }
                     }
                     HeaderHit::Position => self.toggle_terminal_position(),
-                    HeaderHit::Maximize => self.toggle_terminal_maximized(),
+                    HeaderHit::Maximize => {
+                        let dock = self.terminal.group_dock(self.terminal.group_at);
+                        self.toggle_terminal_maximized_dock(dock);
+                    }
                     HeaderHit::Split => self.split_terminal(None),
                     HeaderHit::Hide => self.collapse_terminal_dock(),
                     HeaderHit::Editor => self.move_terminal_to_editor(),

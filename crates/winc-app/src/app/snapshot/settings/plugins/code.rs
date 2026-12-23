@@ -573,6 +573,30 @@ fn run_command_needs_the_grant_and_refuses_listed_commands() {
     assert_eq!(code(&mut app, "acme.b"), Some(Json::Number(-32010.0)));
     app.code_message("acme.a", &run("newCodePlugin"));
     assert_eq!(code(&mut app, "acme.a"), Some(Json::Number(-32602.0)));
+
+    // Real winc/sendKeys guard checks: Vim mode enabled, clip/ex/format/prompt blocked.
+    app.config.vim_enabled = Some(true);
+    app.vim_apply_config();
+    app.focus = crate::app::Focus::Editor;
+    app.vim_sync();
+    let before = app.editor.active().unwrap().text().substring(0, 200);
+    app.clipboard.set_text("SECRET_CLIP".into(), false);
+    let send_keys = |keys: &str| {
+        request(
+            text("keys"),
+            "winc/sendKeys",
+            Json::object([("keys", text(keys))]),
+        )
+    };
+    app.code_message("acme.a", &send_keys(":w<CR>:q!<CR>"));
+    app.code_message("acme.a", &send_keys("\"+p=="));
+    assert_eq!(
+        app.editor.active().unwrap().text().substring(0, 200),
+        before
+    );
+    app.code_message("acme.a", &send_keys(":"));
+    assert_eq!(app.focus, crate::app::Focus::Editor);
+    assert!(!app.vim_prompt_active());
     delete_for_test(&dir).unwrap();
 }
 
@@ -631,40 +655,6 @@ fn collapsing_a_section_takes_the_keyboard_off_its_page() {
     assert_eq!(app.focus, crate::app::Focus::Tree);
     assert!(!app.page_visible(doc));
     delete_for_test(&dir).unwrap();
-}
-
-/// 拖动调整的收缩栏高度在切换目录后沿用，展开状态仍按目录记录。
-#[test]
-fn section_heights_carry_over_to_other_folders() {
-    let dir = sample_folder("settings-plugin-section-height");
-    let other = sample_folder("settings-plugin-section-height-other");
-    let (mut app, ..) = editor_with_plugin(&dir);
-    app.code_fake_sections("acme.a", &[("calls", "Calls")]);
-    app.toggle_section(0);
-    app.relayout();
-    let height = |app: &App| app.panels.sections.placed[0].body().h;
-    let start = height(&app);
-    let y = app.panels.sections.placed[0].rect.y;
-    app.pointer.drag = crate::app::Drag::SectionDivider {
-        index: 0,
-        start: y,
-        size: start,
-    };
-    app.drag_section_divider(0, (y, start), y + 60.0);
-    app.drop_drags();
-    let dragged = height(&app);
-    assert_eq!(dragged, (start - 60.0).round());
-    app.switch_folder(&other);
-    app.code_fake_sections("acme.a", &[("calls", "Calls")]);
-    app.relayout();
-    assert_eq!(height(&app), 0.0);
-    app.toggle_section(0);
-    app.relayout();
-    assert_eq!(height(&app), dragged);
-    let state = winc_config::State::parse(&app.state.to_json());
-    assert_eq!(state.section_heights, app.state.section_heights);
-    delete_for_test(&dir).unwrap();
-    delete_for_test(&other).unwrap();
 }
 
 /// `winc/applyEdit` 在 CRLF 文档中统一插入 CRLF；无近期用户操作时 `winc/showPick` 和

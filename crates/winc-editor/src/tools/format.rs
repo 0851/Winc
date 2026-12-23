@@ -986,7 +986,7 @@ impl Formatter {
         // 工具收到的内容统一为 LF，使只用 CR 换行的旧文件不会被当作一整行；输出再转换回文件
         // 原有的换行符。`old` 留着和输出比较；送去格式化的输入直接移交给写标准输入的线程。
         let old = job.text.to_string();
-        let unified = unify_newlines(&old, "\n");
+        let unified = crate::normalize_newlines(&old, "\n");
         let range = plan.range.as_ref().filter(|_| plan.fragment);
         let fragment = range.map(|range| Fragment::cut(&unified, range));
         // 只交出所选内容时留着全文，输出放回原处时要用。
@@ -1078,7 +1078,7 @@ impl Formatter {
         };
 
         let formatted = if eslint {
-            eslint_output(&formatted, &unify_newlines(&old, "\n"), &tool)?
+            eslint_output(&formatted, &crate::normalize_newlines(&old, "\n"), &tool)?
         } else {
             formatted
         };
@@ -1086,7 +1086,7 @@ impl Formatter {
         let joined =
             (fragment.zip(whole)).map(|(fragment, whole)| fragment.join(&whole, formatted));
         let formatted = joined.as_deref().unwrap_or(formatted);
-        let new = unify_newlines(formatted, job.line_ending.as_str());
+        let new = crate::normalize_newlines(formatted, job.line_ending.as_str());
         let changes = diff::line_changes(&old, &new);
         let lines = changes
             .iter()
@@ -1220,19 +1220,6 @@ fn eslint_output(json: &str, input: &str, tool: &str) -> Result<String, FormatEr
         return Err(FormatError::Failed(message));
     }
     Ok(input.to_owned())
-}
-
-/// 把 `\r\n`、`\r`、`\n` 都换成 `ending`。
-fn unify_newlines<'a>(text: &'a str, ending: &str) -> Cow<'a, str> {
-    if !text.contains('\r') && ending == "\n" {
-        return Cow::Borrowed(text);
-    }
-    let unified = text.replace("\r\n", "\n").replace('\r', "\n");
-    Cow::Owned(if ending == "\n" {
-        unified
-    } else {
-        unified.replace('\n', ending)
-    })
 }
 
 fn line_count(text: &str) -> usize {

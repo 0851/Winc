@@ -28,7 +28,7 @@ fn same(sent: Option<&Active>, now: Option<(DocumentId, Option<&Path>, &'static 
 
 /// 进程是否在启动中或运行中，发给它的消息会送达。
 pub(super) fn live(process: &Process) -> bool {
-    process.phase == Phase::Starting || process.running()
+    process.live()
 }
 
 /// Vim 层的模式、未完成的按键与正在记录的寄存器。
@@ -168,40 +168,34 @@ impl App {
                 Some(key.map(|(id, path, language)| (id, path.map(Path::to_path_buf), language)));
             let is_redacted = doc.is_some_and(|d| d.path.is_some() && visible.is_none())
                 || (doc.is_none() && page.is_some() && page_path.is_some() && visible.is_none());
-            let body = if is_redacted {
-                redacted_body.get_or_insert_with(|| {
-                    let params = match (doc, page) {
-                        (Some(doc), _) => {
-                            let mut fields = describe(doc);
+            let make_active = |redact: bool| -> Arc<str> {
+                let params = match (doc, page) {
+                    (Some(doc), _) => {
+                        let mut fields = describe(doc);
+                        if redact {
                             fields.insert("path".into(), Json::Null);
                             fields.insert("remote".into(), Json::Null);
                             fields.insert("name".into(), Json::String(String::new()));
-                            Json::Object(fields)
                         }
-                        (_, Some(page)) => {
-                            let mut fields = targets::page_target(page);
-                            fields.insert("document".into(), Json::Null);
+                        Json::Object(fields)
+                    }
+                    (_, Some(page)) => {
+                        let mut fields = targets::page_target(page);
+                        fields.insert("document".into(), Json::Null);
+                        if redact {
                             fields.insert("path".into(), Json::Null);
                             fields.insert("remote".into(), Json::Null);
-                            Json::Object(fields)
                         }
-                        _ => Json::object([("document", Json::Null)]),
-                    };
-                    messages::notification("winc/activeEditorChanged", params).into()
-                })
+                        Json::Object(fields)
+                    }
+                    _ => Json::object([("document", Json::Null)]),
+                };
+                messages::notification("winc/activeEditorChanged", params).into()
+            };
+            let body = if is_redacted {
+                redacted_body.get_or_insert_with(|| make_active(true))
             } else {
-                full_body.get_or_insert_with(|| {
-                    let params = match (doc, page) {
-                        (Some(doc), _) => Json::Object(describe(doc)),
-                        (_, Some(page)) => {
-                            let mut fields = targets::page_target(page);
-                            fields.insert("document".into(), Json::Null);
-                            Json::Object(fields)
-                        }
-                        _ => Json::object([("document", Json::Null)]),
-                    };
-                    messages::notification("winc/activeEditorChanged", params).into()
-                })
+                full_body.get_or_insert_with(|| make_active(false))
             };
             process.broadcast(Arc::clone(body));
         }
@@ -245,7 +239,12 @@ impl App {
         }
         let doc = self.editor.active().filter(|doc| text_document(doc));
         let document = doc.map_or(Json::Null, |doc| Json::Number(doc.id.0 as f64));
-        let params = Json::object([("document", document), ("vim", self.code_vim())]);
+        let vim = if doc.is_some() {
+            self.code_vim()
+        } else {
+            Json::Null
+        };
+        let params = Json::object([("document", document), ("vim", vim)]);
         let Some(plugins) = self.plugins.as_mut() else {
             return;
         };

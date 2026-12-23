@@ -9,7 +9,7 @@
 use winc_config::plugin::{Permission, changes_program_lookup};
 use winc_pty::protocol::Line;
 
-use super::messages::{self, MAX_INTEGER, MAX_TITLE, Reason, Request, clip};
+use super::messages::{self, MAX_INTEGER, MAX_TITLE, Reason, Request};
 use super::place::{FileRef, read_file_ref};
 use super::*;
 use crate::app::terminal::run::PluginTerminal;
@@ -18,6 +18,8 @@ use crate::app::terminal::run::PluginTerminal;
 pub(super) const MAX_TERMINALS: usize = 32;
 /// 一个进程同时等待结果的 `winc/terminalOutput` 请求数。
 pub(super) const MAX_READS: usize = 8;
+/// 单个终端同时等待结束的 `winc/waitTerminal` 请求数。
+const MAX_WAITERS: usize = 64;
 /// `env` 中变量的个数上限。
 pub(super) const MAX_ENV: usize = 128;
 /// 环境变量名的字节数上限。
@@ -124,8 +126,8 @@ fn signal_name(_: u8) -> Option<&'static str> {
 struct Entry {
     /// 插件看到的标识。
     id: u64,
-    /// 终端标签的编号。
-    tab: u16,
+    /// 终端标签的编号与单调实例号；标签消失后为 `None`，避免编号回收后误绑到新标签。
+    tab: Option<(u16, u64)>,
     /// 程序已经结束时的状态。
     exit: Option<Exit>,
     /// 等待结束的 `winc/waitTerminal` 请求的标识。
@@ -139,8 +141,8 @@ struct Read {
     rpc: Json,
     /// 向辅助进程发出的请求的编号。
     request: u32,
-    /// 终端标签的编号。
-    tab: u16,
+    /// 终端标签的编号与单调实例号。
+    tab: (u16, u64),
     /// 返回的字节数上限。
     limit: usize,
     /// 已收到的文字的末尾部分，不超过两倍的上限。
@@ -208,16 +210,16 @@ pub(super) struct Terminals {
 }
 
 impl Terminals {
-    /// 仍在运行的终端的标签编号。
-    pub(super) fn alive(&self) -> impl Iterator<Item = u16> {
+    /// 仍在运行的终端的标签编号与单调实例号。
+    pub(super) fn alive(&self) -> impl Iterator<Item = (u16, u64)> {
         (self.list.iter())
             .filter(|entry| entry.exit.is_none())
-            .map(|entry| entry.tab)
+            .filter_map(|entry| entry.tab)
     }
 
-    /// 没有仍在运行的终端。
+    /// 没有仍在运行的终端，也没有尚未应答的输出读取请求。
     pub(super) fn idle(&self) -> bool {
-        self.alive().next().is_none()
+        self.alive().next().is_none() && self.reads.is_empty()
     }
 
     /// 取消标识为 `rpc` 的等待或取回，返回是否有这样的请求。
@@ -256,7 +258,7 @@ fn terminal_id(params: &Json, method: &'static str) -> Result<u64, Reason> {
     messages::integer(params.get("id"), 1.0, MAX_INTEGER).ok_or(bad)
 }
 
-/// 读取 `env`：变量名和值都是字符串，不含 `PATH` 和 `HOME`。
+/// 读取 `env`：变量名和值都是字符串，不含 `PATH`、`HOME` 和 `USERPROFILE`。
 fn read_env(value: Option<&Json>) -> Option<Vec<(String, String)>> {
     let Some(value) = value.filter(|value| **value != Json::Null) else {
         return Some(Vec::new());
@@ -268,7 +270,7 @@ fn read_env(value: Option<&Json>) -> Option<Vec<(String, String)>> {
             let name_ok = !name.is_empty()
                 && name.len() <= MAX_ENV_NAME
                 && !name.contains(['=', '\0'])
-                && !["PATH", "HOME"]
+                && !["PATH", "HOME", "USERPROFILE"]
                     .iter()
                     .any(|reserved| reserved.eq_ignore_ascii_case(name));
             let value_ok = value.len() <= MAX_ENV_VALUE && !value.contains('\0');
@@ -277,12 +279,9 @@ fn read_env(value: Option<&Json>) -> Option<Vec<(String, String)>> {
         .collect()
 }
 
-/// 标签上的名字：控制字符换成空格，去掉首尾空白，最多 [`MAX_TITLE`] 个字符。
+/// 标签上的名字：移除控制字符与方向标记，去掉首尾空白，最多 [`MAX_TITLE`] 个字符。
 fn tab_title(text: &str) -> String {
-    let text: String = (text.chars())
-        .map(|c| if c.is_control() { ' ' } else { c })
-        .collect();
-    clip(text.trim(), MAX_TITLE)
+    messages::plain(text, MAX_TITLE, false)
 }
 
 /// 读取 `winc/openTerminal` 的参数。
@@ -360,10 +359,6 @@ pub(super) fn close(params: &Json) -> Result<Request, Reason> {
     Ok(Request::Terminal(TerminalRequest::Close(id)))
 }
 
-fn empty() -> Json {
-    Json::Object(BTreeMap::new())
-}
-
 impl App {
     /// 处理插件 `plugin` 的终端请求 `request`：能立即得出结果的当场应答，等待程序结束或终端内容
     /// 的稍后应答。
@@ -376,7 +371,7 @@ impl App {
         received: Instant,
     ) {
         let result = match request {
-            TerminalRequest::Open(open) => self.code_terminal_start(plugin, open),
+            TerminalRequest::Open(open) => self.code_terminal_start(plugin, open, received),
             TerminalRequest::Output(n, limit) => {
                 return self.terminal_output(plugin, (id, method), n, limit);
             }
@@ -395,7 +390,12 @@ impl App {
         Some(&mut process.terminals)
     }
 
-    fn code_terminal_start(&mut self, plugin: &str, open: Open) -> Result<Json, Failed> {
+    fn code_terminal_start(
+        &mut self,
+        plugin: &str,
+        open: Open,
+        received: Instant,
+    ) -> Result<Json, Failed> {
         let Some(code) = self.contributions().and_then(|all| all.code.get(plugin)) else {
             return Err(host::denied());
         };
@@ -424,6 +424,10 @@ impl App {
             let text = t!("plugin-log-code-terminal-limit", count = MAX_TERMINALS);
             return Err((host::BUSY, text));
         }
+        if open.show && !self.code_allowed(plugin, "winc/openTerminal", received) {
+            let text = Reason::NoInteraction("winc/openTerminal").text();
+            return Err((diffs::NOT_ALLOWED, text));
+        }
         let title = open
             .title
             .unwrap_or_else(|| tab_title(&open.argv.join(" ")));
@@ -435,7 +439,7 @@ impl App {
             title,
             show: open.show,
         };
-        let tab = self
+        let handle = self
             .open_plugin_terminal(spec, &shell)
             .map_err(|text| (host::FAILED, text))?;
         let terminals = self.terminals_of(plugin).ok_or_else(host::lost)?;
@@ -443,7 +447,7 @@ impl App {
         let id = terminals.last;
         terminals.list.push(Entry {
             id,
-            tab,
+            tab: Some(handle),
             exit: None,
             waiting: Vec::new(),
         });
@@ -484,20 +488,23 @@ impl App {
                 t!("plugin-log-code-terminal-closed").to_owned(),
             )
         };
-        if !self.plugin_terminal_spawned(tab) {
+        let Some(handle) = tab else {
+            return Err(closed());
+        };
+        if !self.plugin_terminal_spawned(handle) {
             if exit.is_some() {
                 return Err(closed());
             }
             return Ok(Some(output_json(String::new(), false, None)));
         }
-        let Some(request) = self.request_plugin_output(tab) else {
+        let Some(request) = self.request_plugin_output(handle) else {
             return Err(closed());
         };
         let terminals = self.terminals_of(plugin).ok_or_else(host::lost)?;
         terminals.reads.push(Read {
             rpc: rpc.clone(),
             request,
-            tab,
+            tab: handle,
             limit,
             text: String::new(),
             started: false,
@@ -519,6 +526,10 @@ impl App {
                 let result = Json::object(exit.fields());
                 self.code_answer(plugin, id, method, Ok(result));
             }
+            Ok(entry) if entry.waiting.len() >= MAX_WAITERS => {
+                let text = t!("plugin-log-code-busy", count = MAX_WAITERS);
+                self.code_answer(plugin, id, method, Err((host::BUSY, text)));
+            }
             Ok(entry) => entry.waiting.push(id),
         }
     }
@@ -527,10 +538,13 @@ impl App {
         let terminals = self.terminals_of(plugin).ok_or_else(host::lost)?;
         let entry = terminals.entry(n)?;
         let (tab, alive) = (entry.tab, entry.exit.is_none());
-        if alive && self.stop_plugin_terminal(tab) {
-            self.code_terminal_exited(tab, None, None);
+        if alive
+            && let Some(handle) = tab
+            && self.stop_plugin_terminal(handle)
+        {
+            self.code_terminal_exited(handle.0, Some(handle.1), None, None);
         }
-        Ok(empty())
+        Ok(super::buffers::empty())
     }
 
     fn terminal_release(&mut self, plugin: &str, n: u64) -> Result<Json, Failed> {
@@ -538,13 +552,20 @@ impl App {
         terminals.entry(n)?;
         let at = terminals.list.iter().position(|entry| entry.id == n);
         let entry = terminals.list.remove(at.unwrap_or_default());
-        let reads: Vec<Json> = (terminals.reads.iter())
-            .filter(|read| read.tab == entry.tab)
-            .map(|read| read.rpc.clone())
-            .collect();
-        terminals.reads.retain(|read| read.tab != entry.tab);
-        if entry.exit.is_none() {
-            self.stop_plugin_terminal(entry.tab);
+        let reads: Vec<Json> = match entry.tab {
+            Some(handle) => (terminals.reads.iter())
+                .filter(|read| read.tab == handle)
+                .map(|read| read.rpc.clone())
+                .collect(),
+            None => Vec::new(),
+        };
+        if let Some(handle) = entry.tab {
+            terminals.reads.retain(|read| read.tab != handle);
+            if entry.exit.is_none() {
+                self.stop_plugin_terminal(handle);
+            } else {
+                self.drop_queued_plugin_terminal(handle);
+            }
         }
         let released = || {
             (
@@ -558,23 +579,37 @@ impl App {
         for rpc in reads {
             self.code_answer(plugin, rpc, "winc/terminalOutput", Err(released()));
         }
-        Ok(empty())
+        Ok(super::buffers::empty())
     }
 
     /// 切到终端 `n` 的标签并把焦点交给它，只在用户操作插件之后的短时间内有效。
     fn terminal_show(&mut self, plugin: &str, n: u64, received: Instant) -> Result<Json, Failed> {
         let terminals = self.terminals_of(plugin).ok_or_else(host::lost)?;
-        let tab = terminals.entry(n)?.tab;
-        if !self.plugin_terminal_spawned(tab) {
-            let text = t!("plugin-log-code-terminal-closed").to_owned();
-            return Err((host::FAILED, text));
+        let entry = terminals.entry(n)?;
+        let (tab, exited) = (entry.tab, entry.exit.is_some());
+        let closed = || {
+            (
+                host::FAILED,
+                t!("plugin-log-code-terminal-closed").to_owned(),
+            )
+        };
+        let handle = tab.ok_or_else(closed)?;
+        let spawned = self.plugin_terminal_spawned(handle);
+        if !spawned && (exited || !self.plugin_terminal_queued(handle)) {
+            return Err(closed());
         }
         if !self.code_allowed(plugin, SHOW, received) {
             let text = Reason::NoInteraction(SHOW).text();
             return Err((diffs::NOT_ALLOWED, text));
         }
-        self.show_plugin_terminal(tab);
-        Ok(empty())
+        if !spawned {
+            if !self.reveal_queued_plugin_terminal(handle) {
+                return Err(closed());
+            }
+            return Ok(super::buffers::empty());
+        }
+        self.show_plugin_terminal(handle);
+        Ok(super::buffers::empty())
     }
 
     /// 结束终端 `n` 中的程序，关掉它的标签并释放它。
@@ -582,8 +617,12 @@ impl App {
         let terminals = self.terminals_of(plugin).ok_or_else(host::lost)?;
         let tab = terminals.entry(n)?.tab;
         self.terminal_release(plugin, n)?;
-        self.confirmed_terminal_close(tab, false);
-        Ok(empty())
+        if let Some(handle) = tab
+            && self.plugin_terminal_spawned(handle)
+        {
+            self.confirmed_terminal_close(handle.0, false);
+        }
+        Ok(super::buffers::empty())
     }
 
     /// 发出应答：终端内容较大，按实际字节数计入写入队列。
@@ -610,29 +649,40 @@ impl App {
         }
     }
 
-    /// 编号是 `tab` 的终端是否属于某个插件进程。
-    pub(in crate::app) fn code_owns_terminal(&self, tab: u16) -> bool {
+    /// 编号和实例号匹配的终端是否属于某个插件进程。
+    pub(in crate::app) fn code_owns_terminal(&self, tab: u16, instance: Option<u64>) -> bool {
         let Some(plugins) = &self.plugins else {
             return false;
         };
-        let owns = |process: &Process| process.terminals.list.iter().any(|e| e.tab == tab);
+        let matches =
+            |handle: (u16, u64)| handle.0 == tab && instance.is_none_or(|want| handle.1 == want);
+        let owns = |process: &Process| {
+            process
+                .terminals
+                .list
+                .iter()
+                .any(|e| e.tab.is_some_and(matches))
+        };
         plugins.code.running.values().any(owns)
     }
 
-    /// 编号是 `tab` 的终端中的程序结束了，`code` 是退出码，状态未知时为 `None`，`signal` 是终止
-    /// 程序的信号编号：告诉所属的插件，并应答等待它的请求。
+    /// 编号是 `tab`（及可选实例号 `instance`）的终端中的程序结束了，`code` 是退出码，状态未知时为
+    /// `None`，`signal` 是终止程序的信号编号：告诉所属的插件，并应答等待它的请求。
     pub(in crate::app) fn code_terminal_exited(
         &mut self,
         tab: u16,
+        instance: Option<u64>,
         code: Option<i32>,
         signal: Option<u8>,
     ) {
         let Some(plugins) = self.plugins.as_mut() else {
             return;
         };
+        let matches =
+            |handle: (u16, u64)| handle.0 == tab && instance.is_none_or(|want| handle.1 == want);
         let found = plugins.code.running.iter_mut().find_map(|(name, process)| {
             let entry = (process.terminals.list.iter_mut())
-                .find(|entry| entry.tab == tab && entry.exit.is_none())?;
+                .find(|entry| entry.tab.is_some_and(matches) && entry.exit.is_none())?;
             let exit = Exit {
                 code,
                 signal: signal.and_then(signal_name),
@@ -657,21 +707,34 @@ impl App {
         }
     }
 
-    /// 编号是 `tab` 的终端标签不在了：仍在运行的程序视为已结束，等待它的内容的请求失败。
+    /// 编号是 `tab` 的终端标签不在了：仍在运行的程序视为已结束，清除标签绑定，等待它的内容的
+    /// 请求失败。
     pub(in crate::app) fn code_terminal_gone(&mut self, tab: u16) {
-        self.code_terminal_exited(tab, None, None);
+        self.code_terminal_exited(tab, None, None, None);
         let Some(plugins) = self.plugins.as_mut() else {
             return;
         };
         let mut failed = Vec::new();
+        let mut dropped = Vec::new();
         for (name, process) in &mut plugins.code.running {
+            for entry in &mut process.terminals.list {
+                if let Some(handle) = entry.tab
+                    && handle.0 == tab
+                {
+                    entry.tab = None;
+                    dropped.push(handle);
+                }
+            }
             let reads = &mut process.terminals.reads;
             failed.extend(
                 (reads.iter())
-                    .filter(|read| read.tab == tab)
+                    .filter(|read| read.tab.0 == tab)
                     .map(|read| (name.clone(), read.rpc.clone())),
             );
-            reads.retain(|read| read.tab != tab);
+            reads.retain(|read| read.tab.0 != tab);
+        }
+        for handle in dropped {
+            self.drop_queued_plugin_terminal(handle);
         }
         for (plugin, rpc) in failed {
             let text = t!("plugin-log-code-terminal-closed").to_owned();
@@ -684,15 +747,19 @@ impl App {
         }
     }
 
-    /// 终端的辅助进程中止了：各插件的终端都视为已结束。
+    /// 终端的辅助进程中止或停止了：各插件的终端都视为已结束并解除标签绑定。
     pub(in crate::app) fn code_terminals_lost(&mut self) {
         let Some(plugins) = &self.plugins else {
             return;
         };
         let tabs: Vec<u16> = (plugins.code.running.values())
             .flat_map(|process| {
-                let entries = process.terminals.list.iter().map(|entry| entry.tab);
-                entries.chain(process.terminals.reads.iter().map(|read| read.tab))
+                let entries = process
+                    .terminals
+                    .list
+                    .iter()
+                    .filter_map(|entry| entry.tab.map(|(tab, _)| tab));
+                entries.chain(process.terminals.reads.iter().map(|read| read.tab.0))
             })
             .collect();
         for tab in tabs {
@@ -734,7 +801,7 @@ impl App {
         }
         let read = terminals.reads.remove(at);
         let exit = (terminals.list.iter())
-            .find(|entry| entry.tab == read.tab)
+            .find(|entry| entry.tab == Some(read.tab))
             .and_then(|entry| entry.exit);
         let rpc = read.rpc.clone();
         let (text, cut) = read.finish();
@@ -743,9 +810,9 @@ impl App {
     }
 
     /// 进程停止：它的终端中仍在运行的程序被结束，标签保留。
-    pub(in crate::app) fn code_terminals_stop(&mut self, tabs: Vec<u16>) {
-        for tab in tabs {
-            self.stop_plugin_terminal(tab);
+    pub(super) fn code_terminals_stop(&mut self, tabs: Vec<(u16, u64)>) {
+        for handle in tabs {
+            self.stop_plugin_terminal(handle);
         }
     }
 }

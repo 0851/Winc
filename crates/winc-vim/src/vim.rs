@@ -380,6 +380,11 @@ impl Vim {
         self.mapped.clear();
     }
 
+    /// 中止当前正在录制的宏并丢弃已录按键。
+    pub fn abort_recording(&mut self) {
+        self.recording = None;
+    }
+
     /// 回到普通模式并结束未完成的撤销分组；切换文档之前对原文档调用。
     pub fn reset(&mut self, host: &mut impl Host) {
         self.parser.reset();

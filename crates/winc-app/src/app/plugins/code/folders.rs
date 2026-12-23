@@ -49,10 +49,10 @@ impl App {
         };
         let elsewhere = winc_backend::locate(&path)
             .is_some_and(|at| self.code_connected_host() != Some(at.target));
-        if elsewhere {
-            self.reopen_remote(&path);
-        } else if new_window {
+        if new_window {
             self.open_in_new_window(&path);
+        } else if elsewhere {
+            self.reopen_remote(&path);
         } else {
             self.switch_folder(&path);
         }
@@ -82,8 +82,7 @@ impl App {
         receipt.bind((!known).then_some(path.as_path()))?;
         let opens = known && (winc_backend::is_remote(&path) || is_project(&path));
         if !opens && !winc_backend::fs::is_dir(&path) {
-            let shown =
-                winc_backend::display(&path).unwrap_or_else(|| path.to_string_lossy().into_owned());
+            let shown = super::place::shown(&path);
             let text = t!("plugin-log-code-not-folder", target = shown);
             return Err((host::FAILED, text));
         }

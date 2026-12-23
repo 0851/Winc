@@ -46,7 +46,7 @@ impl FileIcons {
     }
 
     /// 返回文件名 `name` 的图标序号：先按完整文件名，再按最长的匹配扩展名。
-    pub(in crate::app) fn find(&self, name: &str) -> Option<usize> {
+    pub(super) fn find(&self, name: &str) -> Option<usize> {
         self.names.get(name).copied()
     }
 }

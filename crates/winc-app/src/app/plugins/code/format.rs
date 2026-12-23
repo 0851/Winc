@@ -11,12 +11,17 @@ use winc_editor::DocumentId;
 use winc_editor::format::{FormatError, Formatted};
 use winc_editor::shell::PLUGIN_TEXT_LIMIT;
 
+use super::documents::Flush;
 use super::editor::{offset, point};
-use super::messages::{MAX_EDITS, MAX_TEXT, clip, position};
+use super::messages::{MAX_EDITS, MAX_TEXT, plain, position};
 use super::*;
 
 /// 请求的方法名。
 const METHOD: &str = "winc/format";
+
+/// 格式化期间保留的文件权限核对状态，避免丢弃尚未完成的异步检查。
+#[derive(Default)]
+pub(in crate::app) struct FormatCheck(Option<Box<scope::Check>>);
 
 /// 发给插件的格式化请求。
 pub(in crate::app) struct FormatAsk<'a> {
@@ -36,14 +41,14 @@ pub(in crate::app) struct FormatAsk<'a> {
     pub(in crate::app) insert_spaces: bool,
 }
 
-/// 解读插件的应答正文 `body`，`text` 是请求时的全文。返回从后向前排列的修改，无法使用时返回
-/// 写入输出记录的原因。
-fn parse_reply(body: &str, text: &Rope) -> Result<Vec<Change>, String> {
+/// 解读插件的应答正文 `body`，`text` 是请求时的全文，`ending` 是文档的行尾。返回从后向前排列的
+/// 修改，无法使用时返回写入输出记录的原因。
+fn parse_reply(body: &str, text: &Rope, ending: &str) -> Result<Vec<Change>, String> {
     let bad = || t!("plugin-log-code-format-bad-reply", count = MAX_EDITS);
     let message = Json::parse(body).ok_or_else(bad)?;
     if let Some(error) = message.get("error") {
         let reason = error.get("message").and_then(Json::as_str).unwrap_or("");
-        return Err(clip(reason, MAX_TEXT));
+        return Err(plain(reason, MAX_TEXT, false));
     }
     let items = match message.get("result") {
         None | Some(Json::Null) => return Ok(Vec::new()),
@@ -62,11 +67,12 @@ fn parse_reply(body: &str, text: &Rope) -> Result<Vec<Change>, String> {
         let (Some(start), Some(end), Some(inserted)) = (at("start"), at("end"), inserted) else {
             return Err(bad());
         };
+        let inserted = winc_editor::normalize_newlines(inserted, ending);
         size += inserted.len();
         if end < start || size > PLUGIN_TEXT_LIMIT {
             return Err(bad());
         }
-        edits.push((start..end, inserted));
+        edits.push((start..end, inserted.into_owned()));
     }
     // 同一位置的插入保持应答中的先后。
     edits.sort_by_key(|(range, _)| (range.start, range.end));
@@ -75,10 +81,10 @@ fn parse_reply(body: &str, text: &Rope) -> Result<Vec<Change>, String> {
     }
     let changes = (edits.into_iter().rev()).filter_map(|(range, inserted)| {
         let removed = text.slice(range.clone()).to_string();
-        (removed != inserted).then(|| Change {
+        (removed != inserted).then_some(Change {
             start: range.start,
             removed,
-            inserted: inserted.to_owned(),
+            inserted,
         })
     });
     Ok(changes.collect())
@@ -111,25 +117,31 @@ impl App {
 
     /// 插件 `plugin` 的进程是否正在启动或在运行。
     pub(in crate::app) fn code_format_alive(&self, plugin: &str) -> bool {
-        (self.plugins.as_ref())
-            .and_then(|p| p.code.running.get(plugin))
-            .is_some_and(|p| {
-                matches!(p.phase, Phase::Starting | Phase::Running)
-                    && !p.peer.as_ref().is_some_and(Peer::ended)
-            })
+        self.code_format_generation(plugin).is_some()
     }
 
-    /// 向插件 `plugin` 发出格式化请求 `ask`，返回插件进程的启动序号和请求序号。进程没有在运行、
-    /// 插件没有持有文档的这一版本或无法接收时返回 `None`。
+    /// 插件 `plugin` 正在启动或运行中的进程启动序号。
+    pub(in crate::app) fn code_format_generation(&self, plugin: &str) -> Option<u64> {
+        let p = (self.plugins.as_ref())?.code.running.get(plugin)?;
+        p.live().then_some(p.generation)
+    }
+
+    /// 向插件 `plugin` 发出格式化请求 `ask`，返回插件进程的启动序号和请求序号。权限被拒绝时
+    /// 返回 `Err(())`；仍在启动、检查权限或排队同步时返回 `Ok(None)`。
     pub(in crate::app) fn code_format_ask(
         &mut self,
         plugin: &str,
         ask: &FormatAsk<'_>,
-    ) -> Option<(u64, u64)> {
+        check: &mut FormatCheck,
+    ) -> Result<Option<(u64, u64)>, ()> {
         let running = (self.plugins.as_ref()).and_then(|p| p.code.running.get(plugin));
-        let generation = running.filter(|p| p.running())?.generation;
-        if !self.code_flush_document(plugin, ask.document, ask.revision) {
-            return None;
+        let Some(generation) = running.filter(|p| p.running()).map(|p| p.generation) else {
+            return Ok(None);
+        };
+        match self.code_flush_document(plugin, ask.document, ask.revision, &mut check.0) {
+            Flush::Ready => {}
+            Flush::Pending => return Ok(None),
+            Flush::Denied => return Err(()),
         }
         let options = Json::object([
             ("tabSize", Json::Number(ask.tab_size as f64)),
@@ -148,19 +160,16 @@ impl App {
             ]);
             fields.push(("range", range));
         }
-        let process = (self.plugins.as_mut()).and_then(|p| p.code.running.get_mut(plugin))?;
+        let Some(process) = (self.plugins.as_mut()).and_then(|p| p.code.running.get_mut(plugin))
+        else {
+            return Ok(None);
+        };
         process.tokens += 1;
         let token = process.tokens;
-        let body = Json::object([
-            ("jsonrpc", Json::String("2.0".to_owned())),
-            ("id", Json::Number(token as f64)),
-            ("method", Json::String(METHOD.to_owned())),
-            ("params", Json::object(fields)),
-        ])
-        .compact();
-        process
+        let body = messages::request(Json::Number(token as f64), METHOD, Json::object(fields));
+        Ok(process
             .send(body, Instant::now())
-            .then_some((generation, token))
+            .then_some((generation, token)))
     }
 
     /// 插件 `plugin` 以 `body` 应答了请求 `id`，正文过大时为 `None`。请求是等待中的格式化请求
@@ -173,8 +182,12 @@ impl App {
         let Some((document, text)) = self.format_waiting(plugin, call) else {
             return false;
         };
+        let ending = self
+            .editor
+            .document(document)
+            .map_or("\n", |doc| doc.line_ending.as_str());
         let outcome = match body {
-            Some(body) => parse_reply(body, &text),
+            Some(body) => parse_reply(body, &text, ending),
             None => Err(t!("plugin-log-code-format-bad-reply", count = MAX_EDITS)),
         };
         let result = match outcome {
@@ -202,5 +215,31 @@ impl App {
             reason = reason
         );
         self.code_log(plugin, &line);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn format_reply_preserves_crlf_and_sanitizes_errors() {
+        let text = Rope::from_str("a\r\nb\r\n");
+        let reply = r#"{"jsonrpc":"2.0","id":1,"result":{"edits":[{"start":{"line":1,"column":1},"end":{"line":3,"column":1},"text":"a\nb\n"}]}}"#;
+        let changes = parse_reply(reply, &text, "\r\n").unwrap();
+        assert!(changes.is_empty());
+
+        let changed = r#"{"jsonrpc":"2.0","id":1,"result":{"edits":[{"start":{"line":1,"column":1},"end":{"line":3,"column":1},"text":"x\ny\n"}]}}"#;
+        let changes = parse_reply(changed, &text, "\r\n").unwrap();
+        assert_eq!(changes.len(), 1);
+        assert_eq!(changes[0].inserted, "x\r\ny\r\n");
+
+        let err = parse_reply(
+            r#"{"jsonrpc":"2.0","id":1,"error":{"code":-32000,"message":"bad\u0007\u202eerr"}}"#,
+            &text,
+            "\r\n",
+        )
+        .unwrap_err();
+        assert!(!err.contains('\u{0007}') && !err.contains('\u{202e}'));
     }
 }

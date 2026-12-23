@@ -35,7 +35,7 @@ use crate::app::{App, UserEvent, font_set};
 use crate::bench::Bench;
 use crate::cli::Target;
 use crate::instance::{AppLock, Listener};
-pub use plugin_messages::PluginMessage;
+pub(crate) use plugin_messages::PluginMessage;
 use quit::Quitting;
 use winc_theme::Themes;
 

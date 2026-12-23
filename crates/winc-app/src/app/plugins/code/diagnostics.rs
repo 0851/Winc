@@ -18,6 +18,8 @@ const METHOD: &str = "winc/setDiagnostics";
 pub(super) const MAX_FILES: usize = 100;
 /// 一个插件最多保存的问题数，超出的文件被拒绝并写入输出记录。
 pub(super) const MAX_ITEMS: usize = 10_000;
+/// 一个插件最多保存的问题总字节数（8 MiB）。
+const MAX_BYTES: usize = 8 << 20;
 /// 进程的来源标识带有这一位，与命令和文件视图的来源分开。
 const PROCESS: u64 = 1 << 61;
 
@@ -43,6 +45,26 @@ pub(super) struct DiagnosticsUpdate {
 pub(super) struct Reported {
     files: BTreeMap<PathBuf, Vec<Diagnostic>>,
     count: usize,
+    bytes: usize,
+}
+
+fn entry_bytes(path: &Path, items: &[Diagnostic]) -> usize {
+    if items.is_empty() {
+        return 0;
+    }
+    let items_bytes: usize = items
+        .iter()
+        .map(|item| {
+            size_of::<Diagnostic>()
+                + item.message.len()
+                + item.source.as_ref().map_or(0, String::len)
+                + match &item.code {
+                    Some(winc_lsp::DiagnosticCode::String(s)) => s.len(),
+                    _ => 0,
+                }
+        })
+        .sum();
+    path.as_os_str().len().saturating_add(items_bytes)
 }
 
 impl Reported {
@@ -50,15 +72,22 @@ impl Reported {
         self.files.is_empty()
     }
 
-    /// 替换文件 `path` 的问题，返回替换前后是否有问题。总数会超过 [`MAX_ITEMS`] 时不改动，返回
-    /// `None`。内容相同时也算替换：文档中的问题可能已随编辑移动。
+    /// 替换文件 `path` 的问题，返回替换前后是否有问题。总数会超过 [`MAX_ITEMS`] 或总字节数
+    /// 超过 [`MAX_BYTES`] 时不改动，返回 `None`。内容相同时也算替换：文档中的问题可能已随编辑
+    /// 移动。
     fn set(&mut self, path: &Path, items: Vec<Diagnostic>) -> Option<bool> {
-        let old = self.files.get(path).map_or(0, Vec::len);
+        let (old, old_bytes) = self
+            .files
+            .get(path)
+            .map_or((0, 0), |old| (old.len(), entry_bytes(path, old)));
+        let new_bytes = entry_bytes(path, &items);
         let count = self.count - old + items.len();
-        if count > MAX_ITEMS {
+        let bytes = self.bytes - old_bytes + new_bytes;
+        if count > MAX_ITEMS || bytes > MAX_BYTES {
             return None;
         }
         self.count = count;
+        self.bytes = bytes;
         let shown = old + items.len() > 0;
         if items.is_empty() {
             self.files.remove(path);
@@ -155,6 +184,8 @@ impl App {
     /// 按 `update` 替换插件 `plugin` 为各文件报告的问题。版本不是文档当前版本的文件被忽略。
     pub(super) fn code_set_diagnostics(&mut self, plugin: &str, update: DiagnosticsUpdate) {
         let source: String = self.plugin_display_name(plugin);
+        let all_files = self.code_file_root(plugin).is_ok_and(|root| root.is_none());
+        let (root, real_root) = super::super::file_pages::editor_roots(&self.editor);
         let (mut unreachable, mut refused) = (0, 0);
         let mut files = Vec::with_capacity(update.files.len());
         for entry in update.files {
@@ -162,16 +193,31 @@ impl App {
                 unreachable += 1;
                 continue;
             };
+            let mut path = if winc_backend::is_remote(&path) {
+                path
+            } else {
+                winc_backend::fs::lexical_normalize(&path)
+            };
+            if !winc_backend::is_remote(&path)
+                && let (Some(logical), Some(real)) = (root, real_root)
+                && logical != real
+                && let Ok(rel) = path.strip_prefix(real)
+            {
+                path = logical.join(rel);
+            }
             let open = |path: &Path| {
                 (self.editor.documents.iter()).find(|doc| doc.path.as_deref() == Some(path))
             };
-            // 与已打开的文档写法相同时不访问文件系统。
-            let path = match open(&path) {
-                Some(_) => path,
-                None if winc_backend::is_remote(&path) => path,
-                None => self.editor.document_path(&path),
-            };
-            let stale = (entry.revision.zip(open(&path)))
+            let opened = open(&path);
+            let allowed =
+                opened.is_some() || all_files || scope::inside_roots(&path, root, real_root);
+            if !allowed {
+                unreachable += 1;
+                continue;
+            }
+            let stale = entry
+                .revision
+                .zip(opened)
                 .is_some_and(|(revision, doc)| doc.revision != revision);
             if stale {
                 continue;

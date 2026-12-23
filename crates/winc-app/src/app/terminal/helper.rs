@@ -387,6 +387,7 @@ impl App {
     ///
     /// 保留面板大小和检测到的 shell；后者与面板无关，设置中的「默认 Shell」菜单仍需列出。
     pub(crate) fn stop_terminal(&mut self) {
+        self.code_terminals_lost();
         self.clear_run_problems();
         let documents: Vec<_> = self
             .terminal
@@ -400,6 +401,8 @@ impl App {
             list_width: self.terminal.list_width,
             shells: std::mem::take(&mut self.terminal.shells),
             shells_detected: self.terminal.shells_detected,
+            next_id: self.terminal.next_id,
+            next_instance: self.terminal.next_instance,
             ..TerminalPanel::default()
         };
         for document in documents {
@@ -546,6 +549,8 @@ impl App {
             return;
         }
         let waiting = !self.terminal.want.is_empty() || !self.terminal.run_queue.is_empty();
+        let revealing = !self.terminal.want.is_empty()
+            || self.terminal.run_queue.iter().any(|start| !start.quiet);
         if !self.terminal.ready
             || self.terminal.client.is_none()
             || (waiting && self.waiting_for_agent())
@@ -554,8 +559,8 @@ impl App {
             return;
         }
         let (size, slack) = self.terminal_spawn_size(shown);
-        // 要建新标签：建好以后看的是别的标签，原来那个先失去焦点（1004）。
-        if self.terminal.error.is_none() && waiting {
+        // 要建新标签并切过去时：原来那个先失去焦点（1004）。
+        if self.terminal.error.is_none() && revealing {
             self.blur_terminal_tab();
         }
         let geometry = if waiting {
@@ -692,6 +697,7 @@ impl App {
                     });
                 }
                 let mut tab = TermTab::new(id, size);
+                tab.instance = t.reserve_instance();
                 tab.slack = slack;
                 tab.name = names.get(i).cloned().unwrap_or_default();
                 tab.shell = chosen;
@@ -764,6 +770,7 @@ impl App {
                     apply_agent(&mut start.env);
                 }
                 let id = start.reserved.unwrap_or_else(|| t.reserve_id());
+                let instance = start.instance.unwrap_or_else(|| t.reserve_instance());
                 let spawn = ToHelper::Spawn {
                     tab: id,
                     program: start.launch.program,
@@ -780,14 +787,17 @@ impl App {
                 };
                 channel::start(client, start.launch.remote, spawn);
                 let mut tab = TermTab::new(id, size);
+                tab.instance = instance;
                 tab.slack = slack;
                 tab.name = start.label;
                 tab.run = Some(start.entry);
                 match start.quiet {
                     true => t.place_tab_quietly(group, tab),
-                    false => t.place_tab(group, tab, None),
+                    false => {
+                        t.place_tab(group, tab, None);
+                        t.focus_sent = false;
+                    }
                 }
-                t.focus_sent = false;
                 replaced.extend(start.replaces.map(|old| (id, old)));
             }
         }

@@ -220,7 +220,7 @@ impl Resolved {
         } else {
             Default::default()
         };
-        let text = match unify(&text, ending.as_str()) {
+        let text = match winc_editor::normalize_newlines(&text, ending.as_str()) {
             Cow::Borrowed(_) => text,
             Cow::Owned(text) => text,
         };
@@ -368,15 +368,6 @@ fn prepare(
         version,
         diff: None,
     })
-}
-
-/// 把 `text` 中的换行符都换成 `ending`。
-pub(in crate::app::plugins::code) fn unify<'a>(text: &'a str, ending: &str) -> Cow<'a, str> {
-    if !text.contains('\r') && ending == "\n" {
-        return Cow::Borrowed(text);
-    }
-    let unified = text.replace("\r\n", "\n").replace('\r', "\n");
-    Cow::Owned(unified.replace('\n', ending))
 }
 
 /// 检查文档 `doc` 可以按文本写入。
@@ -862,7 +853,7 @@ impl App {
         let rope = doc.text().rope().ok_or_else(|| not_text(&key))?;
         let ending = doc.line_ending;
         let new = if written.as_ref().is_some_and(|w| w.ending != ending) {
-            unify(text, ending.as_str())
+            winc_editor::normalize_newlines(text, ending.as_str())
         } else {
             Cow::Borrowed(text)
         };

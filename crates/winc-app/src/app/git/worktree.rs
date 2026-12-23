@@ -62,11 +62,11 @@ pub(crate) enum NameTarget {
 }
 
 /// 新建好的工作树。
-pub(crate) struct Created {
+pub(in crate::app) struct Created {
     /// 工作树的目录。
-    pub(crate) dir: PathBuf,
+    pub(in crate::app) dir: PathBuf,
     /// 签出的分支，游离地签出提交时为 `None`。
-    pub(crate) branch: Option<String>,
+    pub(in crate::app) branch: Option<String>,
     /// 是否在新窗口打开，否则当前窗口换过去。
     new_window: bool,
 }

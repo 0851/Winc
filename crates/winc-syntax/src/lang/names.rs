@@ -93,15 +93,9 @@ impl<T> FileNames<T> {
 
     /// 文件名以含多段的扩展名结尾，且之前的部分不为空时，返回对应的值。
     fn compound_value(&self, file_name: &str) -> Option<&T> {
-        let name = file_name.as_bytes();
         self.compound
             .iter()
-            .find(|(ext, _)| {
-                let ext = ext.as_bytes();
-                name.len() > ext.len() + 1
-                    && name[name.len() - ext.len() - 1] == b'.'
-                    && name[name.len() - ext.len()..].eq_ignore_ascii_case(ext)
-            })
+            .find(|(ext, _)| super::matches_compound(file_name, ext))
             .map(|(_, value)| value)
     }
 }

@@ -17,40 +17,211 @@ pub(super) const MAX_KEYS: usize = 256;
 /// 没有开启 Vim 模式的当前文本编辑区时返回的错误码。
 const NO_VIM: i32 = -32014;
 
-/// 插件不能执行的命令：退出、重启或关闭窗口，新建插件，导入设置，开启终端模块，安装或卸载
-/// 命令行工具，启动终端、运行配置、当前文件或 HTTP 请求，以及与远端仓库同步或新建仓库。
-const REFUSED: &[Action] = &[
-    Action::Quit,
-    Action::Restart,
-    Action::CloseWindow,
-    Action::NewPlugin,
-    Action::NewCodePlugin,
-    Action::ImportSettings,
-    Action::EnableTerminal,
-    Action::InstallShellCommand,
-    Action::UninstallShellCommand,
-    Action::OpenInTerminal,
-    Action::ToggleTerminal,
-    Action::ToggleTerminalPanel,
-    Action::ToggleOtherTerminalPanel,
-    Action::NewTerminal,
-    Action::NewEditorTerminal,
-    Action::SplitTerminal,
-    Action::SendToTerminal,
-    Action::RunConfiguration,
-    Action::RunCurrentFile,
-    Action::SendHttpRequest,
-    Action::GitFetch,
-    Action::GitPull,
-    Action::GitPullRebase,
-    Action::GitPush,
-    Action::GitSync,
-    Action::GitInit,
+/// 插件可以通过 `winc/runCommand` 和 `winc/sendKeys` 执行的安全命令白名单（其余默认拒绝）。
+///
+/// 排除：退出/重启/窗口控制、配置文件与运行配置、插件管理、终端与调试、程序执行（LSP 启动/格式化/修复）、
+/// Git 写操作、外部应用与系统弹窗、文件保存与只读开关，以及所有读写系统剪贴板的命令。
+const ALLOWED: &[Action] = &[
+    Action::QuickOpen,
+    Action::GoToSymbol,
+    Action::GoToLine,
+    Action::GoToDefinition,
+    Action::GoToDefinitionBeside,
+    Action::GoToImplementation,
+    Action::GoToSupertypes,
+    Action::GoToDeclaration,
+    Action::GoToTypeDefinition,
+    Action::SwitchHeaderSource,
+    Action::GoToRelatedFile,
+    Action::FindReferences,
+    Action::GoBack,
+    Action::GoForward,
+    Action::JumpHistory,
+    Action::NextTab,
+    Action::PreviousTab,
+    Action::FocusTab1,
+    Action::FocusTab2,
+    Action::FocusTab3,
+    Action::FocusTab4,
+    Action::FocusTab5,
+    Action::FocusTab6,
+    Action::FocusTab7,
+    Action::FocusTab8,
+    Action::FocusTab9,
+    Action::SwitchTab,
+    Action::SwitchTabBack,
+    Action::SplitRight,
+    Action::SplitDown,
+    Action::MoveToSplitRight,
+    Action::MoveToSplitDown,
+    Action::Unsplit,
+    Action::NextPane,
+    Action::PreviousPane,
+    Action::ToggleExpandedPane,
+    Action::RevealActiveInTree,
+    Action::Undo,
+    Action::Redo,
+    Action::SelectAll,
+    Action::ToggleComment,
+    Action::ToggleBlockComment,
+    Action::MarkdownBold,
+    Action::MarkdownItalic,
+    Action::MarkdownCode,
+    Action::MarkdownStrikethrough,
+    Action::MarkdownHighlight,
+    Action::MarkdownHeading1,
+    Action::MarkdownHeading2,
+    Action::MarkdownHeading3,
+    Action::MarkdownHeading4,
+    Action::MarkdownHeading5,
+    Action::MarkdownHeading6,
+    Action::MarkdownParagraph,
+    Action::MarkdownQuote,
+    Action::MarkdownOrderedList,
+    Action::MarkdownBulletList,
+    Action::MarkdownToggleTask,
+    Action::MarkdownCodeBlock,
+    Action::MarkdownMathBlock,
+    Action::MarkdownTable,
+    Action::MarkdownFocusMode,
+    Action::LatexFocusMode,
+    Action::MarkdownTypewriterMode,
+    Action::DeleteLine,
+    Action::DeleteAllLeft,
+    Action::DeleteAllRight,
+    Action::CursorParagraphUp,
+    Action::CursorParagraphDown,
+    Action::SelectParagraphUp,
+    Action::SelectParagraphDown,
+    Action::TransposeLetters,
+    Action::InsertLineBreak,
+    Action::InsertLineBelow,
+    Action::InsertLineAbove,
+    Action::ScrollToCenter,
+    Action::ScrollLineUp,
+    Action::ScrollLineDown,
+    Action::IndentLines,
+    Action::OutdentLines,
+    Action::MoveLinesUp,
+    Action::MoveLinesDown,
+    Action::CopyLinesUp,
+    Action::CopyLinesDown,
+    Action::DuplicateLineOrSelection,
+    Action::JoinLines,
+    Action::ExpandSelection,
+    Action::ShrinkSelection,
+    Action::SelectLine,
+    Action::AddCursorAbove,
+    Action::AddCursorBelow,
+    Action::AddNextOccurrence,
+    Action::SkipToNextOccurrence,
+    Action::SelectAllOccurrences,
+    Action::RemoveSecondaryCursors,
+    Action::AddCursorsToLineEnds,
+    Action::CursorUndo,
+    Action::CursorRedo,
+    Action::JumpToBracket,
+    Action::TransformToUppercase,
+    Action::TransformToLowercase,
+    Action::TransformToggleCase,
+    Action::TransformToTitlecase,
+    Action::SortLinesAscending,
+    Action::SortLinesDescending,
+    Action::RemoveDuplicateLines,
+    Action::RemoveBlankLines,
+    Action::TrimTrailingWhitespace,
+    Action::UnescapeUnicode,
+    Action::EscapeUnicode,
+    Action::PrettyPrintJson,
+    Action::MinifyJson,
+    Action::IndentUsingSpaces,
+    Action::IndentUsingTabs,
+    Action::ConvertIndentationToSpaces,
+    Action::ConvertIndentationToTabs,
+    Action::DetectIndentation,
+    Action::ChangeEndOfLine,
+    Action::ChangeLanguageMode,
+    Action::InsertSnippet,
+    Action::Fold,
+    Action::Unfold,
+    Action::ToggleFold,
+    Action::FoldRecursively,
+    Action::UnfoldRecursively,
+    Action::FoldAll,
+    Action::UnfoldAll,
+    Action::FoldLevel1,
+    Action::FoldLevel2,
+    Action::FoldLevel3,
+    Action::FoldLevel4,
+    Action::FoldLevel5,
+    Action::FoldLevel6,
+    Action::FoldLevel7,
+    Action::ToggleBookmark,
+    Action::NextBookmark,
+    Action::PreviousBookmark,
+    Action::ListBookmarks,
+    Action::ClearBookmarks,
+    Action::CompareWithSaved,
+    Action::Find,
+    Action::Replace,
+    Action::HighlightWord,
+    Action::ClearWordHighlights,
+    Action::FilterLines,
+    Action::FindInFiles,
+    Action::OpenSearchDialog,
+    Action::ReplaceInFiles,
+    Action::CollapseAllFolders,
+    Action::ToggleSidebar,
+    Action::FocusSidebar,
+    Action::ShowFiles,
+    Action::ShowOutline,
+    Action::ToggleProblems,
+    Action::IncreaseFontSize,
+    Action::DecreaseFontSize,
+    Action::ResetFontSize,
+    Action::ZoomIn,
+    Action::ZoomOut,
+    Action::ResetZoom,
+    Action::ToggleStickyScroll,
+    Action::ToggleWordWrap,
+    Action::ToggleMinimap,
+    Action::ToggleLineNumbers,
+    Action::ToggleStatusBar,
+    Action::ToggleWhitespace,
+    Action::TogglePreview,
+    Action::ShowPreviewSource,
+    Action::ShowPreviewSplit,
+    Action::ShowPreviewOnly,
+    Action::RevealInPreview,
+    Action::GoToSource,
+    Action::LspNextProblem,
+    Action::LspPreviousProblem,
+    Action::LspHover,
+    Action::LspComplete,
+    Action::NextDifference,
+    Action::PreviousDifference,
+    Action::NextDiffFile,
+    Action::PreviousDiffFile,
+    Action::ToggleDiffLayout,
+    Action::DiffOpenSource,
+    Action::GitShowChanges,
+    Action::GitShowAllChanges,
+    Action::GitShowLog,
+    Action::GitGoToRevision,
+    Action::GitGoToChildCommit,
+    Action::GitGoToParentCommit,
+    Action::GitFileHistory,
+    Action::GitCompareWithBranch,
+    Action::GitCompareWithPrevious,
+    Action::GitSelectionHistory,
+    Action::GitBlame,
+    Action::ShowCommit,
+    Action::GitFocusChanges,
 ];
 
-/// 插件能否执行命令 `action`：命令面板中列出，且不在 [`REFUSED`] 中。
+/// 插件能否执行命令 `action`：命令面板中列出，且位于 [`ALLOWED`] 安全白名单中。
 fn plugin_may_run(action: Action) -> bool {
-    action.in_palette() && !REFUSED.contains(&action)
+    action.in_palette() && ALLOWED.contains(&action)
 }
 
 /// 执行命令、输入按键和读取键位表的请求。
@@ -131,11 +302,18 @@ impl App {
         self.code_answer(plugin, id, method, result);
     }
 
-    /// 把按键 `keys` 交给作用于当前文本编辑区的 Vim 层，键盘焦点移到编辑区。之后仍未完成的
-    /// 按键和映射被丢弃，不会在请求之外执行。
+    /// 把按键 `keys` 交给作用于当前文本编辑区的 Vim 层。仅在焦点位于编辑区或插件页面且无
+    /// 模态浮层时执行；之后丢弃未完成的按键、中止请求期间开启的宏录制并关闭残留提示框。
     fn code_send_keys(&mut self, keys: &str) -> Result<Json, (i32, String)> {
         let refused = || (NO_VIM, t!("plugin-log-code-no-vim").to_owned());
         if self.vim.is_none() || !self.editor.active().is_some_and(text_document) {
+            return Err(refused());
+        }
+        if !editor_or_page(self.focus)
+            || self.overlays.has_dialog()
+            || self.overlays.alert.is_some()
+            || self.popup().is_some()
+        {
             return Err(refused());
         }
         let focus = self.focus;
@@ -144,11 +322,30 @@ impl App {
             self.set_focus(focus);
             return Err(refused());
         }
+        let was_recording = self.vim_recording();
+        let had_vim_prompt = self.vim_prompt_active();
         self.code_sending(true);
         self.vim_feed(keys);
         self.vim_drop_pending();
+        if was_recording.is_none() && self.vim_recording().is_some() {
+            self.vim_abort_recording();
+        }
+        if !had_vim_prompt && self.vim_prompt_active() {
+            self.vim_cancel_prompt();
+        }
+        if self.focus == Focus::Prompt {
+            self.close_prompt();
+            self.set_focus(Focus::Editor);
+        }
+        if self.focus == Focus::Search && self.bars.find.vim.is_some() {
+            self.close_search();
+        }
         self.code_sending(false);
         Ok(Json::Null)
+    }
+
+    pub(in crate::app) fn code_sending_keys(&self) -> bool {
+        self.plugins.as_ref().is_some_and(|p| p.code.sending)
     }
 
     fn code_sending(&mut self, on: bool) {
@@ -157,18 +354,26 @@ impl App {
         }
     }
 
-    /// 插件输入的按键是否不能让 Vim 层执行 `command`：打开或写入命令行给出的路径、打开光标处
-    /// 的路径、关闭窗口，或者执行插件不能执行的命令。
+    /// 插件输入的按键是否不能让 Vim 层执行 `command`：禁止文件保存/打开/重载/新建、跨文件
+    /// 跳转、面板焦点切换、列表弹窗、关闭窗口，以及不在 [`ALLOWED`] 白名单内的命令。
     pub(in crate::app) fn code_refuses_vim(&self, command: &AppCommand) -> bool {
         if !self.plugins.as_ref().is_some_and(|p| p.code.sending) {
             return false;
         }
         match command {
-            AppCommand::Write { path: Some(_), .. }
-            | AppCommand::Edit { path: Some(_), .. }
-            | AppCommand::New { path: Some(_) }
+            AppCommand::Write { .. }
+            | AppCommand::WriteAll
+            | AppCommand::Quit { .. }
+            | AppCommand::QuitAll { .. }
+            | AppCommand::Edit { .. }
+            | AppCommand::New { .. }
+            | AppCommand::Only
+            | AppCommand::SearchFiles
             | AppCommand::OpenFile
-            | AppCommand::QuitAll { .. } => true,
+            | AppCommand::GlobalMark { .. }
+            | AppCommand::Focus(_)
+            | AppCommand::List(_)
+            | AppCommand::Help => true,
             AppCommand::Run(name) => !named_action(name).is_some_and(plugin_may_run),
             _ => false,
         }

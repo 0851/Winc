@@ -216,7 +216,7 @@ impl App {
     }
 
     /// 窗口坐标 (`x`, `y`) 落在哪个收缩栏内，返回它的序号。
-    pub(in crate::app) fn section_at(&self, x: f32, y: f32) -> Option<usize> {
+    fn section_at(&self, x: f32, y: f32) -> Option<usize> {
         (self.panels.sections.placed.iter()).position(|section| section.rect.contains(x, y))
     }
 
@@ -362,14 +362,14 @@ impl App {
     }
 
     /// 插件 `plugin` 的页面 `page` 是否声明为收缩栏。
-    pub(in crate::app) fn code_page_in_section(&self, plugin: &str, page: &str) -> bool {
+    pub(super) fn code_page_in_section(&self, plugin: &str, page: &str) -> bool {
         (self.contributions())
             .and_then(|all| all.code.get(plugin))
             .is_some_and(|code| (code.pages.iter()).any(|each| each.section && each.id == page))
     }
 
     /// 显示侧栏的文件视图并展开插件 `plugin` 的收缩栏 `page`，键盘焦点交给页面。
-    pub(in crate::app) fn show_plugin_section(&mut self, plugin: &str, page: &str) {
+    pub(super) fn show_plugin_section(&mut self, plugin: &str, page: &str) {
         self.set_sidebar_view(SidebarView::Files);
         if !self.panels.sidebar.visible {
             self.set_sidebar(true);
@@ -396,12 +396,12 @@ impl App {
     }
 
     /// 收缩栏页面 `doc` 是否正在显示。
-    pub(in crate::app) fn section_page_shown(&self, doc: DocumentId) -> bool {
+    pub(super) fn section_page_shown(&self, doc: DocumentId) -> bool {
         self.shown_sections().any(|(shown, _)| shown == doc)
     }
 
     /// 收缩栏页面 `doc` 占据的区域，没有显示时为空。
-    pub(in crate::app) fn section_page_area(&self, doc: DocumentId) -> Rect {
+    pub(super) fn section_page_area(&self, doc: DocumentId) -> Rect {
         (self.shown_sections())
             .find_map(|(shown, area)| (shown == doc).then_some(area))
             .unwrap_or_default()
@@ -417,7 +417,7 @@ impl App {
     }
 
     /// 窗口坐标 (`x`, `y`) 落在收缩栏正在显示的页面内时返回页面的标识。
-    pub(in crate::app) fn section_page_at(&self, x: f32, y: f32) -> Option<DocumentId> {
+    pub(super) fn section_page_at(&self, x: f32, y: f32) -> Option<DocumentId> {
         (self.shown_sections()).find_map(|(doc, area)| area.contains(x, y).then_some(doc))
     }
 
@@ -428,7 +428,7 @@ impl App {
     }
 
     /// 正在显示的侧栏、面板、停靠和收缩栏页面。
-    pub(in crate::app) fn shown_docked_pages(&self) -> Vec<DocumentId> {
+    pub(super) fn shown_docked_pages(&self) -> Vec<DocumentId> {
         [
             self.shown_sidebar_page(),
             self.shown_panel_page(),
@@ -441,7 +441,7 @@ impl App {
     }
 
     /// 结束收缩栏页面 `doc` 所属输入框的组字，键盘焦点在页面上时交给 `next`。
-    pub(in crate::app) fn blur_section_page(&mut self, doc: DocumentId, next: Focus) {
+    pub(super) fn blur_section_page(&mut self, doc: DocumentId, next: Focus) {
         let typing = (self.plugins.as_ref()).and_then(|plugins| plugins.pages.typing);
         if self.focus == Focus::PageField && typing == Some(doc) {
             self.leave_page_field(doc);
@@ -462,7 +462,7 @@ impl App {
     }
 
     /// 插件提供的页面变了：去掉不再声明为收缩栏的页面，重新排出各栏。
-    pub(in crate::app) fn sections_changed(&mut self) {
+    pub(super) fn sections_changed(&mut self) {
         let Some(plugins) = self.plugins.as_ref() else {
             return;
         };

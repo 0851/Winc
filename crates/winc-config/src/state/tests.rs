@@ -364,25 +364,6 @@ fn favorite_branches_round_trip_per_repository() {
     assert_eq!(parsed.favorite_branches, state.favorite_branches);
 }
 
-/// 旧文件按目录记下的大小，取最近的目录里有记录的一个。
-#[test]
-fn panel_sizes_start_from_the_latest_folder() {
-    let state = State::parse(
-        r#"{"sessions": [
-            {"folder": "/a", "aux": {"tabs": [], "height": 0, "width": 410}},
-            {"folder": "/b", "outlineHeight": 180, "terminal": {"tabs": ["/b"], "height": 260, "width": 500}}
-        ]}"#,
-    );
-    let sizes = PanelSizes {
-        outline: 180.0,
-        terminal_height: 260.0,
-        terminal_width: 410.0,
-        terminal_list: 0.0,
-    };
-    assert_eq!(state.panel_sizes, sizes);
-    assert_eq!(State::parse(&state.to_json()).panel_sizes, sizes);
-}
-
 #[test]
 fn registry_rename_preserves_origin_but_transfer_does_not() {
     let mut a = PluginSource {

@@ -884,7 +884,13 @@ impl App {
             Inbound::SetFileMarks(update) => self.code_set_file_marks(plugin, update),
             Inbound::SetLineMarks(update) => self.code_set_line_marks(plugin, update),
             Inbound::SetDecorations(update) => self.code_set_decorations(plugin, update),
-            Inbound::SetDiagnostics(update) => self.code_set_diagnostics(plugin, update),
+            Inbound::SetDiagnostics(update) => {
+                if (self.plugins.as_ref())
+                    .is_some_and(|p| receipt.current(&p.code, self.editor.root()))
+                {
+                    self.code_set_diagnostics(plugin, update);
+                }
+            }
             Inbound::SetColors {
                 document,
                 revision,
@@ -1084,8 +1090,7 @@ impl App {
             Ok(None) => {}
         }
         if !self.may_be_file(&path) {
-            let shown =
-                winc_backend::display(&path).unwrap_or_else(|| path.to_string_lossy().into_owned());
+            let shown = place::shown(&path);
             let text = t!("plugin-log-code-not-file", target = shown);
             self.code_log(plugin, &text);
             return;

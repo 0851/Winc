@@ -39,10 +39,9 @@ impl MenuIcon {
             | MenuIcon::PluginFile(..)
             | MenuIcon::Stroke(_)
             | MenuIcon::PluginButton(_) => SQUARE_ICON,
-            MenuIcon::Folder
-            | MenuIcon::Folders
-            | MenuIcon::Server
-            | MenuIcon::Writing(..) => MENU_ICON,
+            MenuIcon::Folder | MenuIcon::Folders | MenuIcon::Server | MenuIcon::Writing(..) => {
+                MENU_ICON
+            }
         }
     }
 }

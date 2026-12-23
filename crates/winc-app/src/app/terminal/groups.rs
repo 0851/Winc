@@ -334,7 +334,7 @@ impl TerminalPanel {
     }
 
     /// 把标签 `tab` 放进第 `at` 栏的末尾，那一栏正在看的标签不变。栏里没有标签时看它。
-    pub(crate) fn place_tab_quietly(&mut self, at: usize, tab: TermTab) {
+    pub(super) fn place_tab_quietly(&mut self, at: usize, tab: TermTab) {
         while at >= self.group_count() {
             let n = self.group_count();
             self.insert_group(n, Dock::Primary);

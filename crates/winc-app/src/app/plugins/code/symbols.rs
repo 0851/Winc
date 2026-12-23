@@ -99,8 +99,7 @@ impl App {
         else {
             return Err(Failure::Changed);
         };
-        let limit = Peer::<messages::Parsed>::OUTBOX_LIMITS.1;
-        if !process.ready(bytes) && bytes > limit.saturating_sub(process.deferred_bytes) {
+        if !process.can_defer(bytes) {
             let failure = (host::BUSY, t!("plugin-log-code-reply-full").to_owned());
             let receipt = Some(receipt.clone());
             self.code_session_answer(plugin, id.clone(), METHOD, Err(failure), receipt);

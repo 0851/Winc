@@ -458,7 +458,6 @@ impl FileAssociations {
             .or_else(|| first_line_language(first_line))
             .unwrap_or(&PLAIN)
     }
-
 }
 
 /// 文件名 `file_name` 是否以含多段的扩展名 `ext` 结尾（不区分大小写），且其前至少有一个字符。

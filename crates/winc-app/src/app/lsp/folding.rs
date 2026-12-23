@@ -36,13 +36,12 @@ impl App {
             return Some(due);
         }
         state.due = None;
+        state.seen = None;
         if self.request_lsp(Feature::Folding, |_, caps| {
             (caps.interactive.folding).then_some(Request::Interactive(InteractiveRequest::Folding))
-        }) {
-            self.lsp.folding.seen = None;
-            if let Some(doc) = self.editor.active_mut() {
-                doc.mark_lsp_folds_asked();
-            }
+        }) && let Some(doc) = self.editor.active_mut()
+        {
+            doc.mark_lsp_folds_asked();
         }
         None
     }

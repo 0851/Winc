@@ -370,6 +370,27 @@ impl App {
         self.vim_applies().then_some(&state.vim)
     }
 
+    pub(in crate::app) fn vim_recording(&self) -> Option<char> {
+        self.vim.as_ref().and_then(|s| s.vim.recording())
+    }
+
+    pub(in crate::app) fn vim_prompt_active(&self) -> bool {
+        self.vim.as_ref().is_some_and(|s| s.vim.prompt().is_some())
+    }
+
+    pub(in crate::app) fn vim_abort_recording(&mut self) {
+        if let Some(state) = &mut self.vim {
+            state.vim.abort_recording();
+        }
+    }
+
+    pub(in crate::app) fn vim_cancel_prompt(&mut self) {
+        if let Some(state) = &mut self.vim {
+            state.vim.prompt_abandon();
+            state.previewed = None;
+        }
+    }
+
     /// 返回 `editor.cursorStyle` 设定的光标形状；竖线为 `None`。
     ///
     /// 只用于未开启 Vim 模式时与 Vim 的插入模式；其余模式使用 Vim 自身的形状，返回 `None`。
@@ -515,7 +536,8 @@ impl App {
     /// 在文档 `doc` 上回到普通模式并结束未完成的撤销分组；文档已不存在时只丢弃状态。
     fn vim_leave(&mut self, state: &mut VimState) {
         let view = self.vim_view();
-        let clip = Clip(&mut self.clipboard);
+        let allow_clip = !self.code_sending_keys();
+        let clip = Clip(&mut self.clipboard, allow_clip);
         let documents = &mut self.editor.documents;
         let doc = match &mut state.side {
             Some(held) => Some(&mut held.doc),
@@ -566,7 +588,8 @@ impl App {
             let head = rope.char_to_byte(doc.selection.head.min(rope.len_chars()));
             Some((doc.revision, head))
         });
-        let clip = Clip(&mut self.clipboard);
+        let allow_clip = !self.code_sending_keys();
+        let clip = Clip(&mut self.clipboard, allow_clip);
         let markdown = &self.preview.markdown;
         let preview = (markdown.layout.as_ref())
             .zip(caret)
@@ -906,8 +929,10 @@ impl App {
         // 差异中的滚动、折叠与格式化由差异视图自己管理。
         let in_diff = self.diff_active();
         let in_side = (self.vim.as_ref()).is_some_and(|state| state.side.is_some());
+        let sending = self.code_sending_keys();
         for action in deferred {
             match action {
+                Deferred::Format(..) if sending => {}
                 Deferred::Format(..) | Deferred::Reveal(..) | Deferred::Fold(..) if in_diff => {}
                 // 只读一侧不高亮匹配与复制的范围，大写标记只在该侧的副本中有效。
                 Deferred::Highlight(_) | Deferred::Yanked(..) | Deferred::GlobalMark(..)

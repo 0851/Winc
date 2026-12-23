@@ -291,11 +291,12 @@ impl App {
         let Some((folder, project)) = self.folder_target(path) else {
             return;
         };
-        if let Some(project) = &project
-            && let Some(at) = winc_backend::locate(&folder)
+        if let Some(at) = winc_backend::locate(&folder)
             && !winc_backend::remote::is_connected(&at.target)
         {
-            self.remote.project = Some(project.file.clone());
+            if let Some(project) = &project {
+                self.remote.project = Some(project.file.clone());
+            }
             self.reopen_remote(&folder);
             return;
         }

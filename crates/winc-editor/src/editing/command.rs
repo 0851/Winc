@@ -636,7 +636,7 @@ impl Document {
 }
 
 /// 把外部文本中的换行统一为 `line_ending`；一致时直接借用原文。
-pub(crate) fn normalize_newlines<'a>(s: &'a str, line_ending: &str) -> Cow<'a, str> {
+pub fn normalize_newlines<'a>(s: &'a str, line_ending: &str) -> Cow<'a, str> {
     if !s.contains('\r') && line_ending == "\n" {
         return Cow::Borrowed(s);
     }

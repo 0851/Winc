@@ -293,6 +293,8 @@ impl App {
             self.lsp.signature = Default::default();
             self.lsp.actions = Default::default();
             self.lsp.card = Default::default();
+            self.lsp.folding = Default::default();
+            self.lsp.linked = Default::default();
             self.dismiss_lsp_completion();
             self.lsp.completion = Default::default();
             self.cancel_lsp_rename();

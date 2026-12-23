@@ -347,7 +347,16 @@ impl App {
             return Ok((Json::Null, None, bytes));
         };
         let mut fields = describe(doc);
-        fields.insert("vim".into(), self.code_vim());
+        let vim = if self
+            .editor
+            .active()
+            .is_some_and(|active| active.id == doc.id && text_document(active))
+        {
+            self.code_vim()
+        } else {
+            Json::Null
+        };
+        fields.insert("vim".into(), vim);
         let selections =
             std::iter::once(doc.selection).chain(doc.extra_selections().iter().copied());
         let content = snapshot(doc.text())?;
@@ -432,7 +441,11 @@ impl App {
             let start = start.ok_or(Failure::Params(Reason::EditOutside("start")))?;
             let end = offset(content, edit.end);
             let end = end.ok_or(Failure::Params(Reason::EditOutside("end")))?;
-            edits.push((start..end, super::buffers::unify(&edit.text, ending), edit.snippet));
+            edits.push((
+                start..end,
+                winc_editor::normalize_newlines(&edit.text, ending),
+                edit.snippet,
+            ));
         }
         // 同一位置的插入保持请求中的先后。
         edits.sort_by_key(|(range, ..)| (range.start, range.end));

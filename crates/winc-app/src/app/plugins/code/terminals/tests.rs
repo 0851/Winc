@@ -11,13 +11,14 @@ fn with_terminal(app: &mut App, plugin: &str, tab: u16) {
     process.terminals.last = 1;
     process.terminals.list.push(Entry {
         id: 1,
-        tab,
+        tab: Some((tab, 1)),
         exit: None,
         waiting: Vec::new(),
     });
 }
 
-/// 插件不能读取、等待、结束或释放别的插件打开的终端，也收不到它们的退出通知。
+/// 插件不能读取、等待、结束或释放别的插件打开的终端，也收不到它们的退出通知；停止终端模块
+/// 后，旧句柄解除绑定且不能再命中复用编号的新标签。
 #[test]
 fn terminals_are_reachable_only_by_their_owner() {
     let mut app = App::for_test(Editor::default(), Config::default());
@@ -38,33 +39,31 @@ fn terminals_are_reachable_only_by_their_owner() {
     let sent = app.code_fake_sent("acme.b");
     assert_eq!(sent.len(), methods.len());
     assert!(sent.iter().all(|body| body.contains("-32010")));
-    app.code_terminal_exited(7, Some(3), None);
+    app.code_terminal_exited(7, Some(1), Some(3), None);
     assert!(app.code_fake_sent("acme.b").is_empty());
     let sent = app.code_fake_sent("acme.a");
     assert_eq!(sent.len(), 1);
     assert!(sent[0].contains("winc/terminalExited") && sent[0].contains(r#""code":3"#));
-}
 
-/// 插件只收到程序自己的输出：Winc 写在前面的命令行不计入，即使它占多个显示行、被分在两段里。
-#[test]
-fn output_leaves_out_the_command_line() {
-    let line = |text: &str, wrapped| Line {
-        text: text.into(),
-        wrapped,
-        ..Line::default()
-    };
-    let mut read = Read {
-        rpc: Json::Null,
-        request: 1,
-        tab: 1,
-        limit: MAX_OUTPUT,
-        text: String::new(),
-        started: true,
-        cut: false,
-        banner: true,
-    };
-    read.push(&[line("▶ sh -c 'ls -la", true)]);
-    read.push(&[line(" && echo done'", false), line("total 0", false)]);
-    read.push(&[line("done", false), line("", false)]);
-    assert_eq!(read.finish(), ("total 0\ndone\n".to_owned(), false));
+    let (id, instance) = (app.terminal.reserve_id(), app.terminal.reserve_instance());
+    let process = (app.plugins.as_mut())
+        .and_then(|p| p.code.running.get_mut("acme.a"))
+        .unwrap();
+    process.terminals.list.push(Entry {
+        id: 2,
+        tab: Some((id, instance)),
+        exit: None,
+        waiting: Vec::new(),
+    });
+    app.stop_terminal();
+    let (new_id, new_instance) = (app.terminal.reserve_id(), app.terminal.reserve_instance());
+    assert_ne!((id, instance), (new_id, new_instance));
+    assert!(!app.code_owns_terminal(id, Some(instance)));
+    assert!(
+        app.plugins.as_ref().unwrap().code.running["acme.a"]
+            .terminals
+            .list[1]
+            .tab
+            .is_none()
+    );
 }

@@ -55,12 +55,7 @@ pub(super) fn set_badge(params: &Json) -> Result<Inbound, Reason> {
 impl App {
     /// 按 `update` 设置或去掉插件 `plugin` 的侧栏页面的提示点。没有这个侧栏页面时写入输出记录。
     pub(super) fn code_set_badge(&mut self, plugin: &str, update: BadgeUpdate) {
-        let declared = (self.contributions())
-            .and_then(|all| all.code.get(plugin))
-            .is_some_and(|code| {
-                (code.pages.iter()).any(|page| page.sidebar && page.id == update.page)
-            });
-        if !declared {
+        if !self.code_page_in_sidebar(plugin, &update.page) {
             let reason = Reason::BadParams {
                 method: "winc/setBadge",
                 field: "page",

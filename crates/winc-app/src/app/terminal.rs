@@ -283,6 +283,7 @@ pub(crate) struct TerminalPanel {
     /// 启动不了时给用户看的原因，画在面板里。
     pub error: Option<String>,
     next_id: u16,
+    next_instance: u64,
     next_request: u32,
     /// 还没回来的取行请求：（请求编号，标签编号，用途）。
     ///
@@ -429,9 +430,15 @@ impl TerminalPanel {
     }
 
     /// 分配一个新的终端标签编号。
-    fn reserve_id(&mut self) -> u16 {
+    pub(in crate::app) fn reserve_id(&mut self) -> u16 {
         self.next_id = self.next_id.wrapping_add(1);
         self.next_id
+    }
+
+    /// 分配一个新的终端标签单调实例号。
+    pub(in crate::app) fn reserve_instance(&mut self) -> u64 {
+        self.next_instance = self.next_instance.wrapping_add(1);
+        self.next_instance
     }
 
     /// 向辅助进程要 `tab` 的历史行 `range`，记下要来干什么。

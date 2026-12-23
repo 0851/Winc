@@ -144,7 +144,7 @@ impl Document {
             })
             .collect();
         self.set_selections(carets, index);
-        self.execute_each(command.clone(), page_lines, tab_width, auto_pairs);
+        self.execute_each_with(command.clone(), page_lines, tab_width, auto_pairs, false);
         self.extra = Default::default();
 
         // 每处范围的长度变化相同：据此推算修改后的范围，并核对文字确实一致。

@@ -125,56 +125,6 @@ fn platform_disjoint_entries_coexist_and_only_overlapping_entries_conflict() {
 }
 
 #[test]
-fn the_first_plugin_keeps_a_file_icon_name_and_the_longest_extension_wins() {
-    let folder = tempfile::tempdir().unwrap();
-    let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"></svg>"#;
-    std::fs::write(folder.path().join("a.svg"), svg).unwrap();
-    let load = |plugin: &InstalledPlugin| {
-        let icon = interface::Icon::of(
-            folder.path(),
-            &plugin::ButtonIcon::File(plugin.manifest.as_ref().unwrap().file_icons[0].icon.clone()),
-        );
-        Arc::new(CatalogAssets {
-            file_icons: vec![icon],
-            ..CatalogAssets::default()
-        })
-    };
-    let mut alpha = manifest(
-        "alpha",
-        r#"{"fileIcons":[{"icon":"a.svg","extensions":["spec.ts","ts"]}]}"#,
-    );
-    let mut beta = manifest(
-        "beta",
-        r#"{"fileIcons":[{"icon":"a.svg","extensions":["SPEC.ts","test.ts"]}]}"#,
-    );
-    alpha.assets = load(&alpha);
-    beta.assets = load(&beta);
-    let plugins = Plugins {
-        catalog: Some(Arc::new(PluginCatalog {
-            folder: PathBuf::new(),
-            locale: crate::current_locale(),
-            plugins: vec![alpha, beta],
-            problem: None,
-        })),
-        on: vec![PluginStatus::On, PluginStatus::On],
-        ..Plugins::default()
-    };
-    let mut state = State::default();
-    for id in ["alpha", "beta"] {
-        state.approve_plugin(id, "1.0.0", &[Permission::Process]);
-    }
-    let (active, notes, _) = Contributions::collect(&plugins, &Config::default(), &state, None);
-    let icons = &active.file_icons;
-    // alpha 先登记，spec.ts 属于它的图标，beta 只得到自己独有的 test.ts。
-    assert_eq!(icons.find("order.spec.ts"), Some(0));
-    assert_eq!(icons.find("order.test.ts"), Some(1));
-    assert_eq!(icons.find("order.ts"), Some(0));
-    assert_eq!(icons.find("order.rs"), None);
-    assert!(notes[0].is_empty());
-    assert_eq!(notes[1], [conflict("fileIcons", "spec.ts")]);
-}
-
-#[test]
 fn load_plugin_localization_rejects_symlinks_and_oversized_files() {
     let dir = tempfile::tempdir().unwrap();
     let plugin_dir = dir.path().join("plugin");

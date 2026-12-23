@@ -59,7 +59,7 @@ impl App {
         &mut self,
         spec: PluginTerminal,
         shell: &Shell,
-    ) -> Result<u16, String> {
+    ) -> Result<(u16, u64), String> {
         if !self.terminal_enabled() {
             return Err(t!("plugin-log-code-terminal-off").to_owned());
         }
@@ -91,6 +91,7 @@ impl App {
         };
         let banner = banner(&config, launch_kind(&launch, cfg!(windows)));
         let id = self.terminal.reserve_id();
+        let instance = self.terminal.reserve_instance();
         let label = config.name.clone();
         let entry = RunEntry {
             folder: spec.cwd,
@@ -108,6 +109,7 @@ impl App {
             label,
             replaces: None,
             reserved: Some(id),
+            instance: Some(instance),
             quiet: !spec.show,
         };
         // 环境没有取到时不能用不完整的环境启动：在后台取到以后再排入。
@@ -131,13 +133,13 @@ impl App {
             false => self.start_hidden_terminal(),
         }
         if let Some(error) = self.terminal.error.clone() {
-            self.stop_plugin_terminal(id);
+            self.stop_plugin_terminal((id, instance));
             return Err(error.to_string());
         }
         if spec.show {
             self.focus_terminal_dock(Dock::Primary);
         }
-        Ok(id)
+        Ok((id, instance))
     }
 
     /// 启动辅助进程并让排队的终端建出标签，面板的展开状态和焦点不变。
@@ -151,7 +153,7 @@ impl App {
     ///
     /// 默认面板已经排进布局（`shown`）时取它的尺寸。面板收起时按它展开后在默认位置的大小
     /// 估算，展开后再按实际的大小调整。
-    pub(in crate::app) fn terminal_spawn_size(&self, shown: bool) -> (Size, f32) {
+    pub(in crate::app::terminal) fn terminal_spawn_size(&self, shown: bool) -> (Size, f32) {
         if shown {
             return (self.terminal_size(), self.terminal_slack());
         }
@@ -185,7 +187,12 @@ impl App {
     /// `shell` 的环境尚未取到时只含另外两部分。
     fn plugin_environment(&self, shell: &Shell, extra: Vec<(String, String)>) -> Env {
         let prompt = self.config.terminal_prompt != Some(false);
-        let mut env = environment(std::env::vars_os().collect(), prompt, &TermPython::Found, false);
+        let mut env = environment(
+            std::env::vars_os().collect(),
+            prompt,
+            &TermPython::Found,
+            false,
+        );
         for (key, value) in shell.vars_now().iter().flat_map(|vars| vars.iter()) {
             set_env(&mut env, os_bytes(key), os_bytes(value));
         }
@@ -209,21 +216,21 @@ impl App {
         self.request_redraw();
     }
 
-    /// 结束编号是 `tab` 的终端中的程序，标签保留。还没有启动的不再启动，此时返回 `true`。
-    pub(in crate::app) fn stop_plugin_terminal(&mut self, tab: u16) -> bool {
-        let t = &mut self.terminal;
-        let queued = t.run_queue.len() + t.env_wait.len();
-        t.run_queue.retain(|start| start.reserved != Some(tab));
-        t.env_wait.retain(|wait| wait.start.reserved != Some(tab));
-        if t.run_queue.len() + t.env_wait.len() != queued {
+    /// 结束编号和实例号为 `handle` 的终端中的程序，标签保留。还没有启动的不再启动，此时返回 `true`。
+    pub(in crate::app) fn stop_plugin_terminal(&mut self, handle: (u16, u64)) -> bool {
+        if self.drop_queued_plugin_terminal(handle) {
             return true;
         }
+        let (tab, instance) = handle;
         let Some(at) = self.terminal.group_of(tab) else {
             return false;
         };
         self.with_terminal_group(at, |app| {
             let t = &mut app.terminal;
-            let Some(found) = t.by_id(tab).filter(|found| found.ended.is_none()) else {
+            let Some(found) = t
+                .by_id(tab)
+                .filter(|found| found.instance == instance && found.ended.is_none())
+            else {
                 return;
             };
             found.stopped = true;
@@ -234,12 +241,43 @@ impl App {
         false
     }
 
-    /// 向辅助进程要编号是 `tab` 的终端的全部内容，返回请求的编号。标签还没有建出来或已经不在时
-    /// 返回 `None`。
-    pub(in crate::app) fn request_plugin_output(&mut self, tab: u16) -> Option<u32> {
+    /// 清除仍在启动队列或等待环境队列中的插件终端 `handle`，返回是否移除了条目。
+    pub(in crate::app) fn drop_queued_plugin_terminal(&mut self, handle: (u16, u64)) -> bool {
+        let t = &mut self.terminal;
+        let before = t.run_queue.len() + t.env_wait.len();
+        t.run_queue.retain(|start| !start.matches_handle(handle));
+        t.env_wait.retain(|wait| !wait.start.matches_handle(handle));
+        t.run_queue.len() + t.env_wait.len() != before
+    }
+
+    /// `handle` 是否仍在启动队列或等待环境队列中。
+    pub(in crate::app) fn plugin_terminal_queued(&self, handle: (u16, u64)) -> bool {
+        self.terminal
+            .run_queue
+            .iter()
+            .any(|start| start.matches_handle(handle))
+            || self
+                .terminal
+                .env_wait
+                .iter()
+                .any(|wait| wait.start.matches_handle(handle))
+    }
+
+    /// 向辅助进程要编号和实例号为 `handle` 的终端的全部内容，返回请求的编号。标签还没有建出来
+    /// 或实例不匹配时返回 `None`。
+    pub(in crate::app) fn request_plugin_output(&mut self, handle: (u16, u64)) -> Option<u32> {
+        let (tab, instance) = handle;
+        let at = self.terminal.group_of(tab)?;
+        let matches = self.with_terminal_group(at, |app| {
+            app.terminal
+                .by_id(tab)
+                .is_some_and(|found| found.instance == instance)
+        });
+        if !matches {
+            return None;
+        }
         let t = &mut self.terminal;
         let client = t.client.as_ref()?;
-        t.group_of(tab)?;
         t.next_request = t.next_request.wrapping_add(1);
         let id = t.next_request;
         t.requests.push((id, tab, Request::Plugin));
@@ -252,13 +290,50 @@ impl App {
         Some(id)
     }
 
-    /// 编号是 `tab` 的终端是否已经交给辅助进程。
-    pub(in crate::app) fn plugin_terminal_spawned(&self, tab: u16) -> bool {
-        self.terminal.group_of(tab).is_some()
+    /// 编号和实例号为 `handle` 的终端是否已经交给辅助进程（含拆分出的窗格）。
+    pub(in crate::app) fn plugin_terminal_spawned(&self, handle: (u16, u64)) -> bool {
+        let (tab, instance) = handle;
+        let Some(at) = self.terminal.group_of(tab) else {
+            return false;
+        };
+        let tabs = if at == self.terminal.group_at {
+            &self.terminal.tabs
+        } else {
+            &self.terminal.groups[at].tabs
+        };
+        tabs.iter()
+            .flat_map(crate::app::terminal::TermTab::panes)
+            .any(|found| found.id == tab && found.instance == instance)
     }
 
-    /// 切到编号是 `tab` 的终端并把焦点交给它，所在的面板收起时先展开。
-    pub(in crate::app) fn show_plugin_terminal(&mut self, tab: u16) {
+    /// 若 `handle` 仍在启动或环境等待队列中，改为前台显示并展开面板；返回是否命中队列。
+    pub(in crate::app) fn reveal_queued_plugin_terminal(&mut self, handle: (u16, u64)) -> bool {
+        let mut found = false;
+        for start in &mut self.terminal.run_queue {
+            if start.matches_handle(handle) {
+                start.quiet = false;
+                found = true;
+            }
+        }
+        for wait in &mut self.terminal.env_wait {
+            if wait.start.matches_handle(handle) {
+                wait.start.quiet = false;
+                found = true;
+            }
+        }
+        if found {
+            self.reveal_run_panel();
+            self.focus_terminal_dock(Dock::Primary);
+        }
+        found
+    }
+
+    /// 切到编号和实例号为 `handle` 的终端并把焦点交给它，所在的面板收起时先展开。
+    pub(in crate::app) fn show_plugin_terminal(&mut self, handle: (u16, u64)) {
+        if !self.plugin_terminal_spawned(handle) {
+            return;
+        }
+        let tab = handle.0;
         let Some(at) = self.terminal.group_of(tab) else {
             return;
         };

@@ -253,8 +253,7 @@ impl App {
         let Some(plugins) = self.plugins.as_mut() else {
             return;
         };
-        let live = (plugins.code.running.values_mut())
-            .filter(|process| matches!(process.phase, Phase::Starting | Phase::Running));
+        let live = (plugins.code.running.values_mut()).filter(|process| process.live());
         for process in live {
             for body in &bodies {
                 process.broadcast(Arc::clone(body));
@@ -279,13 +278,21 @@ mod tests {
         code.running.get_mut("acme.old").unwrap().phase = Phase::Draining;
 
         // Same workspace keeps existing Draining receipt valid.
-        code.begin((Some(ws1), Vec::new()), "acme.same", Process::new(Instant::now()));
+        code.begin(
+            (Some(ws1), Vec::new()),
+            "acme.same",
+            Process::new(Instant::now()),
+        );
         assert_eq!(code.workspace.as_deref(), Some(ws1));
         assert!(receipt.workspace_valid());
 
         // Switching workspace revokes prior receipt and updates workspace.
         code.running.get_mut("acme.same").unwrap().phase = Phase::Exiting(Instant::now());
-        code.begin((Some(ws2), Vec::new()), "acme.new", Process::new(Instant::now()));
+        code.begin(
+            (Some(ws2), Vec::new()),
+            "acme.new",
+            Process::new(Instant::now()),
+        );
         assert_eq!(code.workspace.as_deref(), Some(ws2));
         assert!(!receipt.workspace_valid());
     }

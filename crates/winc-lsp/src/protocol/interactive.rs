@@ -660,7 +660,7 @@ fn nest(mut items: Vec<DocumentSymbol>) -> Vec<DocumentSymbol> {
 }
 
 /// 解码折叠范围，无法解码的项略过。
-pub(crate) fn folding_ranges(value: Value<'_>) -> Option<Vec<FoldingRange>> {
+fn folding_ranges(value: Value<'_>) -> Option<Vec<FoldingRange>> {
     if value.is_null() {
         return Some(Vec::new());
     }

@@ -447,10 +447,19 @@ impl App {
     /// 大小逐渐变化，shell 随尺寸更新重排，与拖动分隔条时相同。默认面板收起时打开并直接最大化。
     /// 最大化后编辑区和另一侧面板不可见，焦点放进目标面板。
     pub(in crate::app) fn toggle_terminal_maximized(&mut self) {
-        let dock = self.terminal_action_dock();
+        self.toggle_terminal_maximized_dock(self.terminal_action_dock());
+    }
+
+    /// 最大化或还原指定面板 `dock`。
+    pub(in crate::app) fn toggle_terminal_maximized_dock(&mut self, dock: Dock) {
         if !self.terminal.dock(dock).open {
-            self.terminal.primary.maximized = true;
-            self.open_terminal_panel();
+            if dock == Dock::Primary {
+                self.terminal.primary.maximized = true;
+                self.open_terminal_panel();
+            } else {
+                self.set_terminal_maximized(dock, true);
+                self.focus_maximized_dock(dock);
+            }
         } else {
             let maximized = !self.terminal.dock(dock).maximized;
             self.set_terminal_maximized(dock, maximized);
@@ -513,6 +522,7 @@ impl App {
         self.save_config();
         self.terminal_position_changed();
         self.keep_one_aux_tab();
+        self.collapse_empty_docks(true);
         self.relayout();
         self.remember_session();
         self.request_redraw();

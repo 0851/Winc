@@ -56,14 +56,25 @@ impl App {
     /// 时刻。
     pub(super) fn page_size_tick(&mut self, now: Instant) -> Option<Instant> {
         self.plugins.as_ref()?.pages.iter().next()?;
-        let mut shown = self.shown_docked_pages();
-        shown.extend(self.editor.active().map(|doc| doc.id));
-        shown.extend(self.preview_page());
+        let mut sizes: Vec<(DocumentId, [f32; 2])> = self
+            .shown_docked_pages()
+            .into_iter()
+            .chain(self.editor.active().map(|doc| doc.id))
+            .chain(self.preview_page())
+            .filter_map(|doc| self.page_content_size(doc).map(|size| (doc, size)))
+            .collect();
+        for pane in self.background_panes() {
+            let found = self.with_pane(pane, |app| {
+                (app.editor.active().map(|doc| doc.id))
+                    .into_iter()
+                    .chain(app.preview_page())
+                    .filter_map(|doc| app.page_content_size(doc).map(|size| (doc, size)))
+                    .collect::<Vec<_>>()
+            });
+            sizes.extend(found);
+        }
         let mut wake: Option<Instant> = None;
-        for doc in shown {
-            let Some(size) = self.page_content_size(doc) else {
-                continue;
-            };
+        for (doc, size) in sizes {
             let plugins = self.plugins.as_mut()?;
             let Some(page) = plugins
                 .pages

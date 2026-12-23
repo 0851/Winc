@@ -437,8 +437,19 @@ pub(in crate::app::plugins::code) fn capabilities() -> Json {
                 ),
                 (
                     "winc/initialize",
-                    "protocol version capabilities plugin locale settings workspace folders",
+                    "protocol version capabilities plugin locale window settings workspace folders",
                 ),
+                ("winc/pageResized", "page tab width height"),
+                (
+                    "winc/getProjects",
+                    "watch projects projects.path projects.remote projects.name projects.pinned projects.openedAt projects.window",
+                ),
+                (
+                    "winc/projectsChanged",
+                    "projects projects.path projects.remote projects.name projects.pinned projects.openedAt projects.window",
+                ),
+                ("winc/postMessage", "window message"),
+                ("winc/message", "window message"),
                 ("winc/foldersChanged", "folders.path folders.remote"),
                 ("winc/watchSelection", "enabled"),
                 (
@@ -480,6 +491,8 @@ pub(in crate::app::plugins::code) fn capabilities() -> Json {
                     "limit output truncated exitStatus exitStatus.code exitStatus.signal",
                 ),
                 ("winc/waitTerminal", "code signal"),
+                ("winc/killTerminal", "id"),
+                ("winc/releaseTerminal", "id"),
                 ("winc/terminalExited", "id code signal"),
                 ("winc/setDirty", "page tab dirty version edits checkpoint"),
                 ("winc/setFileMarks", "replace"),
