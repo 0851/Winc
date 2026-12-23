@@ -254,7 +254,9 @@ impl App {
             Focus::Search | Focus::Replace => self.on_key_search(event, &base, cmd),
             Focus::Prompt => self.on_key_prompt(event, &base, cmd),
             Focus::Picker => self.on_key_picker(event, &base, cmd),
-            Focus::SearchDialog | Focus::SearchMask => self.on_key_search_dialog(event, &base, cmd),
+            Focus::SearchDialog | Focus::SearchMask | Focus::SearchExclude => {
+                self.on_key_search_dialog(event, &base, cmd)
+            }
             Focus::SearchDock => self.on_key_search_dock(&event.logical_key),
             Focus::Setting
             | Focus::Settings
@@ -338,7 +340,7 @@ impl App {
             Focus::Tree => Context::Tree,
             Focus::CommitList => Context::Changes,
             // 对话框用搜索面板的键位：切换大小写、全字、正则。
-            Focus::SearchDialog | Focus::SearchMask => Context::Panel,
+            Focus::SearchDialog | Focus::SearchMask | Focus::SearchExclude => Context::Panel,
             // 终端的查找框、标签上改名字的输入框也按终端的键位：`⌘W` 关的是终端标签，`⌘F` 回到
             // 终端的查找，不进入编辑区（编辑用的快捷键见 `run_action`，留给输入框）。
             Focus::Terminal | Focus::TerminalFind | Focus::TerminalRename => Context::Terminal,
@@ -777,7 +779,7 @@ impl App {
                 let page = self.search_dialog_page();
                 self.search_dialog_select(selected.saturating_sub(page));
             }
-            // `Tab` 在查询和文件掩码之间切换；掩码隐藏时先显示出来。
+            // `Tab` 在查询、文件掩码和「排除」之间依次切换，`⇧Tab` 反向。隐藏时先显示出来。
             Key::Named(NamedKey::Tab) => {
                 if !self.search_dialog.open {
                     return;
@@ -785,8 +787,14 @@ impl App {
                 if !self.search_dialog.mask_on {
                     return self.toggle_search_mask();
                 }
-                let focus = match self.focus {
-                    Focus::SearchDialog => Focus::SearchMask,
+                let shift = self.pointer.modifiers.shift_key();
+                let focus = match (self.focus, shift) {
+                    (Focus::SearchDialog, false) | (Focus::SearchExclude, true) => {
+                        Focus::SearchMask
+                    }
+                    (Focus::SearchDialog, true) | (Focus::SearchMask, false) => {
+                        Focus::SearchExclude
+                    }
                     _ => Focus::SearchDialog,
                 };
                 self.set_focus(focus);

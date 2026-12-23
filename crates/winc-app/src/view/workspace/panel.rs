@@ -417,11 +417,15 @@ fn draw_panel_inputs(
                     let c = draw_bar_field(app, frame, area, field, placeholder, focused);
                     caret = caret.or(c);
                 }
-                // 文件掩码开关：掩码有内容且应用时用强调色；关掉时文字留着，淡色。
+                // 文件掩码开关：打开时有底色，掩码有内容时再用强调色。关掉时文字留着。
                 let button = parts.mask_toggle;
-                let on = g.mask_applied();
-                draw_button(frame, p, button, panel, hovered(PanelButton::Mask), on);
-                let color = if on { p.accent } else { p.text_muted };
+                let hover = hovered(PanelButton::Mask);
+                draw_button(frame, p, button, panel, hover, !g.mask_off);
+                let color = if g.mask_applied() {
+                    p.accent
+                } else {
+                    p.text_muted
+                };
                 icons::wildcard(frame, center(button), color, panel);
                 // 没有打开目录时两个开关宽度为 0，不绘制（见 `PanelParts::new`）。
                 if folder {

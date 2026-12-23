@@ -531,7 +531,10 @@ impl App {
             ReplaceAll if self.bars.find.open => self.replace_all(),
             ReplaceOne | ReplaceAll => return false,
             ToggleCase | ToggleWord | ToggleRegex
-                if matches!(self.focus, Focus::SearchDialog | Focus::SearchMask) =>
+                if matches!(
+                    self.focus,
+                    Focus::SearchDialog | Focus::SearchMask | Focus::SearchExclude
+                ) =>
             {
                 self.toggle_search_dialog_option(match action {
                     ToggleCase => PanelButton::Case,

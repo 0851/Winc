@@ -155,7 +155,7 @@ impl App {
                 DialogPart::Edge(_, 0) => CursorIcon::EwResize,
                 DialogPart::Edge(h, v) if h == v => CursorIcon::NwseResize,
                 DialogPart::Edge(..) => CursorIcon::NeswResize,
-                DialogPart::Query => CursorIcon::Text,
+                DialogPart::Query | DialogPart::Mask | DialogPart::Exclude => CursorIcon::Text,
                 _ => CursorIcon::Default,
             };
             self.set_cursor_icon(icon);

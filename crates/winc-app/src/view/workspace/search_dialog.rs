@@ -98,11 +98,10 @@ fn draw_dialog(app: &mut App, frame: &mut Frame<'_>) {
     );
     icons::close(frame, center(close), CLOSE_MARK, p.text_muted, close);
 
-    // 查询框：右端是三个开关和「过滤」；过滤打开时下面是文件掩码。
+    // 查询框：右端是三个开关和「过滤」，过滤打开时下面是文件掩码和「排除」。
     // Vim 的普通模式中按键作用于结果列表：输入框显示为未聚焦。
     let typing = !app.search_dialog_normal();
     let focused = app.focus == Focus::SearchDialog && typing;
-    let mask_focused = app.focus == Focus::SearchMask && typing;
     let d = &app.search_dialog;
     let settled = d.due.is_none();
     let error = d.engine.error().is_some() && settled;
@@ -115,37 +114,45 @@ fn draw_dialog(app: &mut App, frame: &mut Frame<'_>) {
         focused,
         error && !mask_error,
     );
-    if parts.mask.h > 0.0 {
-        field_box(
-            app,
-            frame,
-            parts.mask,
-            p.editor_bg,
-            mask_focused,
-            mask_error,
-        );
-    }
     let caret = {
         let mut query = std::mem::take(&mut app.search_dialog.query);
         let mut mask = std::mem::take(&mut app.search_dialog.mask);
+        let mut exclude = std::mem::take(&mut app.search_dialog.exclude);
         let placeholder = t!("workspace-search-placeholder");
-        let a = draw_bar_field(app, frame, parts.query, &mut query, placeholder, focused);
-        let b = (parts.mask.h > 0.0).then(|| {
-            let row = parts.mask;
-            let title = t!("workspace-search-include");
-            let end = ui_text_small(frame, app, row.x + 10.0, row, title, p.text_muted, row);
-            let area = Rect::new(
-                end + 8.0,
-                row.y,
-                (row.right() - 10.0 - end - 8.0).max(0.0),
-                row.h,
-            );
-            let example = t!("workspace-search-include-example");
-            draw_bar_field(app, frame, area, &mut mask, example, mask_focused)
-        });
+        let mut caret = draw_bar_field(app, frame, parts.query, &mut query, placeholder, focused);
+        if parts.mask.h > 0.0 {
+            let filters = [
+                (
+                    parts.mask,
+                    parts.mask.right() - 10.0,
+                    &mut mask,
+                    Focus::SearchMask,
+                    t!("workspace-search-include"),
+                    t!("workspace-search-include-example"),
+                ),
+                (
+                    parts.exclude,
+                    parts.ignored_toggle.x - 2.0,
+                    &mut exclude,
+                    Focus::SearchExclude,
+                    t!("workspace-search-exclude"),
+                    t!("workspace-search-exclude-example"),
+                ),
+            ];
+            for (row, right, field, focus, title, example) in filters {
+                let focused = app.focus == focus && typing;
+                let error = mask_error && !field.text().is_empty();
+                field_box(app, frame, row, p.editor_bg, focused, error);
+                let end = ui_text_small(frame, app, row.x + 10.0, row, title, p.text_muted, row);
+                let area = Rect::new(end + 8.0, row.y, (right - end - 8.0).max(0.0), row.h);
+                let c = draw_bar_field(app, frame, area, field, example, focused);
+                caret = caret.or(c);
+            }
+        }
         app.search_dialog.query = query;
         app.search_dialog.mask = mask;
-        a.or(b.flatten())
+        app.search_dialog.exclude = exclude;
+        caret
     };
     if caret.is_some() {
         app.ime.cursor = caret;
@@ -166,9 +173,24 @@ fn draw_dialog(app: &mut App, frame: &mut Frame<'_>) {
             hovered(app, DialogPart::MaskToggle),
             d.mask_on,
         );
-        let active = d.mask_on && !d.mask.text().is_empty();
+        let filled = !d.mask.text().is_empty() || !d.exclude.text().is_empty();
+        let active = d.mask_on && (filled || d.include_ignored);
         let color = if active { p.accent } else { p.text_muted };
         icons::filter(frame, center(filter), color, card);
+        if parts.mask.h > 0.0 {
+            let button = parts.ignored_toggle;
+            let on = d.include_ignored;
+            draw_button(
+                frame,
+                p,
+                button,
+                card,
+                hovered(app, DialogPart::Ignored),
+                on,
+            );
+            let color = if on { p.accent } else { p.text_muted };
+            icons::ignored_files(frame, center(button), color, card);
+        }
 
         // 各处匹配：与跳转到定义的列表相同；没有结果时在列表和预览的位置居中显示提示。
         let top = parts.list.bar.y;
@@ -337,6 +359,10 @@ pub(in crate::view) fn tooltip(app: &App, frame: &mut Frame<'_>) -> Option<(Rect
             };
             Some((parts.mask_toggle, label.to_owned()))
         }
+        DialogPart::Ignored => Some((
+            parts.ignored_toggle,
+            t!("workspace-search-include-ignored").to_owned(),
+        )),
         DialogPart::Dock => Some((parts.dock, dock_tip(app))),
         DialogPart::Stop => Some((parts.stop, t!("workspace-search-tool-stop").to_owned())),
         DialogPart::CopyAll => Some((
