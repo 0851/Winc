@@ -29,6 +29,7 @@ pub(crate) use tree::{
     NodeKind, Nodes, PageNode, PageTree, RichText, Span, SpanColor, SpanStyle, TextTarget, Tone,
     tabs_key,
 };
+pub(super) use typeset::record_controls;
 pub(crate) use typeset::{
     Cell, ImageRef, MAX_BLOCKS, MAX_CELL_TEXT, MAX_MARKDOWN, MAX_MATH, MAX_PAGE_CELLS,
     MAX_TABLE_CELLS, MAX_TABLE_COLUMNS, TableSpec, Typeset,
@@ -46,23 +47,6 @@ pub(crate) const MAX_HIGHLIGHT: usize = 50_000;
 pub(crate) const MAX_LINES: usize = 30;
 /// 可编辑代码框的字符数上限。
 pub(crate) const MAX_CODE_TEXT: usize = 100_000;
-
-/// 记录显示文字中被空格或换行替代的字符，复制时按字节位置还原。
-pub(super) fn record_controls(out: &mut Vec<(u32, char)>, base: usize, source: &str, piece: &str) {
-    if !source.starts_with(piece) {
-        let mut raw = source.chars().peekable();
-        for (at, shown) in piece.char_indices() {
-            let Some(c) = raw.next() else { break };
-            if c != shown {
-                let pos = (base + at) as u32;
-                out.push((pos, c));
-                if c == '\r' && raw.next_if_eq(&'\n').is_some() {
-                    out.push((pos, '\n'));
-                }
-            }
-        }
-    }
-}
 
 /// 返回可原样编辑的代码字符数，超长或含不支持的控制字符时拒绝整段文字。
 pub(super) fn code_length(text: &str) -> Option<usize> {

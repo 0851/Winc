@@ -112,7 +112,7 @@ impl App {
     /// 处理。
     pub(crate) fn scroll_target_at(&self, x: f32, y: f32) -> ScrollTarget {
         let l = self.layout;
-        if self.overlays.alert.is_some() {
+        if self.overlays.alert.is_some() || self.overlays.project_icon_dialog.is_some() {
             return ScrollTarget::Blocked;
         }
         if self.popup().is_some() {

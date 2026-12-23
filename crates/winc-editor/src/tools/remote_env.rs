@@ -172,18 +172,9 @@ pub(crate) fn session_env(
     };
     let needs_expand = configured.iter().any(|(name, value)| expands(name, value));
     let login = !windows;
-    let base = if login || needs_expand {
-        session
-            .search_path(|| {
-                let exec = if windows {
-                    Exec::this_server().arg("env")
-                } else {
-                    Exec::new("sh")
-                        .arg("-c")
-                        .arg(ASK)
-                        .arg(environment::print_script())
-                        .env(RESOLVING, "1")
-                };
+    let cached = if login || needs_expand {
+        session.login_env(|| {
+            let run_query = |exec: Exec| {
                 let root = winc_backend::virtual_path(&at.target, b"/");
                 let cwd = if windows { dir } else { &root };
                 let until = deadline.min(Instant::now() + TIMEOUT);
@@ -199,35 +190,48 @@ pub(crate) fn session_env(
                     }
                     bytes.extend_from_slice(&buf[..len]);
                 }
-                if running.code() != Some(Some(0)) {
-                    return None;
-                }
-                let path = if windows {
-                    let output = String::from_utf8(bytes).ok()?;
-                    output
-                        .lines()
-                        .filter_map(|line| line.split_once('='))
-                        .find(|(name, _)| name.eq_ignore_ascii_case("PATH"))?
-                        .1
-                        .to_owned()
-                } else {
-                    let vars = environment::parse_text(&bytes)?;
-                    path_of(&vars)?
+                (running.code() == Some(Some(0))).then_some(bytes)
+            };
+            if windows {
+                let bytes = run_query(Exec::this_server().arg("env"))?;
+                let output = String::from_utf8_lossy(&bytes);
+                let path = output
+                    .lines()
+                    .filter_map(|line| line.split_once('='))
+                    .find(|(name, _)| name.eq_ignore_ascii_case("PATH"))?
+                    .1
+                    .to_owned();
+                (!path.is_empty()).then(|| vec![("PATH".to_owned(), path)])
+            } else {
+                let query = |script| {
+                    let exec = Exec::new("sh")
+                        .arg("-c")
+                        .arg(script)
+                        .arg(environment::print_script())
+                        .env(RESOLVING, "1");
+                    environment::parse_text(&run_query(exec)?)
                 };
-                (!path.is_empty()).then_some(path)
-            })
-            .map(str::to_owned)
+                query(ASK_INTERACTIVE).or_else(|| query(ASK))
+            }
+        })
     } else {
         None
     };
+    let mut env = if login {
+        cached.map(<[_]>::to_vec).unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    let base = cached.and_then(|vars| {
+        vars.iter()
+            .find(|(name, _)| name == "PATH" || windows && name.eq_ignore_ascii_case("PATH"))
+            .map(|(_, value)| value.clone())
+            .filter(|value| !value.is_empty())
+    });
     if needs_expand && base.is_none() {
         return Err(std::io::Error::other(winc_i18n::t!(
             "editor-remote-path-unavailable"
         )));
-    }
-    let mut env = Vec::new();
-    if login && let Some(path) = &base {
-        env.push(("PATH".to_owned(), path.clone()));
     }
     for (name, value) in configured {
         if expands(&name, &value) {

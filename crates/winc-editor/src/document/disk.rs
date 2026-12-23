@@ -446,9 +446,12 @@ impl Document {
                 self.language_chosen,
                 self.editorconfig,
             ) = before;
+            let previous = self.path.clone();
+            self.move_subscriptions(previous.as_deref());
             self.lookup_defaults();
             self.revision += 1;
             self.columns = None;
+            self.plugin_changed();
         } else {
             self.opened_path = None;
         }
@@ -1041,7 +1044,7 @@ impl Document {
         }
         if self.path.as_ref() != Some(&path) {
             self.clear_plugin_diagnostics();
-            self.move_subscriptions(&path);
+            self.move_subscriptions(Some(&path));
             self.path = Some(path);
             self.plugin_changed();
         }

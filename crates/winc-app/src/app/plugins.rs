@@ -559,6 +559,7 @@ pub(crate) struct Plugins {
     /// 本窗口当前的项目开启提示；同一路径的新一轮请求持有不同的实例。
     project_prompts: BTreeMap<PathBuf, Arc<ProjectPluginPrompt>>,
     permission_prompts: BTreeMap<PathBuf, std::sync::Weak<PermissionPrompt>>,
+    deferred_permission_prompts: Vec<(PathBuf, String)>,
     /// 打开着的带 `discover` 的选项菜单及其查找。
     discover: Option<Box<discover::DiscoverMenu>>,
     /// 最近一次查找得到的 WSL 或远端主机上用户的主目录，用于把路径写短。
@@ -766,6 +767,20 @@ impl App {
             self.resume_page_close();
         }
         self.carry_development_approvals();
+        let mut deferred = Vec::new();
+        if let Some(plugins) = self.plugins.as_mut() {
+            plugins.deferred_permission_prompts.retain(|(folder, id)| {
+                if self.link.shared.is_plugin_fs_locked(id) {
+                    true
+                } else {
+                    deferred.push(folder.clone());
+                    false
+                }
+            });
+        }
+        for folder in deferred {
+            self.notify_pending_permissions(&folder);
+        }
         self.forget_plugin_log_tabs();
         self.refresh_plugins();
         if self.overlays.picker.open && self.picker_lists_commands() {

@@ -587,7 +587,7 @@ fn read_tab(params: &Json) -> Option<Option<u64>> {
 
 /// 把 `text` 中的控制字符换成空格，截取前 `max` 个字符。`multiline` 为真时保留换行，`\r\n`
 /// 和单独的 `\r` 都换成 `\n`。
-pub(super) fn plain(text: &str, max: usize, multiline: bool) -> String {
+pub(in crate::app::plugins) fn plain(text: &str, max: usize, multiline: bool) -> String {
     clean_text(text, max, multiline, false, true)
 }
 
@@ -623,7 +623,7 @@ fn clean_text(text: &str, max: usize, multiline: bool, tabs: bool, strip_bidi: b
     kept
 }
 
-fn is_bidi_control(c: char) -> bool {
+pub(in crate::app::plugins) fn is_bidi_control(c: char) -> bool {
     matches!(
         c,
         '\u{061C}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}'

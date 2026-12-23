@@ -678,7 +678,14 @@ impl App {
                 PluginTarget::Folder(self.editor.root()?),
                 MenuLocation::Project,
             )),
-            MenuTarget::Editor(id) if self.editor.active().is_some_and(|doc| doc.id == *id) => {
+            MenuTarget::Editor(id)
+                if self.editor.active().is_some_and(|doc| doc.id == *id)
+                    && !self
+                        .git
+                        .merge
+                        .menu_part
+                        .is_some_and(|p| p != 1 && self.merge_panes_for(*id).is_some()) =>
+            {
                 Some((PluginTarget::Active, MenuLocation::Editor))
             }
             _ => None,

@@ -192,6 +192,17 @@ impl App {
             .is_some_and(|code| code.grants.contains(&Permission::Edit))
     }
 
+    /// 远端（SSH/WSL）文件且插件有文件权限时交由宿主写入。
+    fn code_remote_file_write(&self, plugin: &str, file: &FileRef) -> bool {
+        self.code_reach(file)
+            .is_ok_and(|p| winc_backend::is_remote(&p))
+            && (self.contributions().and_then(|all| all.code.get(plugin))).is_some_and(|code| {
+                code.grants
+                    .iter()
+                    .any(|g| matches!(g, Permission::WorkspaceFiles | Permission::AllFiles))
+            })
+    }
+
     /// 本窗口的工作区目录下 `file` 对应的文档路径，也用作基线的键。
     fn change_key(&self, file: &FileRef) -> Option<PathBuf> {
         let path = self.code_reach(file).ok()?;
@@ -212,7 +223,9 @@ impl App {
             BufferRequest::ReadUnsaved(file) => {
                 self.code_read_unsaved(plugin, id, method, file, received, receipt);
             }
-            BufferRequest::Write { file, text } if !self.code_may_edit(plugin) => {
+            BufferRequest::Write { file, text }
+                if !self.code_may_edit(plugin) || self.code_remote_file_write(plugin, &file) =>
+            {
                 let write = HostRequest::Write(file, text.into_bytes(), None, None);
                 self.code_host(plugin, id, method, write, received, receipt);
             }

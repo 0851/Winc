@@ -429,6 +429,7 @@ impl State {
         self.plugin_trees = other.plugin_trees.clone();
         self.file_page_defaults = other.file_page_defaults.clone();
         self.preview_defaults = other.preview_defaults.clone();
+        self.file_pages_off = other.file_pages_off.clone();
     }
 
     /// 返回此版本和权限声明已获批准的权限子集。

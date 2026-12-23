@@ -245,6 +245,25 @@ pub(in crate::app::plugins) fn remote_contained(
     relative: &str,
     check: &dyn Fn() -> io::Result<()>,
 ) -> io::Result<PathBuf> {
+    remote_contained_with(
+        base,
+        root,
+        relative,
+        check,
+        |p| fs::symlink_metadata(p),
+        |p| fs::read_link(p),
+    )
+}
+
+/// 同 [`remote_contained`]，允许调用方传入绑定会话与超时的元数据与符号链接读取函数。
+pub(in crate::app::plugins) fn remote_contained_with(
+    base: &Path,
+    root: &str,
+    relative: &str,
+    check: &dyn Fn() -> io::Result<()>,
+    symlink_metadata: impl Fn(&Path) -> io::Result<fs::Metadata>,
+    read_link: impl Fn(&Path) -> io::Result<PathBuf>,
+) -> io::Result<PathBuf> {
     let root = root.trim_end_matches('/');
     let mut pending: VecDeque<String> = relative.split('/').map(str::to_owned).collect();
     let mut resolved = base.to_path_buf();
@@ -261,7 +280,7 @@ pub(in crate::app::plugins) fn remote_contained(
             _ => {}
         }
         let child = winc_backend::join(&resolved, &segment);
-        if !fs::symlink_metadata(&child)?.is_symlink() {
+        if !symlink_metadata(&child)?.is_symlink() {
             resolved = child;
             continue;
         }
@@ -269,7 +288,7 @@ pub(in crate::app::plugins) fn remote_contained(
         if links > 40 {
             return Err(outside());
         }
-        let target = fs::read_link(&child)?;
+        let target = read_link(&child)?;
         let target = target.to_str().ok_or_else(outside)?;
         let target = if target.starts_with('/') {
             resolved = base.to_path_buf();

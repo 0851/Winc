@@ -404,7 +404,7 @@ impl App {
     /// 设置浮层打开时只认设置页的滚动条，浮层下方的区域不响应。
     pub(in crate::app) fn update_scrollbar_hover(&mut self, x: f32, y: f32) {
         let settings = self.settings.open;
-        let covered = self.overlays.form_dialog.is_some() || self.modal_open();
+        let covered = self.overlays.has_dialog() || self.modal_open();
         let hovered = ScrollArea::ALL.into_iter().find(|&area| {
             let in_settings = matches!(area, ScrollArea::Settings | ScrollArea::SettingsNav);
             // 插件输入/选择对话框与对话框基准面板盖在模态层之上，其滚动条照常响应。

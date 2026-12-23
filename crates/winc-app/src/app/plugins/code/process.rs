@@ -22,8 +22,11 @@ pub(super) fn params<const N: usize>(pairs: [(&str, &str); N]) -> Json {
 }
 
 mod broadcast;
+mod launch;
 pub(super) use broadcast::{Broadcast, Parked};
 use broadcast::{Operation, Work};
+use launch::Launching;
+pub(crate) use launch::{launching_plugins, wait_plugin_launches};
 
 #[cfg(test)]
 mod tests;
@@ -76,47 +79,6 @@ pub(super) fn program_path(
         shell.find(program)
     };
     found.ok_or_else(|| t!("settings-plugin-code-program-missing", program = program))
-}
-
-/// 仅登记已进入创建阶段且尚未移交或释放句柄的启动任务。
-struct Launching {
-    window: Option<crate::winc::WindowKey>,
-    plugin: String,
-    generation: u64,
-}
-
-static LAUNCHES: std::sync::Mutex<Vec<Launching>> = std::sync::Mutex::new(Vec::new());
-static RELEASED: std::sync::Condvar = std::sync::Condvar::new();
-
-impl Launching {
-    /// 仅后台线程等待同一窗口、同一插件的上一次启动结束。
-    fn enter(self) -> impl Drop {
-        use std::sync::PoisonError;
-
-        struct Guard(Option<crate::winc::WindowKey>, u64);
-        impl Drop for Guard {
-            fn drop(&mut self) {
-                let mut active = LAUNCHES.lock().unwrap_or_else(PoisonError::into_inner);
-                active.retain(|run| (run.window, run.generation) != (self.0, self.1));
-                RELEASED.notify_all();
-            }
-        }
-        let active = LAUNCHES.lock().unwrap_or_else(PoisonError::into_inner);
-        let mut active = RELEASED
-            .wait_while(active, |runs| {
-                runs.iter()
-                    .any(|run| run.window == self.window && run.plugin == self.plugin)
-            })
-            .unwrap_or_else(PoisonError::into_inner);
-        let guard = Guard(self.window, self.generation);
-        active.push(self);
-        guard
-    }
-}
-
-/// 所有窗口撤销启动请求后，检查已通过取消检查的启动任务是否已释放句柄。
-pub(crate) fn launching_plugins() -> bool {
-    !LAUNCHES.try_lock().is_ok_and(|active| active.is_empty())
 }
 
 /// 在后台等待环境并展开程序和参数。
@@ -341,6 +303,10 @@ impl App {
                 });
                 if let Some(slot) = weak.upgrade() {
                     let _ = slot.set(result);
+                } else if let Ok(peer) = result {
+                    let handle = peer.exit_handle();
+                    drop(peer);
+                    handle.wait(Duration::from_secs(2));
                 }
             }
             drop(guard);

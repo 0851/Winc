@@ -86,7 +86,7 @@ struct Link {
     output: Mutex<Option<BufWriter<Box<dyn Write + Send>>>>,
     waiting: Mutex<Waiting>,
     queued: std::sync::OnceLock<mpsc::SyncSender<session::Pending>>,
-    search_path: std::sync::OnceLock<String>,
+    login_env: std::sync::OnceLock<Vec<(String, String)>>,
     /// 承载连接的子进程；连接建立在其他字节流上时（见 [`Connection::over`]）没有。
     child: Mutex<Option<Child>>,
     /// 本程序是否已开始断开（见 [`Connection::shutdown`]）：此后连接的结束不算意外中断。
@@ -430,7 +430,7 @@ impl Connection {
             output: Mutex::new(Some(BufWriter::new(Box::new(output)))),
             waiting: Mutex::default(),
             queued: Default::default(),
-            search_path: Default::default(),
+            login_env: Default::default(),
             child: Mutex::new(child),
             shutting: AtomicBool::new(false),
             sent: AtomicU64::new(0),

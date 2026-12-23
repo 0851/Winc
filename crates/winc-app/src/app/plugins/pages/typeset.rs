@@ -287,18 +287,21 @@ impl Typeset {
         let mut source = String::new();
         let mut starts = Vec::new();
         let mut controls = Vec::new();
-        let mut append = |source: &mut String, inline: &mut Inline, base: usize, multiline| {
-            if inline.text.chars().any(char::is_control) {
-                let shown = plain(&inline.text, MAX_CELL_TEXT, multiline);
-                super::record_controls(&mut controls, source.len(), &inline.text, &shown);
-                inline.text = shown;
-                if let Some(run) = inline.runs.first_mut() {
-                    run.end = inline.text.len();
+        let mut append =
+            |source: &mut String, inline: &mut Inline, base: usize, multiline| {
+                if inline.text.chars().any(|c| {
+                    c.is_control() || crate::app::plugins::code::messages::is_bidi_control(c)
+                }) {
+                    let shown = plain(&inline.text, MAX_CELL_TEXT, multiline);
+                    super::record_controls(&mut controls, source.len(), &inline.text, &shown);
+                    inline.text = shown;
+                    if let Some(run) = inline.runs.first_mut() {
+                        run.end = inline.text.len();
+                    }
                 }
-            }
-            inline.map_verbatim(source.len() - base);
-            source.push_str(&inline.text);
-        };
+                inline.map_verbatim(source.len() - base);
+                source.push_str(&inline.text);
+            };
         for block in &mut blocks {
             if !source.is_empty() {
                 source.push('\n');
@@ -483,4 +486,31 @@ fn table_blocks(spec: &TableSpec, strict: bool) -> Option<(Vec<Block>, usize)> {
     }
     blocks.push(Block::Table(aligns, rows, !head.is_empty()));
     Some((blocks, kept * cols))
+}
+
+/// 记录被空格或换行替代的字符，复制时还原（跳过已剥离的双向控制符）。
+pub(in crate::app::plugins) fn record_controls(
+    out: &mut Vec<(u32, char)>,
+    base: usize,
+    source: &str,
+    piece: &str,
+) {
+    if !source.starts_with(piece) {
+        let mut raw = source.chars().peekable();
+        for (at, shown) in piece.char_indices() {
+            let c = loop {
+                let Some(c) = raw.next() else { return };
+                if !crate::app::plugins::code::messages::is_bidi_control(c) {
+                    break c;
+                }
+            };
+            if c != shown {
+                let pos = (base + at) as u32;
+                out.push((pos, c));
+                if c == '\r' && shown == '\n' && raw.next_if_eq(&'\n').is_some() {
+                    out.push((pos, '\n'));
+                }
+            }
+        }
+    }
 }

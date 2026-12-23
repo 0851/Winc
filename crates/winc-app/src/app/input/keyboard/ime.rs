@@ -111,8 +111,8 @@ impl App {
         if matches!(ime, Ime::Disabled) {
             self.ime.reset_session();
         }
-        // 窗口内的提示框拦截按键时，输入法的文字同样不交给它下面的编辑区和输入框。
-        if self.overlays.alert.is_some() {
+        // 窗口内的提示框或图标选择弹窗拦截按键时，输入法的文字同样不交给它下面的编辑区和输入框。
+        if self.overlays.alert.is_some() || self.overlays.project_icon_dialog.is_some() {
             return;
         }
         if self.focus == Focus::Editor
@@ -210,6 +210,7 @@ impl App {
     #[cfg(target_os = "macos")]
     pub(in crate::app) fn insert_native_text(&mut self, text: String) {
         if self.overlays.alert.is_some()
+            || self.overlays.project_icon_dialog.is_some()
             || (self.focus == Focus::Editor && self.preview_has_focus())
             || !self.takes_text()
         {
@@ -302,8 +303,8 @@ impl App {
     /// Vim 模式下只有插入模式可以输入文字：其余模式停用输入法，按键以字符送达。查找对话框处于
     /// 普通模式时同样如此。
     pub(in crate::app) fn takes_text(&self) -> bool {
-        // 提示框接管按键，底下的输入位置保留到关闭后再恢复。
-        if self.overlays.alert.is_some() {
+        // 提示框或图标选择弹窗接管按键，底下的输入位置保留到关闭后再恢复。
+        if self.overlays.alert.is_some() || self.overlays.project_icon_dialog.is_some() {
             return false;
         }
         if !self.settings.open && !self.overlays.has_dialog() && self.table_filter_open() {
@@ -417,6 +418,8 @@ impl App {
         if reset_active && let Some(window) = &self.window.handle {
             window.set_ime_allowed(false);
             window.set_ime_allowed(true);
+            #[cfg(windows)]
+            crate::windows::reactivate_ime_context(window);
             self.ime.last_area = None;
         } else if self.ime.allowed != Some(allowed)
             && let Some(window) = &self.window.handle

@@ -38,13 +38,16 @@ impl Session {
         self.connection.host()
     }
 
-    /// 首次查询成功后，在本连接内复用程序查找路径。
-    pub fn search_path(&self, query: impl FnOnce() -> Option<String>) -> Option<&str> {
-        let path = &self.connection.link.search_path;
-        if path.get().is_none() {
-            let _ = path.set(query()?);
+    /// 首次查询成功后，在本连接内复用登录 shell 环境变量。
+    pub fn login_env(
+        &self,
+        query: impl FnOnce() -> Option<Vec<(String, String)>>,
+    ) -> Option<&[(String, String)]> {
+        let env = &self.connection.link.login_env;
+        if env.get().is_none() {
+            let _ = env.set(query()?);
         }
-        path.get().map(String::as_str)
+        env.get().map(Vec::as_slice)
     }
 
     fn submit(
@@ -118,6 +121,75 @@ impl Session {
             u64::from_le_bytes(bytes)
                 .saturating_add(left.as_nanos().try_into().unwrap_or(u64::MAX)),
         )
+    }
+
+    fn query_path(
+        &self,
+        request: u8,
+        path: &Path,
+        deadline: Instant,
+        cancelled: &dyn Fn() -> bool,
+    ) -> io::Result<Vec<u8>> {
+        let at = crate::locate(path)
+            .filter(|at| at.target == self.target)
+            .ok_or(io::ErrorKind::PermissionDenied)?;
+        let (id, replies) = self.submit(
+            request,
+            Writer::default().bytes(&at.path).finish(),
+            deadline,
+            cancelled,
+        )?;
+        let result = receive(&replies, deadline, cancelled).and_then(finish);
+        if result.is_err() && self.connection.link.forget(id) {
+            self.connection.link.cancel(id);
+        }
+        result
+    }
+
+    /// 在指定连接上读取远端路径的文件信息，响应时限与取消。
+    ///
+    /// # Errors
+    ///
+    /// 路径不属于本连接、传输失败、超时或请求已取消时返回错误。
+    pub fn metadata(
+        &self,
+        path: &Path,
+        follow: bool,
+        deadline: Instant,
+        cancelled: &dyn Fn() -> bool,
+    ) -> io::Result<Metadata> {
+        let request = if follow {
+            kind::METADATA
+        } else {
+            kind::SYMLINK_METADATA
+        };
+        let reply = self.query_path(request, path, deadline, cancelled)?;
+        let mut reply = Reader::new(&reply);
+        let metadata = wire::read_metadata(&mut reply)?;
+        reply.finish()?;
+        Ok(metadata)
+    }
+
+    /// 在指定连接上读取远端符号链接的目标，响应时限与取消。
+    ///
+    /// # Errors
+    ///
+    /// 路径不属于本连接、传输失败、超时或请求已取消时返回错误。
+    pub fn read_link(
+        &self,
+        path: &Path,
+        deadline: Instant,
+        cancelled: &dyn Fn() -> bool,
+    ) -> io::Result<PathBuf> {
+        let reply = self.query_path(kind::READ_LINK, path, deadline, cancelled)?;
+        let mut reply = Reader::new(&reply);
+        let target = reply.bytes()?.to_vec();
+        reply.finish()?;
+        #[cfg(unix)]
+        let target: std::ffi::OsString = std::os::unix::ffi::OsStringExt::from_vec(target);
+        #[cfg(not(unix))]
+        let target = String::from_utf8_lossy(&target).into_owned();
+        Ok(PathBuf::from(target))
     }
 
     fn query_file_meta(

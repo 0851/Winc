@@ -993,6 +993,12 @@ impl App {
         });
     }
 
+    /// 同步另一窗口的插件授权与视图开关，并作废先于本次同步发出的旧回读请求。
+    pub(crate) fn adopt_plugin_approvals(&mut self, source: &State) {
+        self.store.state_requests += 1;
+        self.state.adopt_plugin_approvals(source);
+    }
+
     /// 后台读写完了状态文件：内存中的状态换成文件里的，其中有其他 winc 进程写入的内容。
     ///
     /// 之后又提交过读写时不换：文件里还没有那些修改，等最后一次的结果。
@@ -1192,9 +1198,29 @@ pub(in crate::app) type PreparedTabs = Arc<Mutex<Vec<(PathBuf, Option<Session>, 
 struct SessionTabs {
     tabs: Vec<winc_config::Tab>,
     active: Option<usize>,
-    /// 各文档对应 `tabs` 中的位置。
+    /// 各个文档对应 `tabs` 中的位置。
     slots: Vec<(DocumentId, usize)>,
     languages: Vec<(PathBuf, String)>,
     encodings: Vec<(PathBuf, String)>,
     pages: Vec<winc_config::PageTab>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn adopt_plugin_approvals_copies_file_pages_off_and_ignores_stale_reload() {
+        let mut app = App::for_test(winc_editor::Editor::default(), Config::default());
+        let stale = app.state.clone();
+        let stale_req = app.store.state_requests;
+
+        let mut source = app.state.clone();
+        source.set_file_page_on("acme.csv", "grid", false);
+        app.adopt_plugin_approvals(&source);
+        assert!(!app.state.file_page_on("acme.csv", "grid"));
+
+        app.state_stored(stale_req, stale, None);
+        assert!(!app.state.file_page_on("acme.csv", "grid"));
+    }
 }

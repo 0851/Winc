@@ -1314,13 +1314,22 @@ impl App {
                         .unwrap_or_else(|| id.clone());
                     let approval = PluginApproval {
                         id: id.clone(),
-                        folder,
+                        folder: folder.clone(),
                         development: false,
                         version,
                         permissions,
                         change: None,
                     };
-                    self.notify_plugin_permissions(&name, approval, pending);
+                    if self.approval_at(&folder).as_ref() == Some(&approval) {
+                        self.notify_plugin_permissions(&name, approval, pending);
+                    } else if let Some(plugins) = self.plugins.as_mut()
+                        && !plugins
+                            .deferred_permission_prompts
+                            .iter()
+                            .any(|(f, _)| f == &folder)
+                    {
+                        plugins.deferred_permission_prompts.push((folder, id));
+                    }
                 }
                 self.refresh_community_view();
                 self.request_redraw();

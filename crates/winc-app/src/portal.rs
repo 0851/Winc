@@ -101,9 +101,10 @@ pub fn choose_many(
     choose: Choose<'_>,
     multiple: bool,
     title: &str,
+    parent_window: String,
     done: impl FnOnce(Result<Vec<PathBuf>, Option<String>>) + Send + 'static,
 ) {
-    let mut request = Request::from(choose, title, String::new());
+    let mut request = Request::from(choose, title, parent_window);
     request.multiple = multiple;
     std::thread::spawn(move || done(request.run()));
 }

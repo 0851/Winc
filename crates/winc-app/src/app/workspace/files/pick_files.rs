@@ -36,8 +36,11 @@ impl App {
 
         #[cfg(all(unix, not(target_os = "macos")))]
         {
-            use crate::portal::Choose;
+            use crate::portal::{Choose, ParentWindow};
 
+            if self.window.file_dialog.is_some() {
+                return false;
+            }
             let filter = (!extensions.is_empty())
                 .then_some((t!("settings-plugin-input-filter"), extensions.as_slice()));
             let choose = Choose::Open {
@@ -49,8 +52,10 @@ impl App {
                 "" => t!("settings-plugin-input-choose-file").to_owned(),
                 title => title.to_owned(),
             };
+            let (parent_handle, guard) = ParentWindow::prepare(self.window.handle.as_deref());
+            self.window.file_dialog = Some(guard);
             let (multiple, sent) = (ask.multiple, ask.clone());
-            crate::portal::choose_many(choose, multiple, &title, move |result| {
+            crate::portal::choose_many(choose, multiple, &title, parent_handle, move |result| {
                 let event = UserEvent::PluginFiles(Box::new(sent), result);
                 let _ = proxy.send_event(event);
             });
@@ -111,6 +116,10 @@ impl App {
         result: Result<Vec<PathBuf>, Option<String>>,
     ) {
         // Windows 上在界面线程兜底恢复窗口可用态和前台焦点（含取消关闭弹窗的情形）。
+        #[cfg(all(unix, not(target_os = "macos")))]
+        {
+            self.window.file_dialog = None;
+        }
         #[cfg(windows)]
         if let Some(window) = self.window.handle.as_deref() {
             crate::windows::restore_after_file_dialog(window);

@@ -148,14 +148,17 @@ pub(super) fn connection_changed(target: &Target, link: Link) -> String {
 impl CodeProcesses {
     /// 变更基线只属于当前工作区。即使进程已经退出，切换目录时也要释放。
     fn set_workspace(&mut self, root: Option<&Path>) {
-        if self.workspace.as_deref() != root {
+        let changed = self.workspace.as_deref() != root;
+        if changed {
             self.workspace = root.map(Path::to_path_buf);
             if !self.changes.is_empty() {
                 let changes = std::mem::take(&mut self.changes);
                 winc_editor::background::spawn(move || drop(changes));
             }
         }
-        self.source.change(root);
+        if changed || self.source.0.is_none() {
+            self.source.change(root);
+        }
     }
 
     /// 首次启动时由初始化消息传递当前工作区。
@@ -249,12 +252,20 @@ mod tests {
         let ws1 = Path::new("/ws1");
         let ws2 = Path::new("/ws2");
         let mut old = Process::new(Instant::now());
-        old.phase = Phase::Exiting(Instant::now());
+        old.phase = Phase::Running;
         code.begin(Some(ws1), "acme.old", old);
-        assert_eq!(code.workspace.as_deref(), Some(ws1));
+        let receipt = code.source.capture();
+        code.running.get_mut("acme.old").unwrap().phase = Phase::Draining;
 
-        let next = Process::new(Instant::now());
-        code.begin(Some(ws2), "acme.new", next);
+        // Same workspace keeps existing Draining receipt valid.
+        code.begin(Some(ws1), "acme.same", Process::new(Instant::now()));
+        assert_eq!(code.workspace.as_deref(), Some(ws1));
+        assert!(receipt.workspace_valid());
+
+        // Switching workspace revokes prior receipt and updates workspace.
+        code.running.get_mut("acme.same").unwrap().phase = Phase::Exiting(Instant::now());
+        code.begin(Some(ws2), "acme.new", Process::new(Instant::now()));
         assert_eq!(code.workspace.as_deref(), Some(ws2));
+        assert!(!receipt.workspace_valid());
     }
 }

@@ -514,6 +514,9 @@ impl App {
         {
             self.page_interaction(Some(doc));
             if !matches!(target, Target::Scrollbar(..)) {
+                if self.overlays.picker.open || self.panels.name_input.is_some() {
+                    self.settle_outside_press();
+                }
                 if self.press_page_text(doc) {
                     self.report_page_focus();
                     return;

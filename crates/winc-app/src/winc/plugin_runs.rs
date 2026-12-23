@@ -43,8 +43,7 @@ impl Winc {
         {
             for slot in &mut self.windows {
                 if Some(slot.key) != from {
-                    slot.app.state.adopt_plugin_approvals(&source);
-                    slot.app.reload_state();
+                    slot.app.adopt_plugin_approvals(&source);
                     slot.app.refresh_plugins();
                     slot.app.request_redraw();
                 }
@@ -71,6 +70,7 @@ impl Winc {
             };
             winc_editor::background::spawn_blocking(move || {
                 let deadline = Instant::now() + std::time::Duration::from_secs(2);
+                crate::app::plugins::code::wait_plugin_launches(&plugin, deadline);
                 for handle in handles {
                     let left = deadline.saturating_duration_since(Instant::now());
                     if !left.is_zero() {

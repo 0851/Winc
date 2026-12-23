@@ -11,7 +11,7 @@ use super::save_commands::SaveRunKey;
 use super::*;
 
 mod open;
-pub(super) use open::remote_contained;
+pub(super) use open::remote_contained_with;
 
 /// `output` 为 `notify` 或 `popup` 的命令成功时显示的输出长度上限（4 KiB，与失败时相同）。
 const NOTIFY_TAIL: usize = 4096;

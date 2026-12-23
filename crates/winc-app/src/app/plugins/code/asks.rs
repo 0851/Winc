@@ -296,6 +296,7 @@ impl App {
                         .and_then(|doc| self.plugin_page(doc))
                         .is_some_and(|p| p.plugin == plugin)))
             || overlays.alert.is_some()
+            || overlays.project_icon_dialog.is_some()
             || overlays.picker.open
             || overlays.plugin_input.is_some()
             || overlays.form_dialog.is_some()

@@ -12,7 +12,7 @@ pub struct PermissionPrompt {
 }
 
 impl App {
-    fn approval_at(&self, path: &Path) -> Option<PluginApproval> {
+    pub(super) fn approval_at(&self, path: &Path) -> Option<PluginApproval> {
         self.plugin_in(path)?.approval()
     }
 

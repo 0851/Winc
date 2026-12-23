@@ -283,14 +283,14 @@ impl Document {
         }
     }
 
-    /// 文档路径改变时同步活动订阅，覆盖连续的目录移动。
-    pub(super) fn move_subscriptions(&mut self, path: &Path) {
+    /// 文档路径改变时同步活动订阅，覆盖连续的目录移动（`None` 退回未命名文档）。
+    pub(super) fn move_subscriptions(&mut self, path: Option<&Path>) {
         let Some(lsp) = &mut self.lsp else { return };
         for link in &mut lsp.links {
             if let Some(sub) = &mut link.owner
                 && sub.owner.strong_count() != 0
             {
-                **sub = Subscription::new(sub.owner.clone(), Some(path));
+                **sub = Subscription::new(sub.owner.clone(), path);
             }
         }
     }

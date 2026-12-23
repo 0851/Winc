@@ -62,6 +62,9 @@ impl App {
     }
 
     fn open_with_pages(&self, raw: &Path, file: &Path) -> Vec<(String, String, String)> {
+        if self.is_protected_config_or_manifest(raw) || self.is_protected_config_or_manifest(file) {
+            return Vec::new();
+        }
         self.file_pages_for(file)
             .into_iter()
             .filter(|(plugin, _, _)| !self.blocks_workspace_escape(plugin, raw, file))
@@ -201,6 +204,12 @@ impl App {
         let Some((raw, file, shown)) = self.open_with_file(target) else {
             return;
         };
+        if index > 0
+            && (self.is_protected_config_or_manifest(&raw)
+                || self.is_protected_config_or_manifest(&file))
+        {
+            return;
+        }
         let old = match target {
             MenuTarget::Tab(id) => Some(*id),
             _ => None,

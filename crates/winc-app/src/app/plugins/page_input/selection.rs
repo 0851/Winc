@@ -367,3 +367,63 @@ impl App {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::plugins::code::messages;
+    use crate::app::plugins::pages::{Cell, RichText, Span, SpanStyle, TableSpec, Typeset};
+
+    #[test]
+    fn stripped_bidi_controls_do_not_corrupt_copy_or_leak_from_tables() {
+        for (raw, multiline, shown_expected, copied_expected) in [
+            ("\u{202E}hello", false, "hello", "hello"),
+            ("\u{200E}中文\t测试", false, "中文 测试", "中文\t测试"),
+            ("a\r\u{200E}\nb\t", true, "a\n\nb ", "a\r\nb\t"),
+            ("a\r\nb\t", false, "a  b ", "a\r\nb\t"),
+        ] {
+            let shown = messages::plain(raw, 64, multiline);
+            assert_eq!(shown, shown_expected);
+            let mut controls = Vec::new();
+            super::super::pages::record_controls(&mut controls, 0, raw, &shown);
+            let node = PageNode::new(
+                None,
+                NodeKind::Rich(RichText {
+                    text: shown.clone(),
+                    controls,
+                    spans: vec![Span {
+                        end: shown.len(),
+                        style: SpanStyle::default(),
+                    }],
+                    mono: false,
+                    muted: false,
+                    tone: None,
+                }),
+            );
+            let sel = PageSelection {
+                target: TextTarget::new(&node, &[0]).unwrap(),
+                anchor: 0,
+                head: shown.len(),
+                route: Vec::new(),
+            };
+            assert_eq!(sel.copy(&node).as_deref(), Some(copied_expected));
+        }
+
+        let spec = TableSpec {
+            caption: "\u{202E}Title".into(),
+            head: vec![],
+            body: vec![vec![Cell {
+                text: "\u{200E}中文\u{2067}!".into(),
+                colspan: 1,
+                rowspan: 1,
+                align: winc_preview::markdown::Align::None,
+                header: false,
+            }]],
+        };
+        let table = Typeset::table(&spec, true, messages::plain).unwrap();
+        let source = table.source.as_deref().unwrap();
+        assert!(!source.contains('\u{202E}'));
+        assert!(!source.contains('\u{200E}'));
+        assert!(!source.contains('\u{2067}'));
+    }
+}

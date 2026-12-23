@@ -323,7 +323,7 @@ fn request_inner(
         curl.arg("--compressed");
     }
     let streaming = compressed || on_progress.is_some();
-    let (output, wget) = match run_command(&mut curl, limit, streaming, &mut on_progress) {
+    let (output, wget) = match run_command(&mut curl, limit, &mut on_progress) {
         Err(e) if e.kind() == io::ErrorKind::NotFound && !https_only => {
             let mut wget = wget();
             wget.args(["-q", "-T", &timeout.to_string(), "-O", "-"]);
@@ -334,16 +334,13 @@ fn request_inner(
             wget.args(headers.iter().map(|header| format!("--header={header}")))
                 .arg(url)
                 .stdin(Stdio::null());
-            (
-                run_command(&mut wget, limit, streaming, &mut on_progress),
-                true,
-            )
+            (run_command(&mut wget, limit, &mut on_progress), true)
         }
         output => (output, false),
     };
     let output = output.map_err(|e| Failure::Other(e.to_string()))?;
     if limit.is_some_and(|limit| output.stdout.len() as u64 > limit)
-        || (compressed && !wget && output.status.code() == Some(63))
+        || (limit.is_some() && !wget && output.status.code() == Some(63))
     {
         return Err(Failure::Invalid);
     }
@@ -356,7 +353,6 @@ fn request_inner(
 fn run_command(
     cmd: &mut Command,
     limit: Option<u64>,
-    _streaming: bool,
     on_progress: &mut Option<&mut dyn FnMut(u8)>,
 ) -> io::Result<Output> {
     match limit {

@@ -385,6 +385,7 @@ impl App {
         if self.overlays.form_dialog.is_some() {
             self.close_form_dialog();
         }
+        self.overlays.project_icon_dialog = None;
         let back = match self.focus {
             focus @ (Focus::Editor
             | Focus::Tree

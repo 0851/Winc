@@ -41,7 +41,7 @@ impl Opened {
     ) -> Self {
         let mtime = metadata.modified;
         let len = metadata.len;
-        let content = content(
+        let content = match content(
             path,
             false,
             || mtime,
@@ -66,7 +66,12 @@ impl Opened {
                 };
                 Ok(unicode_escapes(loaded, path, Encoding::Utf8))
             },
-        );
+        ) {
+            OpenedContent::Text(Err(OpenError::Binary(size))) => {
+                OpenedContent::Binary { size, mtime }
+            }
+            content => content,
+        };
         Self {
             content,
             config: editorconfig::scoped(path, access),

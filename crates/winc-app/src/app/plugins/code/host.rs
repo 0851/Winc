@@ -800,13 +800,15 @@ fn output_text(head: &winc_editor::shell::Head) -> Json {
     Json::String(String::from_utf8_lossy(&head.bytes).into_owned())
 }
 
-/// 在工作线程上校验远端 `dir` 位于远端 `root` 内（复用 `remote_contained` 并响应取消与超时）。
+/// 在工作线程上校验远端 `dir` 位于远端 `root` 内（绑定 `session`，响应取消与超时）。
 fn check_remote_dir(
     root: &Path,
     dir: &Path,
+    session: Option<&Session>,
     cancel: &Cancel,
     deadline: Instant,
 ) -> Result<PathBuf, Failure> {
+    let session = session.ok_or_else(lost)?;
     let base = winc_backend::locate(root).ok_or_else(denied)?;
     let at = winc_backend::locate(dir)
         .filter(|at| at.target == base.target)
@@ -822,15 +824,26 @@ fn check_remote_dir(
             .and_then(|s| s.strip_prefix('/'))
             .ok_or_else(denied)?
     };
-    let resolved = super::super::background::remote_contained(root, root_str, relative, &|| {
-        if cancel.is_cancelled() {
-            return Err(std::io::ErrorKind::Interrupted.into());
-        }
-        if Instant::now() >= deadline {
-            return Err(std::io::ErrorKind::TimedOut.into());
-        }
-        Ok(())
-    })
+    let is_cancelled = || cancel.is_cancelled();
+    let resolved = super::super::background::remote_contained_with(
+        root,
+        root_str,
+        relative,
+        &|| {
+            if !session.current() {
+                return Err(std::io::ErrorKind::NotConnected.into());
+            }
+            if cancel.is_cancelled() {
+                return Err(std::io::ErrorKind::Interrupted.into());
+            }
+            if Instant::now() >= deadline {
+                return Err(std::io::ErrorKind::TimedOut.into());
+            }
+            Ok(())
+        },
+        |p| session.metadata(p, false, deadline, &is_cancelled),
+        |p| session.read_link(p, deadline, &is_cancelled),
+    )
     .map_err(|e| {
         if e.kind() == std::io::ErrorKind::PermissionDenied {
             denied()
@@ -838,7 +851,8 @@ fn check_remote_dir(
             io_failure(dir, &e)
         }
     })?;
-    if !fs::metadata(&resolved)
+    if !session
+        .metadata(&resolved, true, deadline, &is_cancelled)
         .map_err(|e| io_failure(&resolved, &e))?
         .is_dir()
     {
@@ -871,9 +885,10 @@ fn run_program(
             }
             (Some(real_dir), None)
         }
-        (Some(root), Place::Remote(dir)) => {
-            (None, Some(check_remote_dir(root, dir, cancel, deadline)?))
-        }
+        (Some(root), Place::Remote(dir)) => (
+            None,
+            Some(check_remote_dir(root, dir, session, cancel, deadline)?),
+        ),
         _ => (None, None),
     };
     let RunRequest { argv, stdin, .. } = request;

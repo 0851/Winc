@@ -42,6 +42,9 @@ impl App {
             return;
         };
         self.update_state(move |state| state.set_file_page_on(&line.plugin, &line.page, on));
+        self.link
+            .shared
+            .request(crate::winc::Request::PluginGrantsChanged(self.link.key));
         self.refresh_plugins();
         self.request_redraw();
     }
