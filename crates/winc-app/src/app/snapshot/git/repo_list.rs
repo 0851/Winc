@@ -298,20 +298,20 @@ fn multi_repo_push_only_pushes_checked_repositories() {
         .trim()
         .to_owned()
     };
-    let setup = |name: &str| -> Option<(PathBuf, PathBuf)> {
+    let setup = |name: &str| -> Option<(PathBuf, PathBuf, String)> {
         let repo = repo_at(&dir.join(name))?;
         let bare = remotes.join(format!("{name}.git"));
         git_in(&remotes, &["init", "--bare", bare.to_str().unwrap()]);
         git_in(&repo, &["remote", "add", "origin", bare.to_str().unwrap()]);
         let branch = git_out(&repo, &["branch", "--show-current"]);
         git_in(&repo, &["push", "-u", "origin", &branch]);
-        Some((repo, bare))
+        Some((repo, bare, format!("refs/heads/{branch}")))
     };
 
-    let Some((frontend, frontend_bare)) = setup("frontend") else {
+    let Some((frontend, frontend_bare, frontend_ref)) = setup("frontend") else {
         return;
     };
-    let Some((backend, backend_bare)) = setup("backend") else {
+    let Some((backend, backend_bare, backend_ref)) = setup("backend") else {
         return;
     };
 
@@ -323,7 +323,7 @@ fn multi_repo_push_only_pushes_checked_repositories() {
         git_in(repo, &["add", file]);
         git_in(repo, &["commit", "-m", msg]);
     }
-    let backend_remote_before = git_out(&backend_bare, &["rev-parse", "HEAD"]);
+    let backend_remote_before = git_out(&backend_bare, &["rev-parse", &backend_ref]);
 
     let Some(mut app) = open_shallow(&dir) else {
         return;
@@ -362,10 +362,10 @@ fn multi_repo_push_only_pushes_checked_repositories() {
 
     assert_eq!(
         git_out(&frontend, &["rev-parse", "HEAD"]),
-        git_out(&frontend_bare, &["rev-parse", "HEAD"])
+        git_out(&frontend_bare, &["rev-parse", &frontend_ref])
     );
     assert_eq!(
-        git_out(&backend_bare, &["rev-parse", "HEAD"]),
+        git_out(&backend_bare, &["rev-parse", &backend_ref]),
         backend_remote_before
     );
 
