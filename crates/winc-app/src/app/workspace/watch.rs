@@ -165,7 +165,7 @@ impl App {
         // 远端的监视随连接中断而结束：连接恢复后重新启动。
         let reachable = match winc_backend::locate(&root) {
             Some(at) => winc_backend::remote::is_connected(&at.target),
-            None => winc_editor::wsl::reachable(&root),
+            None => true,
         };
         if reachable {
             self.disk.watcher = None;
@@ -451,10 +451,8 @@ impl App {
             // 各文档的文件信息一次取回：远端路径由一次请求完成。
             let paths: Vec<&Path> = checks.iter().map(|(_, _, path)| path.as_path()).collect();
             let found = winc_backend::fs::metadata_many(&paths);
-            for ((id, ticket, path), metadata) in checks.iter().zip(found) {
-                let checked = metadata.map_err(|error| {
-                    winc_backend::fs::is_absent(&error) && winc_editor::wsl::reachable(path)
-                });
+            for ((id, ticket, _path), metadata) in checks.iter().zip(found) {
+                let checked = metadata.map_err(|error| winc_backend::fs::is_absent(&error));
                 let _ = sender.send((*id, *ticket, DiskBack::Checked(checked)));
             }
         });

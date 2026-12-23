@@ -351,12 +351,8 @@ impl App {
             let dispatched = crate::windows::run_file_dialog(move || {
                 // 最先构造 `DialogOwner`，确保即便后续准备目录阶段提前退出或 panic，也会经 `Drop` 恢复主窗口。
                 let owner = main.and_then(crate::windows::DialogOwner::new);
-                // 从发行版内用户的主目录开始，查不到时从根目录开始。查询可能要等发行版启动，
-                // 不在界面线程上进行。
                 if let Pick::WslFolder(distro) = &kind {
-                    let root = winc_editor::wsl::distro_root(distro);
-                    let home = winc_editor::wsl::home_dir(&root);
-                    dialog = dialog.set_directory(home.unwrap_or(root));
+                    dialog = dialog.set_directory(winc_editor::wsl::distro_root(distro));
                 }
                 if let Some(owner) = &owner {
                     dialog = dialog.set_parent(owner);

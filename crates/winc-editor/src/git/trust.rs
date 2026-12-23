@@ -355,7 +355,11 @@ impl Git {
             (common.or(dir), self.cached_config(root, cancel, files)?)
         };
         let hooks = common.map(|d| d.join("hooks"));
-        let home = crate::wsl::home_dir(root);
+        let home = if remote {
+            crate::remote_env::home_dir(root)
+        } else {
+            std::env::home_dir()
+        };
         let risks = Arc::new(parse_risks(
             &stdout,
             root,
@@ -390,14 +394,8 @@ impl Git {
                     .map(PathBuf::from)
             })
         };
-        let (home, xdg) = if crate::wsl::locate_here(root).is_some() {
-            (crate::wsl::home_dir(root)?, None)
-        } else {
-            (
-                env("HOME").or_else(|| crate::wsl::home_dir(root))?,
-                env("XDG_CONFIG_HOME"),
-            )
-        };
+        let home = env("HOME").or_else(std::env::home_dir)?;
+        let xdg = env("XDG_CONFIG_HOME");
         let xdg = xdg.unwrap_or_else(|| home.join(".config"));
         Some([
             config_file(common.join("config"))?,

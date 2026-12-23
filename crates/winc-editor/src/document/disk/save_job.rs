@@ -289,14 +289,12 @@ pub(in crate::document) fn write_atomic(
     private: bool,
     write: impl FnOnce(&mut dyn Write) -> io::Result<()>,
 ) -> io::Result<Metadata> {
-    let in_distro = crate::wsl::locate_here(path).is_some();
-    let keep_identity = |target: &Path, temp: &Path| crate::wsl::keep_identity(target, temp);
     let options = SaveOptions {
         bom,
         in_memory,
         private,
-        prefer_in_place: in_distro,
-        before_replace: in_distro.then_some(&keep_identity),
+        prefer_in_place: false,
+        before_replace: None,
     };
     match winc_backend::fs::save(path, &options, write) {
         Ok(written) => Ok(written),

@@ -294,7 +294,7 @@ impl App {
                 MenuCommand::GroupFolder(i, j) => self.open_group_folder(i, j),
                 MenuCommand::OpenWslFolder(i) => {
                     if let Some(distro) = crate::system::wsl_distributions().get(i) {
-                        self.pick(Pick::WslFolder(distro.clone()));
+                        self.browse_wsl_distro(distro.clone());
                     }
                 }
                 MenuCommand::RemoteConnect | MenuCommand::RemoteOther => self.open_remote_picker(),

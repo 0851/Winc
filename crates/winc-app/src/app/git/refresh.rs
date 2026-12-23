@@ -196,7 +196,11 @@ impl Refs {
                 stashes,
                 recent_branches,
                 worktrees,
-                home: winc_editor::wsl::home_dir(root),
+                home: if winc_backend::is_remote(root) {
+                    winc_editor::remote_env::home_dir(root)
+                } else {
+                    std::env::home_dir()
+                },
                 version,
                 history,
             }

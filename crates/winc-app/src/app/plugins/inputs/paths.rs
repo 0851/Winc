@@ -25,13 +25,10 @@ pub(crate) fn resolve_input_path(typed: &str, base: Option<&Path>) -> Option<(Pa
     if trimmed.is_empty() {
         return None;
     }
-    if let Some(base) = base {
-        if let Some(at) = winc_backend::locate(base) {
-            return resolve_remote_path(trimmed, &at);
-        }
-        if let Some(at) = winc_editor::wsl::locate_here(base) {
-            return resolve_wsl_path(trimmed, base, &at);
-        }
+    if let Some(base) = base
+        && let Some(at) = winc_backend::locate(base)
+    {
+        return resolve_remote_path(trimmed, &at);
     }
     let home = std::env::home_dir();
     let expanded = match home.as_deref().and_then(Path::to_str) {
@@ -150,30 +147,6 @@ fn resolve_remote_path(typed: &str, at: &winc_backend::Location) -> Option<(Path
     ))
 }
 
-fn resolve_wsl_path(
-    typed: &str,
-    base: &Path,
-    at: &winc_editor::wsl::Location,
-) -> Option<(PathBuf, String)> {
-    let native = if typed.starts_with('/') {
-        normalize_posix(typed)
-    } else {
-        normalize_posix(&format!("{}/{typed}", at.path.trim_end_matches('/')))
-    };
-    let mut unc = winc_editor::wsl::distro_root(&at.distro);
-    for segment in native
-        .trim_start_matches('/')
-        .split('/')
-        .filter(|s| !s.is_empty())
-    {
-        unc.push(segment);
-    }
-    if unc.as_os_str().is_empty() {
-        return Some((base.to_path_buf(), native));
-    }
-    Some((unc, native))
-}
-
 fn normalize_local(path: &Path) -> PathBuf {
     let mut out = PathBuf::new();
     for component in path.components() {
@@ -236,9 +209,6 @@ fn native_path(path: &Path) -> Option<String> {
             return winc_backend::host_path::windows_text(&at.path);
         }
         return String::from_utf8(at.path).ok();
-    }
-    if let Some(at) = winc_editor::wsl::locate_here(path) {
-        return Some(at.path);
     }
     path.to_str().map(str::to_owned)
 }

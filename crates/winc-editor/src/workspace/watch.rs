@@ -174,16 +174,6 @@ impl Watcher {
                 inner: Inner::Distro(helper.map_err(notify::Error::io)?),
             });
         }
-        if let Some(place) = crate::wsl::locate_here(root)
-            && let Some(helper) = crate::wsl::watch_helper()
-        {
-            let command = crate::wsl::watch_command(&place, &helper);
-            let notify = Arc::clone(&wake);
-            let to_local = move |path: &str| place.windows_path(path);
-            if let Ok(watcher) = Watcher::in_distro(root, command, to_local, move || notify()) {
-                return Ok(watcher);
-            }
-        }
         let pending = Arc::new(Mutex::new(Pending::default()));
         let shared = Arc::clone(&pending);
         let base = root.to_path_buf();
@@ -193,8 +183,8 @@ impl Watcher {
         let real = real.filter(|real| real != root);
         // 监视真实路径：不跟随链接时，监视链接本身收不到它指向的目录中的变化。
         let watched = real.clone().unwrap_or_else(|| root.to_path_buf());
-        let home = crate::wsl::home_dir(root);
-        let home = home.and_then(|home| winc_config::files::canonicalize(home).ok());
+        let home =
+            std::env::home_dir().and_then(|home| winc_config::files::canonicalize(home).ok());
         let wide = (real.as_deref()).is_some_and(|real| is_wide(root, real, home.as_deref()));
         let mode = match wide {
             true => RecursiveMode::NonRecursive,
@@ -239,6 +229,7 @@ impl Watcher {
     }
 
     /// 由 `command` 启动的监视程序监视 `root`；报告的路径经 `to_local` 转换为本机路径。
+    #[cfg(all(test, unix))]
     fn in_distro(
         root: &Path,
         command: std::process::Command,
@@ -262,11 +253,10 @@ impl Watcher {
 
     /// 变化通知是否可靠：为假时调用方应在窗口获得焦点时自行重新检查。
     ///
-    /// 经文件共享监视 WSL 发行版中的目录时通知不一定送达；发行版内的监视程序开始监视之前和退出之后
-    /// 都没有通知。
+    /// 远端监视程序开始监视之前和退出之后都没有通知。
     pub fn reliable(&self) -> bool {
         match &self.inner {
-            Inner::System(_) => crate::wsl::locate_here(&self.root).is_none(),
+            Inner::System(_) => true,
             Inner::Distro(helper) => helper.live(),
         }
     }
@@ -308,11 +298,14 @@ impl Watcher {
                 }
             }
             Inner::Distro(helper) => {
-                let linux = |dir: &Path| crate::wsl::locate_here(dir).map(|place| place.path);
-                if let Some(old) = old.as_deref().and_then(linux) {
+                let remote = |dir: &Path| {
+                    winc_backend::locate(dir)
+                        .map(|at| String::from_utf8_lossy(&at.path).into_owned())
+                };
+                if let Some(old) = old.as_deref().and_then(remote) {
                     helper.unwatch(&old);
                 }
-                if let Some(dir) = dir.and_then(linux) {
+                if let Some(dir) = dir.and_then(remote) {
                     helper.watch(&dir);
                 }
             }

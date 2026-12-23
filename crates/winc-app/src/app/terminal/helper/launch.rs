@@ -84,8 +84,7 @@ pub(in crate::app) fn terminal_path(root: &std::path::Path, path: PathBuf) -> Pa
     let bytes = os_bytes(path.as_os_str());
     match winc_backend::locate(root) {
         Some(at) if bytes.first() == Some(&b'/') => winc_backend::virtual_path(&at.target, &bytes),
-        Some(_) => path,
-        None => winc_editor::wsl::from_terminal(root, path),
+        _ => path,
     }
 }
 

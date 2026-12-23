@@ -219,12 +219,6 @@ pub const EXPAND_DIRS: usize = 1000;
 /// 递归展开最多查看的目录项数（个，取自调参）：放着大量文件的目录不拖慢界面。
 const EXPAND_ENTRIES: usize = 50_000;
 
-/// 返回 WSL 发行版 `place` 中名为 `name` 的目录显示的名称：发行版的根目录显示为 `/`。
-fn in_distro(name: &str, place: &crate::wsl::Location) -> String {
-    let name = if place.path == "/" { "/" } else { name };
-    format!("{name} [WSL: {}]", place.distro)
-}
-
 impl Workspace {
     /// 打开目录作为工作区，只读取顶层，返回就绪的文件树。
     ///
@@ -259,15 +253,12 @@ impl Workspace {
             || root.display().to_string(),
             |n| n.to_string_lossy().into_owned(),
         );
-        // 远端主机上和 WSL 发行版中的目录在名称后标出所在的位置：标题栏和状态栏上可以看出
-        // 不是本机的目录。
+        // 远端主机（含 SSH、WSL、Docker）上的目录在名称后标出所在的位置：标题栏和状态栏上
+        // 可以看出不是本机的目录。
         let name = match winc_backend::locate(&root) {
-            None => match crate::wsl::locate_here(&root) {
-                Some(place) => in_distro(&name, &place),
-                None => name,
-            },
-            Some(at) if at.path == b"/" => format!("/ [SSH: {}]", at.target.as_str()),
-            Some(at) => format!("{name} [SSH: {}]", at.target.as_str()),
+            None => name,
+            Some(at) if at.path == b"/" => format!("/ [{}]", at.target.badge()),
+            Some(at) => format!("{name} [{}]", at.target.badge()),
         };
 
         let mut workspace = Workspace {
