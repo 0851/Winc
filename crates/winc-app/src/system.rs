@@ -299,39 +299,11 @@ pub fn remove_many(paths: Vec<std::path::PathBuf>) -> Vec<(std::path::PathBuf, i
             })
             .collect();
     }
-    let mut outcomes: Vec<Option<io::Result<()>>> = (0..paths.len()).map(|_| None).collect();
-    // 每个发行版一组：（发行版名，[(原始下标, 发行版内路径)]）。
-    let mut wsl_groups: Vec<(String, Vec<(usize, String)>)> = Vec::new();
-    for (index, path) in paths.iter().enumerate() {
-        if !winc_backend::is_remote(path)
-            && let Some(place) = winc_editor::wsl::locate(path)
-        {
-            match wsl_groups
-                .iter_mut()
-                .find(|(distro, _)| distro.eq_ignore_ascii_case(&place.distro))
-            {
-                Some((_, group)) => group.push((index, place.path)),
-                None => wsl_groups.push((place.distro, vec![(index, place.path)])),
-            }
-        } else {
-            outcomes[index] = Some(winc_backend::fs::remove_all(path));
-        }
-    }
-    for (distro, group) in wsl_groups {
-        let linux_paths: Vec<String> = group.iter().map(|(_, p)| p.clone()).collect();
-        let batch = winc_editor::wsl::remove_entries(&distro, &linux_paths);
-        for ((index, _), result) in group.into_iter().zip(batch) {
-            outcomes[index] = Some(result);
-        }
-    }
     paths
         .into_iter()
-        .zip(outcomes)
-        .map(|(path, result)| {
-            (
-                path,
-                result.unwrap_or_else(|| Err(io::Error::other("missing remove result"))),
-            )
+        .map(|path| {
+            let result = winc_backend::fs::remove_all(&path);
+            (path, result)
         })
         .collect()
 }

@@ -316,7 +316,7 @@ impl Shell {
         root: &Path,
     ) -> Option<(PathBuf, Vec<String>)> {
         // 只在本机查找：远端和 WSL 项目目录的程序路径无法直接传给本机使用。
-        if winc_backend::is_remote(root) || crate::tools::wsl::locate_here(root).is_some() {
+        if winc_backend::is_remote(root) {
             return None;
         }
         for server in winc_lsp::auto_servers(language) {

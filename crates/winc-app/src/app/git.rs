@@ -151,7 +151,7 @@ struct Refs {
     /// 工作树列表；读取失败（`git` 版本过旧、超时）时为 `None`，保留此前的列表，
     /// 否则被占用的分支、窗口标题和新建工作树的存放位置都会出错。
     worktrees: Option<Vec<Worktree>>,
-    /// 仓库所在系统中用户的主目录（[`winc_editor::wsl::home_dir`]）。
+    /// 仓库所在系统中用户的主目录。
     home: Option<PathBuf>,
     /// 仓库所在系统中 `git` 的主、次版本号；读不出时为 `None`。
     version: Option<(u32, u32)>,

@@ -94,7 +94,7 @@ impl App {
             // 主目录按文件所在的主机取：远端的文件不受本机主目录的限制。
             let home = match winc_backend::is_remote(&path) {
                 true => winc_editor::remote_env::home_dir(&path),
-                false => winc_editor::wsl::home_dir(&path),
+                false => std::env::home_dir(),
             };
             let homes = home_spellings(home);
             let (root, fallback_root) =
@@ -223,8 +223,13 @@ impl App {
                     .iter()
                     .any(|f| f.server.as_ref().is_ok_and(vue::hosts_plugin))
             {
-                let server = vue::companion(&shell, &key.root, &key.program)
-                    .map(|key| key.configured(&settings, project_options.as_ref()));
+                let server = vue::companion(
+                    &shell,
+                    &key.root,
+                    &key.program,
+                    &settings,
+                    project_options.as_ref(),
+                );
                 servers.push(Found {
                     server,
                     vue: false,

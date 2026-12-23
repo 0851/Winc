@@ -160,7 +160,9 @@ impl FormKind {
             FormKind::Remote { editing } => Some(QuestionView::remote(editing.as_deref())),
             FormKind::Tag { at } => Some(QuestionView::new_tag(at)),
             FormKind::Connect => Some(QuestionView::connect()),
-            FormKind::ForwardPort(target) => Some(QuestionView::forward_port(target.as_str())),
+            FormKind::ForwardPort(target) => {
+                Some(QuestionView::forward_port(&target.display_name()))
+            }
             FormKind::GoToRevision => Some(QuestionView::go_to_revision()),
             FormKind::CompareRevision { commit } => Some(QuestionView::compare_revision(commit)),
             FormKind::AddRepository => Some(QuestionView::add_repository()),
@@ -788,7 +790,7 @@ impl App {
         // 所选目录与仓库不在同一系统中时不允许新建工作树：一侧的 `git` 无法使用另一侧的路径。
         let elsewhere = (dialog.folder.as_deref())
             .zip(self.git.root.as_deref())
-            .is_some_and(|(folder, root)| !winc_editor::wsl::same_system(root, folder));
+            .is_some_and(|(folder, root)| !winc_editor::host::same_host(root, folder));
         let creating = |plan: FormPlan| {
             if elsewhere {
                 FormPlan {

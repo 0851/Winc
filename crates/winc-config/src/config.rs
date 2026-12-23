@@ -239,6 +239,8 @@ pub struct Config {
     /// 编辑器的标签按文件名加宽、显示完整的文件名，默认为是，关闭后标签有最大宽度，过长的文件名
     /// 截短。
     pub full_tab_names: Option<bool>,
+    /// 在标签栏最左侧显示后退和前进按钮，默认为是。
+    pub tab_bar_navigation: Option<bool>,
     /// 双击编辑器的标签时关闭该标签，不再用于保留预览标签，默认为否。
     pub close_tab_on_double_click: Option<bool>,
     /// 单击当前标签时开始重命名其文件，默认为是，关闭后仍可在标签菜单中选择「重命名…」。
@@ -407,6 +409,8 @@ pub struct Config {
     /// 终端运行的程序和参数，以空白分隔（如 `wsl.exe -d Ubuntu`）。未设置时运行系统默认的 shell；
     /// 打开的目录位于 WSL 发行版中时进入对应的发行版。
     pub terminal_shell: Option<String>,
+    /// 列在本机 shell 菜单中的自定义 shell：名称和启动命令，命令写法同 `terminal_shell`。
+    pub terminal_shells: BTreeMap<String, String>,
     /// 没有打开目录时新终端的启动目录：绝对路径，或以 `~` 开头、相对于用户主目录的路径。未设置、
     /// 写法不符或目录不存在时从用户主目录启动。打开了目录时新终端从该目录启动。
     pub terminal_start_folder: Option<String>,

@@ -224,6 +224,11 @@ impl App {
         nav.reading = None;
     }
 
+    /// 是否有可后退（`forward` 为 `false`）或可前进的历史记录。
+    pub(crate) fn can_navigate_history(&self, forward: bool) -> bool {
+        self.can_log_navigate(forward) || self.jumps.navigation.can_go(forward)
+    }
+
     /// 后退或前进：日志标签中先在选过的提交之间移动，否则按位置历史移动。
     pub(in crate::app) fn navigate_history(&mut self, forward: bool) {
         if !self.log_navigate(forward) {

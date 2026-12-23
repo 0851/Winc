@@ -736,6 +736,7 @@ impl App {
         let owner = self.link.key;
         let mut elsewhere = std::collections::HashSet::new();
         let mut detached = Vec::new();
+        let mut hydrated = false;
         let probes = &self.lsp.probes;
         let policy = self.link.shared.lsp_policy(&self.state).borrow();
         let host = self.workspace_host();
@@ -830,11 +831,11 @@ impl App {
                 if let Some(text) = doc.attach_lsp(wake, caps.encoding, caps.sync.change) {
                     // 新接入的服务器同样要提供内联提示：作废按此前的服务器记下的请求。
                     self.lsp.inlays.forget(doc.id);
-                    hub.open(&key, (owner, doc.id), uri.clone(), language, text);
+                    let cached = hub.open(&key, (owner, doc.id), uri.clone(), language, text);
                     if caps.interactive.diagnostic.is_some() {
                         self.lsp.pull.opened(wake, doc.id, doc.revision);
                     }
-                    let sent = Sent {
+                    let mut sent = Sent {
                         uri,
                         server: wake,
                         version: 1,
@@ -845,6 +846,20 @@ impl App {
                         counts: (0, 0),
                         pulled: (0, 0),
                     };
+                    // 文档打开前服务器已缓存该文件的诊断且当前内容与磁盘一致时，立即回填，
+                    // 避免不重复推送 publishDiagnostics 的服务器打开后丢失波浪线与诊断计数。
+                    // 不写入 `diagnostic_version`，确保 `didOpen` 后服务器重新推送的版本不会被拒。
+                    if !doc.is_dirty()
+                        && let Some(diagnostics) = cached
+                        && doc.set_lsp_diagnostics(
+                            sent.server,
+                            sent.revision,
+                            diagnostics.items.clone(),
+                        )
+                    {
+                        sent.counts = counts(&diagnostics.items);
+                        hydrated = true;
+                    }
                     session.documents.insert(doc.id, sent);
                 }
             }
@@ -852,8 +867,11 @@ impl App {
         drop(hub);
         drop(policy);
         self.lsp.elsewhere = elsewhere;
-        if !detached.is_empty() {
+        if !detached.is_empty() || hydrated {
             self.lsp.bump_diagnostics();
+        }
+        if hydrated {
+            self.request_redraw();
         }
         for id in detached {
             self.forget_lsp_features(id);

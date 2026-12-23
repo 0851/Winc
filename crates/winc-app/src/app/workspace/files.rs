@@ -72,6 +72,8 @@ pub struct TabHit {
 pub struct TabBar {
     /// 当前窗格的预览标签，见 [`App::preview_index`]。
     pub(in crate::app) preview: Option<DocumentId>,
+    /// 标签栏最左端的「后退」「前进」按钮；在设置中关闭或标签栏过窄时为 `None`。
+    pub nav: Option<[Rect; 2]>,
     /// 标签的可见范围；放不下全部标签时，右侧为新建按钮和「⌄」留出位置。
     pub view: Rect,
     /// 新建按钮的矩形。
@@ -1405,10 +1407,7 @@ impl App {
             .as_ref()
             .is_some_and(winc_editor::Watcher::reliable);
         if !live {
-            // 发行版无法访问时目录都读不到，保留现有的文件树。
-            if self.editor.root().is_none_or(winc_editor::wsl::reachable) {
-                self.rescan_tree(|_| {});
-            }
+            self.rescan_tree(|_| {});
             self.overlays.picker.stale = true;
         }
 

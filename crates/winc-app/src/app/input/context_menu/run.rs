@@ -320,12 +320,12 @@ impl App {
                 MenuCommand::SaveProjectAs | MenuCommand::SaveProject => self.ask_save_project(),
                 MenuCommand::ChangeProjectIcon => self.pick(Pick::ProjectIcon),
                 MenuCommand::ResetProjectIcon => self.reset_project_icon(),
-                MenuCommand::OpenProject => self.pick(Pick::OpenProject),
+                MenuCommand::OpenProject => self.choose_remote_or_pick(Pick::OpenProject),
                 MenuCommand::OpenGroup(i) => self.open_group(i),
                 MenuCommand::GroupFolder(i, j) => self.open_group_folder(i, j),
                 MenuCommand::OpenWslFolder(i) => {
                     if let Some(distro) = crate::system::wsl_distributions().get(i) {
-                        self.pick(Pick::WslFolder(distro.clone()));
+                        self.browse_wsl_distro(distro.clone());
                     }
                 }
                 MenuCommand::RemoteConnect | MenuCommand::RemoteOther => self.open_remote_picker(),
@@ -523,8 +523,8 @@ impl App {
             MenuTarget::DefaultShell => match command {
                 MenuCommand::DefaultShell(None) => self.set_terminal_shell(None),
                 MenuCommand::DefaultShell(Some(i)) => {
-                    if let Some(shell) = self.terminal.shells.get(i) {
-                        self.set_terminal_shell(Some(shell.command.clone()));
+                    if let Some(shell) = self.local_shells().into_iter().nth(i) {
+                        self.set_terminal_shell(Some(shell.command));
                     }
                 }
                 MenuCommand::DefaultShellCustom => {
@@ -805,7 +805,7 @@ impl App {
             },
             MenuTarget::NewTabContext => match command {
                 MenuCommand::NewUntitled => self.new_file(),
-                MenuCommand::OpenFile => self.pick(crate::app::Pick::Open),
+                MenuCommand::OpenFile => self.choose_remote_or_pick(crate::app::Pick::Open),
                 MenuCommand::OpenFolder => self.choose_folder_to_open(),
                 MenuCommand::NewEditorTerminal => self.new_editor_terminal(None),
                 MenuCommand::OpenRecentFile(i) => {

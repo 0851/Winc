@@ -923,23 +923,31 @@ impl App {
             return;
         };
         let sort = |status: &Status| {
-            let (mut restore, mut added, mut trash) = (Vec::new(), Vec::new(), Vec::new());
+            let (mut restore, mut submodules, mut added, mut trash) =
+                (Vec::new(), Vec::new(), Vec::new(), Vec::new());
             for entry in status.entries.iter().filter(|e| paths.contains(&e.path)) {
                 if entry.untracked() {
                     trash.push(entry.path.clone());
                 } else if to == RollbackTo::Index {
-                    restore.push(entry.path.clone());
+                    if entry.is_submodule {
+                        submodules.push(entry.path.clone());
+                    } else {
+                        restore.push(entry.path.clone());
+                    }
                 } else if entry.staged == Some(winc_editor::git::Change::Added) {
                     added.push(entry.path.clone());
                     trash.push(entry.path.clone());
                 } else {
                     restore.push(entry.path.clone());
                     restore.extend(entry.from.clone());
+                    if entry.is_submodule {
+                        submodules.push(entry.path.clone());
+                    }
                 }
             }
-            (restore, added, trash)
+            (restore, submodules, added, trash)
         };
-        let Some((restore, added, trash)) = self.status_in(&root, sort) else {
+        let Some((restore, submodules, added, trash)) = self.status_in(&root, sort) else {
             return;
         };
         // 先等待本机正在进行的后台保存完成，避免回滚或移入废纸篓期间旧的保存晚一步把文件重新写出。
@@ -948,7 +956,8 @@ impl App {
         }
         let current = self.git.root.as_deref() == Some(root.as_path());
         let count = paths.len() + partial.len();
-        let only_trash = restore.is_empty() && added.is_empty() && partial.is_empty();
+        let only_trash =
+            restore.is_empty() && submodules.is_empty() && added.is_empty() && partial.is_empty();
         self.git.commit.busy |= current && !only_trash;
         // 未跟踪和新加入的文件在后台移到废纸篓（和文件树的删除同一个入口），远端主机上的直接删除。
         // git 在删完之后执行：工作区里仍有文件时 `git rm --cached` 可能拒绝移除新加入的文件。
@@ -966,27 +975,30 @@ impl App {
                 app.notify_delete_failed(&failed, |name, error| {
                     t!("git-rollback-file-failed", name = name, error = error)
                 });
-                app.rollback_in_git(root, to, restore, added, partial, count);
+                app.rollback_in_git(root, to, restore, submodules, added, partial, count);
             });
         } else {
-            self.rollback_in_git(root, to, restore, added, partial, count);
+            self.rollback_in_git(root, to, restore, submodules, added, partial, count);
         }
     }
 
     /// 在仓库 `root` 中把 `restore` 回滚到 `to`，把 `added` 从暂存区移除，把 `partial` 改为放弃
-    /// 勾上的改动之后的内容（见 [`App::rollback_files`]）。三者都为空时只提示完成并刷新状态。
+    /// 勾上的改动之后的内容（见 [`App::rollback_files`]）。普通文件与子模块分开处理，子模块的
+    /// 工作区最后用 `git submodule update` 更新。各项都为空时只提示完成并刷新状态。
     /// `count` 是回滚的文件数。
+    #[allow(clippy::too_many_arguments)]
     fn rollback_in_git(
         &mut self,
         root: PathBuf,
         to: RollbackTo,
         restore: Vec<PathBuf>,
+        submodules: Vec<PathBuf>,
         added: Vec<PathBuf>,
         partial: Vec<(PathBuf, Vec<Skip>)>,
         count: usize,
     ) {
         let current = self.git.root.as_deref() == Some(root.as_path());
-        if restore.is_empty() && added.is_empty() && partial.is_empty() {
+        if restore.is_empty() && submodules.is_empty() && added.is_empty() && partial.is_empty() {
             self.flash(t!("git-rollback-done", count = count));
             match current {
                 true => self.git_refresh(),
@@ -1003,6 +1015,7 @@ impl App {
                     RollbackTo::Head => git.rollback(&root, &restore, &added)?,
                     RollbackTo::Index => git.discard_unstaged(&root, &restore)?,
                 }
+                git.update_submodules(&root, &submodules)?;
                 for (path, skipped) in &partial {
                     let content = discarded_content(git, &root, path, skipped, indent_heuristic)?;
                     // 留下的改动只在这个文件里：写入中途失败时不能只剩部分内容。

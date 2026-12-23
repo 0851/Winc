@@ -13,6 +13,7 @@ fn commit(oid: &str, parent: Option<&str>, subject: &str) -> Commit {
         committed: 0,
         repository: None,
         local: String::new(),
+        committed_local: None,
         refs: Vec::new(),
         subject: subject.into(),
         links: None,

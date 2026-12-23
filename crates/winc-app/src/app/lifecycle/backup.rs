@@ -917,12 +917,11 @@ impl App {
             return None;
         }
         match &doc.path {
-            // 发行版暂时无法访问、文件在远端主机上时无法判断文件是否存在，保留标签。
+            // 文件在远端主机上时无法在界面线程判断是否存在，保留标签。
             Some(path)
                 if backed_up
                     || winc_backend::is_remote(path)
-                    || winc_backend::fs::is_file(path)
-                    || !winc_editor::wsl::reachable(path) =>
+                    || winc_backend::fs::is_file(path) =>
             {
                 Some(Tab::File(path.clone()))
             }

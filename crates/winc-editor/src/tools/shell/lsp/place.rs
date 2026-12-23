@@ -6,7 +6,6 @@
 
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 
 use winc_backend::host_path;
@@ -18,28 +17,23 @@ use super::{
     Error, ErrorKind, LspCheck, Resolved, Shell, VersionCheck, names_a_path, split_command,
     typescript,
 };
-use crate::tools::{remote_env, wsl};
+use crate::tools::remote_env;
 
 /// 语言服务器所在的主机。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LspPlace {
     /// 本机。
     Local,
-    /// WSL 发行版中的位置。
-    Wsl(wsl::Location),
-    /// 经连接的远端主机上的位置。
+    /// 经连接的远端主机上的位置（SSH、Docker 或 WSL）。
     Remote(winc_backend::Location),
 }
 
 impl LspPlace {
     /// 返回路径 `path` 所在的主机。
     pub fn of(path: &Path) -> Self {
-        if let Some(at) = winc_backend::locate(path) {
-            Self::Remote(at)
-        } else if let Some(at) = wsl::locate_here(path) {
-            Self::Wsl(at)
-        } else {
-            Self::Local
+        match winc_backend::locate(path) {
+            Some(at) => Self::Remote(at),
+            None => Self::Local,
         }
     }
 
@@ -61,15 +55,6 @@ impl LspPlace {
                 names_a_path(&name, cfg!(windows)),
                 Path::new(&name).is_absolute(),
             ),
-            Self::Wsl(at) => {
-                let tool = wsl::locate_here(Path::new(&name));
-                if let Some(tool) = tool.filter(|tool| tool.distro.eq_ignore_ascii_case(&at.distro))
-                {
-                    return Some(tool.path);
-                }
-                let absolute = name.starts_with('/') || name.starts_with("~/");
-                (names_a_path(&name, cfg!(windows)), absolute)
-            }
             Self::Remote(at) => {
                 let windows = remote_env::on_windows(&at.target);
                 let absolute = name.starts_with('/')
@@ -89,10 +74,6 @@ impl LspPlace {
     fn home(&self, root: &Path) -> Option<PathBuf> {
         match self {
             Self::Local => super::local_home(),
-            Self::Wsl(_) => {
-                let home = wsl::home_dir(root)?;
-                wsl::locate_here(&home).map(|at| PathBuf::from(at.path))
-            }
             Self::Remote(_) => {
                 let home = winc_backend::locate(&remote_env::home_dir(root)?)?;
                 String::from_utf8(home.path).ok().map(PathBuf::from)
@@ -100,11 +81,10 @@ impl LspPlace {
         }
     }
 
-    /// 返回该位置在所在主机上的写法：本机为路径本身，发行版和远端为以 `/` 开头的路径。
+    /// 返回该位置在所在主机上的写法：本机为路径本身，远端为以 `/` 开头的路径。
     fn native(&self, path: &Path) -> Vec<u8> {
         match self {
             Self::Local => path.as_os_str().as_encoded_bytes().to_vec(),
-            Self::Wsl(at) => at.path.as_bytes().to_vec(),
             Self::Remote(at) => at.path.clone(),
         }
     }
@@ -122,10 +102,6 @@ pub fn lsp_uri(path: &Path) -> Option<String> {
 pub fn lsp_path(root: &Path, uri: &str) -> Option<PathBuf> {
     match LspPlace::of(root) {
         LspPlace::Local => winc_lsp::file_path(uri),
-        LspPlace::Wsl(at) => {
-            let path = String::from_utf8(winc_lsp::uri_path(uri)?).ok()?;
-            Some(wsl::from_distro(&at.distro, PathBuf::from(path)))
-        }
         LspPlace::Remote(at) => {
             let path = winc_lsp::uri_path(uri)?;
             Some(winc_backend::virtual_path(&at.target, &path))
@@ -138,7 +114,6 @@ pub fn lsp_path(root: &Path, uri: &str) -> Option<PathBuf> {
 pub fn lsp_local_path(root: &Path, native: &Path) -> PathBuf {
     match LspPlace::of(root) {
         LspPlace::Local => native.to_path_buf(),
-        LspPlace::Wsl(at) => wsl::from_distro(&at.distro, native.to_path_buf()),
         LspPlace::Remote(at) => {
             let bytes = native.as_os_str().as_encoded_bytes();
             winc_backend::virtual_path(&at.target, bytes)
@@ -225,7 +200,7 @@ impl Shell {
     /// 加上环境变量 `env`。
     ///
     /// 本机为以格式化工具的登录环境运行的命令；发行版内经 `wsl.exe` 运行；远端经连接运行，标准
-    /// 输入保持打开，`PATH` 取用户登录 shell 的，再加上用户为那台主机设置的变量（见
+    /// 输入保持打开，环境取用户登录 shell 的，再加上用户为那台主机设置的变量（见
     /// [`remote_env::tool_env`]）。`env` 在这些之后设置，同名时以它为准。要等待远端应答，应在
     /// 后台线程调用。
     ///
@@ -245,24 +220,12 @@ impl Shell {
                 command.args(args).envs(env.iter().map(|(k, v)| (k, v)));
                 Ok(Launch::Command(command))
             }
-            LspPlace::Wsl(at) => {
-                let mut command = Command::new("wsl.exe");
-                let path = wsl::login_path(&at.distro);
-                wsl::enter_login(&mut command, &at.distro, &at.path, path.as_deref());
-                // 发行版内的变量经 `env` 设置：本机进程的环境变量不会传进发行版。
-                if !env.is_empty() {
-                    command.arg("env");
-                    command.args(env.iter().map(|(k, v)| format!("{k}={v}")));
-                }
-                command.arg(program).args(args);
-                Ok(Launch::Command(command))
-            }
             LspPlace::Remote(_) => {
                 let bytes = program.as_os_str().as_encoded_bytes();
                 let mut exec = args
                     .iter()
                     .fold(Exec::new(bytes), |exec, arg| exec.arg(arg));
-                let host = remote_env::tool_env(root, true);
+                let host = remote_env::tool_env(root);
                 exec = (host.iter().chain(env)).fold(exec, |exec, (k, v)| exec.env(k, v));
                 remote_spawn(root, &exec.keep_stdin())
             }
@@ -281,7 +244,6 @@ fn local_bin_program(
     let place = LspPlace::of(root);
     let windows = match &place {
         LspPlace::Local => cfg!(windows),
-        LspPlace::Wsl(_) => false,
         LspPlace::Remote(at) => remote_env::on_windows(&at.target),
     };
     let home = configured.contains('~').then(|| place.home(root)).flatten();
@@ -296,7 +258,6 @@ fn local_bin_program(
     let found = crate::tools::format::find_in_bins(&name, root, bins, windows)?;
     let program = match place {
         LspPlace::Local => found,
-        LspPlace::Wsl(_) => PathBuf::from(wsl::locate_here(&found)?.path),
         LspPlace::Remote(_) => {
             let wire = winc_backend::locate(&found)?.path;
             match windows {
@@ -385,10 +346,6 @@ fn resolve_at(
         None
     } else {
         match place {
-            LspPlace::Wsl(at) => {
-                let path = wsl::login_path(&at.distro);
-                wsl::find_programs(&at.distro, path.as_deref(), &names)
-            }
             LspPlace::Remote(at) => remote_env::find_programs(&at.target, &names),
             LspPlace::Local => None,
         }
@@ -536,16 +493,14 @@ impl LspPlace {
     pub(super) fn missing(&self, servers: &str) -> Error {
         let reason = match self {
             Self::Local => t!("lsp-missing-local", servers = servers),
-            Self::Wsl(at) => t!(
-                "lsp-missing-wsl",
-                servers = servers,
-                distro = at.distro.as_str()
-            ),
-            Self::Remote(at) => t!(
-                "lsp-missing-ssh",
-                servers = servers,
-                host = at.target.as_str()
-            ),
+            Self::Remote(at) => match at.target.distro() {
+                Some(distro) => t!("lsp-missing-wsl", servers = servers, distro = distro),
+                None => t!(
+                    "lsp-missing-ssh",
+                    servers = servers,
+                    host = at.target.display_name()
+                ),
+            },
         };
         Error::new(ErrorKind::NotFound, reason)
     }

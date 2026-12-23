@@ -318,6 +318,7 @@ impl SettingsPage {
                         S::RenameOnTabClick,
                         S::NewFileOnDoubleClick,
                         S::FullTabNames,
+                        S::TabBarNavigation,
                         S::MaxTabs,
                         S::HttpResponseBeside,
                     ],
@@ -714,6 +715,7 @@ impl Setting {
             S::WholeLines | S::CursorStyle | S::SmoothCaret => SettingsPage::Editor,
             S::CursorBlinking | S::DragAndDrop | S::AutoPair(_) => SettingsPage::Editor,
             S::FullTabNames
+            | S::TabBarNavigation
             | S::CloseTabOnDoubleClick
             | S::RenameOnTabClick
             | S::NewFileOnDoubleClick

@@ -336,7 +336,7 @@ pub(super) fn draw_selection(
                 if let Some(c) = columns {
                     let to = selection.to().min(line_end) - line_start;
                     c.layout(
-                        slice,
+                        (slice, doc.open_field(line)),
                         rule.with_advance(text::Advance::GRID),
                         to,
                         &mut cells,

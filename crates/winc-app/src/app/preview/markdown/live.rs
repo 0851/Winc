@@ -74,16 +74,8 @@ impl App {
         {
             return true;
         }
-        // 表格中 ⌘↩ 在下方插入一行，⌘⇧⌫ 删除当前行。
-        if cmd && !self.pointer.modifiers.alt_key() && self.live_leaf().is_some_and(|l| l.table) {
-            let shift = self.pointer.modifiers.shift_key();
-            match key {
-                Key::Named(NamedKey::Enter) if !shift => return self.live_table_tool("row"),
-                Key::Named(NamedKey::Backspace) if shift => {
-                    return self.live_table_tool("delete-row");
-                }
-                _ => {}
-            }
+        if self.live_table_key(key, cmd) {
+            return true;
         }
         if cmd || self.pointer.modifiers.alt_key() {
             return false;

@@ -528,6 +528,13 @@ fn draw_body(
         })
     });
     let brace = code_fold::matching_brace(view, edit);
+    let hover_link = app.editor.active().and_then(|doc| {
+        app.pointer
+            .link
+            .as_ref()
+            .filter(|link| (link.doc, link.revision) == (doc.id, doc.revision))
+            .and_then(|link| link.diff_side.map(|side| (side, link.from, link.to)))
+    });
     // 光标只在编辑区有焦点时绘制。
     let caret_side = edit.editing.filter(|_| app.focus == Focus::Editor);
     // Vim 模式的光标所在的一侧不画竖线光标；空心的光标在编辑区没有焦点时仍然绘制。
@@ -890,6 +897,21 @@ fn draw_body(
             if x1 > x0 {
                 let rect = Rect::new(x0, y, x1 - x0, lh);
                 frame.rect_clipped(rect, 0.0, p.selection, pane.text);
+            }
+        }
+
+        // 按住修饰键悬停在可跳转的符号上时，绘制与普通编辑区一致的下划线。
+        if let Some((link_side, from, to)) = hover_link
+            && link_side == side
+        {
+            let line_end = line_start + chars.len();
+            if from < line_end && to > line_start {
+                let a = from.saturating_sub(line_start).max(range.start);
+                let b = to.saturating_sub(line_start).min(range.end);
+                if b > a {
+                    let rect = super::editor::underline_rect(at(a), at(b), y, lh);
+                    frame.rect_clipped(rect, 0.0, p.text, pane.text);
+                }
             }
         }
 

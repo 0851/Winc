@@ -582,6 +582,21 @@ impl TermTab {
         self.status_seen = true;
     }
 
+    /// 是否处于普通主屏 shell 状态（未退出、非任务终端、未开启 Kitty 键盘协议或备用屏/鼠标捕获）。
+    pub(super) fn is_plain_shell(&self) -> bool {
+        self.ended.is_none()
+            && self.run.is_none()
+            && self.keyboard == 0
+            && ![
+                Modes::ALT_SCREEN,
+                Modes::MOUSE_PRESS,
+                Modes::MOUSE_DRAG,
+                Modes::MOUSE_MOTION,
+            ]
+            .into_iter()
+            .any(|mode| self.modes.has(mode))
+    }
+
     /// 里面有程序在运行时返回它的名字（关标签前要确认）：shell 报了正在运行的命令，或者前台进程
     /// 不是 shell 本身。
     pub fn busy(&self) -> Option<&str> {
@@ -653,9 +668,11 @@ impl TermTab {
                 };
                 match name.contains(&*target.host()) {
                     true => name.to_owned(),
-                    false => {
-                        winc_i18n::t!("terminal-tab-remote", name = name, host = target.as_str())
-                    }
+                    false => winc_i18n::t!(
+                        "terminal-tab-remote",
+                        name = name,
+                        host = target.display_name()
+                    ),
                 }
             }
             _ => String::new(),
@@ -708,7 +725,7 @@ impl TermTab {
             winc_i18n::t!(
                 "terminal-tab-remote",
                 name = label.as_str(),
-                host = target.as_str()
+                host = target.display_name()
             )
         } else {
             label

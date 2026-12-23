@@ -337,7 +337,7 @@ impl App {
         self.open_search_dialog_with(seed);
     }
 
-    /// 从侧栏的搜索面板打开对话框，带上面板的查询、过滤条件和搜索选项；面板没有查询时与
+    /// 从侧栏的搜索面板打开对话框，带上面板的查询、范围、过滤条件和搜索选项；面板没有查询时与
     /// [`Self::open_search_dialog`] 相同。
     pub(in crate::app) fn open_search_dialog_from_panel(&mut self) {
         let g = &self.panels.global;
@@ -346,20 +346,24 @@ impl App {
             true => g.include.text().trim().to_owned(),
             false => String::new(),
         };
-        let (case, word, regex) = (g.case_sensitive, g.whole_word, g.regex);
-        let dir = (!include.is_empty() && !include.contains([',', '*', '?', '[', '{']))
-            .then(|| {
-                let root = self.editor.root()?;
-                let rel = include.strip_prefix("./").unwrap_or(&include);
-                let path = root.join(rel);
-                winc_backend::fs::is_dir(&path).then_some(path)
-            })
-            .flatten();
+        let (case, word, regex, open_only) = (g.case_sensitive, g.whole_word, g.regex, g.open_only);
+        // 只搜索打开的文件时，目录仍是文件掩码，不能改为遍历整个目录。
+        let dir =
+            (!open_only && !include.is_empty() && !include.contains([',', '*', '?', '[', '{']))
+                .then(|| {
+                    let root = self.editor.root()?;
+                    let rel = include.strip_prefix("./").unwrap_or(&include);
+                    let path = root.join(rel);
+                    winc_backend::fs::is_dir(&path).then_some(path)
+                })
+                .flatten();
         let d = &mut self.search_dialog;
-        let scope = match d.scope {
-            _ if dir.is_some() => SearchScope::Directory,
-            SearchScope::Directory => SearchScope::Project,
-            scope => scope,
+        let scope = if open_only {
+            SearchScope::Open
+        } else if dir.is_some() {
+            SearchScope::Directory
+        } else {
+            SearchScope::Project
         };
         let masked = dir.is_none() && !include.is_empty();
         // 查询文字不变时，搜索条件有任何变化也要重新搜索。

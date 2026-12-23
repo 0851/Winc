@@ -115,9 +115,33 @@ impl Target {
         }
     }
 
-    /// 返回连接目标的文本：主机，以及有端口时其后的 `:端口`。用于显示和虚拟路径。
+    /// 返回连接目标的文本：主机，以及有端口时其后的 `:端口`。用于配置键和虚拟路径。
     pub fn as_str(&self) -> &str {
         &self.0
+    }
+
+    /// 返回用于界面提示与标签页的名称：SSH 目标为自身，WSL 目标为 `WSL: <发行版>`，Docker 目标为
+    /// `Docker: <容器>` 或 `Docker: <容器>@<主机>`。
+    pub fn display_name(&self) -> Cow<'_, str> {
+        if let Some(distro) = self.distro() {
+            Cow::Owned(format!("WSL: {distro}"))
+        } else if let Some((container, host)) = self.container() {
+            Cow::Owned(match host {
+                Some(host) => format!("Docker: {container}@{}", host.as_str()),
+                None => format!("Docker: {container}"),
+            })
+        } else {
+            Cow::Borrowed(&self.0)
+        }
+    }
+
+    /// 返回用于标题栏和状态栏方括号内的位置标记，如 `SSH: host`、`WSL: Ubuntu`、`Docker: web`。
+    pub fn badge(&self) -> String {
+        if self.is_ssh() {
+            format!("SSH: {}", self.0)
+        } else {
+            self.display_name().into_owned()
+        }
     }
 
     /// 返回主机部分，可直接作为 `ssh` 的主机参数；IPv6 地址不带方括号。
