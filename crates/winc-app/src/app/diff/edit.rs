@@ -232,6 +232,21 @@ impl App {
         if action == Action::JumpToBracket && self.jump_diff_read_bracket() {
             return Some(true);
         }
+        // Git 差异中修改过右侧代码后，即使焦点离开右侧（如点击左侧、切换标签或执行还原块导致
+        // `view.editing` 清空），只要右侧源文档仍在内存中，撤销/重做仍应作用于该文档。
+        if matches!(action, Undo | Redo)
+            && let Some(path) = self
+                .editor
+                .active()
+                .and_then(|doc| doc.diff.as_deref())
+                .filter(|view| view.editing.is_none() && view.file_pair.is_none())
+                .and_then(|view| view.editable_path(RIGHT).map(Path::to_owned))
+            && self.diff_source(&path, false).is_some()
+            && let Some(view) = self.editor.active_mut().and_then(|d| d.diff.as_deref_mut())
+        {
+            view.editing = Some(RIGHT);
+            view.read_selection = None;
+        }
         if !action.edits_in_diff() {
             return None;
         }

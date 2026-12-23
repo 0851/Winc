@@ -253,8 +253,17 @@ impl App {
     /// 返回窗口坐标 (`x`, `y`)（逻辑像素）处的悬停目标。
     pub(in crate::app) fn hover_at(&self, x: f32, y: f32) -> Hover {
         let l = &self.layout;
-        // 窗口内的提示框和菜单位于最上层，打开期间下方的部件不产生悬停。
-        if self.modal_open() {
+        // 窗口内的提示框、菜单和项目图标弹窗位于最上层，打开期间下方的部件不产生悬停。
+        if self.modal_open() || self.overlays.project_icon_dialog.is_some() {
+            return Hover::None;
+        }
+        // 颜色选择器浮窗覆盖在编辑区上方，指针位于浮窗内时不触发下方部件悬停。
+        if self
+            .overlays
+            .color_picker
+            .as_ref()
+            .is_some_and(|p| p.parts(l.window.w, l.window.h).panel.contains(x, y))
+        {
             return Hover::None;
         }
         // 提交完整引用弹窗覆盖在日志列表上方，指针位于弹窗内时不触发下方行与提示框悬停。

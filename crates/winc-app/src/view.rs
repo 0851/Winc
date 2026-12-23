@@ -383,6 +383,11 @@ fn draw_contents(app: &mut App, frame: &mut Frame<'_>) {
         draw_modal(app, frame);
         return;
     }
+    if app.overlays.project_icon_dialog.is_some() {
+        overlays::draw_project_icon_dialog(app, frame);
+        draw_modal(app, frame);
+        return;
+    }
     if app.settings.motion.is_some() {
         settings::draw(app, frame);
     }

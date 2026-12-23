@@ -241,13 +241,13 @@ pub(super) fn screen_occurrences(
 /// 没有选区时取光标两侧的标识符，按整词查找（`id` 不会命中 `width`）；有选区时（不跨行、
 /// 不超过 `OCCURRENCE_MAX`、不全是空白）查找完全相同的文字，选区本身不再标注。纯数字不标注，
 /// 避免大量 `0`、`1` 的标记造成干扰。
-pub(super) struct Occurrences {
+pub(in crate::view) struct Occurrences {
     /// 要查找的字符序列。
     needle: Vec<char>,
     /// 是否按整词匹配（匹配处前后不能紧邻词内字符）。
     whole_word: bool,
     /// 选区本身的范围（字符偏移，起止）；该处已有选区底色，不再标注。
-    pub(super) skip: Option<(usize, usize)>,
+    pub(in crate::view) skip: Option<(usize, usize)>,
 }
 
 /// 查找其他出现时选中文字或光标所在词的最大长度（字符）。
@@ -263,7 +263,7 @@ const RULER_SCAN_MAX: usize = 512 << 10;
 
 impl Occurrences {
     /// 按当前选区或光标位置确定要标注的内容；无需标注时返回 `None`。
-    pub(super) fn of(doc: &winc_editor::Document) -> Option<Occurrences> {
+    pub(in crate::view) fn of(doc: &winc_editor::Document) -> Option<Occurrences> {
         let text = doc.text();
         let selection = doc.selection;
 
@@ -272,16 +272,7 @@ impl Occurrences {
             if to - from > OCCURRENCE_MAX || text.line_of(from) != text.line_of(to) {
                 return None;
             }
-            let needle: Vec<char> = text.substring(from, to).chars().collect();
-            // 单个字符的出现过于普遍，标注不提供有效信息。
-            if needle.len() < 2 || needle.iter().all(|c| c.is_whitespace()) {
-                return None;
-            }
-            return Some(Occurrences {
-                needle,
-                whole_word: false,
-                skip: Some((from, to)),
-            });
+            return Self::from_selected_text(&text.substring(from, to), from, to);
         }
 
         // 只读取光标两侧的标识符，不读取整行（行可能很长）：该逻辑每帧执行。
@@ -336,8 +327,38 @@ impl Occurrences {
         })
     }
 
+    /// 按只读文本 `text` 中单行非空选区 `from..to` 确定要标注的其他出现；跨行、过短或纯空白时返回 `None`。
+    pub(in crate::view) fn from_rope_selection(
+        text: &ropey::Rope,
+        from: usize,
+        to: usize,
+    ) -> Option<Occurrences> {
+        let len = text.len_chars();
+        let (from, to) = (from.min(len), to.min(len));
+        if from >= to
+            || to - from > OCCURRENCE_MAX
+            || text.char_to_line(from) != text.char_to_line(to)
+        {
+            return None;
+        }
+        Self::from_selected_text(&text.slice(from..to).to_string(), from, to)
+    }
+
+    fn from_selected_text(selected: &str, from: usize, to: usize) -> Option<Occurrences> {
+        let needle: Vec<char> = selected.chars().collect();
+        // 单个字符的出现过于普遍，标注不提供有效信息。
+        if needle.len() < 2 || needle.iter().all(|c| c.is_whitespace()) {
+            return None;
+        }
+        Some(Occurrences {
+            needle,
+            whole_word: false,
+            skip: Some((from, to)),
+        })
+    }
+
     /// 返回 `chars`（一行）中每一处出现的列范围（字符偏移，从 0 起，左闭右开）。
-    pub(super) fn find<'a>(
+    pub(in crate::view) fn find<'a>(
         &'a self,
         chars: &'a [char],
     ) -> impl Iterator<Item = (usize, usize)> + 'a {

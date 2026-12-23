@@ -147,6 +147,15 @@ impl App {
                         self.set_clipboard(url, false);
                     }
                 }
+                MenuCommand::CopyPath
+                | MenuCommand::CopyRelativePath
+                | MenuCommand::OpenWithDefaultApp
+                | MenuCommand::Reveal
+                | MenuCommand::RevealInTree => {
+                    if let Some(path) = link.and_then(|link| link.path) {
+                        self.run_link_file_command(command, &path);
+                    }
+                }
                 MenuCommand::Cut => self.copy(true),
                 MenuCommand::Copy => self.copy(false),
                 MenuCommand::CopyMarkdown => {
@@ -287,7 +296,7 @@ impl App {
                 MenuCommand::AddFolder => self.ask_add_folder(),
                 MenuCommand::RenameGroup => self.ask_rename_group(),
                 MenuCommand::SaveProjectAs | MenuCommand::SaveProject => self.ask_save_project(),
-                MenuCommand::ChangeProjectIcon => self.pick(Pick::ProjectIcon),
+                MenuCommand::ChangeProjectIcon => self.open_project_icon_picker(),
                 MenuCommand::ResetProjectIcon => self.reset_project_icon(),
                 MenuCommand::OpenProject => self.choose_remote_or_pick(Pick::OpenProject),
                 MenuCommand::OpenGroup(i) => self.open_group(i),
@@ -1019,6 +1028,19 @@ impl App {
             MenuCommand::GoToDefinitionBeside => self.go_to_definition_beside(),
             MenuCommand::LspNavigate(kind) => self.go_to_lsp_symbol(kind),
             MenuCommand::OpenLink => self.open_caret_link(),
+            MenuCommand::CopyPath
+            | MenuCommand::CopyRelativePath
+            | MenuCommand::OpenWithDefaultApp
+            | MenuCommand::Reveal
+            | MenuCommand::RevealInTree => {
+                if let Some(path) = self
+                    .link_at_caret()
+                    .and_then(|link| link.url)
+                    .and_then(|url| self.resolve_link_path(&url))
+                {
+                    self.run_link_file_command(command, &path);
+                }
+            }
             MenuCommand::FindReferences => self.find_references(),
             MenuCommand::FindInFiles => {
                 self.run_action(Action::FindInFiles);
@@ -1230,5 +1252,20 @@ impl App {
             ws.select_paths(&selection);
         }
         self.set_focus(Focus::Tree);
+    }
+
+    /// 执行指向本地/工作区文件的链接右键菜单命令。
+    fn run_link_file_command(&mut self, command: MenuCommand, path: &Path) {
+        match command {
+            MenuCommand::CopyPath => self.copy_path(path, false),
+            MenuCommand::CopyRelativePath => self.copy_path(path, true),
+            MenuCommand::OpenWithDefaultApp => self.open_with_default_app(path),
+            MenuCommand::Reveal => self.reveal_in_file_manager(path),
+            MenuCommand::RevealInTree => {
+                self.show_files();
+                self.reveal_path(path);
+            }
+            _ => {}
+        }
     }
 }

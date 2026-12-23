@@ -526,6 +526,21 @@ fn draw_body(
         })
     });
     let brace = code_fold::matching_brace(view, edit);
+    let selection_occurrences = if let Some(edit_side) = edit.editing {
+        app.diff_editing_doc(view)
+            .filter(|doc| !doc.selection.is_empty())
+            .and_then(super::editor::Occurrences::of)
+            .map(|occ| (edit_side, occ))
+    } else if let Some(read) = view.read_selection.filter(|s| s.range.0 != s.range.1) {
+        let (a, b) = (
+            read.range.0.min(read.range.1),
+            read.range.0.max(read.range.1),
+        );
+        super::editor::Occurrences::from_rope_selection(&view.side(read.side).text, a, b)
+            .map(|occ| (read.side, occ))
+    } else {
+        None
+    };
     let hover_link = app.editor.active().and_then(|doc| {
         app.pointer
             .link
@@ -893,6 +908,26 @@ fn draw_body(
                 if b > a {
                     let rect = super::editor::underline_rect(at(a), at(b), y, lh);
                     frame.rect_clipped(rect, 0.0, p.text, pane.text);
+                }
+            }
+        }
+
+        // 选中词的其他出现：高亮当前所在侧中所有与选区相同的词（跳过选区本身）。
+        if let Some((occ_side, ref occurrences)) = selection_occurrences
+            && occ_side == side
+        {
+            for (from, to) in occurrences.find(&chars) {
+                if to <= range.start || from >= range.end {
+                    continue;
+                }
+                if occurrences.skip == Some((line_start + from, line_start + to)) {
+                    continue;
+                }
+                let x0 = at(from.max(range.start));
+                let x1 = at(to.min(range.end));
+                if x1 > x0 {
+                    let rect = Rect::new(x0, y + 1.0, x1 - x0, lh - 2.0);
+                    frame.rect_clipped(rect, 3.0, p.occurrence, pane.text);
                 }
             }
         }

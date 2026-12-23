@@ -103,6 +103,12 @@ impl App {
             return;
         }
         // 对话框和设置浮层覆盖整个窗口：下方的按钮和文件树不响应悬停，只判断浮层内的各部分。
+        if self.overlays.project_icon_dialog.is_some() {
+            self.set_hover(Hover::None);
+            self.update_cursor_icon();
+            self.request_redraw();
+            return;
+        }
         if self.overlays.plugin_input.is_some() {
             self.hover_plugin_input(x, y);
             if self.pointer.drag == Drag::Field
