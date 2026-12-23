@@ -42,14 +42,17 @@ pub struct SessionPane {
     pub active: Option<usize>,
 }
 
+/// 索引必须是整数，不能把损坏的小数索引截断到另一个窗格或标签。
+fn read_index(value: &Json) -> Option<usize> {
+    value
+        .as_number()
+        .filter(|n| n.is_finite() && *n >= 0.0 && n.fract() == 0.0)
+        .map(|n| n as usize)
+}
+
 /// 读取 `"panes"`：格式不对时返回 `None`，只是不恢复拆分。
 pub(super) fn read_panes(value: &Json) -> Option<SessionPanes> {
     let object = value.as_object()?;
-    let index = |v: &Json| {
-        v.as_number()
-            .filter(|n| n.is_finite() && *n >= 0.0)
-            .map(|n| n as usize)
-    };
     let panes = (object.get("panes")?.as_array()?.iter())
         .map(|pane| {
             let pane = pane.as_object()?;
@@ -57,16 +60,16 @@ pub(super) fn read_panes(value: &Json) -> Option<SessionPanes> {
                 .get("tabs")?
                 .as_array()?
                 .iter()
-                .filter_map(index)
+                .filter_map(read_index)
                 .collect();
             Some(SessionPane {
                 tabs,
-                active: pane.get("active").and_then(index),
+                active: pane.get("active").and_then(read_index),
             })
         })
         .collect::<Option<Vec<_>>>()?;
     let tree = read_node(object.get("tree")?, 0)?;
-    let focused = object.get("focused").and_then(index).unwrap_or(0);
+    let focused = object.get("focused").and_then(read_index).unwrap_or(0);
     // 较早的 `state.json` 没有这一项，按没有展开读。
     let expanded = object.get("expanded").and_then(Json::as_bool) == Some(true);
     Some(SessionPanes {
@@ -84,8 +87,7 @@ fn read_node(value: &Json, depth: usize) -> Option<PaneNode> {
     }
     let object = value.as_object()?;
     if let Some(pane) = object.get("pane") {
-        let at = pane.as_number().filter(|n| n.is_finite() && *n >= 0.0)?;
-        return Some(PaneNode::Pane(at as usize));
+        return Some(PaneNode::Pane(read_index(pane)?));
     }
     let share = object.get("share")?.as_number()?.clamp(0.05, 0.95) as f32;
     Some(PaneNode::Split {

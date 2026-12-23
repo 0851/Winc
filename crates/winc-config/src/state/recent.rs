@@ -62,7 +62,8 @@ impl State {
             pins.push(folder.to_path_buf());
         }
         let entry = self.recent.remove(at);
-        self.recent.insert(self.pinned_count(), entry);
+        let at = if pinned { 0 } else { self.pinned_count() };
+        self.recent.insert(at, entry);
     }
 
     /// 最近列表开头置顶的目录数。
@@ -243,4 +244,19 @@ impl State {
 fn read_time(value: &Json) -> Option<u64> {
     let time = value.as_number()?;
     (time > 0.0 && time < (1u64 << 53) as f64 && time.fract() == 0.0).then_some(time as u64)
+}
+
+#[test]
+fn newly_pinned_recent_folder_precedes_old_pins() {
+    let paths = [PathBuf::from("a"), PathBuf::from("b"), PathBuf::from("c")];
+    let [a, b, c] = &paths;
+    let mut state = State::default();
+    for (i, path) in paths.iter().enumerate() {
+        state.remember_recent_folder(path, i as u64);
+    }
+    state.set_recent_pinned(a, true);
+    state.set_recent_pinned(c, true);
+    assert_eq!(state.recent, [c.clone(), a.clone(), b.clone()]);
+    state.set_recent_pinned(c, false);
+    assert_eq!(state.recent, [a.clone(), c.clone(), b.clone()]);
 }

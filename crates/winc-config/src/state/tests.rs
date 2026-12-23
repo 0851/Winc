@@ -384,3 +384,75 @@ fn registry_rename_preserves_origin_but_transfer_does_not() {
     a.registry.as_mut().unwrap().identity = Some((10, 21));
     assert!(!a.same_origin(&old));
 }
+
+#[test]
+fn folder_alias_preserves_saved_python_search_and_bookmark_paths() {
+    let mut state = State::parse(
+        r#"{"sessions":[{
+            "folder":"/real/project",
+            "python":"/real/project/.venv/bin/python",
+            "files":["/real/project-other/shared.rs"],
+            "aux":{
+                "tabs":[{"kind":"search"},{"kind":"bookmarks"}],
+                "search":{"query":"needle","inDir":true,"dir":"/real/project/src"},
+                "bookmarks":"/real/project/main.rs"
+            }
+        }]}"#,
+    );
+    let from = Path::new("/real/project");
+    let to = Path::new("/linked");
+    state.rename_folder(from, to);
+
+    let state = State::parse(&state.to_json());
+    assert!(state.session_for(from).is_none());
+    let session = state.session_for(to).unwrap();
+    assert_eq!(
+        session.python.as_deref(),
+        Some(Path::new("/linked/.venv/bin/python"))
+    );
+    assert_eq!(
+        session.tabs,
+        [Tab::File(PathBuf::from("/real/project-other/shared.rs"))]
+    );
+    let aux = session.aux.as_ref().unwrap();
+    let search = aux.search.as_ref().unwrap();
+    assert_eq!(search.dir.as_deref(), Some(Path::new("/linked/src")));
+    assert_eq!(search.query, "needle");
+    assert_eq!(aux.bookmarks.as_deref(), Some(Path::new("/linked/main.rs")));
+}
+
+#[test]
+fn pane_session_rejects_fractional_indices() {
+    let parse = |leaf| {
+        State::parse(&format!(
+            r#"{{"sessions":[{{"folder":"/project","files":["/project/a","/project/b"],"panes":{{
+                "tree":{{"split":"row","share":0.5,"first":{{"pane":0}},"second":{{"pane":{leaf}}}}},
+                "panes":[{{"tabs":[0,1.5,"1",null,-1],"active":0.5}},{{"tabs":[1.0],"active":1}}],
+                "focused":1.5
+            }}}}]}}"#
+        ))
+    };
+    let folder = Path::new("/project");
+    let state = parse("1");
+    let panes = state.session_for(folder).unwrap().panes.as_ref().unwrap();
+    assert_eq!(
+        panes.panes,
+        [
+            SessionPane {
+                tabs: vec![0],
+                active: None
+            },
+            SessionPane {
+                tabs: vec![1],
+                active: Some(1)
+            },
+        ]
+    );
+    assert_eq!(panes.focused, 0);
+    let reloaded = State::parse(&state.to_json());
+    assert_eq!(
+        reloaded.session_for(folder).unwrap().panes.as_ref(),
+        Some(panes)
+    );
+    assert_eq!(parse("1.5").session_for(folder).unwrap().panes, None);
+}
