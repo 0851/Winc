@@ -88,6 +88,7 @@ impl Install {
                 .iter()
                 .map(|path| ("PATH".to_owned(), path.clone()))
                 .collect(),
+            ..RunConfig::default()
         })
     }
 
