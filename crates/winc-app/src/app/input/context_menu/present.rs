@@ -478,6 +478,29 @@ impl App {
                 if let Some(view) = doc.hex.as_deref() {
                     break 'editor hex_menu(view.size() > 0);
                 }
+                // 三栏合并/审阅的左右只读栏：只给「复制」和该栏的「逐行追溯」，不混入编辑区命令。
+                if let Some(part) = self
+                    .git
+                    .merge
+                    .menu_part
+                    .filter(|&p| p != 1 && self.merge_panes_for(*id).is_some())
+                {
+                    let mut menu = vec![MenuEntry::Item(
+                        MenuCommand::Copy,
+                        self.merge_side_has_selection(part / 2),
+                    )];
+                    let can_blame = self.merge_panes_for(*id).is_some_and(|panes| {
+                        panes.kind == crate::app::git::merge::PanesKind::Review
+                            || panes.sides[part / 2].blame.is_some()
+                    });
+                    if can_blame {
+                        menu.extend([
+                            MenuEntry::Separator,
+                            MenuEntry::Item(MenuCommand::MergeBlame(part), true),
+                        ]);
+                    }
+                    break 'editor menu;
+                }
                 let bookmarked = doc
                     .bookmarks()
                     .lines()
@@ -521,13 +544,13 @@ impl App {
                     menu.extend(lsp);
                     menu.extend(self.lsp_editor_commands(*id));
                 }
-                // 三栏审阅：右键在哪一栏就只给那一栏的「逐行追溯」，与并排差异同一个入口。
-                if let Some(part) = self
+                // 三栏合并/审阅：右键落在支持独立追溯的栏时，给出该栏的「逐行追溯」开关。
+                let merge_blame = self
                     .git
                     .merge
                     .menu_part
-                    .filter(|_| self.review_panes(*id).is_some())
-                {
+                    .filter(|_| self.merge_panes_for(*id).is_some());
+                if let Some(part) = merge_blame {
                     menu.extend([
                         MenuEntry::Separator,
                         MenuEntry::Item(MenuCommand::MergeBlame(part), true),
@@ -540,8 +563,10 @@ impl App {
                         MenuEntry::Separator,
                         MenuEntry::Item(MenuCommand::GitAction(Action::GitFileHistory), true),
                         MenuEntry::Item(MenuCommand::GitAction(history), true),
-                        MenuEntry::Item(MenuCommand::ToggleBlame, true),
                     ]);
+                    if merge_blame.is_none() {
+                        menu.push(MenuEntry::Item(MenuCommand::ToggleBlame, true));
+                    }
                 }
                 menu
             }

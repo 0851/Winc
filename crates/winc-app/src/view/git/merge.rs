@@ -469,10 +469,7 @@ fn draw_side_pane(
     let (ascent, descent) = (app.metrics.mono.ascent, app.metrics.mono.descent);
     let lh = app.fonts.line_height;
     let cell = app.metrics.cell;
-    let max_x = (widest_units as f32 * (cell / winc_core::text::SUB as f32) - text.w
-        + PANE_PAD
-        + cell * 8.0)
-        .max(0.0);
+    let max_x = app.merge_side_max_x(widest_units, text.w);
     *scroll_x = scroll_x.clamp(0.0, max_x);
     let scroll_x = *scroll_x;
     // 行号靠近中间一栏：左栏的行号在右侧，右栏的行号在左侧。
@@ -557,41 +554,46 @@ fn draw_side_pane(
             gutter,
         );
         crate::view::diff::line_chars(source, line, &mut chars);
-        let row_x = winc_core::text::RowX::of(&chars, 0, rule, winc_core::text::Gaps::NONE);
-        let axis = app.metrics.text_x(text.x + PANE_PAD - scroll_x);
-        // 与中间结果栏存在行内词级差异的修改段：绘制深色词级高亮。
-        if let Some((seg_idx, (segment, _))) = spans
+        let inline_hit = spans
             .iter()
             .enumerate()
             .find(|(_, (s, _))| s.side.contains(&line))
-            && let Some(marks) = inline.get(seg_idx).and_then(Option::as_ref)
-            && let Some(line_marks) = marks.old.get(line - segment.side.start)
-        {
-            let shade = if segment.resolved {
-                conflict_shade(p)
-            } else {
-                merged_shade(p, segment)
-            };
-            for mark in line_marks {
-                if let Some(span) = winc_editor::diff_view::mark_span(&chars, mark) {
-                    let x0 = axis.x(row_x.x_of(span.start));
-                    let x1 = axis.x(row_x.x_of(span.end));
-                    let rect = Rect::new(x0, band.y + 2.0, (x1 - x0).max(2.0), lh - 4.0);
-                    frame.rect_clipped(rect, 3.0, shade.word, text);
+            .and_then(|(seg_idx, (segment, _))| {
+                let marks = inline.get(seg_idx)?.as_ref()?;
+                let line_marks = marks.old.get(line - segment.side.start)?;
+                (!line_marks.is_empty()).then_some((segment, line_marks))
+            });
+        let has_sel = sel_lines.is_some_and(|((l0, _), (l1, _))| line >= l0 && line <= l1);
+        if inline_hit.is_some() || has_sel {
+            let row_x = winc_core::text::RowX::of(&chars, 0, rule, winc_core::text::Gaps::NONE);
+            let axis = app.metrics.text_x(text.x + PANE_PAD - scroll_x);
+            // 与中间结果栏存在行内词级差异的修改段：绘制深色词级高亮。
+            if let Some((segment, line_marks)) = inline_hit {
+                let shade = if segment.resolved {
+                    conflict_shade(p)
+                } else {
+                    merged_shade(p, segment)
+                };
+                for mark in line_marks {
+                    if let Some(span) = winc_editor::diff_view::mark_span(&chars, mark) {
+                        let x0 = axis.x(row_x.x_of(span.start));
+                        let x1 = axis.x(row_x.x_of(span.end));
+                        let rect = Rect::new(x0, band.y + 2.0, (x1 - x0).max(2.0), lh - 4.0);
+                        frame.rect_clipped(rect, 3.0, shade.word, text);
+                    }
                 }
             }
-        }
-        if let Some(((l0, c0), (l1, c1))) = sel_lines
-            && line >= l0
-            && line <= l1
-        {
-            let from = if line == l0 { c0 } else { 0 };
-            let to = if line == l1 { c1 } else { chars.len() + 1 };
-            let x0 = axis.x(row_x.x_of(from.min(chars.len())));
-            let x1 = axis.x(row_x.x_of(to.min(chars.len())))
-                + if to > chars.len() { cell * 0.5 } else { 0.0 };
-            if x1 > x0 {
-                frame.rect_clipped(Rect::new(x0, band.y, x1 - x0, lh), 0.0, p.selection, text);
+            if let Some(((l0, c0), (l1, c1))) = sel_lines
+                && has_sel
+            {
+                let from = if line == l0 { c0 } else { 0 };
+                let to = if line == l1 { c1 } else { chars.len() + 1 };
+                let x0 = axis.x(row_x.x_of(from.min(chars.len())));
+                let x1 = axis.x(row_x.x_of(to.min(chars.len())))
+                    + if to > chars.len() { cell * 0.5 } else { 0.0 };
+                if x1 > x0 {
+                    frame.rect_clipped(Rect::new(x0, band.y, x1 - x0, lh), 0.0, p.selection, text);
+                }
             }
         }
         source.highlighter.tokens(&source.text, line, &mut tokens);
@@ -696,7 +698,7 @@ fn draw_merge_chrome(
 
     let review = panes.kind == PanesKind::Review;
     // 两侧的标题与代码左对齐，标题前的锁图标表示只读。
-    let right_layout = app.merge_side_layout(1, panes.sides[1].text.len_lines(), panes.blamed[2]);
+    let right_layout = app.merge_side_layout_of(panes, 1);
     let code_x = [left.x + PANE_PAD, right_layout.text.x + PANE_PAD];
     for (side, x) in code_x.into_iter().enumerate() {
         let rect = app.git.merge.pane_rects[side];

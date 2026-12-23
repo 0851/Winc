@@ -165,14 +165,22 @@ impl BlameState {
 }
 
 impl App {
+    /// 文档 `id` 正在显示三栏合并或三栏审阅时返回三栏。
+    pub(in crate::app) fn merge_panes_for(
+        &self,
+        id: DocumentId,
+    ) -> Option<&crate::app::git::merge::MergePanes> {
+        let shown = self.editor.document(id).is_some_and(|d| d.diff.is_none());
+        (self.git.merge.panes.as_ref()).filter(|p| shown && p.doc == id)
+    }
+
     /// 文档 `id` 正以三栏审阅合并提交时返回三栏；放不下三栏、显示两栏差异时为 `None`。
     pub(in crate::app) fn review_panes(
         &self,
         id: DocumentId,
     ) -> Option<&crate::app::git::merge::MergePanes> {
-        let shown = self.editor.document(id).is_some_and(|d| d.diff.is_none());
-        (self.git.merge.panes.as_ref())
-            .filter(|p| shown && p.doc == id && p.kind == PanesKind::Review)
+        self.merge_panes_for(id)
+            .filter(|p| p.kind == PanesKind::Review)
     }
 
     /// 三栏中第 `part` 栏（左 0、结果 1、右 2）逐行追溯的键。
@@ -247,8 +255,8 @@ impl App {
     fn blame_side(&self, key: BlameKey) -> Option<(&Rope, u64, &BlameSource)> {
         let (view, side) = match key {
             BlameKey::Side(id, side) => {
-                // 审阅三栏没有差异视图：两侧的开关记在三栏上，版本号取文档的（换文件时递增）。
-                if let Some(panes) = self.review_panes(id) {
+                // 三栏合并/审阅没有差异视图：两侧的开关记在三栏上，版本号取文档的（换文件时递增）。
+                if let Some(panes) = self.merge_panes_for(id) {
                     let half = panes.sides.get(side)?;
                     let on = *panes.blamed.get(MergePanes::part_of(side))?;
                     let source = half.blame.as_ref().filter(|_| on)?;

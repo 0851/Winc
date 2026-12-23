@@ -200,6 +200,8 @@ struct SidesLoaded {
     path: PathBuf,
     /// 当前与对方的内容；读取失败时为原因。
     sides: Result<[Option<Vec<u8>>; 2], String>,
+    /// 冲突三栏左右两侧各自的逐行追溯来源（`HEAD` 与对方合并/变基/拣选提交）。
+    blame: [Option<BlameSource>; 2],
 }
 
 /// 冲突解决的状态。
@@ -325,14 +327,31 @@ impl App {
         let sender = self.git.merge.loaded.get_or_insert_with(channel).0.clone();
         self.spawn_git(UserEvent::GitMergeSides, move |tool| {
             let cancel = winc_editor::format::Cancel::default();
+            let mut blame = [None, None];
             let sides = tool.map_err(|e| super::unusable(&e)).and_then(|git| {
                 let read = |stage| git.content_at(&root, stage, &path, &cancel);
-                Ok([read(":2")?, read(":3")?])
+                let result = [read(":2")?, read(":3")?];
+                if let Ok(ours_oid) = git.resolve_revision(&root, "HEAD", &cancel) {
+                    blame[0] = Some(BlameSource::commit(&root, &path, &ours_oid));
+                }
+                let theirs_oid = [
+                    "MERGE_HEAD",
+                    "CHERRY_PICK_HEAD",
+                    "REVERT_HEAD",
+                    "REBASE_HEAD",
+                ]
+                .into_iter()
+                .find_map(|rev| git.resolve_revision(&root, rev, &cancel).ok());
+                if let Some(theirs_oid) = theirs_oid {
+                    blame[1] = Some(BlameSource::commit(&root, &path, &theirs_oid));
+                }
+                Ok(result)
             });
             let _ = sender.send(SidesLoaded {
                 doc: id,
                 path,
                 sides,
+                blame,
             });
         });
     }
@@ -391,12 +410,20 @@ impl App {
             );
         };
         let [ours_title, theirs_title] = labels;
+        let [ours_blame, theirs_blame] = loaded.blame;
+        let make_side = |title: String, text: &str, blame: Option<BlameSource>| {
+            let side = DiffSide::new(title, text, None, language);
+            match blame {
+                Some(blame) => side.with_blame(blame),
+                None => side,
+            }
+        };
         self.git.merge.panes = Some(MergePanes {
             doc: loaded.doc,
             kind: PanesKind::Conflict,
             sides: [
-                DiffSide::new(ours_title, &ours, None, language),
-                DiffSide::new(theirs_title, &theirs, None, language),
+                make_side(ours_title, &ours, ours_blame),
+                make_side(theirs_title, &theirs, theirs_blame),
             ],
             blamed: [false; 3],
             review: None,
@@ -582,6 +609,24 @@ impl App {
     }
 
     /// 计算三栏合并第 `side` 侧内部正文、追溯栏、行号栏与文字区的矩形。
+    pub(crate) fn merge_side_layout_of(&self, panes: &MergePanes, side: usize) -> MergeSideLayout {
+        self.merge_side_layout(
+            side,
+            panes.sides[side].text.len_lines(),
+            panes.blamed[MergePanes::part_of(side)],
+        )
+    }
+
+    /// 计算三栏合并第 `side` 侧在 `widest_units` 与文字区宽度 `text_w` 下的最大横向滚动量。
+    pub(crate) fn merge_side_max_x(&self, widest_units: usize, text_w: f32) -> f32 {
+        let cell = self.metrics.cell;
+        (widest_units as f32 * (cell / winc_core::text::SUB as f32) - text_w
+            + PANE_PAD
+            + cell * 8.0)
+            .max(0.0)
+    }
+
+    /// 计算三栏合并第 `side` 侧内部正文、追溯栏、行号栏与文字区的矩形。
     pub(crate) fn merge_side_layout(
         &self,
         side: usize,
@@ -634,14 +679,9 @@ impl App {
             return None;
         }
         let panes = self.git.merge.panes.as_ref()?;
-        let total = panes.sides[side].text.len_lines();
-        let blamed = panes.blamed[MergePanes::part_of(side)];
-        let layout = self.merge_side_layout(side, total, blamed);
-        let cell = self.metrics.cell;
-        let tab_width = self.editor.active_tab_width();
-        let widest =
-            panes.widest_units(side, tab_width) as f32 * (cell / winc_core::text::SUB as f32);
-        let max_x = (widest - layout.text.w + PANE_PAD + cell * 8.0).max(0.0);
+        let layout = self.merge_side_layout_of(panes, side);
+        let widest = panes.widest_units(side, self.editor.active_tab_width());
+        let max_x = self.merge_side_max_x(widest, layout.text.w);
         let scroll_x = panes.scroll_x[side].clamp(0.0, max_x);
         Some((layout.text, scroll_x, max_x))
     }
@@ -678,13 +718,7 @@ impl App {
         let Some(panes) = self.git.merge.panes.as_ref() else {
             return false;
         };
-        (0..2).any(|side| {
-            let total = panes.sides[side].text.len_lines();
-            let blamed = panes.blamed[MergePanes::part_of(side)];
-            self.merge_side_layout(side, total, blamed)
-                .text
-                .contains(x, y)
-        })
+        (0..2).any(|side| self.merge_side_layout_of(panes, side).text.contains(x, y))
     }
 
     /// 返回窗口坐标 `(x, y)` 在三栏合并第 `side` 侧文本中的字符偏移。
@@ -696,8 +730,7 @@ impl App {
         if total == 0 {
             return Some(0);
         }
-        let blamed = panes.blamed[MergePanes::part_of(side)];
-        let layout = self.merge_side_layout(side, total, blamed);
+        let layout = self.merge_side_layout_of(panes, side);
         let lh = self.fonts.line_height;
         let row = (top + f64::from((y - layout.body.y) / lh)).floor();
         let line = if row < 0.0 {
@@ -737,9 +770,7 @@ impl App {
                 return false;
             };
             (0..2).find_map(|side| {
-                let total = panes.sides[side].text.len_lines();
-                let blamed = panes.blamed[MergePanes::part_of(side)];
-                let layout = self.merge_side_layout(side, total, blamed);
+                let layout = self.merge_side_layout_of(panes, side);
                 if layout.text.contains(x, y) {
                     Some((side, false))
                 } else if layout.gutter.contains(x, y) {
@@ -814,9 +845,30 @@ impl App {
         }
     }
 
+    /// 三栏合并第 `side` 侧是否存在非空选区。
+    pub(in crate::app) fn merge_side_has_selection(&self, side: usize) -> bool {
+        self.git.merge.panes.as_ref().is_some_and(|panes| {
+            panes
+                .selection
+                .is_some_and(|sel| sel.side == side && sel.range.0 != sel.range.1)
+        })
+    }
+
     /// 若三栏合并左右只读栏存在非空选区则复制并返回 `true`。
+    ///
+    /// 当右键菜单来自侧栏，或中间结果栏没有选区时优先复制侧栏选区；若用户在中间结果栏
+    /// 通过键盘新拉出了选区，则仍复制中间结果栏。
     pub(in crate::app) fn copy_merge_side(&mut self) -> bool {
         if !self.merge_panes_placed() {
+            return false;
+        }
+        let from_side_menu = self.git.merge.menu_part.is_some_and(|p| p != 1);
+        if !from_side_menu
+            && self
+                .editor
+                .active()
+                .is_some_and(|doc| !doc.selection.is_empty())
+        {
             return false;
         }
         let copied = self.git.merge.panes.as_ref().and_then(|panes| {
@@ -1046,32 +1098,31 @@ impl App {
         self.set_focus(crate::app::Focus::Editor);
     }
 
-    /// 审阅三栏中 (`x`, `y`) 落在哪一栏：左 0、结果 1、右 2。
+    /// 三栏合并/审阅中 (`x`, `y`) 落在哪一栏：左 0、结果 1、右 2。
     ///
-    /// 不在三栏里、或当前不是审阅时返回 `None`。连接带算离它最近的那一侧：右键在左连接带上
-    /// 就是左栏的菜单，在右连接带上就是右栏的。
+    /// 审阅模式三栏均支持独立追溯；冲突模式仅左右两栏在有追溯来源时返回 `0` 或 `2`（中间栏沿用
+    /// 编辑区自身的「逐行追溯」）。连接带算离它最近的那一侧。
     pub(in crate::app) fn merge_review_part_at(&self, x: f32, y: f32) -> Option<usize> {
-        if !self.merge_panes_placed() || self.merge_panes_kind() != Some(PanesKind::Review) {
+        if !self.merge_panes_placed() {
             return None;
         }
+        let panes = self.git.merge.panes.as_ref()?;
         if !self.in_merge_pane(x, y) && !self.layout.editor.contains(x, y) {
             return None;
         }
         let [left, right] = self.git.merge.pane_rects;
-        if left.contains(x, y) {
-            return Some(0);
-        }
-        if right.contains(x, y) {
-            return Some(2);
-        }
         let [left_ribbon, right_ribbon] = self.git.merge.ribbons;
-        if left_ribbon.contains(x, y) {
-            return Some(0);
+        let part = if left.contains(x, y) || left_ribbon.contains(x, y) {
+            0
+        } else if right.contains(x, y) || right_ribbon.contains(x, y) {
+            2
+        } else {
+            1
+        };
+        match panes.kind {
+            PanesKind::Review => Some(part),
+            PanesKind::Conflict => (part != 1).then_some(part),
         }
-        if right_ribbon.contains(x, y) {
-            return Some(2);
-        }
-        Some(1)
     }
 
     /// 窗口坐标 (`x`, `y`)（逻辑像素）是否位于三栏合并的两侧或连接带上。
