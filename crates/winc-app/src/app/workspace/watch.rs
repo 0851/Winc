@@ -263,7 +263,8 @@ impl App {
             .as_ref()
             .map(Watcher::take_with_root_entries)
         {
-            self.apply_workspace_changes(changes, root_changed);
+            let origin = self.disk.watcher.as_ref().map(|w| w.root().to_path_buf());
+            self.apply_workspace_changes(changes, root_changed, origin.as_deref());
         }
         let limited: Vec<PathBuf> = (self.disk.extra_watchers.iter())
             .filter(|watcher| watcher.take_limit())
@@ -276,9 +277,14 @@ impl App {
                 winc_i18n::t!("workspace-watch-limit", name = name),
             );
         }
-        let extra: Vec<Changes> = self.disk.extra_watchers.iter().map(Watcher::take).collect();
-        for changes in extra {
-            self.apply_changes(changes);
+        let extra: Vec<(PathBuf, Changes)> = self
+            .disk
+            .extra_watchers
+            .iter()
+            .map(|watcher| (watcher.root().to_path_buf(), watcher.take()))
+            .collect();
+        for (origin, changes) in extra {
+            self.apply_workspace_changes(changes, false, Some(&origin));
         }
         None
     }
@@ -322,13 +328,24 @@ impl App {
     /// - 已打开的文档：从磁盘重新读取；有未保存修改的文档提示冲突。
     /// - 全局搜索结果：重新搜索变化涉及的文件。
     pub(in crate::app) fn apply_changes(&mut self, changes: Changes) {
-        self.apply_workspace_changes(changes, false);
+        self.apply_workspace_changes(changes, false, None);
     }
 
-    fn apply_workspace_changes(&mut self, changes: Changes, root_changed: bool) {
+    fn apply_workspace_changes(
+        &mut self,
+        changes: Changes,
+        root_changed: bool,
+        origin: Option<&Path>,
+    ) {
+        let root_rescan = changes.rescan
+            && origin.is_none_or(|dir| {
+                self.editor
+                    .root()
+                    .is_some_and(|root| root.starts_with(dir) || dir.starts_with(root))
+            });
         let git_hosts = changes.git && self.plugin_tracks_git_hosts();
         self.plugin_root_changed(
-            root_changed || changes.rescan || changes.repository || git_hosts,
+            root_changed || root_rescan || changes.repository || git_hosts,
             &changes.paths,
         );
         if changes.is_empty() {
@@ -348,7 +365,11 @@ impl App {
         }
 
         if !relisted && let Some(ws) = &self.editor.workspace {
-            let scan = ws.scan((!changes.rescan).then_some(changes.paths.as_slice()));
+            let scan = if changes.rescan {
+                ws.scan_under(origin)
+            } else {
+                ws.scan(Some(changes.paths.as_slice()))
+            };
             if !scan.dirs().is_empty() {
                 self.spawn_scan(scan, None);
             }
@@ -360,7 +381,7 @@ impl App {
         }
         if self.plugins_enabled()
             && self.editor.root().is_some_and(|root| {
-                changes.rescan
+                root_rescan
                     || changes
                         .paths
                         .contains(&winc_config::project_config_path(root))
@@ -368,9 +389,9 @@ impl App {
         {
             self.load_project_plugins();
         }
-        self.snippet_paths_changed(changes.rescan, &changes.paths);
+        self.snippet_paths_changed(root_rescan, &changes.paths);
         let icon_changed = self.editor.root().is_some_and(|root| {
-            changes.rescan
+            root_rescan
                 || changes
                     .paths
                     .iter()
@@ -379,8 +400,11 @@ impl App {
         if icon_changed {
             self.reload_project_icon();
         }
-        self.sync_documents(|path| changes.rescan || changes.paths.iter().any(|p| p == path));
-        self.git_paths_changed(&changes);
+        self.sync_documents(|path| {
+            (changes.rescan && origin.is_none_or(|dir| path.starts_with(dir)))
+                || changes.paths.iter().any(|p| p == path)
+        });
+        self.git_paths_changed(&changes, origin);
         // 全局搜索只重搜变化涉及的文件：打开的目录较大（例如整个主目录）时，其他程序持续写入，
         // 每次都全部重搜的开销过大。只有系统报告丢失通知（`rescan`）时才全部重搜。
         if !relisted {
@@ -389,7 +413,10 @@ impl App {
             } else {
                 self.results_touched(&changes.paths);
             }
-            self.overlays.picker.index.apply(changes);
+            let eager = self.overlays.picker.open || self.panels.tree.filter.is_some();
+            if self.overlays.picker.index.apply_when(changes, eager) {
+                self.overlays.picker.stale = true;
+            }
         }
 
         self.relayout();

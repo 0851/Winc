@@ -384,17 +384,24 @@ impl App {
     }
 
     /// 是否需要重新核对仓库：变化涉及的本机仓库已消失，或变化涉及远端仓库（由后台核对）。
-    pub(super) fn git_repositories_changed(&self, changes: &winc_editor::Changes) -> bool {
+    pub(super) fn git_repositories_changed(
+        &self,
+        changes: &winc_editor::Changes,
+        origin: Option<&Path>,
+    ) -> bool {
+        let in_scope =
+            |repo: &Path| origin.is_none_or(|dir| repo.starts_with(dir) || dir.starts_with(repo));
         let affected = |repo: &Path| {
-            changes.rescan
-                || changes.repository
-                || changes.paths.iter().any(|p| repo.starts_with(p))
+            in_scope(repo)
+                && (changes.rescan
+                    || changes.repository
+                    || changes.paths.iter().any(|p| repo.starts_with(p)))
         };
         if let Some(root) = self.git.root.as_deref() {
             if winc_backend::is_remote(root) {
                 return affected(root) || self.git.repositories.iter().any(|r| affected(r));
             }
-            if (changes.git || affected(root)) && self.git_root_stale() {
+            if ((changes.git && in_scope(root)) || affected(root)) && self.git_root_stale() {
                 return true;
             }
         }
