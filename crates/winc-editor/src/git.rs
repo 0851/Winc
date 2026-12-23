@@ -28,7 +28,7 @@ pub use blame::{
 };
 pub use branch::BranchDeleted;
 pub use commit::RecentHistory;
-pub use contents::VersionContent;
+pub use contents::{SubmoduleCommits, VersionContent};
 pub use ignore_rules::{IgnoreFile, add_ignore_rule};
 pub use output::{on_output, output_since, output_snapshot, output_text};
 pub use pending::{FilePatch, PatchLimits, PendingPatch};
@@ -407,6 +407,8 @@ pub struct Entry {
     /// 该条目是整个未被跟踪的目录（`git` 只报一项，路径以 `/` 结尾）；读状态时记下，绘制时
     /// 不再查询文件系统。
     pub is_dir: bool,
+    /// 该条目是子模块（gitlink）；工作区路径是子模块目录，不是普通文件。
+    pub is_submodule: bool,
 }
 
 impl Entry {
