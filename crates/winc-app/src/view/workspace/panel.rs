@@ -1309,6 +1309,15 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
             };
             Some((hit.tab, label))
         }
+        Hover::TabNav(forward) => {
+            let [back, fwd] = app.tabs.nav?;
+            let (rect, action) = if forward {
+                (fwd, Action::GoForward)
+            } else {
+                (back, Action::GoBack)
+            };
+            Some((rect, with_key(action.title(), Some(action))))
+        }
         Hover::TabList => Some((app.tabs.list?, t!("workspace-tip-all-tabs").to_owned())),
         Hover::ViewTab(view) => {
             let rect = app.sidebar_tabs().into_iter().find(|(_, v)| *v == view)?.0;

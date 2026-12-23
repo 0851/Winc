@@ -239,6 +239,8 @@ pub struct Config {
     /// 编辑器的标签按文件名加宽、显示完整的文件名，默认为是，关闭后标签有最大宽度，过长的文件名
     /// 截短。
     pub full_tab_names: Option<bool>,
+    /// 在标签栏最左侧显示后退和前进按钮，默认为是。
+    pub tab_bar_navigation: Option<bool>,
     /// 双击编辑器的标签时关闭该标签，不再用于保留预览标签，默认为否。
     pub close_tab_on_double_click: Option<bool>,
     /// 单击当前标签时开始重命名其文件，默认为是，关闭后仍可在标签菜单中选择「重命名…」。

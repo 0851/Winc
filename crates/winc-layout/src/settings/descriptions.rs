@@ -98,6 +98,7 @@ impl Setting {
             Setting::WordSeparators => Some(t!("settings-editor-word-separators-desc")),
             Setting::StatusBar => Some(t!("settings-status-bar-desc")),
             Setting::FullTabNames => Some(t!("settings-full-tab-names-desc")),
+            Setting::TabBarNavigation => Some(t!("settings-tab-bar-navigation-desc")),
             Setting::CloseTabOnDoubleClick => Some(t!("settings-close-tab-on-double-click-desc")),
             Setting::RenameOnTabClick => Some(t!("settings-rename-on-tab-click-desc")),
             Setting::NewFileOnDoubleClick => Some(t!("settings-new-file-on-double-click-desc")),
