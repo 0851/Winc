@@ -541,11 +541,14 @@ impl LspPlace {
                 servers = servers,
                 distro = at.distro.as_str()
             ),
-            Self::Remote(at) => t!(
-                "lsp-missing-ssh",
-                servers = servers,
-                host = at.target.as_str()
-            ),
+            Self::Remote(at) => match at.target.distro() {
+                Some(distro) => t!("lsp-missing-wsl", servers = servers, distro = distro),
+                None => t!(
+                    "lsp-missing-ssh",
+                    servers = servers,
+                    host = at.target.display_name()
+                ),
+            },
         };
         Error::new(ErrorKind::NotFound, reason)
     }

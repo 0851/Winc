@@ -160,7 +160,9 @@ impl FormKind {
             FormKind::Remote { editing } => Some(QuestionView::remote(editing.as_deref())),
             FormKind::Tag { at } => Some(QuestionView::new_tag(at)),
             FormKind::Connect => Some(QuestionView::connect()),
-            FormKind::ForwardPort(target) => Some(QuestionView::forward_port(target.as_str())),
+            FormKind::ForwardPort(target) => {
+                Some(QuestionView::forward_port(&target.display_name()))
+            }
             FormKind::GoToRevision => Some(QuestionView::go_to_revision()),
             FormKind::CompareRevision { commit } => Some(QuestionView::compare_revision(commit)),
             FormKind::AddRepository => Some(QuestionView::add_repository()),

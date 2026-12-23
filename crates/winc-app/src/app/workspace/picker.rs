@@ -145,11 +145,11 @@ impl App {
         dotted.unwrap_or(query).to_owned()
     }
 
-    /// 命令「打开 WSL 目录」：只有一个发行版时直接打开目录选择框，有多个时在面板中列出供选择。
+    /// 命令「打开 WSL 目录」：只有一个发行版时直接经 `winc-server` 浏览目录，有多个时在面板中列出供选择。
     pub(in crate::app) fn open_wsl_folder(&mut self) {
         match crate::system::wsl_distributions() {
             [] => {}
-            [only] => self.pick(Pick::WslFolder(only.clone())),
+            [only] => self.browse_wsl_distro(only.clone()),
             _ => self.open_name_list(|picker| picker.wsl_distros = true),
         }
     }
@@ -210,7 +210,7 @@ impl App {
             return;
         };
         self.close_picker();
-        self.pick(Pick::WslFolder(distro));
+        self.browse_wsl_distro(distro);
     }
 
     /// 打开列出文件的面板，见 [`Self::open_file_picker`]。
