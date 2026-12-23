@@ -621,7 +621,11 @@ impl App {
     /// 是否被忽略以 `git` 上次给出的忽略列表为准（[`GitState::is_ignored`]）。该列表只含未跟踪的
     /// 路径，因此已跟踪的文件即使匹配忽略规则，其改动仍然触发刷新。不在列表中的新文件触发一次
     /// 刷新，之后即出现在列表中；`.gitignore` 自身不被忽略，其改动触发的刷新会得到新的列表。
-    pub(super) fn git_paths_changed(&mut self, changes: &winc_editor::Changes) {
+    pub(super) fn git_paths_changed(
+        &mut self,
+        changes: &winc_editor::Changes,
+        origin: Option<&Path>,
+    ) {
         let winc_editor::Changes {
             ref paths,
             rescan,
@@ -641,21 +645,38 @@ impl App {
             }
             return;
         }
-        if self.git_repositories_changed(changes) {
+        if self.git_repositories_changed(changes, origin) {
             self.git_rediscover_with(rescan || repository);
         }
         let Some(root) = self.git.root.as_deref() else {
             return;
         };
-        let others = self.git.other_repositories_of(paths, root);
-        if rescan || git {
-            self.git.others_wanted = true;
+        let overlaps = |repo: &Path, dir: &Path| repo.starts_with(dir) || dir.starts_with(repo);
+        let mut others = self.git.other_repositories_of(paths, root);
+        let refresh = if rescan || git {
+            if let Some(dir) = origin {
+                for repo in &self.git.repositories {
+                    if repo != root && overlaps(repo, dir) && !others.contains(repo) {
+                        others.push(repo.clone());
+                    }
+                }
+                overlaps(root, dir)
+            } else {
+                self.git.others_wanted = true;
+                true
+            }
+        } else {
+            false
+        };
+        if refresh {
             self.git.refs_wanted |= rescan || !git_index_only;
             self.git.config_wanted |= rescan || git_config;
             self.schedule_git_refresh();
-        } else if paths
-            .iter()
-            .any(|p| p.starts_with(root) && !self.git.is_ignored(p))
+        } else if !rescan
+            && !git
+            && paths
+                .iter()
+                .any(|p| p.starts_with(root) && !self.git.is_ignored(p))
         {
             self.schedule_git_refresh();
         }
