@@ -76,6 +76,12 @@ impl App {
                 .unwrap_or(&path);
             let from_workspace = self.file_in_workspace(opened) || self.file_in_workspace(&path);
             let file = self.editor.document_path(&path);
+            if self.is_protected_config_or_manifest(&path)
+                || self.is_protected_config_or_manifest(opened)
+                || self.is_protected_config_or_manifest(&file)
+            {
+                continue;
+            }
             let page = pages.remove(&id).flatten();
             let chosen = match page {
                 Some(page) => self.matching_file_page(&file, page),

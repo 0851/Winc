@@ -32,6 +32,8 @@ pub(super) enum Failure {
     Changed,
     /// 文档只读，值为原因。
     ReadOnly(&'static str),
+    /// 文档位于 `.git` 目录内。
+    InGitFolder(String),
     /// 没有可用的用户操作。
     NoInteraction,
     /// 页面不可见或不再是最近操作的目标。
@@ -50,6 +52,7 @@ impl Failure {
             Self::TooLarge => DOCUMENT_TOO_LARGE,
             Self::Changed => DOCUMENT_CHANGED,
             Self::ReadOnly(_) => READ_ONLY,
+            Self::InGitFolder(_) => host::DENIED,
             Self::NoInteraction => NO_INTERACTION,
             Self::PageDenied => host::DENIED,
             Self::Composing => -32011,
@@ -64,6 +67,9 @@ impl Failure {
             Self::TooLarge => t!("plugin-log-code-document-too-large").to_owned(),
             Self::Changed => t!("plugin-log-code-document-changed").to_owned(),
             Self::ReadOnly(reason) => (*reason).to_owned(),
+            Self::InGitFolder(target) => {
+                t!("plugin-log-code-in-git-folder", target = target.as_str())
+            }
             Self::PageDenied => t!("plugin-page-navigation-denied").to_owned(),
             Self::Composing => t!("plugin-page-navigation-composing").to_owned(),
             Self::NoInteraction => t!("plugin-log-code-edit-no-interaction").to_owned(),
@@ -377,6 +383,18 @@ impl App {
         if let Some(reason) = doc.readonly_reason() {
             return Err(Failure::ReadOnly(reason));
         }
+        if let Some(path) = doc
+            .path
+            .as_deref()
+            .filter(|p| winc_backend::fs::touches_git(p))
+            .or_else(|| {
+                doc.opened_path
+                    .as_deref()
+                    .filter(|p| winc_backend::fs::touches_git(p))
+            })
+        {
+            return Err(Failure::InGitFolder(path.display().to_string()));
+        }
         let process = self
             .plugins
             .as_mut()
@@ -460,4 +478,41 @@ fn changes(text: &impl Lines, edits: &[(Range<usize>, Cow<'_, str>)]) -> Option<
         })
         .collect::<Vec<_>>();
     (!changes.is_empty()).then_some(changes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn code_apply_edit_rejects_git_folder_even_with_all_files() {
+        let mut app = App::for_test(
+            winc_editor::Editor::default(),
+            winc_config::Config::default(),
+        );
+        app.plugins = Some(Box::default());
+        app.code_fake_start("acme.a", "test");
+        let now = Instant::now();
+        let mut doc = winc_editor::Document::from_text(winc_editor::DocumentId(1), "[core]\n");
+        doc.path = Some(PathBuf::from("/repo/.git/config"));
+        app.editor.insert_document(doc);
+        if let Some(process) = app.plugins.as_mut().unwrap().code.running.get_mut("acme.a") {
+            process.edit_grant = Some((now, vec![DocumentId(1)]));
+        }
+        let receipt = app.plugins.as_ref().unwrap().code.source.capture();
+        let request = EditRequest {
+            document: 1,
+            revision: 0,
+            edits: vec![messages::TextEdit {
+                start: Position { line: 0, column: 0 },
+                end: Position { line: 0, column: 0 },
+                text: "x".into(),
+            }],
+        };
+        let err = app
+            .code_apply_edit("acme.a", &request, now, &receipt)
+            .err()
+            .unwrap();
+        assert_eq!(err.code(), host::DENIED);
+    }
 }

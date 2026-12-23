@@ -89,6 +89,9 @@ impl App {
                 .as_ref()
                 .is_some_and(|r| *r != current)
         {
+            if self.ime.recipient.as_ref().is_some_and(|r| *r != current) {
+                self.ime.empty_since.get_or_insert_with(Instant::now);
+            }
             if !self.ime.preedit.is_empty() || !self.ime.field_preedit.is_empty() {
                 self.request_redraw();
             }
@@ -373,6 +376,9 @@ impl App {
         let switched = self.ime.last_recipient.as_ref() != Some(&current);
         self.ime.last_recipient = Some(current.clone());
         if switched {
+            if self.ime.recipient.as_ref().is_some_and(|r| *r != current) {
+                self.ime.empty_since.get_or_insert_with(Instant::now);
+            }
             if !self.ime.preedit.is_empty() || !self.ime.field_preedit.is_empty() {
                 self.request_redraw();
             }
@@ -552,6 +558,54 @@ mod tests {
                 .unwrap()
                 .to_string(),
             "xy"
+        );
+    }
+
+    #[test]
+    fn mid_preedit_focus_switch_expires_after_grace_period() {
+        let mut app = App::for_test(
+            winc_editor::Editor::default(),
+            winc_config::Config::default(),
+        );
+        let doc = winc_editor::Document::from_text(winc_editor::DocumentId(1), "");
+        app.editor.insert_document(doc);
+
+        app.set_focus(Focus::Search);
+        app.on_ime(Ime::Preedit("旧".into(), None));
+        app.set_focus(Focus::Editor);
+        app.sync_ime_focus_change();
+        assert!(app.ime.recipient.is_some());
+        assert!(app.ime.empty_since.is_some());
+
+        // 宽限期内迟到的 Commit 被拦截。
+        app.on_ime(Ime::Commit("旧".into()));
+        assert_eq!(
+            app.editor
+                .active()
+                .unwrap()
+                .text()
+                .rope()
+                .unwrap()
+                .to_string(),
+            ""
+        );
+
+        // 再次触发中途中切换并过期后，新焦点的直接 Commit 正常上屏。
+        app.set_focus(Focus::Search);
+        app.on_ime(Ime::Preedit("旧".into(), None));
+        app.set_focus(Focus::Editor);
+        app.sync_ime_focus_change();
+        app.ime.empty_since = Some(Instant::now() - EMPTY_PREEDIT_GRACE);
+        app.on_ime(Ime::Commit("。".into()));
+        assert_eq!(
+            app.editor
+                .active()
+                .unwrap()
+                .text()
+                .rope()
+                .unwrap()
+                .to_string(),
+            "。"
         );
     }
 }

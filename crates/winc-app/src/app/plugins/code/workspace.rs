@@ -160,7 +160,11 @@ impl CodeProcesses {
 
     /// 首次启动时由初始化消息传递当前工作区。
     pub(super) fn begin(&mut self, root: Option<&Path>, plugin: &str, process: Process) {
-        if self.running.is_empty() {
+        if !self
+            .running
+            .values()
+            .any(|p| matches!(p.phase, Phase::Starting | Phase::Running))
+        {
             self.set_workspace(root);
             self.connection_epoch = remote::connection_epoch();
             self.connection = root.and_then(winc_backend::locate).map(|at| {
@@ -181,13 +185,7 @@ impl App {
         let Some(plugins) = self.plugins.as_mut() else {
             return;
         };
-        if plugins.code.changes.is_empty()
-            && !plugins
-                .code
-                .running
-                .values()
-                .any(|p| matches!(p.phase, Phase::Starting | Phase::Running))
-        {
+        if plugins.code.changes.is_empty() && plugins.code.running.is_empty() {
             return;
         }
         let code = &mut plugins.code;
@@ -238,5 +236,25 @@ impl App {
                 process.broadcast(Arc::clone(body));
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn exiting_process_does_not_pin_stale_workspace_on_switch() {
+        let mut code = CodeProcesses::default();
+        let ws1 = Path::new("/ws1");
+        let ws2 = Path::new("/ws2");
+        let mut old = Process::new(Instant::now());
+        old.phase = Phase::Exiting(Instant::now());
+        code.begin(Some(ws1), "acme.old", old);
+        assert_eq!(code.workspace.as_deref(), Some(ws1));
+
+        let next = Process::new(Instant::now());
+        code.begin(Some(ws2), "acme.new", next);
+        assert_eq!(code.workspace.as_deref(), Some(ws2));
     }
 }

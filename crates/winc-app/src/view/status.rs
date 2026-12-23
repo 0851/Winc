@@ -1030,8 +1030,11 @@ fn icon_slot_min(bar: Rect, right: &mut f32, share: f32, min_x: f32) -> Option<(
     let w = ICON_BUTTON_W;
     let x = *right - w;
     let pill = Rect::new(x, bar.y + 4.0, w, bar.h - 8.0);
+    if pill.x < min_x {
+        return None;
+    }
     *right -= (w + ITEM_GAP) * share;
-    (pill.x >= min_x).then_some((pill, (x + w / 2.0, bar.y + bar.h / 2.0)))
+    Some((pill, (x + w / 2.0, bar.y + bar.h / 2.0)))
 }
 
 /// 调试会话进行中或正在构建时，在状态栏绘制紧凑的状态胶囊；点击重新呼出调试面板。
@@ -1100,5 +1103,21 @@ fn draw_plugin_panel_toggles(
         let color = if lit { p.text } else { p.text_muted };
         app.draw_panel_page_icon(frame, at, center, color, bar);
         hits.push((pill.intersect(bar), item));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn icon_slot_min_does_not_shift_right_when_rejected() {
+        let bar = Rect::new(0.0, 0.0, 200.0, 24.0);
+        let mut right = 180.0;
+        assert!(icon_slot_min(bar, &mut right, 1.0, 170.0).is_none());
+        assert_eq!(right, 180.0);
+
+        assert!(icon_slot_min(bar, &mut right, 1.0, 100.0).is_some());
+        assert_eq!(right, 180.0 - ICON_BUTTON_W - ITEM_GAP);
     }
 }

@@ -698,4 +698,17 @@ fn incompatible_future_manifest_and_code_main_errors() {
         !err.contains("type"),
         "should not misreport as missing main: {err}"
     );
+
+    let missing_main = r#"{
+        "type": "code",
+        "id": "acme.nomain",
+        "name": "NoMain",
+        "version": "1.0.0",
+        "winc": ">=0.2.0"
+    }"#;
+    let err = Plugin::parse(missing_main, "0.2.0").unwrap_err();
+    assert!(
+        err.contains("main") && err.contains("type"),
+        "expected missing main error on type, got: {err}"
+    );
 }

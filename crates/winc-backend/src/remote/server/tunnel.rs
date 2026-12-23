@@ -27,7 +27,9 @@ pub(super) fn start_tunnel(frame: Frame, output: &Output, running: &Running) {
     let running = Arc::clone(running);
     thread::spawn(move || {
         match run_tunnel(&frame.payload, id, &output, &job) {
-            Ok(true) => {}
+            Ok(true) => {
+                let _ = reply(&output, id, Ok(Vec::new()));
+            }
             Ok(false) => {
                 let err = io::Error::new(io::ErrorKind::Interrupted, "cancelled");
                 let _ = reply(&output, id, Err(err));
@@ -44,8 +46,9 @@ pub(super) fn start_tunnel(frame: Frame, output: &Output, running: &Running) {
     });
 }
 
-/// 连接到目标地址并双向转发数据，收到远端 EOF 后应答 [`kind::OK`] 并等待写半部结束。
-/// 返回是否已回送过终结帧（[`kind::OK`]）；返回 `Ok(false)` 表示被取消、尚未回送终结帧。
+/// 连接到目标地址并双向转发数据，收到远端 EOF 后先发送空 [`kind::CHUNK`] 告知客户端写半部
+/// 结束（保留回复通道以便上传流控继续接收 [`kind::CREDIT`]），待写线程结束后再回送终结
+/// [`kind::OK`]。返回 `Ok(false)` 表示被取消、尚未回送终结帧。
 fn run_tunnel(payload: &[u8], id: u32, output: &Output, job: &Arc<Job>) -> io::Result<bool> {
     let mut input = Reader::new(payload);
     let host = std::str::from_utf8(input.bytes()?)
@@ -101,7 +104,7 @@ fn run_tunnel(payload: &[u8], id: u32, output: &Output, job: &Arc<Job>) -> io::R
     let read_result = loop {
         match stream.read(&mut buf) {
             Ok(0) => {
-                let _ = reply(output, id, Ok(Vec::new()));
+                let _ = write_frame(output, kind::CHUNK, id, &[]);
                 break Ok(true);
             }
             Ok(n) => {

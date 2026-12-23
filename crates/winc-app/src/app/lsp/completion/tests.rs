@@ -162,7 +162,7 @@ fn fast_plugin_and_transform_chain_survive_continued_identifier_typing() {
     let cursor = app.completion_cursor().unwrap();
     let rope = app.editor.active().unwrap().text().rope().unwrap().clone();
     app.ask_completion_plugins(cursor, &CompletionTrigger::Invoked, true);
-    app.lsp.completion.lsp_pending = Some((cursor, rope));
+    app.lsp.completion.lsp_pending = Some((cursor, rope, true));
     app.lsp.completion.seen = Some((cursor.doc, cursor.revision, cursor.head));
 
     let fast_req = app
@@ -250,4 +250,68 @@ fn fast_plugin_and_transform_chain_survive_continued_identifier_typing() {
     app.run(Command::Insert(" ".into()));
     app.lsp_completion_tick(Instant::now());
     assert!(!app.lsp.completion.plugin.busy());
+}
+
+#[test]
+fn stale_incomplete_lsp_reply_after_backspace_keeps_valid_popup() {
+    use winc_editor::Command;
+
+    let mut app = App::for_test(
+        winc_editor::Editor::default(),
+        winc_config::Config::default(),
+    );
+    app.plugins = Some(Box::default());
+    app.new_file();
+    app.editor.active_mut().unwrap().set_language("short.rs");
+    app.code_fake_documents("acme.fast", &["rust"]);
+    app.code_fake_completion("acme.fast", false);
+    app.code_fake_start("acme.fast", "test");
+    app.code_tick(Instant::now());
+    app.focus = crate::app::Focus::Editor;
+    app.run(Command::Insert("fo".into()));
+
+    let server = ServerKey {
+        root: std::path::PathBuf::new(),
+        program: std::path::PathBuf::from("fake-ls"),
+        args: Vec::new(),
+        options: None,
+        user_options: None,
+        env: Vec::new(),
+        overrides: Vec::new(),
+        plugin_env: false,
+        project: None,
+    };
+    let initial = Completion {
+        incomplete: true,
+        items: vec![
+            CompletionItem::new("foo_one".into()),
+            CompletionItem::new("for_two".into()),
+        ],
+    };
+    app.lsp_completion_result(vec![(server.clone(), PositionEncoding::Utf16, initial)]);
+    assert!(app.lsp.completion.list.is_some());
+    assert!(app.preview.markdown.suggest.at.is_some());
+
+    // 模拟输入 'o' 发起不完整刷新后退格回 "fo"，且旧刷新应答早于 `lsp_completion_tick` 到达。
+    app.run(Command::Insert("o".into()));
+    let cursor_foo = app.completion_cursor().unwrap();
+    let rope_foo = app.editor.active().unwrap().text().rope().unwrap().clone();
+    app.lsp.completion.lsp_pending = Some((cursor_foo, rope_foo, false));
+
+    app.run(Command::Backspace { word: false });
+    let stale = Completion {
+        incomplete: false,
+        items: vec![CompletionItem::new("foo_stale".into())],
+    };
+    app.lsp_completion_result(vec![(server, PositionEncoding::Utf16, stale)]);
+
+    assert!(app.lsp.completion.list.is_some());
+    assert!(app.preview.markdown.suggest.at.is_some());
+    let rows: Vec<_> = (app.preview.markdown.suggest.hits.iter())
+        .filter_map(|hit| match hit {
+            Hit::LanguageServer(row) => Some(row.label.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(rows, ["foo_one", "for_two"]);
 }

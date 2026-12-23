@@ -116,6 +116,7 @@ impl Grid {
                 let [_, _, width, height] = tile.rect;
                 let key = (tile, scale.to_bits());
                 let mut retries = 0;
+                let mut drew_fallback = false;
                 if let Some(entry) = self.items.get_mut(&key)
                     && entry
                         .layer
@@ -131,6 +132,7 @@ impl Grid {
                         entry.fallback.as_ref().and_then(|img| img.get())
                     {
                         canvas.frame.pixels_scaled(dst, width, height, bytes, clip);
+                        drew_fallback = true;
                     }
                     if !matches!(entry.image.get(), Some(None))
                         || entry.retries >= 2
@@ -144,7 +146,9 @@ impl Grid {
                     retries = entry.retries + 1;
                 }
                 let prev_ready = self.items.get(&key).and_then(Entry::ready_image).cloned();
-                if let Some(Some(bytes)) = prev_ready.as_ref().and_then(|img| img.get()) {
+                if !drew_fallback
+                    && let Some(Some(bytes)) = prev_ready.as_ref().and_then(|img| img.get())
+                {
                     canvas.frame.pixels_scaled(dst, width, height, bytes, clip);
                 }
                 if !tasks.available() {

@@ -171,7 +171,7 @@ impl App {
     }
 
     /// 配置文件与已安装/开发插件清单始终由文本编辑器打开，避免异常插件接管后无法修复。
-    fn is_protected_config_or_manifest(&self, path: &Path) -> bool {
+    pub(super) fn is_protected_config_or_manifest(&self, path: &Path) -> bool {
         self.config_kind(path).is_some()
             || self.store.config_path.as_deref() == Some(path)
             || self.store.state_path.as_deref() == Some(path)
@@ -290,6 +290,11 @@ impl App {
     /// 原页面不可用时与恢复现场一样，保留文本编辑器作为后备。
     pub(in crate::app) fn reopen_file_page(&mut self, path: &Path, page: FilePage) {
         let file = self.editor.document_path(path);
+        if self.is_protected_config_or_manifest(path) || self.is_protected_config_or_manifest(&file)
+        {
+            self.open_text_path(&file);
+            return;
+        }
         let target = match self.file_page_tab(&file) {
             Some((_, open)) => Some(open),
             None if self
@@ -567,5 +572,30 @@ mod tests {
 
         assert!(!app.open_in_file_page(&config_path, false, OpenOrigin::User));
         assert!(!app.open_in_file_page(&manifest_path, false, OpenOrigin::User));
+
+        app.reopen_file_page(&config_path, ("acme.json".into(), "view".into()));
+        assert!(app.file_page_tab(&config_path).is_none());
+        app.reopen_file_page(&manifest_path, ("acme.json".into(), "view".into()));
+        assert!(app.file_page_tab(&manifest_path).is_none());
+
+        let mut app2 = App::for_test(winc_editor::Editor::default(), Config::default());
+        app2.plugins = Some(Box::default());
+        app2.code_fake_file_page("acme.json", "view", &["*.json"]);
+        app2.store.config_path = Some(config_path.clone());
+        let mut doc = winc_editor::Document::from_text(winc_editor::DocumentId(99), "{}");
+        doc.path = Some(config_path.clone());
+        app2.editor.insert_document(doc);
+        let target_path = dir.path().join("target.json");
+        let mut symlink_doc = winc_editor::Document::from_text(winc_editor::DocumentId(100), "{}");
+        symlink_doc.path = Some(target_path.clone());
+        symlink_doc.opened_path = Some(config_path.clone());
+        app2.editor.insert_document(symlink_doc);
+        app2.wait_for_pages([
+            (winc_editor::DocumentId(99), None),
+            (winc_editor::DocumentId(100), None),
+        ]);
+        app2.settle_page_waits();
+        assert!(app2.file_page_tab(&config_path).is_none());
+        assert!(app2.file_page_tab(&target_path).is_none());
     }
 }

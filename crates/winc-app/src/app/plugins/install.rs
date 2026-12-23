@@ -1341,6 +1341,9 @@ impl App {
                             development,
                         });
                     });
+                    self.link
+                        .shared
+                        .request(crate::winc::Request::PluginGrantsChanged(self.link.key));
                 }
                 if let Some(id) =
                     id.filter(|id| !development && !self.plugin_id_remains(id, &folder))

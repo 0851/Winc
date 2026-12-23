@@ -412,7 +412,11 @@ impl Plugin {
             problems: Vec::new(),
         };
         plugin.main = match main::read(root, &plugin, report) {
-            Ok(main) => main,
+            Ok(Some(main)) => Some(main),
+            Ok(None) if kind == Some("code") => {
+                return Err(fatal(Issue::from(Reason::Requires("main")).at("type")));
+            }
+            Ok(None) => None,
             Err(issue) if kind == Some("code") => return Err(fatal(issue)),
             Err(issue) => {
                 report.top(issue, true);

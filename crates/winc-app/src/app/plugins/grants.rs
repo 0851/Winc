@@ -266,6 +266,9 @@ impl App {
                 }
             }
         });
+        self.link
+            .shared
+            .request(crate::winc::Request::PluginGrantsChanged(self.link.key));
         self.refresh_plugins();
         self.request_redraw();
     }

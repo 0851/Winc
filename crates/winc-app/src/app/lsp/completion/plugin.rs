@@ -117,6 +117,13 @@ impl PluginState {
         }
     }
 
+    /// 列表因继续输入重新筛选后重置方向键移动标记。
+    pub(super) fn reset_selection_moved(&mut self) {
+        if let Some(chain) = &mut self.chain {
+            chain.selection_moved = false;
+        }
+    }
+
     /// 正在等待转换的候选列表是否仍与当前输入的光标 `cursor` 兼容。
     pub(super) fn chain_grows(&self, doc: &Document, cursor: Cursor) -> bool {
         (self.chain.as_ref()).is_some_and(|chain| growth(doc, &chain.held, cursor).is_some())
@@ -526,6 +533,13 @@ impl App {
         }
     }
 
+    pub(super) fn keep_lsp_pending(&self, doc: Option<&Document>, cursor: Cursor) -> bool {
+        let Some((at, text, true)) = &self.lsp.completion.lsp_pending else {
+            return false;
+        };
+        doc.is_some_and(|doc| growth_from(doc, *at, text, cursor).is_some())
+    }
+
     pub(super) fn resolve_lsp_origin(
         &mut self,
         pending: Option<(Cursor, Rope)>,
@@ -533,10 +547,18 @@ impl App {
     ) -> Option<(Cursor, Rope)> {
         match pending {
             Some((origin, snapshot)) => {
-                let usable = (self.editor.active())
-                    .is_some_and(|doc| growth_from(doc, origin, &snapshot, current).is_some());
+                let doc = self.editor.active();
+                let usable =
+                    doc.is_some_and(|doc| growth_from(doc, origin, &snapshot, current).is_some());
                 if !usable {
-                    self.dismiss_lsp_completion();
+                    let keep_list = self.lsp.completion.list.as_ref().is_some_and(|list| {
+                        doc.is_some_and(|doc| growth(doc, list, current).is_some())
+                    });
+                    if keep_list {
+                        self.lsp.completion.plugin.clear_awaiting();
+                    } else {
+                        self.dismiss_lsp_completion();
+                    }
                     return None;
                 }
                 Some((origin, snapshot))
@@ -771,7 +793,7 @@ mod tests {
         list.has_lsp = true;
         list.incomplete = true;
         app.lsp.completion.list = Some(list);
-        app.lsp.completion.lsp_pending = Some((cursor, text));
+        app.lsp.completion.lsp_pending = Some((cursor, text, true));
         // Simulating the condition from request_completion: initial is false when list.has_lsp is true.
         let initial = app
             .lsp
@@ -780,5 +802,83 @@ mod tests {
             .as_ref()
             .is_none_or(|list| !list.has_lsp);
         assert!(!initial);
+    }
+
+    #[test]
+    fn resolve_lsp_origin_preserves_snapshot_on_growth_and_drops_on_delete() {
+        let (mut app, origin, snapshot) = test_app("fo");
+        app.run(winc_editor::Command::Insert("o".into()));
+        let grown = app.completion_cursor().unwrap();
+        let resolved = app.resolve_lsp_origin(Some((origin, snapshot.clone())), grown);
+        assert!(resolved.as_ref().is_some_and(|(c, _)| *c == origin));
+
+        app.run(winc_editor::Command::Backspace { word: false });
+        app.run(winc_editor::Command::Backspace { word: false });
+        let shrunk = app.completion_cursor().unwrap();
+        assert!(
+            app.resolve_lsp_origin(Some((origin, snapshot)), shrunk)
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn reset_selection_moved_lets_transform_restore_snapshot() {
+        let (mut app, cursor, text) = test_app("fo");
+        let server = ServerKey {
+            root: std::path::PathBuf::new(),
+            program: std::path::PathBuf::from("fake-ls"),
+            args: Vec::new(),
+            options: None,
+            user_options: None,
+            env: Vec::new(),
+            overrides: Vec::new(),
+            plugin_env: false,
+            project: None,
+        };
+        let mk_list = || {
+            let items = vec![
+                CompletionItem::new("foo".into()),
+                CompletionItem::new("foobar".into()),
+            ];
+            let filters = items.iter().map(|i| i.label.to_lowercase()).collect();
+            let sources =
+                vec![Source::Server(server.clone(), PositionEncoding::Utf16); items.len()];
+            let mut list = List {
+                cursor,
+                text: text.clone(),
+                encoding: PositionEncoding::Utf16,
+                incomplete: false,
+                has_lsp: true,
+                items,
+                sources,
+                filters,
+                starts: Vec::new(),
+                filter_starts: Vec::new(),
+                serial: 1,
+                resolved: vec![false; 2],
+                snippets: Vec::new(),
+                snippet_generation: 0,
+                manifest: Vec::new(),
+                trigger_character: false,
+            };
+            index_filter_starts(&mut list);
+            list
+        };
+        app.lsp.completion.list = Some(mk_list());
+        app.show_completion_rows(cursor);
+        app.lsp.completion.plugin.chain = Some(Chain {
+            held: mk_list(),
+            trigger: CompletionTrigger::Invoked,
+            selected: Some(("foobar".into(), None)),
+            selection_moved: true,
+            rest: VecDeque::new(),
+            deadline: Instant::now() + TRANSFORM_TIMEOUT,
+        });
+        app.lsp.completion.plugin.reset_selection_moved();
+        let chain = app.lsp.completion.plugin.chain.take().unwrap();
+        assert!(!chain.selection_moved);
+        app.preview.markdown.suggest.selected = 0;
+        app.show_held(chain.held, chain.selected, chain.selection_moved);
+        assert_eq!(app.selected_completion_row(), Some(("foobar".into(), None)));
     }
 }

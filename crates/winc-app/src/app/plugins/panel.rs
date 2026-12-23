@@ -27,6 +27,8 @@ pub(crate) struct PanelState {
     motion: Option<SidebarMotion>,
     /// 面板显示的页面：（插件标识，页面标识）。
     page: Option<(String, String)>,
+    /// 最近一次排版（放置终端与大纲之前）窗口是否放得下面板。
+    fits: Option<bool>,
 }
 
 impl App {
@@ -111,18 +113,25 @@ impl App {
     /// 编辑区里排布。编辑区放不下最小宽度和面板的最小宽度时面板不显示。动画里面板只露出一部分，
     /// 这时间距不能拖。
     pub(in crate::app) fn place_plugin_panel(&mut self) {
+        let open = self.plugin_panel_open();
         let shown = self.plugin_panel_shown();
         let width = self.plugin_panel_width();
+        let room = self.layout.editor.w - crate::app::terminal::EDITOR_MIN_WIDTH - ISLAND_GAP;
+        let fits = room >= MIN_WIDTH;
+        if let Some(plugins) = self.plugins.as_mut() {
+            plugins.pages.panel.fits = Some(fits);
+        }
         let l = &mut self.layout;
         l.plugin_panel = Rect::default();
         l.plugin_panel_divider = Rect::default();
-        if shown <= 0.0 {
+        if !fits {
             self.blur_panel_page();
             return;
         }
-        let room = l.editor.w - crate::app::terminal::EDITOR_MIN_WIDTH - ISLAND_GAP;
-        if room < MIN_WIDTH {
-            self.blur_panel_page();
+        if shown <= 0.0 {
+            if !open {
+                self.blur_panel_page();
+            }
             return;
         }
         let w = width.clamp(MIN_WIDTH, room);
@@ -274,7 +283,15 @@ impl App {
             plugins.pages.panel.page = Some((plugin.to_owned(), page.to_owned()));
         }
         self.set_plugin_panel_open(true);
-        if self.layout.plugin_panel.w > 0.0 {
+        let fits = self
+            .plugin_panel()
+            .and_then(|panel| panel.fits)
+            .unwrap_or(
+                self.layout.plugin_panel.w > 0.0
+                    || self.layout.editor.w - crate::app::terminal::EDITOR_MIN_WIDTH - ISLAND_GAP
+                        >= MIN_WIDTH,
+            );
+        if fits {
             self.set_focus(Focus::PanelPage);
         } else {
             self.blur_panel_page();
@@ -428,5 +445,62 @@ mod tests {
         app.show_plugin_panel_page(ID, "chat");
         assert_eq!(app.layout.plugin_panel, Rect::default());
         assert_eq!(app.focus, Focus::Editor);
+    }
+
+    #[test]
+    fn animated_open_at_t0_focuses_panel_only_when_it_fits() {
+        let mut app = app_with_panel_page();
+        app.config.ui_animations = Some(true);
+        let compute = |width| {
+            Layout::compute(
+                width,
+                800.0,
+                260.0,
+                1.0,
+                (0.0, 0.0),
+                40.0,
+                STATUS_HEIGHT,
+                (0.0, 3),
+            )
+        };
+        app.layout = compute(1600.0);
+        app.set_focus(Focus::Editor);
+        app.show_plugin_panel_page(ID, "chat");
+        assert_eq!(app.focus, Focus::PanelPage);
+
+        // 模拟开启动画在 t = 0 时 shown 仍为 0，宽窗口保持焦点，窄窗口交回编辑器。
+        app.plugins.as_mut().unwrap().pages.panel.motion = Some(SidebarMotion {
+            from: 0.0,
+            clock: crate::app::Clock::new(SIDEBAR_ANIMATION),
+        });
+        app.place_plugin_panel();
+        assert_eq!(app.focus, Focus::PanelPage);
+
+        app.layout = compute(700.0);
+        app.place_plugin_panel();
+        assert_eq!(app.focus, Focus::Editor);
+    }
+
+    #[test]
+    fn animated_open_at_t0_ignores_post_terminal_editor_shrink() {
+        let mut app = app_with_panel_page();
+        app.config.ui_animations = Some(true);
+        app.layout = Layout::compute(
+            1600.0,
+            800.0,
+            260.0,
+            1.0,
+            (0.0, 0.0),
+            40.0,
+            STATUS_HEIGHT,
+            (0.0, 3),
+        );
+        app.place_plugin_panel();
+        // 模拟 `place_terminal()` 在放置插件面板之后把编辑区缩到 0（最大化终端）。
+        app.layout.editor.w = 0.0;
+        app.layout.plugin_panel = Rect::default();
+        app.set_focus(Focus::Editor);
+        app.show_plugin_panel_page(ID, "chat");
+        assert_eq!(app.focus, Focus::PanelPage);
     }
 }

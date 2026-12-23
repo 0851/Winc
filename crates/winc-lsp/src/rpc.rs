@@ -631,8 +631,11 @@ fn read_frames<M: Body>(
     }
 }
 
+/// 空闲时兜底检查子进程退出的间隔（1 秒），避免孙进程持有管道时永久挂起。
+const IDLE_EXIT_POLL: Duration = Duration::from_secs(1);
+
 /// 独立检查进程退出，终止遗留的子进程，给两个管道共用一段收尾时间。
-/// 空闲且无待写消息时阻塞在条件变量上，不再定期轮询唤醒。
+/// 空闲且无待写消息时按 [`IDLE_EXIT_POLL`] 低频唤醒检查子进程退出。
 fn finish<M>(shared: &Shared<M>) -> Ended {
     let mut eof = None;
     let mut writing = None;
@@ -697,19 +700,12 @@ fn finish<M>(shared: &Shared<M>) -> Ended {
                 if wait.is_none() && shared.slots.load(Ordering::Acquire) != 0 {
                     continue;
                 }
-                let _log = match wait {
-                    Some(duration) => {
-                        shared
-                            .log_closed
-                            .wait_timeout(log, duration)
-                            .unwrap_or_else(std::sync::PoisonError::into_inner)
-                            .0
-                    }
-                    None => shared
-                        .log_closed
-                        .wait(log)
-                        .unwrap_or_else(std::sync::PoisonError::into_inner),
-                };
+                let timeout = wait.unwrap_or(IDLE_EXIT_POLL);
+                let _log = shared
+                    .log_closed
+                    .wait_timeout(log, timeout)
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .0;
             }
             Err(_) => break None,
         }
@@ -796,4 +792,14 @@ fn rpc_reports_the_structured_exit_code() {
         text: "fixture".into(),
     };
     assert_eq!(ended(&exit), Ended::Code(7));
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn grandchild_holding_pipes_does_not_hang_exit_detection() {
+    let mut command = std::process::Command::new("sh");
+    command.args(["-c", "sleep 30 & exit 0"]);
+    let peer = Peer::start_with(Launch::Command(command), 1 << 20, |s| s, || {}).unwrap();
+    let exit = peer.exit_handle();
+    assert!(exit.wait(Duration::from_secs(5)));
 }

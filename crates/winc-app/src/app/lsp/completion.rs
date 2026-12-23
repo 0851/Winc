@@ -182,7 +182,7 @@ pub(super) struct CompletionState {
     /// 下一次发送查询的时间及原因。
     due: Option<(Instant, CompletionTrigger)>,
     /// 当前仍在等待首次语言服务器应答的查询起点及文本快照。
-    lsp_pending: Option<(Cursor, Rope)>,
+    lsp_pending: Option<(Cursor, Rope, bool)>,
     /// 仍可应用的候选和原始快照。
     list: Option<List>,
     /// 最近一个候选列表的序号。
@@ -196,6 +196,11 @@ pub(super) struct CompletionState {
 }
 
 impl CompletionState {
+    /// 是否有在途的语言服务器补全请求。
+    pub(super) fn has_lsp_pending(&self) -> bool {
+        self.lsp_pending.is_some()
+    }
+
     /// 是否有待触发的查询、打开中的候选列表或等待插件的请求。
     pub(super) fn active(&self) -> bool {
         self.list.is_some()
@@ -274,15 +279,14 @@ impl App {
             let typed = before.is_some_and(|(doc, revision, head)| {
                 doc == cursor.doc && revision != cursor.revision && head < cursor.head
             });
-            let chain_ok = (self.editor.active())
-                .is_some_and(|doc| self.lsp.completion.plugin.chain_grows(doc, cursor));
+            let chain_ok = self
+                .editor
+                .active()
+                .is_some_and(|d| self.lsp.completion.plugin.chain_grows(d, cursor));
             if !chain_ok {
                 self.cancel_completion_chain();
             }
-            let keep_lsp = (self.lsp.completion.lsp_pending.as_ref()).is_some_and(|(at, text)| {
-                (self.editor.active())
-                    .is_some_and(|doc| growth_from(doc, *at, text, cursor).is_some())
-            });
+            let keep_lsp = self.keep_lsp_pending(self.editor.active(), cursor);
             if let Some(list) = &self.lsp.completion.list
                 && self
                     .editor
@@ -296,6 +300,9 @@ impl App {
                     self.lsp.completion.due = None;
                 } else {
                     self.cancel_completion_refresh();
+                }
+                if edited {
+                    self.lsp.completion.plugin.reset_selection_moved();
                 }
                 self.show_completion_rows(cursor);
                 if (refresh || need_lsp) && !keep_lsp {
@@ -480,19 +487,12 @@ impl App {
             self.open_snippet_completion(cursor, cursor);
             return;
         }
-        let initial = self
-            .lsp
-            .completion
-            .list
-            .as_ref()
-            .is_none_or(|list| !list.has_lsp);
-        let snapshot = initial
-            .then(|| {
-                (self.editor.active())
-                    .filter(|doc| doc.id == cursor.doc && doc.revision == cursor.revision)
-                    .and_then(|doc| doc.text().rope().cloned())
-            })
-            .flatten();
+        let keep = self.lsp.completion.list.as_ref().is_none_or(|l| !l.has_lsp);
+        let snapshot = self
+            .editor
+            .active()
+            .filter(|d| (d.id, d.revision) == (cursor.doc, cursor.revision))
+            .and_then(|d| d.text().rope().cloned());
         let sent = self.request_lsp(Feature::Completion, move |doc, caps| {
             let options = caps.completion.as_ref()?;
             let position = caps
@@ -511,7 +511,7 @@ impl App {
             Some(Request::Completion { position, trigger })
         });
         if sent {
-            self.lsp.completion.lsp_pending = snapshot.map(|text| (cursor, text));
+            self.lsp.completion.lsp_pending = snapshot.map(|text| (cursor, text, keep));
         } else {
             self.lsp.completion.lsp_pending = None;
             self.ask_awaiting_plugins(cursor);
@@ -554,7 +554,12 @@ impl App {
         &mut self,
         lists: Vec<(ServerKey, PositionEncoding, Completion)>,
     ) {
-        let pending = self.lsp.completion.lsp_pending.take();
+        let pending = self
+            .lsp
+            .completion
+            .lsp_pending
+            .take()
+            .map(|(at, text, _)| (at, text));
         let Some(current) = self.completion_cursor() else {
             self.dismiss_lsp_completion();
             return;

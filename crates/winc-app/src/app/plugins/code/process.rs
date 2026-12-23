@@ -481,6 +481,7 @@ impl App {
                 process.phase = Phase::Running;
                 process.settings = settings;
                 process.activity = now;
+                plugins.code.missing_programs.remove(&plugin);
                 let grants = plugins
                     .active
                     .code
