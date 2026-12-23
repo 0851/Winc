@@ -400,6 +400,7 @@ pub(in crate::view) fn draw_side_panes(app: &mut App, frame: &mut Frame<'_>) {
         });
         let doc = doc.id;
         let selection = panes.selection;
+        let inline = &panes.inline;
         for side in 0..2 {
             let part = MergePanes::part_of(side);
             let blamed = panes.blamed[part];
@@ -417,6 +418,7 @@ pub(in crate::view) fn draw_side_panes(app: &mut App, frame: &mut Frame<'_>) {
                 widest,
                 scroll_x,
                 side_sel,
+                &inline[side],
                 tops[side],
                 &spans[side],
                 &mut hits,
@@ -449,6 +451,7 @@ fn draw_side_pane(
     widest_units: usize,
     scroll_x: &mut f32,
     selection: Option<(usize, usize)>,
+    inline: &[Option<winc_editor::diff_view::InlineMarks>],
     top: f64,
     spans: &[(&AlignSegment, (f32, f32))],
     hits: &mut Vec<(Rect, MergeTarget)>,
@@ -554,14 +557,36 @@ fn draw_side_pane(
             gutter,
         );
         crate::view::diff::line_chars(source, line, &mut chars);
+        let row_x = winc_core::text::RowX::of(&chars, 0, rule, winc_core::text::Gaps::NONE);
+        let axis = app.metrics.text_x(text.x + PANE_PAD - scroll_x);
+        // 与中间结果栏存在行内词级差异的修改段：绘制深色词级高亮。
+        if let Some((seg_idx, (segment, _))) = spans
+            .iter()
+            .enumerate()
+            .find(|(_, (s, _))| s.side.contains(&line))
+            && let Some(marks) = inline.get(seg_idx).and_then(Option::as_ref)
+            && let Some(line_marks) = marks.old.get(line - segment.side.start)
+        {
+            let shade = if segment.resolved {
+                conflict_shade(p)
+            } else {
+                merged_shade(p, segment)
+            };
+            for mark in line_marks {
+                if let Some(span) = winc_editor::diff_view::mark_span(&chars, mark) {
+                    let x0 = axis.x(row_x.x_of(span.start));
+                    let x1 = axis.x(row_x.x_of(span.end));
+                    let rect = Rect::new(x0, band.y + 2.0, (x1 - x0).max(2.0), lh - 4.0);
+                    frame.rect_clipped(rect, 3.0, shade.word, text);
+                }
+            }
+        }
         if let Some(((l0, c0), (l1, c1))) = sel_lines
             && line >= l0
             && line <= l1
         {
             let from = if line == l0 { c0 } else { 0 };
             let to = if line == l1 { c1 } else { chars.len() + 1 };
-            let row_x = winc_core::text::RowX::of(&chars, 0, rule, winc_core::text::Gaps::NONE);
-            let axis = app.metrics.text_x(text.x + PANE_PAD - scroll_x);
             let x0 = axis.x(row_x.x_of(from.min(chars.len())));
             let x1 = axis.x(row_x.x_of(to.min(chars.len())))
                 + if to > chars.len() { cell * 0.5 } else { 0.0 };

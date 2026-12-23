@@ -18,7 +18,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 
 use cpui_render::Rect;
 use winc_core::Lines;
-use winc_editor::diff_view::{BlameSource, BlameVersion, DiffSide, DiffView};
+use winc_editor::diff_view::{BlameSource, BlameVersion, DiffSide, DiffView, InlineMarks};
 use winc_editor::git::Change;
 use winc_editor::git::merge::{self, Conflict, Pick, SideAlign};
 use winc_editor::{Document, DocumentId};
@@ -107,6 +107,8 @@ pub(crate) struct MergePanes {
     fallback: Option<Box<DiffView>>,
     /// 两侧与文档的行对应关系，以及计算时的文档版本号。
     pub aligned: Option<(u64, [SideAlign; 2])>,
+    /// 与 `aligned` 对应的行内词级差异标记（每侧按段下标索引）。
+    pub inline: [Vec<Option<InlineMarks>>; 2],
     /// 文档中的冲突是否已由三栏合并折叠；退出或窗口容纳不下三栏时展开。
     folded: bool,
     /// 正在后台计算对齐的文档版本号。
@@ -160,12 +162,18 @@ impl MergePanes {
     }
 
     /// 接收文档版本 `revision` 的对齐；比已有的结果旧时丢弃，因为后台任务不保证按提交顺序完成。
-    pub(in crate::app) fn accept_alignment(&mut self, revision: u64, aligned: [SideAlign; 2]) {
+    pub(in crate::app) fn accept_alignment(
+        &mut self,
+        revision: u64,
+        aligned: [SideAlign; 2],
+        inline: [Vec<Option<InlineMarks>>; 2],
+    ) {
         if self.aligning == Some(revision) {
             self.aligning = None;
         }
         if self.aligned.as_ref().is_none_or(|(at, _)| *at < revision) {
             self.aligned = Some((revision, aligned));
+            self.inline = inline;
         }
     }
 }
@@ -180,6 +188,8 @@ struct SidesAligned {
     indent_heuristic: bool,
     /// 当前与对方的对齐。
     aligned: [SideAlign; 2],
+    /// 当前与对方各修改段的行内词级差异。
+    inline: [Vec<Option<InlineMarks>>; 2],
 }
 
 /// 后台读取两侧的结果。
@@ -344,7 +354,7 @@ impl App {
                 .as_mut()
                 .filter(|p| p.doc == result.doc)
             {
-                panes.accept_alignment(result.revision, result.aligned);
+                panes.accept_alignment(result.revision, result.aligned, result.inline);
             }
         }
         let loaded: Vec<SidesLoaded> = (self.git.merge.loaded.as_ref())
@@ -392,6 +402,7 @@ impl App {
             review: None,
             fallback: None,
             aligned: None,
+            inline: [Vec::new(), Vec::new()],
             folded: false,
             aligning: None,
             scroll_x: [0.0; 2],
@@ -441,6 +452,7 @@ impl App {
             }),
             fallback: None,
             aligned: None,
+            inline: [Vec::new(), Vec::new()],
             folded: false,
             aligning: None,
             scroll_x: [0.0; 2],
@@ -968,11 +980,34 @@ impl App {
                     ),
                 ]
             };
+            let inline_for = |side_rope: &ropey::Rope,
+                              align: &SideAlign|
+             -> Vec<Option<InlineMarks>> {
+                align
+                    .segments()
+                    .iter()
+                    .map(|seg| {
+                        if seg.conflict.is_some() || seg.side.is_empty() || seg.file.is_empty() {
+                            return None;
+                        }
+                        let hunk = winc_core::diff::LineHunk {
+                            old: seg.side.clone(),
+                            new: seg.file.clone(),
+                        };
+                        winc_editor::diff_view::inline_marks(side_rope, &rope, &hunk)
+                    })
+                    .collect()
+            };
+            let inline = [
+                inline_for(&ours, &aligned[0]),
+                inline_for(&theirs, &aligned[1]),
+            ];
             let _ = sender.send(SidesAligned {
                 doc: id,
                 revision,
                 indent_heuristic,
                 aligned,
+                inline,
             });
         });
     }
