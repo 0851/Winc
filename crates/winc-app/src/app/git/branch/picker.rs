@@ -79,8 +79,6 @@ pub enum PickerPart {
     ForgetFolder(usize),
     /// 连接远端主机的面板中第几行行尾的「✕」：从最近的记录中移除这个目录或主机。
     ForgetRemote(usize),
-    /// 位置浮窗标题行的「在辅助栏中显示」：列出的条目放进辅助栏（见 `App::pin_places`）。
-    DockPlaces,
     /// 命令面板某一行右侧的配置快捷键按钮（`hits` 中的下标）。
     ConfigureShortcut(usize),
 }
@@ -584,7 +582,6 @@ impl App {
             }
             PickerPart::ForgetFolder(row) => self.forget_picker_folder(row),
             PickerPart::ForgetRemote(row) => self.forget_remote_row(row),
-            PickerPart::DockPlaces => self.pin_places(),
             PickerPart::ConfigureShortcut(hit) => self.open_palette_shortcut(hit),
         }
         self.request_redraw();

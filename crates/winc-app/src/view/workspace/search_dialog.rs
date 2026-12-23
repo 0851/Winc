@@ -307,17 +307,12 @@ fn dock_tip(app: &App) -> String {
     format!("{name}{}{key}", winc_layout::TIP_KEY)
 }
 
-/// 返回对话框、底部面板「搜索」标签和位置浮窗中悬停处的提示：按钮的名称和快捷键，「目录」是
+/// 返回对话框和底部面板「搜索」标签中悬停处的提示：按钮的名称和快捷键，「目录」是
 /// 目录的相对路径。
 pub(in crate::view) fn tooltip(app: &App, frame: &mut Frame<'_>) -> Option<(Rect, String)> {
     use winc_keymap::{KeyCode, Mods, Os, Stroke};
     use winc_layout::{SearchButton, TIP_KEY};
     let part = match app.pointer.hover {
-        Hover::PickerPart(crate::app::PickerPart::DockPlaces) => {
-            let rect = (app.hits.picker_parts.iter())
-                .find(|(_, part)| *part == crate::app::PickerPart::DockPlaces)?;
-            return Some((rect.0, dock_tip(app)));
-        }
         Hover::SearchDock(DialogPart::Option(i)) => {
             let button = [SearchButton::Case, SearchButton::Word, SearchButton::Regex][i];
             return Some((app.docked_parts()?.options[i], button.label()));

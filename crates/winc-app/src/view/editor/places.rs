@@ -1,7 +1,7 @@
 //! 位置浮窗：在名字上转到定义（多处定义）、在定义上转到定义（用法）、列出书签时，挂在光标所在
 //! 名字旁边的卡片。
 //!
-//! 卡片分标题行（名字、发起查找的文件、数量、「在底部显示」）、列表（文件图标、文件名、行号和
+//! 卡片分标题行（名字、发起查找的文件、数量）、列表（文件图标、文件名、行号和
 //! 该行代码，名字铺查找结果的琥珀色底）、选中处周围的代码和底栏（选中项的完整路径和行号）。
 //!
 //! 出现时从名字那一侧滑出并淡入，关掉时原地淡出（`Picker::places_in`、`Picker::places_out`）；
@@ -16,7 +16,7 @@ use super::*;
 use crate::app::editor::definition::{Place, Places, PlacesKind};
 use crate::app::hits::SearchPreview;
 use crate::app::workspace::search_dialog::preview::Preview;
-use crate::app::{Focus, PICKER_ICON_X, PICKER_ROW, PICKER_TEXT_X, PickerPart, PlacesGhost};
+use crate::app::{Focus, PICKER_ICON_X, PICKER_ROW, PICKER_TEXT_X, PlacesGhost};
 use crate::view::workspace::search_dialog::draw_context;
 use winc_layout::PickerParts;
 
@@ -106,8 +106,7 @@ impl<'a> PlacesView<'a> {
 /// 三次缓出（最后一段慢慢停稳）。
 pub(in crate::view) fn draw_live(app: &mut App, frame: &mut Frame<'_>, rect: Rect) -> Option<Rect> {
     app.load_places_preview();
-    let dock = crate::app::workspace::picker::places_dock_button(PickerParts::new(rect).bar);
-    app.hits.picker_parts = vec![(dock, PickerPart::DockPlaces)];
+    app.hits.picker_parts.clear();
     let view = PlacesView::live(app)?;
     let t = app
         .overlays
@@ -199,8 +198,8 @@ fn draw_places(
     (caret, shown)
 }
 
-/// 绘制标题行：左侧是名字和查找的种类、发起查找的文件，右侧是数量和「在底部显示」；有筛选文字
-/// 时数量左边是筛选胶囊。
+/// 绘制标题行：左侧是名字和查找的种类、发起查找的文件，右侧是数量。有筛选文字时数量左边是
+/// 筛选胶囊。
 ///
 /// 返回筛选文字的光标矩形。
 fn draw_header(
@@ -223,24 +222,8 @@ fn draw_header(
             .sum();
         format!("{shown} / {}", places_count(places))
     };
-    let dock = crate::app::workspace::picker::places_dock_button(bar);
-    let hovered = app.pointer.hover == Hover::PickerPart(PickerPart::DockPlaces);
-    draw_button(frame, p, dock, bar, hovered, false);
-    let kind = app
-        .overlays
-        .picker
-        .places
-        .as_ref()
-        .map(|places| places.kind);
-    icons::panel(
-        frame,
-        center(dock),
-        app.result_tab_right(kind),
-        p.text_muted,
-        dock,
-    );
     let count_w = frame.measure(Font::ui(app.fonts.ui_small), &count);
-    let count_x = dock.x - 8.0 - count_w;
+    let count_x = bar.right() - PICKER_ICON_X - count_w;
     ui_text_small(frame, app, count_x, bar, &count, p.text_dim, bar);
 
     // 筛选：有输入时是一枚胶囊（放大镜 + 文字 + 光标）。没有输入时什么也不绘制，直接打字即可。
