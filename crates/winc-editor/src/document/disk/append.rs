@@ -153,7 +153,9 @@ fn read_rope(path: &Path, mut rope: Rope, disk_len: u64, bom: u64) -> Option<App
 impl Document {
     /// 能只读追加部分时返回所需的内容副本：编码是 UTF-8，大文件还要能复制文件句柄。
     pub(super) fn append_source(&self) -> Option<Append> {
-        if !matches!(self.encoding, Encoding::Utf8 | Encoding::Utf8Bom) {
+        if self.unsupported.is_some()
+            || !matches!(self.encoding, Encoding::Utf8 | Encoding::Utf8Bom)
+        {
             return None;
         }
         match &self.text {

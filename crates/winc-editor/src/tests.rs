@@ -168,6 +168,47 @@ fn saving_as_forgets_the_spelling_a_file_was_opened_through() {
 }
 
 #[test]
+fn external_reload_switches_between_text_and_binary() {
+    let dir = crate::test_util::scratch("reload-text-binary");
+    let file = dir.join("secret.yaml");
+    std::fs::write(&file, "key: value\n").unwrap();
+
+    let mut doc = Document::open(DocumentId(1), file.clone()).unwrap();
+    assert_eq!(doc.unsupported, None);
+    assert!(!doc.readonly);
+
+    // 文本被外部替换为二进制内容：切到二进制占位视图。
+    std::fs::write(&file, [0u8, 1, 2, 3, 4]).unwrap();
+    assert_eq!(doc.sync_with_disk().unwrap(), DiskChange::Reloaded);
+    assert_eq!(doc.unsupported, Some(Unsupported::Binary(5)));
+    assert!(doc.readonly);
+    assert_eq!(winc_core::Lines::end_pos(doc.text()), 0);
+
+    // 二进制内容再次变化（大小改变）：更新占位视图大小。
+    std::fs::write(&file, [0u8, 1, 2, 3, 4, 5, 6, 7]).unwrap();
+    assert_eq!(doc.sync_with_disk().unwrap(), DiskChange::Reloaded);
+    assert_eq!(doc.unsupported, Some(Unsupported::Binary(8)));
+
+    // 外部解密还原回文本：恢复为可编辑文本视图。
+    std::fs::write(&file, "key: restored\n").unwrap();
+    assert_eq!(doc.sync_with_disk().unwrap(), DiskChange::Reloaded);
+    assert_eq!(doc.unsupported, None);
+    assert!(!doc.readonly);
+    assert_eq!(doc.text().rope().unwrap().to_string(), "key: restored\n");
+
+    // 显式以文本方式打开的二进制文件，在外部改写为新二进制后仍保持文本模式。
+    std::fs::write(&file, [0u8, 9, 8]).unwrap();
+    let mut as_text = Document::open_binary(DocumentId(2), file.clone()).unwrap();
+    assert_eq!(as_text.encoding, Encoding::Binary);
+    std::fs::write(&file, [0u8, 7, 6, 5, 4]).unwrap();
+    assert_eq!(as_text.sync_with_disk().unwrap(), DiskChange::Reloaded);
+    assert_eq!(as_text.unsupported, None);
+    assert_eq!(as_text.encoding, Encoding::Binary);
+
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
 fn unopenable_files_get_a_placeholder_tab() {
     let dir = crate::test_util::scratch("placeholder");
     let binary = dir.join("a.bin");
