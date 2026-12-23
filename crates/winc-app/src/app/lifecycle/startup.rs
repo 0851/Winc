@@ -203,6 +203,7 @@ impl App {
                 next_native_menu: 0,
                 tooltip: Default::default(),
                 color_picker: None,
+                project_icon_dialog: None,
                 swatch_hits: Default::default(),
             },
             text_content_w: 0.0,

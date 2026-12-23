@@ -32,6 +32,15 @@ impl App {
             });
             return;
         }
+        if self.overlays.project_icon_dialog.is_some() {
+            let icon = if self.project_icon_dialog_hover(x, y) {
+                CursorIcon::Pointer
+            } else {
+                CursorIcon::Default
+            };
+            self.set_cursor_icon(icon);
+            return;
+        }
         if let Some(picker) = &self.overlays.color_picker
             && picker
                 .parts(self.layout.window.w, self.layout.window.h)

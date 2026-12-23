@@ -278,6 +278,15 @@ impl App {
         if self.tabs.rename.is_some() && self.field_at(x, y) != Some(Focus::TabRename) {
             self.finish_tab_rename(true);
         }
+        if self.overlays.project_icon_dialog.is_some() {
+            if button == MouseButton::Left {
+                let double = self.click_count(x, y) >= 2;
+                self.press_project_icon_dialog(x, y, double);
+            } else {
+                self.close_project_icon_dialog();
+            }
+            return;
+        }
         if self.overlays.color_picker.is_some() {
             if button == MouseButton::Left && self.press_color_picker(x, y) {
                 return;

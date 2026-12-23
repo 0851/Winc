@@ -109,6 +109,8 @@ pub(crate) struct Overlays {
     pub tooltip: animation::Tooltip,
     /// 颜色装饰器的交互式取色器浮窗；未打开时为 `None`。
     pub(crate) color_picker: Option<super::editor::color_picker::ColorPicker>,
+    /// 项目图标选择对话框；未打开时为 `None`。
+    pub(crate) project_icon_dialog: Option<super::workspace::project_icon::ProjectIconDialog>,
     /// 本帧编辑区绘制的所有颜色色块命中矩形，供点击与悬停检测。
     pub(crate) swatch_hits: std::cell::RefCell<Vec<super::editor::color_picker::SwatchHit>>,
 }
@@ -116,7 +118,9 @@ pub(crate) struct Overlays {
 impl Overlays {
     /// 是否打开了任一模态表单对话框。
     pub(in crate::app) fn has_dialog(&self) -> bool {
-        self.form_dialog.is_some() || self.plugin_input.is_some()
+        self.form_dialog.is_some()
+            || self.plugin_input.is_some()
+            || self.project_icon_dialog.is_some()
     }
 
     /// 是否有尚未关闭的 macOS 系统菜单。

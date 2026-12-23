@@ -369,9 +369,114 @@ impl App {
         let source = source.to_path_buf();
         self.run_project_icon_task(move |root| write_project_icon(&root, &source));
     }
+}
 
-    /// 返回当前项目的徽章配色（背景色、前景色），供内置图标预览与生成 `.winc/icon.svg` 复用。
-    pub(crate) fn project_badge_colors(&self) -> (cpui_render::Color, cpui_render::Color) {
+/// 项目图标选择对话框的状态：当前选中的内置图标下标和徽章色板下标。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ProjectIconDialog {
+    pub(crate) icon: usize,
+    pub(crate) color: usize,
+}
+
+/// 项目图标选择对话框中各个交互元素的命中矩形。
+pub(crate) struct ProjectIconLayout {
+    pub(crate) panel: Rect,
+    pub(crate) close: Rect,
+    pub(crate) preview: Rect,
+    pub(crate) colors: [Rect; winc_config::BADGE_COLORS],
+    pub(crate) grid_box: Rect,
+    pub(crate) icons: Vec<Rect>,
+    pub(crate) choose_file: Rect,
+    pub(crate) cancel: Rect,
+    pub(crate) apply: Rect,
+}
+
+const GRID_COLS: usize = 6;
+const GRID_ROWS: usize = 4;
+
+impl ProjectIconLayout {
+    pub(crate) fn compute(window: Rect) -> Self {
+        let pad = 20.0;
+        let grid_pad = 10.0;
+        let cell_w = 50.0;
+        let cell_h = 42.0;
+        let gap = 6.0;
+        let inner_grid_w = GRID_COLS as f32 * cell_w + (GRID_COLS - 1) as f32 * gap;
+        let inner_grid_h = GRID_ROWS as f32 * cell_h + (GRID_ROWS - 1) as f32 * gap;
+        let grid_box_w = inner_grid_w + grid_pad * 2.0;
+        let grid_box_h = inner_grid_h + grid_pad * 2.0;
+        let w = grid_box_w + pad * 2.0;
+        let header_h = 24.0;
+        let preview_h = 40.0;
+        let footer_h = 30.0;
+        let h = pad + header_h + 16.0 + preview_h + 14.0 + grid_box_h + 18.0 + footer_h + pad;
+        let x = ((window.w - w) / 2.0).max(16.0).round();
+        let y = ((window.h - h) / 2.0).max(24.0).round();
+        let panel = Rect::new(x, y, w, h);
+
+        let close = Rect::new(panel.right() - pad - 24.0, y + pad, 24.0, 24.0);
+        let preview_y = y + pad + header_h + 16.0;
+        let preview = Rect::new(x + pad, preview_y, preview_h, preview_h);
+
+        let swatch = 20.0;
+        let swatches_x = preview.right() + 18.0;
+        let swatches_span = (panel.right() - pad - swatches_x - swatch).max(0.0);
+        let swatch_step = if winc_config::BADGE_COLORS > 1 {
+            swatches_span / (winc_config::BADGE_COLORS - 1) as f32
+        } else {
+            0.0
+        };
+        let swatch_y = preview_y + (preview_h - swatch) / 2.0;
+        let colors = std::array::from_fn(|i| {
+            Rect::new(
+                (swatches_x + i as f32 * swatch_step).round(),
+                swatch_y,
+                swatch,
+                swatch,
+            )
+        });
+
+        let grid_box = Rect::new(
+            x + pad,
+            preview_y + preview_h + 14.0,
+            grid_box_w,
+            grid_box_h,
+        );
+        let mut icons = Vec::with_capacity(BUILTIN_PROJECT_ICONS.len());
+        for i in 0..BUILTIN_PROJECT_ICONS.len() {
+            let col = i % GRID_COLS;
+            let row = i / GRID_COLS;
+            icons.push(Rect::new(
+                grid_box.x + grid_pad + col as f32 * (cell_w + gap),
+                grid_box.y + grid_pad + row as f32 * (cell_h + gap),
+                cell_w,
+                cell_h,
+            ));
+        }
+
+        let footer_y = grid_box.bottom() + 18.0;
+        let choose_file = Rect::new(x + pad, footer_y, 118.0, footer_h);
+        let btn_w = 68.0;
+        let apply = Rect::new(panel.right() - pad - btn_w, footer_y, btn_w, footer_h);
+        let cancel = Rect::new(apply.x - 8.0 - btn_w, footer_y, btn_w, footer_h);
+
+        Self {
+            panel,
+            close,
+            preview,
+            colors,
+            grid_box,
+            icons,
+            choose_file,
+            cancel,
+            apply,
+        }
+    }
+}
+
+impl App {
+    /// 返回当前项目的徽章色板下标。
+    fn project_badge_color_index(&self) -> usize {
         let color = match self.git.main_worktree() {
             Some(main) => self.state.badge_color(&main.path),
             None => self
@@ -379,13 +484,37 @@ impl App {
                 .root()
                 .map_or(0, |root| self.state.badge_color(root)),
         };
-        let badge = self.palette.project_badge("", color);
-        (badge.background, badge.text)
+        color % winc_config::BADGE_COLORS
     }
 
-    /// 将选中的内置 `cpui-icons` 图标按当前项目徽章配色保存为 `.winc/icon.svg`。
-    pub(in crate::app) fn set_builtin_project_icon(&mut self, icon: cpui_icons::IconName) {
-        let (bg, fg) = self.project_badge_colors();
+    /// 打开项目图标选择对话框：支持选色 + 24 个内置 `cpui-icons` 网格，以及「选择图片…」。
+    pub(in crate::app) fn open_project_icon_picker(&mut self) {
+        if self.editor.root().is_none() {
+            return;
+        }
+        self.overlays.project_icon_dialog = Some(ProjectIconDialog {
+            icon: 0,
+            color: self.project_badge_color_index(),
+        });
+        self.request_redraw();
+    }
+
+    /// 关闭项目图标选择对话框。
+    pub(in crate::app) fn close_project_icon_dialog(&mut self) {
+        if self.overlays.project_icon_dialog.take().is_some() {
+            self.request_redraw();
+        }
+    }
+
+    /// 应用当前项目图标对话框中选中的内置图标与配色，写入 `.winc/icon.svg`。
+    fn apply_project_icon_dialog(&mut self) {
+        let Some(dialog) = self.overlays.project_icon_dialog.take() else {
+            return;
+        };
+        let Some(&icon) = BUILTIN_PROJECT_ICONS.get(dialog.icon) else {
+            return;
+        };
+        let (bg, fg) = self.palette.badges[dialog.color % winc_config::BADGE_COLORS];
         let svg = builtin_icon_svg(icon, bg, fg);
         self.run_project_icon_task(move |root| {
             let dir = root.join(".winc");
@@ -394,62 +523,90 @@ impl App {
             winc_backend::fs::write(dir.join("icon.svg"), svg.as_bytes())
                 .map_err(|error| error.to_string())
         });
+        self.request_redraw();
     }
 
-    /// 打开项目图标选择面板：首项支持从本地选择图片，其后为内置 `cpui-icons` 常用图标。
-    pub(in crate::app) fn open_project_icon_picker(&mut self) {
-        if self.editor.root().is_none() {
+    /// 处理项目图标选择对话框上的鼠标左键点击。
+    pub(in crate::app) fn press_project_icon_dialog(&mut self, x: f32, y: f32, double: bool) {
+        let layout = ProjectIconLayout::compute(self.layout.window);
+        if !layout.panel.contains(x, y)
+            || layout.close.contains(x, y)
+            || layout.cancel.contains(x, y)
+        {
+            self.close_project_icon_dialog();
             return;
         }
-        self.open_name_list(|picker| picker.project_icons = true);
-    }
-
-    /// 按输入框查询刷新项目图标列表（0 表示「从本地选择图片…」，1.. 表示内置图标）。
-    pub(super) fn project_icon_picker_refresh(&mut self) {
-        use crate::app::input::palette::{needle, rate};
-        let needle = needle(self.overlays.picker.input.text());
-        if needle.is_empty() {
-            self.overlays.picker.hits = (0..=BUILTIN_PROJECT_ICONS.len()).collect();
+        if layout.choose_file.contains(x, y) {
+            self.close_project_icon_dialog();
+            self.pick(Pick::ProjectIcon);
             return;
         }
-        let mut ranked = Vec::new();
-        if let Some(score) = rate(&needle, t!("workspace-project-icon-choose-file")) {
-            ranked.push((score, 0));
+        if layout.apply.contains(x, y) {
+            self.apply_project_icon_dialog();
+            return;
         }
-        for (i, icon) in BUILTIN_PROJECT_ICONS.iter().enumerate() {
-            let best = rate(&needle, icon.name()).into_iter().chain(
-                icon.keywords()
-                    .iter()
-                    .filter_map(|kw| rate(&needle, kw).map(|s| s + 500)),
-            );
-            if let Some(score) = best.min() {
-                ranked.push((score, i + 1));
+        if let Some(color) = layout.colors.iter().position(|r| r.contains(x, y)) {
+            if let Some(dialog) = &mut self.overlays.project_icon_dialog {
+                dialog.color = color;
             }
+            self.request_redraw();
+            return;
         }
-        ranked.sort_unstable();
-        self.overlays.picker.hits = ranked.into_iter().map(|(_, hit)| hit).collect();
-    }
-
-    /// 确认项目图标选择面板中的当前选中项。
-    pub(super) fn project_icon_picker_accept(&mut self) {
-        let selected = self
-            .overlays
-            .picker
-            .hits
-            .get(self.overlays.picker.selected)
-            .copied();
-        self.close_picker();
-        match selected {
-            Some(0) => self.pick(Pick::ProjectIcon),
-            Some(i) => {
-                if let Some(&icon) = BUILTIN_PROJECT_ICONS.get(i - 1) {
-                    self.set_builtin_project_icon(icon);
-                }
+        if let Some(icon) = layout.icons.iter().position(|r| r.contains(x, y)) {
+            if let Some(dialog) = &mut self.overlays.project_icon_dialog {
+                dialog.icon = icon;
             }
-            None => {}
+            if double {
+                self.apply_project_icon_dialog();
+            } else {
+                self.request_redraw();
+            }
         }
     }
 
+    /// 鼠标是否悬停在项目图标对话框的可点击控件上。
+    pub(in crate::app) fn project_icon_dialog_hover(&self, x: f32, y: f32) -> bool {
+        let layout = ProjectIconLayout::compute(self.layout.window);
+        layout.close.contains(x, y)
+            || layout.choose_file.contains(x, y)
+            || layout.cancel.contains(x, y)
+            || layout.apply.contains(x, y)
+            || layout.colors.iter().any(|r| r.contains(x, y))
+            || layout.icons.iter().any(|r| r.contains(x, y))
+    }
+
+    /// 处理项目图标对话框打开期间的键盘导航与确认/取消。
+    pub(in crate::app) fn project_icon_dialog_key(&mut self, key: &winit::keyboard::Key) {
+        use winit::keyboard::{Key, NamedKey};
+        let Some(dialog) = &mut self.overlays.project_icon_dialog else {
+            return;
+        };
+        let count = BUILTIN_PROJECT_ICONS.len();
+        match key {
+            Key::Named(NamedKey::Escape) => self.close_project_icon_dialog(),
+            Key::Named(NamedKey::Enter) => self.apply_project_icon_dialog(),
+            Key::Named(NamedKey::ArrowLeft) => {
+                dialog.icon = dialog.icon.saturating_sub(1);
+                self.request_redraw();
+            }
+            Key::Named(NamedKey::ArrowRight) => {
+                dialog.icon = (dialog.icon + 1).min(count - 1);
+                self.request_redraw();
+            }
+            Key::Named(NamedKey::ArrowUp) => {
+                dialog.icon = dialog.icon.saturating_sub(GRID_COLS);
+                self.request_redraw();
+            }
+            Key::Named(NamedKey::ArrowDown) => {
+                dialog.icon = (dialog.icon + GRID_COLS).min(count - 1);
+                self.request_redraw();
+            }
+            _ => {}
+        }
+    }
+}
+
+impl App {
     /// 移除当前项目 `.winc/icon.*` 图标并恢复默认首字母徽章。
     pub(in crate::app) fn reset_project_icon(&mut self) {
         self.run_project_icon_task(|root| remove_project_icons(&root, None));
