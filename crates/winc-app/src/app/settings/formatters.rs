@@ -257,7 +257,7 @@ impl App {
     /// 接收后台算出的工具选择，并重新计算格式化页的各行；属于已作废的轮次的结果丢弃。
     ///
     /// 第一次算出自动选择之前，列表中只有写过命令的语言；算出后补上项目在用的语言，
-    /// 并按语言表的顺序排列一次。
+    /// 并按名称排列一次。
     pub(in crate::app) fn poll_tool_plans(&mut self) {
         let plans = &mut self.settings.tool_plans;
         let first = !plans.has_auto();
@@ -271,7 +271,11 @@ impl App {
         if self.settings.open {
             self.refresh_format_rows(true);
             if first {
-                let order = |id: &&str| self.editor.languages().iter().position(|l| l.id == *id);
+                let languages = self.editor.languages();
+                let order = |id: &&str| {
+                    let language = languages.iter().find(|l| l.id == *id);
+                    language.map(|l| l.name.to_lowercase())
+                };
                 self.settings.listed.format.sort_by_key(order);
                 self.settings.listed.fix.sort_by_key(order);
             }
@@ -846,7 +850,7 @@ impl App {
     ///
     /// 没有被排除的语言时返回 `None`。
     pub(crate) fn skipped_on_save(&self) -> Option<String> {
-        let names: Vec<&str> = self
+        let mut names: Vec<&str> = self
             .editor
             .languages()
             .iter()
@@ -858,6 +862,7 @@ impl App {
             })
             .map(|l| l.name)
             .collect();
+        names.sort_by_key(|name| name.to_lowercase());
         (!names.is_empty()).then(|| names.join(t!("settings-list-separator")))
     }
 

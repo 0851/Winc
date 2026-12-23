@@ -82,7 +82,8 @@ pub(crate) const STATUS_TIMEOUT: Duration = Duration::from_secs(30);
 /// 本机时区的换算由 `git` 完成（`format-local`），不需要读取时区数据库。
 const LOG_DATE: &str = "--date=format-local:%Y-%m-%d %H:%M";
 /// 日志中单个提交的输出格式，由 [`parse_log`] 解析。
-const LOG_FORMAT: &str = "--format=%H%x1f%P%x1f%aN%x1f%aE%x1f%at%x1f%ad%x1f%D%x1f%s%x1f%ct%x1e";
+const LOG_FORMAT: &str =
+    "--format=%H%x1f%P%x1f%aN%x1f%aE%x1f%at%x1f%ad%x1f%D%x1f%s%x1f%ct%x1f%cd%x1e";
 /// 取文件内容最长的运行时间（10 秒）。
 ///
 /// 读取大仓库里的对象通常在毫秒级；超过该时间视为 `git` 失去响应。
@@ -194,8 +195,10 @@ pub struct Commit {
     pub committed: i64,
     /// 合并日志中的来源仓库；单仓库日志沿用视图的根目录。
     pub repository: Option<Arc<PathBuf>>,
-    /// 同一时间换成本机时区的写法：「2026-10-26 14:32」。
+    /// 作者时间换成本机时区的写法：「2026-10-26 14:32」。
     pub local: String,
+    /// 提交者时间换成本机时区的写法，与 [`Commit::local`] 相同时为 `None`。
+    pub committed_local: Option<String>,
     /// 指向该提交的引用：分支、远程分支、标签、`HEAD`。
     pub refs: Vec<Ref>,
     /// 说明的第一行。
@@ -1205,13 +1208,14 @@ impl Git {
     /// 在返回的命令上另行设置。
     pub(super) fn at(&self, root: &Path) -> Command {
         // 远端主机上的仓库：以仓库为工作目录运行远端的 `git`，按名字在远端的 `PATH` 中查找
-        // （本机 `git` 的路径和本机 shell 的环境在远端没有意义），带上用户为那台主机设置的
-        // 变量。命令经 `process::run` 在该目录所在的主机上运行。
+        // （本机 `git` 的路径和本机 shell 的环境在远端没有意义），带上那台主机上登录 shell 的
+        // 环境和用户为它设置的变量。命令经 `process::run` 在该目录所在的主机上运行。
         if winc_backend::is_remote(root) {
             let mut command = Command::new("git");
+            let env = crate::remote_env::tool_env(root).into_iter();
             command
                 .current_dir(root)
-                .envs(crate::remote_env::tool_env(root, false));
+                .envs(env.filter(|(name, _)| !REPOSITORY_ENV.contains(&name.as_str())));
             return command;
         }
         let mut command = match crate::wsl::locate_here(root) {

@@ -402,8 +402,12 @@ pub(super) fn parse_log(text: &str) -> Vec<Commit> {
             let refs = parse_refs(fields.next()?);
             let subject = fields.next().unwrap_or("").to_owned();
             let committed = fields.next().and_then(|s| s.parse().ok()).unwrap_or(time);
+            let committed_local = (fields.next())
+                .filter(|text| *text != local)
+                .map(str::to_owned);
             Some(Commit {
                 committed,
+                committed_local,
                 repository: None,
                 oid,
                 parents,

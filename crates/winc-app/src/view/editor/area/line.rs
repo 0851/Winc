@@ -194,7 +194,7 @@ impl Screen<'_> {
         let aligned = self.columns.map(|c| {
             let fields = Some(&mut *column_fields);
             c.layout(
-                slice,
+                (slice, self.doc.open_field(line)),
                 rule.with_advance(text::Advance::GRID),
                 chars.len(),
                 column_cells,
@@ -394,7 +394,8 @@ impl Screen<'_> {
         if first_col < colored {
             tokens.clear();
             if let Some(separator) = self.doc.delimiter() {
-                winc_syntax::columns::column_tokens(&head[..colored], separator, tokens);
+                let open = self.doc.open_field(row.line);
+                winc_syntax::columns::column_tokens(&head[..colored], separator, open, tokens);
             } else {
                 tokens.extend_from_slice(lexical);
             }

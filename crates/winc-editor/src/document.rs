@@ -5,7 +5,7 @@
 //! 换行风格、BOM）和检查外部修改。
 
 use std::borrow::Cow;
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::io::{self, BufReader, Read, Write};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
@@ -16,7 +16,7 @@ use winc_backend::fs::Stamp;
 use ropey::Rope;
 use winc_core::edit::{EditKind, Transaction};
 use winc_core::selection::merge;
-use winc_core::text::{Aligned, CellLayout, CellRule, ColumnWidths, Columns};
+use winc_core::text::{Aligned, CellLayout, CellRule, ColumnWidths, Columns, Fields};
 use winc_core::transform::{JsonError, JsonLayout};
 use winc_core::{History, Indent, LineEnding, Lines, Selection, diff, indent, transform};
 use winc_i18n::t;
@@ -590,6 +590,8 @@ pub struct Document {
     columns: Option<ColumnsCache>,
     /// 上一次测量列宽时的文字和各列宽度；文字变化时只重新测量改动的行。
     column_widths: Option<(ropey::Rope, ColumnWidths)>,
+    /// 表格中从引号内开始的各行，见 [`Document::open_field`]。
+    open_lines: RefCell<Option<columns::OpenLines>>,
     /// 整个文件可折叠的块，按（版本、词法版本、Tab 宽度）缓存。
     pub(crate) fold_cache: Option<FoldCache>,
     /// 当前语言的导入折叠规则和它按版本缓存的查询结果。
@@ -729,6 +731,7 @@ impl Document {
             delimiter_memo: Cell::new(None),
             columns: None,
             column_widths: None,
+            open_lines: RefCell::new(None),
             fold_cache: None,
             import_rule: None,
             sticky_memo: ScopeMemo::default(),
