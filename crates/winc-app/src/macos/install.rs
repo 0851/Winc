@@ -261,12 +261,30 @@ fn trash(path: &Path) -> Result<(), String> {
     let moved: Bool = unsafe {
         let manager: *mut AnyObject = msg_send![class!(NSFileManager), defaultManager];
         let url: *mut AnyObject = msg_send![class!(NSURL), fileURLWithPath: &*text];
-        let null: *mut AnyObject = std::ptr::null_mut();
+        let null: *mut *mut AnyObject = std::ptr::null_mut();
         msg_send![manager, trashItemAtURL: url, resultingItemURL: null, error: null]
     };
     if moved.as_bool() {
         Ok(())
     } else {
         Err(failed())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn trash_reports_missing_item_via_foundation() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("missing.app");
+        assert_eq!(
+            trash(&path),
+            Err(t!(
+                "app-move-trash-failed",
+                path = path.display().to_string()
+            ))
+        );
     }
 }

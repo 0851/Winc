@@ -273,11 +273,11 @@ unsafe fn is_appcast(data: *mut AnyObject, response: *mut AnyObject) -> bool {
             return false;
         };
         let len: usize = msg_send![data, length];
-        let bytes: *const u8 = msg_send![data, bytes];
+        let bytes: *const std::ffi::c_void = msg_send![data, bytes];
         if bytes.is_null() {
             return false;
         }
-        let bytes = std::slice::from_raw_parts(bytes, len);
+        let bytes = std::slice::from_raw_parts(bytes.cast::<u8>(), len);
         bytes.windows(4).any(|w| w == b"<rss")
     }
 }
@@ -605,6 +605,26 @@ fn notify(version: Option<String>) {
     HOOKS.with_borrow(|hooks| {
         if let Some(hooks) = hooks {
             (hooks.found)(version);
+        }
+    });
+}
+
+#[test]
+fn appcast_reads_nsdata_as_untyped_bytes() {
+    objc2::rc::autoreleasepool(|_| {
+        for (body, valid) in [
+            (b"<rss>feed</rss>".as_slice(), true),
+            (b"<html>".as_slice(), false),
+        ] {
+            // SAFETY: NSData copies the buffer, and both messages run inside its autorelease pool.
+            let result = unsafe {
+                let data: *mut AnyObject = msg_send![class!(NSData),
+                    dataWithBytes: body.as_ptr().cast::<std::ffi::c_void>(),
+                    length: body.len()
+                ];
+                is_appcast(data, std::ptr::null_mut())
+            };
+            assert_eq!(result, valid);
         }
     });
 }
