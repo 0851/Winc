@@ -163,7 +163,10 @@ fn convert(
         }
         let mut state = state.borrow_mut();
         let kind = state.doc_comment(&source[span.clone()], kind);
-        let tint = if language.id == "arkts" && source[span.clone()] == *"constructor" {
+        let tint = if kind != L::Comment
+            && language.id == "arkts"
+            && source[span.clone()] == *"constructor"
+        {
             Some(TokenKind::Keyword)
         } else if kind == L::Variable {
             let prefix = &source[..span.start];
