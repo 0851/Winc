@@ -364,6 +364,40 @@ impl Git {
         Ok(self.is_ancestor(root, oid, "HEAD", cancel))
     }
 
+    /// 返回 `branches` 可达但尚未合入当前 `HEAD` 的提交号集合（最多返回 2000 条）。
+    ///
+    /// 用于在日志中按分支筛选时区分哪些提交尚未合并到当前分支。
+    ///
+    /// # Errors
+    ///
+    /// `git` 运行失败（例如仓库尚无 `HEAD` 提交）、超时或被取消时返回原因。
+    pub fn unmerged_commits(
+        &self,
+        root: &Path,
+        branches: &[String],
+        cancel: &Cancel,
+    ) -> Result<std::collections::HashSet<String>, String> {
+        let mut command = self.command(root);
+        command.args(["rev-list", "--max-count=2000"]);
+        let mut added = false;
+        for branch in branches {
+            if !branch.is_empty() && !branch.starts_with('-') {
+                command.arg(branch);
+                added = true;
+            }
+        }
+        if !added {
+            return Ok(std::collections::HashSet::new());
+        }
+        command.arg("^HEAD");
+        let output = self.run(&mut command, SHOW_TIMEOUT, cancel)?;
+        Ok(String::from_utf8_lossy(&output)
+            .lines()
+            .filter(|line| !line.is_empty())
+            .map(str::to_owned)
+            .collect())
+    }
+
     /// 返回文件 `path` 在当前历史中最近一次提交之前的那个提交号（`git log -n 2` 的第二条）。
     ///
     /// 文件未提交或历史上只有一次提交时返回 `Ok(None)`。

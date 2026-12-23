@@ -528,7 +528,10 @@ impl App {
     /// 若 `root` 为当前仓库则直接复用 [`Self::run_branch_command`]（含推送预览确认）；
     /// 若为子仓或其他仓库则在后台直接针对该目录执行，不强制切换当前仓库。
     pub(in crate::app) fn run_repo_sync_command(&mut self, root: PathBuf, command: MenuCommand) {
-        if self.git.root.as_deref() == Some(root.as_path()) {
+        // 多仓库工作区下，对单个仓库右键「获取」仅获取该仓库；全局「获取」则批量获取全部仓库。
+        if self.git.root.as_deref() == Some(root.as_path())
+            && !(command == MenuCommand::GitFetch && self.git.repositories.len() >= 2)
+        {
             self.run_branch_command(command);
             return;
         }
@@ -549,14 +552,7 @@ impl App {
                 });
             }
             GitPush => self.git_operate_in(root, t!("git-op-push").into(), |git, root| {
-                let upstream = [
-                    "rev-parse",
-                    "--abbrev-ref",
-                    "--symbolic-full-name",
-                    "@{upstream}",
-                ];
-                let tracked = git.operate(root, &upstream).is_ok();
-                git.push(root, tracked)
+                git.push(root, super::repo_has_upstream(git, root))
                     .map(|summary| (summary, Then::Nothing))
             }),
             _ => {}
@@ -567,6 +563,31 @@ impl App {
     pub(in crate::app) fn run_branch_command(&mut self, command: MenuCommand) {
         use MenuCommand::*;
         match command {
+            GitFetch if self.git.repositories.len() >= 2 => {
+                let mut roots = Vec::with_capacity(self.git.repositories.len() + 1);
+                if let Some(active) = self.git.root.clone() {
+                    roots.push(active);
+                }
+                for repo in &self.git.repositories {
+                    if !roots.contains(repo) {
+                        roots.push(repo.clone());
+                    }
+                }
+                self.git_operate(t!("git-op-fetch").into(), move |git, _| {
+                    let unique = super::fetch::deduplicate_fetch_roots(roots);
+                    let mut failed = Vec::new();
+                    for repo in &unique {
+                        if let Err(error) = git.operate(repo, &["fetch", "--all", "--prune"]) {
+                            failed.push(format!("{}: {error}", winc_editor::display_name(repo)));
+                        }
+                    }
+                    if !failed.is_empty() {
+                        let failed = failed.join(t!("common-list-separator"));
+                        return Err(t!("git-fetch-others-failed", failed = failed));
+                    }
+                    Ok(String::new())
+                });
+            }
             GitFetch => self.git_operate(t!("git-op-fetch").into(), |git, root| {
                 git.operate(root, &["fetch", "--all", "--prune"])
             }),
@@ -1339,8 +1360,9 @@ impl App {
             }
             self.git.branch.running = None;
             // 只读出范围、要推送的提交时仓库没有变化，日志不必重读。
+            let ok = done.result.is_ok();
             let read = matches!(done.result, Ok((_, Then::RebasePlan(_) | Then::History(_))));
-            self.git.logs_outdated |= done.result.is_ok() && !read;
+            self.git.logs_outdated |= ok && !read;
             // 操作由表单对话框发起时：成功则关闭对话框，失败则在对话框中显示原因。
             let error = done.result.as_ref().err().map(String::as_str);
             if self.form_operation_done(done.id, error) && error.is_some() {
@@ -1378,6 +1400,9 @@ impl App {
             }
             // 切换分支、拉取、合并都会改工作区里的文件。
             self.check_disk();
+            if ok && !read && self.git.repositories.len() >= 2 {
+                self.git_read_summaries();
+            }
         }
         self.request_redraw();
     }

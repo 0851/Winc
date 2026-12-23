@@ -1161,11 +1161,12 @@ impl App {
                 )
             }
             MenuTarget::LogCommits(oids) => {
-                let enabled = self.log_commits_squashable(oids);
+                let enabled = self.log_commits_rewritable(oids);
                 let pickable = self.log_commits_pickable(oids);
                 let mut menu = vec![
                     MenuEntry::Item(MenuCommand::LogCherryPick, pickable),
                     MenuEntry::Item(MenuCommand::LogSquashCommits, enabled),
+                    MenuEntry::Item(MenuCommand::LogDropCommit, enabled),
                 ];
                 if oids.len() == 2 {
                     menu.extend([

@@ -2,7 +2,7 @@
 
 use std::sync::{Arc, PoisonError};
 
-use crate::app::git::PushPreview;
+use crate::app::git::{PushPreview, PushRepoEntry};
 use winc_editor::git::Synced;
 use winc_i18n::t;
 
@@ -203,16 +203,43 @@ impl App {
     }
 
     /// 在后台读出 `intent` 会送出的提交，读到以后确认（[`App::take_push_preview`]）。
+    ///
+    /// 多仓库工作区推送当前分支时，一并读出工作区内全部可推送仓库（含当前仓库）的待推提交，
+    /// 供「推送提交」对话框统一勾选与批量推送。
     fn preview_push(&mut self, intent: PushIntent, source: PushSource) {
         let Some(root) = self.git.root.clone() else {
             return;
+        };
+        let all_roots: Vec<(usize, PathBuf)> = if source == PushSource::Head
+            && intent != PushIntent::Sync
+            && self.git.repositories.len() >= 2
+        {
+            self.git.repositories.iter().cloned().enumerate().collect()
+        } else {
+            Vec::new()
         };
         self.git.push_preview = Arc::default();
         let slot = Arc::clone(&self.git.push_preview);
         self.spawn_git(UserEvent::GitStatus, move |tool| {
             let preview = tool
                 .ok()
-                .and_then(|git| PushPreview::read(&git, &root, intent.clone(), source.clone()).ok())
+                .map(|git| {
+                    let mut preview =
+                        PushPreview::read(&git, &root, intent.clone(), source.clone())
+                            .unwrap_or_else(|_| PushPreview::empty(intent.clone(), source.clone()));
+                    if !all_roots.is_empty() {
+                        let mut repos: Vec<PushRepoEntry> = all_roots
+                            .iter()
+                            .filter_map(|(i, repo)| PushRepoEntry::read(&git, repo, *i))
+                            .collect();
+                        if repos.len() >= 2 {
+                            // 有待推提交或待发布的仓库排在前面，已是最新排在后面（保持同组内原有顺序）。
+                            repos.sort_by_key(|repo| !repo.checked);
+                            preview.repos = repos;
+                        }
+                    }
+                    preview
+                })
                 .unwrap_or_else(|| PushPreview::empty(intent, source));
             *slot.lock().unwrap_or_else(PoisonError::into_inner) = Some(preview);
         });
@@ -290,8 +317,7 @@ impl App {
         intent: PushIntent,
         defaults: (String, String),
         (source, remote, target): (PushSource, String, String),
-        tags: bool,
-        never: bool,
+        (tags, never): (bool, bool),
         expected: Option<String>,
     ) {
         if never {
@@ -330,6 +356,39 @@ impl App {
                 expected.as_deref(),
             )?;
             Ok((summary, then))
+        });
+    }
+
+    /// 多仓库「推送提交」对话框按了主按钮：依次推送所有勾选的仓库，单个失败不中断其余仓库。
+    pub(in crate::app) fn submit_push_repos(
+        &mut self,
+        repos: Vec<PushRepoEntry>,
+        tags: bool,
+        forced: bool,
+    ) {
+        if repos.is_empty() {
+            return;
+        }
+        self.git_operate(t!("git-op-push").into(), move |git, _| {
+            let mut failed = Vec::new();
+            for repo in &repos {
+                let track = repo.publish && !repo.target.starts_with("refs/");
+                let expected = forced.then_some(repo.commits.expected.as_deref()).flatten();
+                if let Err(error) = git.push_to(
+                    &repo.root,
+                    ("HEAD", &repo.remote, &repo.target),
+                    tags,
+                    track,
+                    expected,
+                ) {
+                    failed.push(format!("{}: {error}", repo.name));
+                }
+            }
+            if !failed.is_empty() {
+                let failed = failed.join(t!("common-list-separator"));
+                return Err(t!("git-push-others-failed", failed = failed));
+            }
+            Ok(String::new())
         });
     }
 
@@ -1224,13 +1283,7 @@ fn rollback_message(paths: &[PathBuf]) -> String {
 fn push_others(git: &Git, others: &[PathBuf]) -> Result<(), String> {
     let mut failed = Vec::new();
     for other in others {
-        let upstream = [
-            "rev-parse",
-            "--abbrev-ref",
-            "--symbolic-full-name",
-            "@{upstream}",
-        ];
-        let tracked = git.operate(other, &upstream).is_ok();
+        let tracked = crate::app::git::repo_has_upstream(git, other);
         if let Err(error) = git.push(other, tracked) {
             failed.push(format!("{}: {error}", winc_editor::display_name(other)));
         }

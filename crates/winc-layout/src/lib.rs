@@ -417,8 +417,11 @@ pub const GIT_LANE: (f32, f32) = (11.0, 3.0);
 
 /// 差异视图概览标尺中旧行（左）和新行（右）两列标记的参数，含义同 [`GIT_LANE`]。
 ///
-/// 两列并排占满滑块左侧到可点击区域左缘（[`SCROLLBAR_HIT`]）的空间，与滑块仍相隔 1 逻辑像素。
-pub const DIFF_LANES: [(f32, f32); 2] = [(12.0, 2.0), (10.0, 2.0)];
+/// 两列并排放在滚动条热区（[`SCROLLBAR_HIT`]）内，各宽 4 逻辑像素，半透明滑块绘制在上方，
+/// 不侵入正文代码区；单行新增、删除和替换在长文件中也能清晰分辨。
+pub const DIFF_LANES: [(f32, f32); 2] = [(10.0, 4.0), (6.0, 4.0)];
+/// 差异视图概览标尺上单个标记的最小高度（逻辑像素）。
+pub const DIFF_RULER_MIN: f32 = 6.0;
 
 /// 概览标尺中诊断、查找结果、选中文字出现位置与书签一列标记的参数（离轨道右边的距离，宽度），
 /// 逻辑像素。
@@ -468,8 +471,13 @@ impl Ruler {
     /// 返回 `lane` 上从 `rows.start` 行到 `rows.end` 行的一段，至少 [`RULER_MIN`] 高；
     /// `rows` 为空时标记以该行的上沿为中心。
     pub fn rect(&self, lane: (f32, f32), rows: std::ops::Range<usize>) -> Rect {
+        self.rect_min(lane, rows, RULER_MIN)
+    }
+
+    /// 同 [`Ruler::rect`]，允许指定单段标记的最小高度 `min_h`（逻辑像素）。
+    pub fn rect_min(&self, lane: (f32, f32), rows: std::ops::Range<usize>, min_h: f32) -> Rect {
         let (y0, y1) = (self.y(rows.start), self.y(rows.end));
-        let h = (y1 - y0).max(RULER_MIN);
+        let h = (y1 - y0).max(min_h);
         let y = if rows.is_empty() { y0 - h / 2.0 } else { y0 };
         Rect::new(self.right - lane.0, y.round(), lane.1, h.round())
     }
@@ -482,7 +490,19 @@ impl Ruler {
         rows: std::ops::Range<usize>,
         color: Color,
     ) {
-        frame.rect_clipped(self.rect(lane, rows), 0.0, color, self.clip);
+        self.mark_min(frame, lane, rows, RULER_MIN, color);
+    }
+
+    /// 同 [`Ruler::mark`]，允许指定单段标记的最小高度 `min_h`（逻辑像素）。
+    pub fn mark_min(
+        &self,
+        frame: &mut Frame<'_>,
+        lane: (f32, f32),
+        rows: std::ops::Range<usize>,
+        min_h: f32,
+        color: Color,
+    ) {
+        frame.rect_clipped(self.rect_min(lane, rows, min_h), 0.0, color, self.clip);
     }
 
     /// 在第 `row` 个显示行的中间绘制横跨两列标记、高 2 逻辑像素的细线，标出光标所在行。

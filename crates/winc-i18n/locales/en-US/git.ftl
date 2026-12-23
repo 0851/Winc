@@ -497,10 +497,24 @@ git-push-confirm-sync-detail = Pulls { $behind } and pushes { $ahead } commits w
 git-push-confirm-sync-detail-to = Pulls { $behind } commits from { $target } and pushes { $ahead } to { $destination }.
 git-push-confirm-sync-button = Sync
 git-push-form-title = Push { $branch }
+git-push-multi-title = Push Commits
 git-push-form-title-upto = Push { $branch } up to { $commit }
 git-push-form-remote = Remote
 git-push-form-branch = Branch
 git-push-form-commits = Commits
+git-push-form-repo-commits = { $count ->
+    [one] 1 commit
+   *[other] { $count } commits
+}
+git-push-form-repo-publish = publish
+git-push-form-repo-up-to-date = up to date
+git-push-form-push-count = Push ({ $count })
+git-force-push-multi-confirm = Force push { $count ->
+    [one] 1 selected repository
+   *[other] { $count } selected repositories
+}?
+git-force-push-multi-confirm-detail = Each selected repository’s remote branch will be overwritten using --force-with-lease, failing safely if the remote has new commits.
+git-fetch-others-failed = Fetch failed in some repositories: { $failed }
 git-push-form-tags = Push tags
 git-push-form-tags-hint = All local tags
 git-push-form-force = Force push
@@ -1037,17 +1051,21 @@ git-squash-title = Squash Commits
 git-squash-count = { $count } commits
 git-squash-button = Squash
 git-squash-pushed-warning = Some of these commits are already pushed; you’ll need to force push after squashing
-git-squash-not-consecutive = Only consecutive commits on the current branch can be squashed
+git-rewrite-not-on-branch = Selected commits must all be on the current branch’s linear history
 git-op-squash = squashing commits
 git-op-reword = editing the commit message
 git-op-drop-commit = dropping commit { $commit }
+git-op-drop-commits = dropping { $count } commits
 git-drop-commit-confirm = Drop “{ $subject }”?
+git-drop-commits-confirm = Drop { $count } Selected Commits?
 git-drop-commit-confirm-detail = Its changes will be removed from the current branch.
+git-drop-commits-confirm-detail = Their changes will be removed from the current branch.
 git-drop-commit-confirm-later = { $count ->
     [one] 1 later commit will be reapplied.
    *[other] { $count } later commits will be reapplied.
 }
 git-drop-commit-confirm-pushed = This commit is already pushed; you’ll need to force push afterward.
+git-drop-commits-confirm-pushed = Some commits are already pushed; you’ll need to force push afterward.
 git-drop-commit-confirm-button = Drop Commit
 git-merge-three-pane = Three-Way
 git-merge-panes-not-utf8 = Can’t show a three-way merge for “{ $name }”: the file isn’t UTF-8

@@ -31,7 +31,7 @@ pub(crate) struct AutoFetch {
 }
 
 /// 按公共 Git 目录对仓库列表去重（保留首次出现的顺序，避免同一仓库的多个 worktree 重复 fetch）。
-fn deduplicate_fetch_roots(roots: Vec<PathBuf>) -> Vec<PathBuf> {
+pub(super) fn deduplicate_fetch_roots(roots: Vec<PathBuf>) -> Vec<PathBuf> {
     let mut seen = HashSet::new();
     let mut unique = Vec::with_capacity(roots.len());
     for root in roots {
