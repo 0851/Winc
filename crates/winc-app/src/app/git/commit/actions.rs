@@ -1283,13 +1283,7 @@ fn rollback_message(paths: &[PathBuf]) -> String {
 fn push_others(git: &Git, others: &[PathBuf]) -> Result<(), String> {
     let mut failed = Vec::new();
     for other in others {
-        let upstream = [
-            "rev-parse",
-            "--abbrev-ref",
-            "--symbolic-full-name",
-            "@{upstream}",
-        ];
-        let tracked = git.operate(other, &upstream).is_ok();
+        let tracked = crate::app::git::repo_has_upstream(git, other);
         if let Err(error) = git.push(other, tracked) {
             failed.push(format!("{}: {error}", winc_editor::display_name(other)));
         }

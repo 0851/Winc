@@ -509,6 +509,11 @@ git-push-form-repo-commits = { $count ->
 git-push-form-repo-publish = publish
 git-push-form-repo-up-to-date = up to date
 git-push-form-push-count = Push ({ $count })
+git-force-push-multi-confirm = Force push { $count ->
+    [one] 1 selected repository
+   *[other] { $count } selected repositories
+}?
+git-force-push-multi-confirm-detail = Each selected repository’s remote branch will be overwritten using --force-with-lease, failing safely if the remote has new commits.
 git-fetch-others-failed = Fetch failed in some repositories: { $failed }
 git-push-form-tags = Push tags
 git-push-form-tags-hint = All local tags

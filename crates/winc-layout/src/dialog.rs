@@ -72,7 +72,7 @@ pub enum DialogPart {
     Checkout,
     /// 新建分支的「跟踪所选远程分支」。
     Track,
-    /// 多仓库推送对话框中的第 `i` 个其他仓库勾选项。
+    /// 多仓库推送对话框中的第 `i` 个仓库勾选项。
     PushRepo(usize),
 }
 
@@ -138,7 +138,7 @@ impl DialogLayout {
 
     /// 计算多仓库「推送提交」对话框的几何：宽 `REBASE_W`，中部是统一的仓库与提交树列表（`list`），
     /// 每个仓库的勾选行以 [`DialogPart::PushRepo`] 记在 `options`、提交预览区域按同下标记在 `values`，
-    /// 底部左侧为「推送标签 / 强制推送」勾选项，右侧为取消和主按钮。
+    /// 列表下方为纵向排列的「推送标签 / 强制推送」勾选项，底部右侧为取消和主按钮。
     pub fn multi_push(window: Rect, commit_lines: &[usize]) -> Self {
         let w = REBASE_W.min(window.w - SETTINGS_MARGIN * 2.0).max(0.0);
         let inner = (w - SETTINGS_PAD * 2.0).max(0.0);

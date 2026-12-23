@@ -552,14 +552,7 @@ impl App {
                 });
             }
             GitPush => self.git_operate_in(root, t!("git-op-push").into(), |git, root| {
-                let upstream = [
-                    "rev-parse",
-                    "--abbrev-ref",
-                    "--symbolic-full-name",
-                    "@{upstream}",
-                ];
-                let tracked = git.operate(root, &upstream).is_ok();
-                git.push(root, tracked)
+                git.push(root, super::repo_has_upstream(git, root))
                     .map(|summary| (summary, Then::Nothing))
             }),
             _ => {}

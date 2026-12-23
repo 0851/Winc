@@ -196,6 +196,20 @@ pub struct PushRepoEntry {
     pub checked: bool,
 }
 
+/// 判断仓库 `root` 的当前分支是否已设置上游跟踪分支。
+pub(in crate::app::git) fn repo_has_upstream(git: &winc_editor::git::Git, root: &Path) -> bool {
+    git.operate(
+        root,
+        &[
+            "rev-parse",
+            "--abbrev-ref",
+            "--symbolic-full-name",
+            "@{upstream}",
+        ],
+    )
+    .is_ok()
+}
+
 impl PushRepoEntry {
     /// 在后台读出工作区内仓库 `root` 的当前分支、推送目标和待推提交。
     ///
@@ -210,18 +224,7 @@ impl PushRepoEntry {
             return None;
         }
         let (remote, target) = git.push_destination(root, None)?;
-        let tracked = git
-            .operate(
-                root,
-                &[
-                    "rev-parse",
-                    "--abbrev-ref",
-                    "--symbolic-full-name",
-                    "@{upstream}",
-                ],
-            )
-            .is_ok();
-        let publish = !tracked;
+        let publish = !repo_has_upstream(git, root);
         let intent = if publish {
             commit::PushIntent::Publish(remote.clone())
         } else {

@@ -870,20 +870,32 @@ impl App {
             && let FormKind::Transfer(form) = &dialog.kind
             && matches!(form.direction, Direction::Push(_))
         {
-            let message = t!(
-                "git-force-push-to-confirm",
-                remote = dialog.base.as_deref().unwrap_or(&form.remote),
-                target = dialog.name.text().trim()
-            );
-            let source = match &form.source {
-                PushSource::Commit(oid) => short(oid),
-                _ => form.branch.as_str(),
-            };
-            // 没有远程跟踪记录时，空租约只允许新建目标。
-            let detail = if form.commits.as_ref().and_then(|p| p.expected.as_deref()) == Some("") {
-                t!("git-force-push-create-detail", source = source)
+            let (message, detail) = if form.is_multi_push() {
+                (
+                    t!(
+                        "git-force-push-multi-confirm",
+                        count = form.checked_repo_count()
+                    ),
+                    t!("git-force-push-multi-confirm-detail").to_owned(),
+                )
             } else {
-                t!("git-force-push-to-confirm-detail", source = source)
+                let message = t!(
+                    "git-force-push-to-confirm",
+                    remote = dialog.base.as_deref().unwrap_or(&form.remote),
+                    target = dialog.name.text().trim()
+                );
+                let source = match &form.source {
+                    PushSource::Commit(oid) => short(oid),
+                    _ => form.branch.as_str(),
+                };
+                // 没有远程跟踪记录时，空租约只允许新建目标。
+                let detail =
+                    if form.commits.as_ref().and_then(|p| p.expected.as_deref()) == Some("") {
+                        t!("git-force-push-create-detail", source = source)
+                    } else {
+                        t!("git-force-push-to-confirm-detail", source = source)
+                    };
+                (message, detail)
             };
             self.show_confirm(
                 &message,
@@ -1028,7 +1040,12 @@ impl App {
         match error {
             Some(e) => {
                 dialog.error = Some(e.to_owned());
-                dialog.focus = DialogPart::Branch;
+                dialog.focus = if matches!(&dialog.kind, FormKind::Transfer(f) if f.is_multi_push())
+                {
+                    DialogPart::Confirm
+                } else {
+                    DialogPart::Branch
+                };
                 self.request_redraw();
             }
             None => self.close_form_dialog(),
