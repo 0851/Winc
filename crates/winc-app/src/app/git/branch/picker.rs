@@ -786,6 +786,7 @@ impl App {
         self.overlays.picker.remote = None;
         if anchor != GitAnchor::Compare {
             self.overlays.picker.compare_file = None;
+            self.overlays.picker.compare_worktree = None;
         }
         self.overlays.picker.anchor = anchor;
         if anchor == GitAnchor::FormBase {
@@ -831,6 +832,7 @@ impl App {
         };
         // 当前分支与自己比较没有结果；与单个文件比较时可以看出尚未提交的改动，照常选中。
         let skips_current = self.picker_compares_branch()
+            && self.overlays.picker.compare_worktree.is_none()
             && (self.overlays.picker.compare_file.as_ref()).is_none_or(|(root, path)| root == path);
         let current = if !plain || skips_current {
             None
@@ -1096,7 +1098,12 @@ impl App {
             };
             if let Some((rev, label)) = chosen {
                 let target = self.overlays.picker.compare_file.take();
+                let worktree = self.overlays.picker.compare_worktree.take();
                 self.close_picker();
+                if let Some(root) = worktree {
+                    self.compare_worktree_with_revision(root, rev, label);
+                    return;
+                }
                 match target {
                     // 目标是仓库根目录时比较整个分支，从当前分支的改动看起。
                     Some((root, path)) if root == path => {

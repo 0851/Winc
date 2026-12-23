@@ -736,6 +736,7 @@ impl App {
             GitFileHistory => self.git_current_file_history(),
             GitCompareWithBranch => self.git_compare_active_with_branch(),
             GitCompareWithPrevious => self.git_compare_active_with_previous(),
+            GitCompareWorktree => self.git_compare_worktree(),
             GitSelectionHistory => self.git_selection_history(),
             GitBlame => self.toggle_blame(),
             GitRevertChange if self.combined_active() => {

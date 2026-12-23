@@ -482,6 +482,8 @@ pub enum Action {
     GitCompareWithBranch,
     /// 将当前文件与上一版本比较。
     GitCompareWithPrevious,
+    /// 将工作区与指定的分支、标签或引用比较。
+    GitCompareWorktree,
     /// 当前文件中选中的几行的历史。
     GitSelectionHistory,
     GitBlame,

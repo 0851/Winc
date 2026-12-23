@@ -344,6 +344,7 @@ impl Action {
             GitFileHistory => t!("cmd-git-file-history"),
             GitCompareWithBranch => t!("cmd-git-compare-with-branch"),
             GitCompareWithPrevious => t!("cmd-git-compare-with-previous"),
+            GitCompareWorktree => t!("cmd-git-compare-worktree"),
             GitSelectionHistory => t!("cmd-git-selection-history"),
             GitBlame => t!("cmd-git-blame"),
             ShowCommit => t!("cmd-show-commit"),

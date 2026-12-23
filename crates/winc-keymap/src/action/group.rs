@@ -313,6 +313,7 @@ impl Action {
             | GitFileHistory
             | GitCompareWithBranch
             | GitCompareWithPrevious
+            | GitCompareWorktree
             | GitSelectionHistory
             | GitBlame
             | ShowCommit
@@ -430,6 +431,7 @@ impl Action {
             | Action::GitFileHistory
             | Action::GitCompareWithBranch
             | Action::GitCompareWithPrevious
+            | Action::GitCompareWorktree
             | Action::GitSelectionHistory
             | Action::GitBlame
             | Action::ShowCommit

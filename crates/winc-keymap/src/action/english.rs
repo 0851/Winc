@@ -330,6 +330,7 @@ impl Action {
             GitFileHistory => "Git: Show File History",
             GitCompareWithBranch => "Git: Compare with Branch…",
             GitCompareWithPrevious => "Git: Compare with Previous Version",
+            GitCompareWorktree => "Git: Compare Working Tree with Branch, Tag, or Ref…",
             GitSelectionHistory => "Git: Show History for Selection",
             GitBlame => "Git: Toggle Blame",
             ShowCommit => "Git: Commit",

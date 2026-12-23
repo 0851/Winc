@@ -724,6 +724,67 @@ fn git_refresh_log_action_scoped_to_log_view_and_bound_in_presets() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// 命令「将工作区与分支、标签或引用比较…」先展开引用选择器，选定引用后在日志里列出它与工作区
+/// 之间改动的文件，打开的差异左侧是该引用中的版本、右侧是磁盘上的内容。
+#[test]
+fn compare_working_tree_with_a_ref_lists_changes() {
+    let Some((mut app, root)) = git_app("git-log-compare-worktree-ref", false) else {
+        return;
+    };
+    git_in(&root, &["add", "."]);
+    git_in(&root, &["commit", "-q", "-m", "base files"]);
+    git_in(&root, &["tag", "v1"]);
+    let out = Command::new("git")
+        .arg("-C")
+        .arg(&root)
+        .args(["rev-parse", "HEAD"])
+        .output()
+        .unwrap();
+    let base = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+    let tracked = root.join("src/main.rs");
+    std::fs::write(&tracked, "fn main() {}\n// 改为这一行\n").unwrap();
+
+    assert!(app.run_action(Action::GitCompareWorktree));
+    assert_eq!(
+        app.overlays.picker.compare_worktree.as_deref(),
+        Some(root.as_path())
+    );
+    assert!(app.picker_compares_branch());
+    app.close_picker();
+
+    app.compare_worktree_with_revision(root.clone(), "refs/tags/v1".into(), "v1".into());
+    git_wait(&mut app, |app| {
+        app.log_view()
+            .and_then(|v| v.compare.as_ref())
+            .and_then(|c| c.files.as_ref())
+            .is_some()
+    });
+    let compare = app.log_view().unwrap().compare.clone().unwrap();
+    assert!(compare.worktree);
+    assert_eq!(compare.from, base);
+    assert_eq!(compare.from_name.as_deref(), Some("v1"));
+    assert!(compare.to.is_empty());
+    assert!(compare.to_name.is_some());
+    let files = compare.files.clone().unwrap();
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[0].path, tracked);
+    paint(&mut app);
+
+    app.run_log_file_command(MenuCommand::GitShowDiff, 0, files[0].path.clone());
+    git_wait(&mut app, |app| {
+        app.editor.active().and_then(|d| d.diff.as_ref()).is_some()
+    });
+    let diff = app
+        .editor
+        .active()
+        .and_then(|d| d.diff.as_ref())
+        .expect("应打开修改过的文件");
+    assert_eq!(diff.old.text.to_string(), "fn main() {}\n");
+    assert_eq!(diff.new.path.as_deref(), Some(tracked.as_path()));
+    assert_eq!(diff.new.text.to_string(), "fn main() {}\n// 改为这一行\n");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// 打开的目录里有多个仓库时，Git 日志标签旁的「+」菜单列出全部仓库；选另一个仓库后为它打开
 /// 自己的日志标签（当前仓库也换过去），原来仓库的日志标签留在原处，切回去时仍在。
 #[test]

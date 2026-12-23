@@ -96,6 +96,7 @@ impl App {
             item(Action::GitSwitchBranch),
             item(Action::GitNewBranch),
             item(Action::GitGoToRevision),
+            item(Action::GitCompareWorktree),
         ];
         let mut worktrees = vec![item(Action::GitNewWorktree)];
         if self.git_has_worktrees() {

@@ -55,7 +55,8 @@ impl App {
         self.start_compare(oid, None);
     }
 
-    /// 在当前日志标签里开始一次比较：`to` 为 `Some` 时比两个提交，为 `None` 时比 `from` 与本地工作区。
+    /// 在当前日志标签里开始一次比较：`to` 为 `Some` 时比两个提交，为 `None` 时比 `from` 与
+    /// 本地工作区。
     fn start_compare(&mut self, from: String, to: Option<String>) {
         self.git.log.file = None;
         // 比较两个版本时不再选中一段或几个提交。
@@ -199,6 +200,57 @@ impl App {
         });
     }
 
+    /// 打开指定仓库 `root` 的日志，在详情一栏比较 `revision`（分支名、标签名或提交号，显示为
+    /// `label`）与当前本地工作区：`revision` 在旧的一侧，工作区在新的一侧。
+    pub(in crate::app) fn compare_worktree_with_revision(
+        &mut self,
+        root: PathBuf,
+        revision: String,
+        label: String,
+    ) {
+        self.git_show_log_for(root);
+        if !self.log_active() {
+            return;
+        }
+        let Some(root) = self.active_log_root().map(Path::to_path_buf) else {
+            return;
+        };
+        let Some((id, request)) = self.log_doc_mut().and_then(|doc| {
+            let view = doc.log.as_deref_mut()?;
+            view.compare_request += 1;
+            Some((doc.id, view.compare_request))
+        }) else {
+            return;
+        };
+        let sender = self.git.log.results.0.clone();
+        self.spawn_git(UserEvent::GitLog, move |tool| {
+            let shown = label.clone();
+            let result = tool.map_err(|e| unusable(&e)).and_then(|git| {
+                let cancel = Cancel::default();
+                let oid = git.resolve_revision(&root, &revision, &cancel)?;
+                // 输入的不是提交号（或其缩写）时为分支名或标签名，显示时保留。
+                let typed = revision.to_ascii_lowercase();
+                let from_name = (!oid.starts_with(&typed)).then(|| shown.clone());
+                let files = git.worktree_diff_files(&root, &oid, &cancel)?;
+                Ok(Compare {
+                    from: oid,
+                    to: String::new(),
+                    from_name,
+                    to_name: Some(t!("git-diff-side-worktree").to_owned()),
+                    worktree: true,
+                    files: Some(files),
+                    ..Compare::default()
+                })
+            });
+            let _ = sender.send(Loaded::CompareRevision {
+                doc: id,
+                request,
+                revision: label,
+                result: result.map(Box::new),
+            });
+        });
+    }
+
     /// 退出比较，详情一栏回到选着的提交。
     pub(in crate::app) fn clear_log_compare(&mut self) {
         self.git.log.file = None;
@@ -288,6 +340,7 @@ impl App {
     /// 打开分支选择器，更换分支比较的另一方。
     pub(super) fn open_compare_target_picker(&mut self) {
         self.overlays.picker.compare_file = None;
+        self.overlays.picker.compare_worktree = None;
         self.open_branch_picker(crate::app::GitAnchor::Compare);
     }
 
@@ -295,5 +348,17 @@ impl App {
     pub(in crate::app) fn change_compare_target(&mut self, other: String, label: String) {
         let reversed = self.compared_branches().is_some_and(|s| s.reversed);
         self.git_compare_branch(other, label, reversed);
+    }
+
+    /// 命令「将工作区与分支、标签或引用比较…」：从窗口上方中央展开分支或标签选择器，选中后
+    /// 在日志里比较该引用与当前本地工作区。
+    pub(in crate::app) fn git_compare_worktree(&mut self) {
+        let Some(root) = self.git.root.clone() else {
+            self.flash(t!("git-not-a-repository"));
+            return;
+        };
+        self.overlays.picker.compare_file = None;
+        self.overlays.picker.compare_worktree = Some(root);
+        self.open_branch_picker(crate::app::GitAnchor::Compare);
     }
 }
