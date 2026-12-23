@@ -688,7 +688,11 @@ impl Document {
                 Ok(DiskChange::Reloaded)
             }
             Outcome::Loaded(Err(OpenError::Binary(size))) => {
-                self.become_binary(size, reread.mtime);
+                self.become_unsupported(Unsupported::Binary(size), size, reread.mtime);
+                Ok(DiskChange::Reloaded)
+            }
+            Outcome::Loaded(Err(OpenError::TooLarge(size))) => {
+                self.become_unsupported(Unsupported::TooLarge(size), size, reread.mtime);
                 Ok(DiskChange::Reloaded)
             }
             Outcome::Loaded(Err(error)) => Err(error),
@@ -699,12 +703,12 @@ impl Document {
         }
     }
 
-    /// 转为二进制只读视图（文件被外部替换为二进制内容，或二进制文件大小更新时）。
-    fn become_binary(&mut self, size: u64, mtime: Option<Stamp>) {
+    /// 转为只读的不可编辑视图（文件被外部替换为二进制内容，或体积超过上限时）。
+    fn become_unsupported(&mut self, unsupported: Unsupported, size: u64, mtime: Option<Stamp>) {
         if self.previewing() {
             self.set_preview_mode(PreviewMode::Source);
         }
-        self.unsupported = Some(Unsupported::Binary(size));
+        self.unsupported = Some(unsupported);
         self.readonly = true;
         self.encoding = Encoding::Utf8;
         self.chosen = None;
