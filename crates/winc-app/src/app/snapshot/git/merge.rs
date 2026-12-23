@@ -185,6 +185,7 @@ fn three_way_app_with(name: &str, base: &str, side: &str, main: &str) -> Option<
             Command::new("git")
                 .arg("-C")
                 .arg(root)
+                .args(["-c", "init.templateDir="])
                 .args(args)
                 .output()
                 .is_ok_and(|o| o.status.success())

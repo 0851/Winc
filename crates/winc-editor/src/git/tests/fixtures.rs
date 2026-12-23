@@ -117,10 +117,14 @@ pub(in crate::git) fn fixture_command(root: &Path) -> Command {
     });
     let (program, msys) = &*PROGRAM;
     let mut command = Command::new(program);
-    command
-        .arg("-C")
-        .arg(root)
-        .args(["-c", "maintenance.auto=false", "-c", "gc.auto=0"]);
+    command.arg("-C").arg(root).args([
+        "-c",
+        "init.templateDir=",
+        "-c",
+        "maintenance.auto=false",
+        "-c",
+        "gc.auto=0",
+    ]);
     // 和被测的命令一样：依赖 MSYS2 运行时的 `git` 关掉参数展开。
     if *msys {
         let inherited = std::env::var_os("MSYS");
@@ -141,6 +145,8 @@ pub(in crate::git) fn init_repo(root: &Path) {
             .output()
             .unwrap();
         assert!(out.status.success(), "{out:?}");
+        // 禁用模板目录后 git 不会创建 hooks 目录；空仓库像普通 `git init` 一样保留它。
+        fs::create_dir_all(dir.join(".git/hooks")).unwrap();
     });
 }
 

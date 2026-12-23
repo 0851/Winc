@@ -518,49 +518,39 @@ pub(super) fn added_in_diff(diff: &str) -> impl Iterator<Item = &str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::git::tests::fixtures::{init_repo, remove_repo};
+    use crate::git::tests::real_git;
 
     #[test]
     fn restore_from_restores_single_file_to_worktree_without_staging() {
-        let Ok(git) = Git::find(&crate::shell::Shell::default()) else {
+        let Some(git) = real_git() else {
             return;
         };
-        let dir = std::env::temp_dir().join(format!("winc-restore-from-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        let root = dir.as_path();
-        let run = |args: &[&str]| {
-            let out = std::process::Command::new(&git.program)
-                .current_dir(root)
-                .args(args)
-                .output()
-                .unwrap();
-            assert!(out.status.success(), "{args:?}: {:?}", out.stderr);
-            String::from_utf8_lossy(&out.stdout).trim().to_owned()
-        };
-        run(&["init"]);
-        run(&["config", "user.name", "Test"]);
-        run(&["config", "user.email", "test@example.com"]);
-        run(&["config", "commit.gpgsign", "false"]);
-        std::fs::write(root.join("a.txt"), "v1\n").unwrap();
-        std::fs::write(root.join("b.txt"), "keep\n").unwrap();
-        run(&["add", "."]);
-        run(&["commit", "-m", "first"]);
-        let first = run(&["rev-parse", "HEAD"]);
+        let root = crate::test_util::scratch("restore-from");
+        init_repo(&root);
+        let files = [root.join("a.txt"), root.join("b.txt")];
+        let [restored, untouched] = &files;
+        std::fs::write(restored, "v1\n").unwrap();
+        std::fs::write(untouched, "keep\n").unwrap();
+        git.stage(&root, &files).unwrap();
+        git.commit(&root, "first", false).unwrap();
+        let first = git.last_commit(&root).unwrap().oid;
 
-        std::fs::write(root.join("a.txt"), "v2\n").unwrap();
-        std::fs::write(root.join("b.txt"), "updated\n").unwrap();
-        run(&["add", "."]);
-        run(&["commit", "-m", "second"]);
+        std::fs::write(restored, "v2\n").unwrap();
+        std::fs::write(untouched, "updated\n").unwrap();
+        git.stage(&root, &files).unwrap();
+        git.commit(&root, "second", false).unwrap();
 
-        git.restore_from(root, &first, &[root.join("a.txt")])
+        git.restore_from(&root, &first, std::slice::from_ref(restored))
             .unwrap();
-        assert_eq!(std::fs::read_to_string(root.join("a.txt")).unwrap(), "v1\n");
-        assert_eq!(
-            std::fs::read_to_string(root.join("b.txt")).unwrap(),
-            "updated\n"
-        );
-        // 仅恢复到工作区，不自动暂存。
-        assert!(run(&["diff", "--cached", "--name-only"]).is_empty());
-        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(std::fs::read_to_string(restored).unwrap(), "v1\n");
+        assert_eq!(std::fs::read_to_string(untouched).unwrap(), "updated\n");
+        let status = git.status(&root, &Cancel::default()).unwrap();
+        assert_eq!(status.entries.len(), 1);
+        let entry = &status.entries[0];
+        assert_eq!(&entry.path, restored);
+        assert_eq!(entry.staged, None);
+        assert_eq!(entry.unstaged, Some(Change::Modified));
+        remove_repo(&root).unwrap();
     }
 }

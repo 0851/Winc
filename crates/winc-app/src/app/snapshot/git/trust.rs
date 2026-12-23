@@ -27,7 +27,11 @@ fn trusting_all_repositories_skips_the_question() {
     app.settings_toggle(Setting::GitTrustAllRepositories);
     assert_eq!(app.config.git_trust_all_repositories, Some(true));
     app.tick();
-    assert!(app.overlays.alert.is_none());
+    assert!(
+        app.overlays.alert.is_none(),
+        "{:?}",
+        app.overlays.alert.as_ref().map(|a| (&a.message, &a.detail))
+    );
     let git = app.git.tool.get().unwrap();
     assert!(git.known_untrusted(&root).is_none());
     assert!(git.untrusted(&root).is_none());

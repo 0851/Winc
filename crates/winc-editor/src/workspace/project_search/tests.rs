@@ -335,7 +335,7 @@ fn folders_on_a_remote_host_are_searched_on_the_host() {
         "找 needle，也找 Ünïcode\n".as_bytes(),
     );
     write(&local, "dist/out.js", b"needle\n");
-    write(&local, "node_modules/pkg/index.js", b"needle\n");
+    write(&local, "deps/pkg/index.js", b"needle\n");
     let target = crate::test_util::loopback("search-remote");
     let root = winc_backend::virtual_path(&target, local.as_os_str().as_bytes());
     let names = |q: &Query| -> Vec<String> {
@@ -348,9 +348,9 @@ fn folders_on_a_remote_host_are_searched_on_the_host() {
 
     // 不是仓库：没有忽略规则，只跳过文件树中不显示的名字。
     let all = [
+        "deps/pkg/index.js",
         "dist/out.js",
         "docs/guide.md",
-        "node_modules/pkg/index.js",
         "src/main.rs",
     ];
     let before = remote::requests(&target);
@@ -408,17 +408,17 @@ fn folders_on_a_remote_host_are_searched_on_the_host() {
     assert_eq!(
         found,
         [
+            "deps/pkg/index.js",
             "dist/out.js",
             "docs/guide.md",
-            "node_modules/pkg/index.js",
             "src/other.rs"
         ]
     );
 
     // 是仓库：遵守忽略规则，要求时也搜索被忽略的文件。
-    write(&local, ".gitignore", b"dist/\nnode_modules/\n");
+    write(&local, ".gitignore", b"dist/\ndeps/\n");
     let git = std::process::Command::new("git")
-        .args(["init", "-q"])
+        .args(["-c", "init.templateDir=", "init", "-q"])
         .current_dir(&local)
         .status();
     if git.is_ok_and(|status| status.success()) {

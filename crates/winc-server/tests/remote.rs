@@ -31,7 +31,17 @@ const BATCH: remote::Ssh = remote::Ssh {
 /// 启动服务进程并登记为到 `name` 的连接，返回连接目标。
 fn connect(name: &str) -> Target {
     let target = Target::new(name).unwrap();
-    let server = Command::new(env!("CARGO_BIN_EXE_winc-server"));
+    let mut server = Command::new(env!("CARGO_BIN_EXE_winc-server"));
+    // 宿主环境可能为自身的 git 设置了 askpass；服务进程不应因此被测试当成已配置 askpass。
+    for key in [
+        "GIT_ASKPASS",
+        "SSH_ASKPASS",
+        "SSH_ASKPASS_REQUIRE",
+        "SSH_ASKPASS_PROMPT",
+        "WINC_ASKPASS_SOCKET",
+    ] {
+        server.env_remove(key);
+    }
     remote::register(target.clone(), Connection::spawn(server).unwrap());
     target
 }

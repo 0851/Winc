@@ -210,8 +210,8 @@ fn files_on_a_remote_host_are_listed_by_one_command_there() {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, "").unwrap();
     }
-    std::fs::create_dir_all(local.join("node_modules/pkg")).unwrap();
-    std::fs::write(local.join("node_modules/pkg/index.js"), "").unwrap();
+    std::fs::create_dir_all(local.join("deps/pkg")).unwrap();
+    std::fs::write(local.join("deps/pkg/index.js"), "").unwrap();
     let target = crate::test_util::loopback("index-remote");
     let root = winc_backend::virtual_path(&target, local.as_os_str().as_bytes());
     let listed = |index: &FileIndex| -> Vec<String> {
@@ -231,7 +231,7 @@ fn files_on_a_remote_host_are_listed_by_one_command_there() {
         [
             ".git-keep",
             "README.md",
-            "node_modules/pkg/index.js",
+            "deps/pkg/index.js",
             "src/deep/lib.rs",
             "src/main.rs",
             "target/out.o"
@@ -243,9 +243,9 @@ fn files_on_a_remote_host_are_listed_by_one_command_there() {
     );
 
     // 是仓库：被忽略的文件不收录，未跟踪的仍然收录。
-    std::fs::write(local.join(".gitignore"), "target/\nnode_modules/\n").unwrap();
+    std::fs::write(local.join(".gitignore"), "target/\ndeps/\n").unwrap();
     let git = std::process::Command::new("git")
-        .args(["init", "-q"])
+        .args(["-c", "init.templateDir=", "init", "-q"])
         .current_dir(&local)
         .status();
     if git.is_ok_and(|status| status.success()) {

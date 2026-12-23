@@ -87,6 +87,47 @@ fn an_upstream_that_no_longer_exists_counts_as_none() {
     assert_eq!(upstream("origin/kept"), Some("remotes/origin/kept"));
 }
 
+/// 测试进程使用的空全局 git 配置文件，隔离本机 `~/.gitconfig` 中的模板目录、全局忽略等设置。
+fn isolated_global_config() -> &'static Path {
+    static CONFIG: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    CONFIG.get_or_init(|| {
+        let path =
+            std::env::temp_dir().join(format!("winc-editor-git-config-{}", std::process::id()));
+        std::fs::write(&path, "").unwrap();
+        path
+    })
+}
+
+/// 当前进程环境，但把全局 git 配置换成空文件、禁用系统配置，测试不依赖运行者的本机 git 设置。
+fn isolated_vars() -> Vec<(std::ffi::OsString, std::ffi::OsString)> {
+    let mut vars: Vec<_> = std::env::vars_os()
+        .filter(|(key, _)| {
+            let key = key.to_str().unwrap_or_default();
+            !matches!(
+                key,
+                "GIT_CONFIG_GLOBAL"
+                    | "GIT_CONFIG_SYSTEM"
+                    | "GIT_CONFIG_NOSYSTEM"
+                    | "GIT_CONFIG_COUNT"
+                    | "GIT_CONFIG_PARAMETERS"
+                    | "GIT_ASKPASS"
+                    | "SSH_ASKPASS"
+                    | "SSH_ASKPASS_REQUIRE"
+                    | "GIT_TERMINAL_PROMPT"
+            ) && !key.starts_with("GIT_CONFIG_KEY_")
+                && !key.starts_with("GIT_CONFIG_VALUE_")
+        })
+        .collect();
+    vars.push(("GIT_CONFIG_GLOBAL".into(), isolated_global_config().into()));
+    vars.push(("GIT_CONFIG_NOSYSTEM".into(), "1".into()));
+    vars
+}
+
+/// 继承当前环境（全局 git 配置已隔离）的 shell。
+pub(super) fn inherited_shell() -> Shell {
+    Shell::with_vars(isolated_vars())
+}
+
 /// 返回不依赖本机全局配置的 `git`：给定提交身份，关掉提交签名。
 ///
 /// 找不到 `git` 时返回 `None`。
@@ -100,7 +141,7 @@ pub(super) fn real_git() -> Option<Git> {
 
 /// 同 [`real_git`]，`program` 是代替 `git` 运行的程序（模拟旧版本的脚本）。
 pub(super) fn real_git_with(program: Option<&str>) -> Option<Git> {
-    let mut vars: Vec<_> = std::env::vars_os().collect();
+    let mut vars = isolated_vars();
     for (k, v) in [
         ("GIT_AUTHOR_NAME", "t"),
         ("GIT_AUTHOR_EMAIL", "t@t"),
@@ -197,7 +238,7 @@ fn status_through_a_wrapper_leaves_the_index_untouched() {
 /// 找不到 `git` 时跳过。
 #[test]
 fn reading_scopes_one_by_one_finds_the_same_risks() {
-    let shell = Shell::with_vars(std::env::vars_os().collect());
+    let shell = inherited_shell();
     let Some(git) = git_with_shell(shell) else {
         return;
     };
@@ -363,7 +404,7 @@ fn hooks_paths_of_a_remote_repository_use_its_system_paths() {
 /// 找不到 `git` 时跳过。
 #[test]
 fn untrusted_repository_commands_do_not_run() {
-    let shell = Shell::with_vars(std::env::vars_os().collect());
+    let shell = inherited_shell();
     let Some(git) = git_with_shell(shell) else {
         return;
     };
@@ -444,7 +485,7 @@ fn untrusted_repository_commands_do_not_run() {
 /// 仓库配置中的命令。
 #[test]
 fn reading_runs_no_signature_or_textconv_program() {
-    let shell = Shell::with_vars(std::env::vars_os().collect());
+    let shell = inherited_shell();
     let Some(git) = git_with_shell(shell) else {
         return;
     };
@@ -504,7 +545,7 @@ fn reading_runs_no_signature_or_textconv_program() {
 /// 该远程。
 #[test]
 fn push_skips_remotes_that_look_like_options() {
-    let shell = Shell::with_vars(std::env::vars_os().collect());
+    let shell = inherited_shell();
     let Some(git) = git_with_shell(shell) else {
         return;
     };
@@ -769,7 +810,7 @@ const ISOLATED_REMOTE: [&str; 4] = ["-c", "credential.helper=", "-c", "http.prox
 #[cfg(unix)]
 #[test]
 fn operations_ask_through_the_askpass_program_and_keep_their_output() {
-    let shell = Shell::with_vars(std::env::vars_os().collect());
+    let shell = inherited_shell();
     let Some(git) = git_with_shell(shell) else {
         return;
     };
@@ -785,7 +826,7 @@ fn operations_ask_through_the_askpass_program_and_keep_their_output() {
     winc_backend::testing::write_script(&program, &body);
     assert!(
         Command::new("git")
-            .args(["init", "-q"])
+            .args(["-c", "init.templateDir=", "init", "-q"])
             .arg(&root)
             .status()
             .unwrap()
@@ -832,7 +873,7 @@ fn operations_ask_through_the_askpass_program_and_keep_their_output() {
 fn a_repository_on_a_remote_host_is_read_through_its_connection() {
     use std::os::unix::ffi::OsStrExt;
 
-    let Some(git) = git_with_shell(Shell::with_vars(std::env::vars_os().collect())) else {
+    let Some(git) = git_with_shell(inherited_shell()) else {
         return;
     };
     let root = crate::test_util::scratch("git-remote");

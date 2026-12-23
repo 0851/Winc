@@ -1,7 +1,7 @@
 //! `remote` 的测试：目录名的推导、远程列表的解析，以及在真实仓库中的初始化、克隆和远程管理。
 
 use super::super::tests::fixtures::{Template, copy_template, remove_repo};
-use super::super::tests::{git_with_shell, real_git};
+use super::super::tests::{git_with_shell, inherited_shell, real_git};
 use super::*;
 
 /// 目录名必须是本机上单独的一个名称：克隆时拼接到所选的位置后，不能指向该位置之外，也不能
@@ -37,7 +37,7 @@ fn addresses_without_a_usable_name_give_none() {
 /// `ext` 协议能运行任意命令，克隆时必须被拒绝。
 #[test]
 fn cloning_refuses_the_ext_protocol() {
-    let Some(git) = git_with_shell(Shell::with_vars(std::env::vars_os().collect())) else {
+    let Some(git) = git_with_shell(inherited_shell()) else {
         return;
     };
     let dir = crate::test_util::scratch("remote-ext");
@@ -77,7 +77,7 @@ fn plugin_clone_allows_only_https_and_shallow_clones_when_file_is_enabled() {
         assert!(args.contains(&flag), "missing {flag}");
     }
 
-    let Some(git) = git_with_shell(Shell::with_vars(std::env::vars_os().collect())) else {
+    let Some(git) = git_with_shell(inherited_shell()) else {
         return;
     };
     let dir = crate::test_util::scratch("remote-plugin-clone");
@@ -135,7 +135,7 @@ fn plugin_clone_allows_only_https_and_shallow_clones_when_file_is_enabled() {
 #[cfg(unix)]
 #[test]
 fn a_remote_name_is_never_parsed_as_an_option() {
-    let Some(git) = git_with_shell(Shell::with_vars(std::env::vars_os().collect())) else {
+    let Some(git) = git_with_shell(inherited_shell()) else {
         return;
     };
     let dir = crate::test_util::scratch("remote-option");
@@ -161,7 +161,7 @@ fn a_remote_name_is_never_parsed_as_an_option() {
 
 #[test]
 fn a_tag_can_be_pushed_and_deleted_from_the_remote() {
-    let Some(git) = git_with_shell(Shell::with_vars(std::env::vars_os().collect())) else {
+    let Some(git) = git_with_shell(inherited_shell()) else {
         return;
     };
     let dir = crate::test_util::scratch("remote-tag");
@@ -190,7 +190,7 @@ fn a_tag_can_be_pushed_and_deleted_from_the_remote() {
 
 #[test]
 fn a_remote_branch_can_be_deleted() {
-    let Some(git) = git_with_shell(Shell::with_vars(std::env::vars_os().collect())) else {
+    let Some(git) = git_with_shell(inherited_shell()) else {
         return;
     };
     let dir = crate::test_util::scratch("remote-branch-delete");

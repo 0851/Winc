@@ -301,8 +301,16 @@ fn build_repo(dir: &Path) -> bool {
         Command::new(git_program())
             .arg("-C")
             .arg(dir)
-            .args(["-c", "user.name=t", "-c", "user.email=t@t"])
-            .args(["-c", "commit.gpgsign=false"])
+            .args([
+                "-c",
+                "init.templateDir=",
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@t",
+                "-c",
+                "commit.gpgsign=false",
+            ])
             .args(args)
             .output()
             .is_ok_and(|o| o.status.success())
@@ -404,6 +412,7 @@ pub(super) fn git_in(dir: &Path, args: &[&str]) {
     let ok = Command::new(git_program())
         .arg("-C")
         .arg(dir)
+        .args(["-c", "init.templateDir="])
         .args(args)
         .output()
         .is_ok_and(|o| o.status.success());

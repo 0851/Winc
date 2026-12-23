@@ -20,6 +20,7 @@ pub(super) fn four_commits(name: &str) -> Option<(App, PathBuf)> {
         Command::new("git")
             .arg("-C")
             .arg(&dir)
+            .args(["-c", "init.templateDir="])
             .args(args)
             .output()
             .is_ok_and(|o| o.status.success())
