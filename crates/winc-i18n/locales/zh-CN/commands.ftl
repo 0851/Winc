@@ -401,6 +401,10 @@ cmd-toggle-preview = 切换预览
 cmd-show-preview-source = 仅显示源代码
 cmd-show-preview-split = 分栏显示源代码与预览
 cmd-show-preview-only = 仅显示预览
+cmd-preview-with = 选择预览方式…
+cmd-preview-reveal = 在预览中显示
+cmd-preview-source = 转到源代码
+cmd-preview-builtin = Winc 内置预览
 
 ## 执行命令时的提示
 
@@ -426,8 +430,8 @@ cmd-cli-usage =
       winc ssh://主机/目录 [ssh://主机/文件:行[:列]]
                             打开远端主机上的目录和其中的文件（需要启用远程模块）
       winc -                读取标准输入（例如 cargo build 2>&1 | winc -）
-      winc plugin new 插件标识 [-o 目录]
-                            创建含示例命令、插件栏按钮和翻译的插件目录（默认以标识命名）
+      winc plugin new [--code] 插件标识 [-o 目录]
+                            创建含示例命令、插件栏按钮和翻译的插件目录（默认以标识命名）。加上 --code 则创建代码插件：页面由 Python 脚本绘制，含标签栏按钮、选项和键盘动作
       winc plugin check [目录]
                             检查插件目录（默认为当前目录）并列出问题
       winc plugin pack [目录] [-o 文件.zip]
@@ -477,6 +481,8 @@ cmd-cli-plugin-summary = { $errors } 个错误，{ $warnings } 个警告
 cmd-cli-plugin-pack-stopped = 插件存在错误，未打包
 cmd-cli-plugin-pack-several = 此目录包含多个插件，请分别打包每个插件目录
 cmd-cli-plugin-checking = 检查 { $path }
+cmd-cli-plugin-entry-uncertain = main.command 中的选项使 Winc 无法确定脚本入口。如果插件需要「{ $file }」，请在 main.files 中列出该文件。
+cmd-cli-plugin-entry-file = 「{ $file }」必须是插件目录内的普通文件。请在 main.command 中写明脚本路径，在 main.files 中列出依赖文件。
 cmd-cli-plugin-pack-unpackable = 无法打包「{ $file }」：以点号开头的文件、符号链接和插件目录之外的文件不会打包
 cmd-cli-plugin-pack-case = 「{ $file }」与「{ $other }」仅大小写不同，安装时会被拒绝
 cmd-cli-plugin-pack-too-large = 插件过大，无法打包为压缩包
@@ -528,6 +534,7 @@ cmd-clear-recent = 清空最近列表
 
 cmd-insert-snippet = 插入代码片段…
 cmd-new-plugin = 插件：新建插件…
+cmd-new-code-plugin = 插件：新建代码插件…
 cmd-edit-snippets = 编辑代码片段
 cmd-edit-project-snippets = 编辑项目代码片段
 completion-kind-snippet = 代码片段

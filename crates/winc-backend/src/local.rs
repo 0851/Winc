@@ -80,6 +80,142 @@ fn replace_aside(temp: &Path, path: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
+/// 原子发布尚不存在的新文件：目标已存在时保留原文件并返回 [`std::io::ErrorKind::AlreadyExists`]。
+///
+/// 优先使用不覆盖目标的原子改名（Windows `MoveFileExW`、macOS `renamex_np(RENAME_EXCL)`、
+/// Linux `renameat2(RENAME_NOREPLACE)`），避免在 exFAT/FAT32/SMB 等不支持硬链接的卷上失败；
+/// 原子独占改名不可用时回退到硬链接，仍不支持硬链接时核对目标不存在后改名。
+pub(crate) fn publish_new_file(temp: &Path, path: &Path) -> std::io::Result<()> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        use windows_sys::Win32::Storage::FileSystem::MoveFileExW;
+
+        fn wide(path: &Path) -> std::io::Result<Vec<u16>> {
+            let mut out: Vec<u16> = path.as_os_str().encode_wide().collect();
+            if out.contains(&0) {
+                return Err(std::io::ErrorKind::InvalidInput.into());
+            }
+            out.push(0);
+            Ok(out)
+        }
+        let from = wide(temp)?;
+        let to = wide(path)?;
+        #[allow(unsafe_code)]
+        // SAFETY: `from` 与 `to` 均为以 NUL 结尾的有效 UTF-16 字符串，调用期间有效。
+        let ok = unsafe { MoveFileExW(from.as_ptr(), to.as_ptr(), 0) };
+        if ok == 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        Ok(())
+    }
+    #[cfg(unix)]
+    {
+        use std::ffi::CString;
+        use std::os::unix::ffi::OsStrExt;
+        let from = CString::new(temp.as_os_str().as_bytes())
+            .map_err(|_| std::io::ErrorKind::InvalidInput)?;
+        let to = CString::new(path.as_os_str().as_bytes())
+            .map_err(|_| std::io::ErrorKind::InvalidInput)?;
+        match publish_new_at(libc::AT_FDCWD, &from, &to) {
+            Ok(()) => Ok(()),
+            Err(error) if is_no_exclusive_rename(&error) => match std::fs::hard_link(temp, path) {
+                Ok(()) => {
+                    let _ = std::fs::remove_file(temp);
+                    Ok(())
+                }
+                Err(link_err) if is_no_hardlink(&link_err) => {
+                    match std::fs::symlink_metadata(path) {
+                        Ok(_) => Err(std::io::ErrorKind::AlreadyExists.into()),
+                        Err(meta_err) if meta_err.kind() == std::io::ErrorKind::NotFound => {
+                            std::fs::rename(temp, path)
+                        }
+                        Err(meta_err) => Err(meta_err),
+                    }
+                }
+                Err(link_err) => Err(link_err),
+            },
+            Err(error) => Err(error),
+        }
+    }
+}
+
+/// 在已打开的目录描述符 `dir_fd`（或 `AT_FDCWD`）内独占发布新文件。
+#[cfg(unix)]
+pub(crate) fn publish_new_at(
+    dir_fd: libc::c_int,
+    from: &std::ffi::CStr,
+    to: &std::ffi::CStr,
+) -> std::io::Result<()> {
+    #[cfg(target_vendor = "apple")]
+    {
+        #[allow(unsafe_code)]
+        // SAFETY: `from`、`to` 为有效 C 字符串，`dir_fd` 为有效目录描述符或 `AT_FDCWD`。
+        let rc = unsafe {
+            libc::renameatx_np(
+                dir_fd,
+                from.as_ptr(),
+                dir_fd,
+                to.as_ptr(),
+                libc::RENAME_EXCL,
+            )
+        };
+        if rc == 0 {
+            return Ok(());
+        }
+        Err(std::io::Error::last_os_error())
+    }
+    #[cfg(target_os = "linux")]
+    {
+        const RENAME_NOREPLACE: libc::c_uint = 1;
+        #[allow(unsafe_code)]
+        // SAFETY: `from`、`to` 为有效 C 字符串，`dir_fd` 为有效目录描述符或 `AT_FDCWD`。
+        let rc = unsafe {
+            libc::syscall(
+                libc::SYS_renameat2,
+                dir_fd,
+                from.as_ptr(),
+                dir_fd,
+                to.as_ptr(),
+                RENAME_NOREPLACE,
+            )
+        };
+        if rc == 0 {
+            return Ok(());
+        }
+        Err(std::io::Error::last_os_error())
+    }
+    #[cfg(not(any(target_vendor = "apple", target_os = "linux")))]
+    {
+        let _ = (dir_fd, from, to);
+        Err(std::io::Error::from_raw_os_error(libc::ENOSYS))
+    }
+}
+
+#[cfg(unix)]
+#[allow(
+    unreachable_patterns,
+    reason = "Linux 上 ENOTSUP 与 EOPNOTSUPP 数值相同"
+)]
+pub(crate) fn is_no_exclusive_rename(error: &std::io::Error) -> bool {
+    matches!(
+        error.raw_os_error(),
+        Some(libc::ENOTSUP | libc::EOPNOTSUPP | libc::EINVAL | libc::ENOSYS | libc::EXDEV)
+    )
+}
+
+#[cfg(unix)]
+#[allow(
+    unreachable_patterns,
+    reason = "Linux 上 ENOTSUP 与 EOPNOTSUPP 数值相同"
+)]
+pub(crate) fn is_no_hardlink(error: &std::io::Error) -> bool {
+    matches!(
+        error.raw_os_error(),
+        Some(libc::ENOTSUP | libc::EOPNOTSUPP | libc::EPERM | libc::EXDEV | libc::ENOSYS)
+    )
+}
+
 /// 把 `path` 标为关闭后删除：打开一次（带 `FILE_FLAG_DELETE_ON_CLOSE`）随即关掉，其他打开该
 /// 文件的句柄都关闭以后由系统删除。
 ///

@@ -77,6 +77,8 @@ pub enum Hover {
     Splitter,
     /// 编辑区和终端面板之间的间距（拖动可调整面板大小）。
     TerminalDivider(terminal::Dock),
+    /// 编辑区和插件面板之间的间距（拖动可调整面板宽度）。
+    PluginPanelDivider,
     /// Git 面板中可点击的位置：标题行的标签和按钮、上沿的间距。
     GitPanel(git::panel::PanelHit),
     /// 文件视图中大纲标题行的上沿（上下拖动可调整大纲的高度）。
@@ -106,6 +108,8 @@ pub enum Hover {
     /// 终端中命令块的色带与吸顶的命令行。
     TerminalBlock(terminal::BlockHit),
     Placeholder(PlaceholderAction),
+    /// 插件页面中的按钮，参数是按钮在本帧命中范围中的序号。
+    PluginPage(usize),
     /// 开始页上的一个可点击项。
     Start(StartAction),
     /// 文件树工具栏上的按钮。
@@ -183,7 +187,11 @@ impl Hover {
                         | terminal::HeaderHit::Run(_),
                 )
                 | Hover::Status(
-                    StatusItem::Position | StatusItem::Debug | StatusItem::Lsp
+                    StatusItem::Position
+                        | StatusItem::Debug
+                        | StatusItem::Lsp
+                        | StatusItem::PluginPanel(_)
+                        | StatusItem::Plugin(_)
                 )
                 | Hover::StatusMessage
                 | Hover::Start(StartAction::Recent(_) | StartAction::RecentFile(_))

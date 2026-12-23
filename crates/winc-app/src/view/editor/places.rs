@@ -65,7 +65,7 @@ impl<'a> PlacesView<'a> {
     /// 打开中的浮窗。
     fn live(app: &'a App) -> Option<PlacesView<'a>> {
         Some(PlacesView {
-            places: app.overlays.picker.places.as_ref()?,
+            places: app.overlays.picker.places()?,
             hits: &app.overlays.picker.hits,
             selected: app.overlays.picker.selected,
             hovered: match app.pointer.hover {
@@ -192,12 +192,7 @@ fn draw_header(
     let dock = crate::app::workspace::picker::places_dock_button(bar);
     let hovered = app.pointer.hover == Hover::PickerPart(PickerPart::DockPlaces);
     draw_button(frame, p, dock, bar, hovered, false);
-    let kind = app
-        .overlays
-        .picker
-        .places
-        .as_ref()
-        .map(|places| places.kind);
+    let kind = app.overlays.picker.places().map(|places| places.kind);
     icons::panel(
         frame,
         center(dock),

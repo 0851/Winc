@@ -843,6 +843,7 @@ impl Setting {
             | S::PluginRun(..)
             | S::PluginLog(_)
             | S::PluginShown(..)
+            | S::PluginFilePage(..)
             | S::PluginValue(..)
             | S::PluginRememberedEmpty(_)
             | S::PluginRememberedValue(..)

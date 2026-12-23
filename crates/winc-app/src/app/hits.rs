@@ -101,6 +101,14 @@ pub struct Hits {
     pub(crate) start: Vec<(Rect, StartAction)>,
     /// 无法打开的文件的占位页上，各按钮的位置。
     pub(crate) placeholder: Vec<(Rect, PlaceholderAction)>,
+    /// 插件页面中各按钮的位置和标识。
+    pub(crate) plugin_page: Vec<(Rect, crate::app::plugins::page_input::PageHit)>,
+    /// 插件页面中接收放下的文件的输入框和容器，绘制时记录。
+    pub(crate) page_drops: Vec<crate::app::plugins::page_input::PageDrop>,
+    /// 只在指针进入图片时检查其中的热点。
+    pub(crate) page_images: Vec<crate::app::plugins::page_input::ImageHit>,
+    /// 插件页面中比正文列宽、可以横向滚动的表格的位置。
+    pub(crate) page_tables: Vec<crate::app::plugins::page_input::PageTable>,
     /// 已折叠行末尾 `⋯` 的可点击区域和行号，绘制时记录，点击后展开。
     pub(crate) folded: Vec<(Rect, usize)>,
     /// 超长行截断说明中「显示整行」的可点击区域和行号，绘制时记录。
@@ -263,6 +271,10 @@ impl Hits {
             name_hint,
             start,
             placeholder,
+            plugin_page,
+            page_drops,
+            page_images,
+            page_tables,
             folded,
             long_lines,
             inline_blame,
@@ -348,6 +360,10 @@ impl Hits {
         selection_tools.clear();
         suggest.clear();
         placeholder.clear();
+        plugin_page.clear();
+        page_drops.clear();
+        page_images.clear();
+        page_tables.clear();
         folded.clear();
         long_lines.clear();
         *inline_blame = None;

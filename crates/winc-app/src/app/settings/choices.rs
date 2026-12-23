@@ -10,7 +10,11 @@ impl App {
     /// 写回配置，界面字号不变。
     pub(in crate::app) fn step_font_size(&mut self, up: Option<bool>) {
         // 当前标签是 PDF 或图片时缩放预览。
-        if !self.focus.in_terminal() && (self.zoom_pdf(up, None) || self.zoom_picture(up, None)) {
+        if !self.focus.in_terminal()
+            && (self.zoom_pdf(up, None)
+                || self.zoom_picture(up, None)
+                || self.plugins.is_some() && self.document_zoom(up, None))
+        {
             return;
         }
         self.step_font_size_in(self.focus.in_terminal(), up);

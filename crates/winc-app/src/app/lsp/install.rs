@@ -488,7 +488,10 @@ fn an_install_notice_does_not_follow_a_renamed_document() {
     app.post_lsp_install(NoticeKind::Info, "fixture".into(), Box::new(install));
     let notice = app.notices.top().unwrap().id;
     std::fs::rename(&path, &renamed).unwrap();
-    app.paths_moved(&path, &renamed);
+    app.paths_moved(
+        &path,
+        &winc_backend::fs::Destination::unchanged(renamed.clone()),
+    );
     assert_eq!(app.editor.active().unwrap().path.as_ref(), Some(&renamed));
     // 关闭终端后，有效的旧按钮只会再次提示开启终端，不会执行命令。
     app.config.terminal_enabled = Some(false);

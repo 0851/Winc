@@ -58,6 +58,7 @@ pub(in crate::app) struct WindowInterface {
     pub(super) toolbar_folded: Vec<usize>,
     /// 打开着的「更多」菜单各项所指按钮的标识，下标即菜单项的参数。
     pub(super) overflow_menu: Vec<super::ButtonKey>,
+    pub(super) rasters: std::sync::OnceLock<Arc<Mutex<super::icons::Rasters>>>,
     scale: u32,
     icon_request: Option<Instant>,
     masks: [Vec<Option<Arc<Pixels>>>; ButtonLocation::COUNT],
@@ -438,7 +439,8 @@ impl App {
                 .matches(&self.interface_input(at, self.plugin_command_context_at(at).platform()))
         {
             let force = self.alt_held();
-            self.run_interface_target(button.entry.target.clone(), at, force);
+            let target = button.entry.target.clone();
+            self.run_interface_target(target, at, code::CodeSource::Button, force);
         }
     }
 

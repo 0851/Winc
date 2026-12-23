@@ -283,8 +283,10 @@ impl App {
 
     /// 按钮 `id` 是否处于按下状态，等待松开后执行。
     pub(crate) fn bar_button_pressed(&self, id: BarButtonId) -> bool {
-        let press = self.pointer.deferred_press;
-        press.is_some_and(|(x, y)| self.bar_button_at(x, y) == Some(id))
+        let press = &self.pointer.deferred_press;
+        press
+            .as_ref()
+            .is_some_and(|p| self.bar_button_at(p.at.0, p.at.1) == Some(id))
     }
 
     /// 按钮 `id` 是否在松开时才执行。打开菜单的按钮按下时执行。

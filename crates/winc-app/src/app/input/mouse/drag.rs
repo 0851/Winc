@@ -335,6 +335,7 @@ impl App {
                 self.relayout();
                 self.request_redraw();
             }
+            Drag::PluginPanelDivider { start, size } => self.drag_plugin_panel(size - (x - start)),
             Drag::PaneDivider { index } => self.drag_pane_divider(index, (x, y)),
             Drag::TerminalSplit { index } => self.drag_terminal_split(index, (x, y)),
             Drag::TerminalGroupSplit { index } => self.drag_terminal_group_split(index, (x, y)),
@@ -545,6 +546,10 @@ impl App {
                 grab,
             } => self.drag_terminal_scrollbar(y, grab),
             Drag::Scrollbar {
+                bar: bar @ Scrollbar::Page(_),
+                grab,
+            } => self.drag_page_bar(bar, y, grab),
+            Drag::Scrollbar {
                 bar: Scrollbar::Markdown,
                 grab,
             } => {
@@ -652,6 +657,13 @@ impl App {
             Drag::MarkdownText => self.drag_markdown(x, y),
             Drag::MarkdownBlock => self.drag_markdown_block(x, y),
             Drag::ImageResize => self.drag_image_resize(x),
+            Drag::PageSlider { doc, rect, high } => self.drag_page_slider(doc, rect, high, false),
+            Drag::PageScrub { doc, rect } => self.scrub_page(doc, rect, x),
+            Drag::PageText { doc, code } => {
+                if (x, y) != (old_x, old_y) || self.pointer.drag_scrolled_at.is_some() {
+                    self.drag_page_text(doc, code);
+                }
+            }
             Drag::TableCells => self.drag_table(x, y),
             Drag::Field => {
                 if let Some(field) = self.focused_field() {
@@ -715,7 +727,7 @@ impl App {
         let scroll = scroll_for_thumb(list.y, list.h, thumb.h, y, grab, content - list.h);
         match bar {
             // 位置浮窗只显示完整的行（见 `step_places`）。
-            Scrollbar::Picker if self.overlays.picker.places.is_some() => {
+            Scrollbar::Picker if self.overlays.picker.places().is_some() => {
                 self.overlays.picker.scroll = (scroll / PICKER_ROW).round() * PICKER_ROW;
             }
             Scrollbar::Picker => self.overlays.picker.scroll = scroll,
@@ -895,6 +907,9 @@ impl App {
     /// 是否需要逐帧自动滚动：正在拖选、列选择或拖动文字，鼠标位于编辑区边缘之外，且该方向仍可
     /// 滚动；拖动预览中的块时见 [`App::markdown_drag_autoscrolling`]。
     pub(in crate::app) fn drag_autoscrolling(&self) -> bool {
+        if matches!(self.pointer.drag, Drag::PageText { .. }) {
+            return self.pointer.drag_scrolled_at.is_some();
+        }
         if self.pointer.drag == Drag::MarkdownBlock {
             return self.markdown_drag_autoscrolling();
         }

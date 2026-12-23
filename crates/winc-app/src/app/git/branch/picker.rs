@@ -344,7 +344,12 @@ impl App {
     /// 记下选中的行展开或收起之前的状态，改完以后交给 [`App::start_picker_fold`]。
     pub(in crate::app) fn picker_fold_before(&self) -> FoldBefore {
         FoldBefore {
-            branches: self.overlays.picker.branch_rows.clone().unwrap_or_default(),
+            branches: self
+                .overlays
+                .picker
+                .branch_rows()
+                .cloned()
+                .unwrap_or_default(),
             parent: self.overlays.picker.selected,
             height: self.layout.picker.h,
             scroll: self.picker_drawn_scroll(),
@@ -592,7 +597,7 @@ impl App {
 
     /// 返回分支选择器第 `row` 行的分支在分支列表中的下标；该行不是分支时为 `None`。
     pub(crate) fn picker_branch_at(&self, row: usize) -> Option<usize> {
-        match self.overlays.picker.branch_rows.as_ref()?.get(row)? {
+        match self.overlays.picker.branch_rows()?.get(row)? {
             BranchRow::Branch { index, .. } => Some(*index),
             _ => None,
         }
@@ -605,16 +610,15 @@ impl App {
             self.open_branch_row_menu(MenuTarget::BranchOps(index));
             return;
         }
-        let tag =
-            (self.overlays.picker.branch_rows.as_ref()).and_then(|rows| match rows.get(row) {
-                Some(BranchRow::Tag(index)) => Some(*index),
-                _ => None,
-            });
+        let tag = (self.overlays.picker.branch_rows()).and_then(|rows| match rows.get(row) {
+            Some(BranchRow::Tag(index)) => Some(*index),
+            _ => None,
+        });
         if let Some(index) = tag {
             self.open_branch_row_menu(MenuTarget::TagOps(index));
             return;
         }
-        let rows = self.overlays.picker.location_rows.as_ref();
+        let rows = self.overlays.picker.location_rows();
         let place = rows.and_then(|rows| rows.get(row)).cloned();
         if let Some(place) = place {
             self.open_location_row_menu(row, &place);
@@ -623,12 +627,12 @@ impl App {
 
     /// 选择面板的第 `row` 行能否选中：列出分支时每一行都能选，只要这一行存在。
     pub(in crate::app) fn picker_row_selectable(&self, row: usize) -> bool {
-        (self.overlays.picker.branch_rows.as_ref()).is_none_or(|rows| row < rows.len())
+        (self.overlays.picker.branch_rows()).is_none_or(|rows| row < rows.len())
     }
 
     /// 面板是否正在列出分支。
     pub(crate) fn picker_lists_branches(&self) -> bool {
-        self.overlays.picker.branch_rows.is_some()
+        self.overlays.picker.branch_rows().is_some()
     }
 
     /// 是否正从 `anchor` 展开着分支选择器：触发它的按钮据此保持按下的样式。
@@ -772,18 +776,6 @@ impl App {
         choices: Option<crate::app::git::log::LogChoices>,
     ) {
         self.finish_name_input();
-        self.overlays.picker.places = None;
-        self.overlays.picker.location_rows = None;
-        self.overlays.picker.folders = false;
-        self.overlays.picker.recent_files = false;
-        self.overlays.picker.languages = false;
-        self.overlays.picker.wsl_distros = false;
-        self.overlays.picker.tab_windows = None;
-        self.overlays.picker.snippets = false;
-        self.overlays.picker.python = None;
-        self.overlays.picker.notices = false;
-        self.overlays.picker.vim_list = None;
-        self.overlays.picker.remote = None;
         if anchor != GitAnchor::Compare {
             self.overlays.picker.compare_file = None;
         }
@@ -795,8 +787,13 @@ impl App {
         self.overlays.picker.open = true;
         self.overlays.picker.doc = self.editor.active().map(|d| d.id);
         self.overlays.picker.input.set_text("");
-        self.overlays.picker.branch_rows = choices.is_none().then(Vec::new);
+        self.overlays.picker.mode = if choices.is_none() {
+            crate::app::workspace::picker::PickerMode::Branches(Vec::new())
+        } else {
+            crate::app::workspace::picker::PickerMode::Text
+        };
         self.overlays.picker.log_choices = choices;
+        self.overlays.picker.tab_windows = None;
         self.overlays.picker.default = None;
         self.set_focus(Focus::Picker);
         self.picker_refresh();
@@ -900,7 +897,7 @@ impl App {
 
     /// 重新排列各行，留住 `before` 列表下选中的那一项；它不在了时选中第一个能选中的行。
     fn keep_branch_selection(&mut self, before: &[Branch]) {
-        let selected = (self.overlays.picker.branch_rows.as_ref())
+        let selected = (self.overlays.picker.branch_rows())
             .and_then(|rows| rows.get(self.overlays.picker.selected))
             .cloned();
         let default = self.overlays.picker.default == Some(self.overlays.picker.selected);
@@ -1025,7 +1022,7 @@ impl App {
 
     fn set_branch_rows(&mut self, rows: Vec<BranchRow>) {
         self.overlays.picker.hits = (0..rows.len()).collect();
-        self.overlays.picker.branch_rows = Some(rows);
+        self.overlays.picker.mode = crate::app::workspace::picker::PickerMode::Branches(rows);
     }
 
     /// 返回向下（`down`）或向上移动一步后选中的行，跳过分组标题；到达两端后不动。
@@ -1033,8 +1030,8 @@ impl App {
         let rows = self
             .overlays
             .picker
-            .branch_rows
-            .as_deref()
+            .branch_rows()
+            .map(Vec::as_slice)
             .unwrap_or_default();
         let at = self.overlays.picker.selected;
         let next = if down {
@@ -1047,7 +1044,7 @@ impl App {
 
     /// 确认选中的行。
     pub(in crate::app) fn branch_picker_accept(&mut self) {
-        let row = (self.overlays.picker.branch_rows.as_ref())
+        let row = (self.overlays.picker.branch_rows())
             .and_then(|rows| rows.get(self.overlays.picker.selected))
             .cloned();
         if self.transfer_branch_remote().is_some() {
@@ -1220,7 +1217,7 @@ impl App {
         if !self.picker_lists_branches() || !self.overlays.picker.input.text().is_empty() {
             return false;
         }
-        let Some(row) = (self.overlays.picker.branch_rows.as_ref())
+        let Some(row) = (self.overlays.picker.branch_rows())
             .and_then(|rows| rows.get(self.overlays.picker.selected))
             .cloned()
         else {
@@ -1257,8 +1254,8 @@ impl App {
         let rows = self
             .overlays
             .picker
-            .branch_rows
-            .as_deref()
+            .branch_rows()
+            .map(Vec::as_slice)
             .unwrap_or_default();
         let depth_of = |row: &BranchRow| match row {
             BranchRow::Folder { depth, .. } | BranchRow::Branch { depth, .. } => Some(*depth),
@@ -1287,9 +1284,13 @@ impl App {
 
     /// 对第 `index` 个标签执行 `op`：`None` 是签出它指向的提交（先确认），其余见 [`TagOp`]。
     pub(in crate::app) fn run_picker_tag(&mut self, op: Option<TagOp>, index: usize) {
-        let Some(name) = self.git.tags.get(index).cloned() else {
-            return;
-        };
+        if let Some(name) = self.git.tags.get(index).cloned() {
+            self.run_picker_tag_named(op, name);
+        }
+    }
+
+    /// 对指定名称的标签执行 `op`：`None` 是签出它指向的提交（先确认），其余见 [`TagOp`]。
+    pub(in crate::app) fn run_picker_tag_named(&mut self, op: Option<TagOp>, name: String) {
         self.close_picker();
         match op {
             Some(op) => self.run_tag_op(op, name),

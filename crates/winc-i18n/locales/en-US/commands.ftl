@@ -401,6 +401,10 @@ cmd-toggle-preview = Toggle Preview
 cmd-show-preview-source = Show Source Only
 cmd-show-preview-split = Show Source and Preview
 cmd-show-preview-only = Show Preview Only
+cmd-preview-with = Preview With…
+cmd-preview-reveal = Reveal in Preview
+cmd-preview-source = Go to Source
+cmd-preview-builtin = Winc built-in preview
 
 ## Command feedback
 
@@ -426,8 +430,8 @@ cmd-cli-usage =
       winc ssh://host/folder [ssh://host/file:line[:col]]
                             Open a folder on a remote host and files in it (needs the Remote module)
       winc -                Read standard input (e.g. cargo build 2>&1 | winc -)
-      winc plugin new plugin-id [-o folder]
-                            Create a plugin folder with a sample command, toolbar button and translations (named after the ID by default)
+      winc plugin new [--code] plugin-id [-o folder]
+                            Create a plugin folder with a sample command, toolbar button and translations (named after the ID by default). With --code, create a code plugin instead: a page drawn by a Python script, with a tab bar button, an option and a keyboard action
       winc plugin check [folder]
                             Check a plugin folder (the current folder by default) and list its problems
       winc plugin pack [folder] [-o file.zip]
@@ -484,6 +488,8 @@ cmd-cli-plugin-summary =
 cmd-cli-plugin-pack-stopped = The plugin has errors and wasn’t packed
 cmd-cli-plugin-pack-several = The folder contains several plugins. Pack each plugin folder separately
 cmd-cli-plugin-checking = Checking { $path }
+cmd-cli-plugin-entry-uncertain = Winc could not identify the script after an unfamiliar option in main.command. If the plugin needs “{ $file }”, list it in main.files.
+cmd-cli-plugin-entry-file = “{ $file }” must name a regular file inside the plugin folder. Use an explicit script path in main.command and list dependencies in main.files.
 cmd-cli-plugin-pack-unpackable = Can’t pack “{ $file }”: dot files, symbolic links and files outside the plugin folder are left out
 cmd-cli-plugin-pack-case = “{ $file }” and “{ $other }” differ only in case, which the installer rejects
 cmd-cli-plugin-pack-too-large = The plugin is too large for a zip package
@@ -549,6 +555,7 @@ cmd-clear-recent = Clear Recent
 
 cmd-insert-snippet = Insert Snippet…
 cmd-new-plugin = Plugins: New Plugin…
+cmd-new-code-plugin = Plugins: New Code Plugin…
 cmd-edit-snippets = Edit Snippets
 cmd-edit-project-snippets = Edit Project Snippets
 completion-kind-snippet = Snippet

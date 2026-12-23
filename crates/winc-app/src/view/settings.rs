@@ -1150,8 +1150,8 @@ fn draw_field(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect
         let focused = app.focus == Focus::Setting;
         let (setting, mut field) = app.settings.editing.take().expect("刚刚判断过在编辑");
         let caret = if field.is_multiline() {
-            let wrap = super::fields::wrap_area_field(app, frame, area.w, &mut field, focused);
-            super::fields::draw_area_field(app, frame, area, &mut field, wrap, placeholder, focused)
+            let wrap = super::fields::wrap_ui_area(app, frame, area.w, &mut field, focused);
+            super::fields::draw_ui_area(app, frame, area, &mut field, wrap, placeholder, focused)
         } else {
             draw_bar_field(app, frame, area, &mut field, placeholder, focused)
         };

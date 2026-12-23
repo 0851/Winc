@@ -219,7 +219,7 @@ impl App {
     /// 仓库切换后一并关闭打开着的分支选择器与依赖当前仓库的 Git 表单对话框。
     fn close_git_repository_overlays(&mut self) {
         self.close_git_context_menu();
-        if self.overlays.picker.open && self.overlays.picker.branch_rows.is_some() {
+        if self.overlays.picker.open && self.overlays.picker.branch_rows().is_some() {
             self.close_picker();
         }
         if self

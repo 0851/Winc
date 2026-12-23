@@ -447,6 +447,8 @@ pub enum Item {
     Link {
         /// 范围。
         rect: Rect,
+        /// 同一链接的各行共用首次绘制时的项序号。
+        occurrence: usize,
         /// 链接的地址。
         url: Arc<str>,
         /// 跨越所有折行的链接文字。预览控件为 `None`。

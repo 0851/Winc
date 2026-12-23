@@ -878,19 +878,8 @@ impl App {
         self.overlays.picker.places_wheel = 0.0;
         self.overlays.picker.places_in = self.clock(POPUP_IN);
         self.overlays.picker.log_choices = None;
-        self.overlays.picker.branch_rows = None;
-        self.overlays.picker.location_rows = None;
-        self.overlays.picker.folders = false;
-        self.overlays.picker.recent_files = false;
-        self.overlays.picker.languages = false;
-        self.overlays.picker.wsl_distros = false;
         self.overlays.picker.tab_windows = None;
-        self.overlays.picker.snippets = false;
-        self.overlays.picker.python = None;
-        self.overlays.picker.notices = false;
-        self.overlays.picker.vim_list = None;
-        self.overlays.picker.remote = None;
-        self.overlays.picker.places = Some(Places {
+        self.overlays.picker.mode = crate::app::workspace::picker::PickerMode::Places(Places {
             kind,
             name,
             items,
@@ -910,7 +899,7 @@ impl App {
     /// 按输入框的文字筛选列表：路径或所在行的内容包含输入的文字（不区分大小写）即保留。
     pub(in crate::app) fn places_refresh(&mut self) {
         let query = self.overlays.picker.input.text().trim().to_lowercase();
-        let Some(places) = &self.overlays.picker.places else {
+        let Some(places) = self.overlays.picker.places() else {
             return;
         };
         self.overlays.picker.hits = places
@@ -932,7 +921,15 @@ impl App {
             return;
         };
         // 所选的一项不存在时面板保持打开，列表也留在原处。
-        let Some(mut places) = self.overlays.picker.places.take_if(|p| i < p.items.len()) else {
+        if self
+            .overlays
+            .picker
+            .places()
+            .is_none_or(|p| i >= p.items.len())
+        {
+            return;
+        }
+        let Some(mut places) = self.overlays.picker.take_places() else {
             return;
         };
         let place = places.items.swap_remove(i);

@@ -800,7 +800,7 @@ impl Workspace {
     /// 名称无效时返回 `InvalidInput`，目标已被其他项占用时返回 `AlreadyExists`。
     pub fn rename(&mut self, path: &Path, name: &str) -> io::Result<PathBuf> {
         self.refuse_folder(path)?;
-        let target = rename_at(self.folder_or_root(path), path, name)?;
+        let target = rename_at(self.folder_or_root(path), path, name)?.path;
         if target != path {
             self.relocated(path, &target);
         }
@@ -817,7 +817,7 @@ impl Workspace {
     /// `AlreadyExists`。
     pub fn move_into(&mut self, path: &Path, dir: &Path) -> io::Result<PathBuf> {
         self.refuse_folder(path)?;
-        let target = move_at(self.folder_or_root(dir), path, dir)?;
+        let target = move_at(self.folder_or_root(dir), path, dir)?.path;
         if target != path {
             self.relocated(path, &target);
         }
@@ -1156,7 +1156,12 @@ fn below(base: &Path, path: &Path) -> Option<usize> {
 /// # Errors
 ///
 /// 同 [`Workspace::rename`]。
-pub fn rename_at(root: &Path, path: &Path, name: &str) -> io::Result<PathBuf> {
+pub fn rename_at(
+    root: &Path,
+    path: &Path,
+    name: &str,
+) -> io::Result<winc_backend::fs::Destination> {
+    use winc_backend::fs::Destination;
     let name = name.trim();
     let invalid = name.is_empty() || name == "." || name == ".." || name.contains('/');
 
@@ -1183,7 +1188,7 @@ pub fn rename_at(root: &Path, path: &Path, name: &str) -> io::Result<PathBuf> {
         ));
     }
     if target == path {
-        return Ok(target);
+        return Ok(Destination::unchanged(target));
     }
 
     let case_only = occupied(&target) && same_entry(path, &target);
@@ -1194,12 +1199,12 @@ pub fn rename_at(root: &Path, path: &Path, name: &str) -> io::Result<PathBuf> {
         ));
     }
 
+    let resolve = crate::document::lsp::followed_under(path);
     if case_only {
-        rename_case(path, &target)?;
+        rename_case(path, target, resolve)
     } else {
-        winc_backend::fs::rename(path, &target)?;
+        Destination::rename(path, target, resolve)
     }
-    Ok(target)
 }
 
 /// 把 `path` 移动到工作区 `root` 里的目录 `dir` 中，名字不变，返回新路径；规则见
@@ -1211,7 +1216,7 @@ pub fn rename_at(root: &Path, path: &Path, name: &str) -> io::Result<PathBuf> {
 /// # Errors
 ///
 /// 同 [`Workspace::move_into`]。
-pub fn move_at(root: &Path, path: &Path, dir: &Path) -> io::Result<PathBuf> {
+pub fn move_at(root: &Path, path: &Path, dir: &Path) -> io::Result<winc_backend::fs::Destination> {
     let invalid = |reason| Err(io::Error::new(io::ErrorKind::InvalidInput, reason));
     if path == root || !dir.starts_with(root) {
         return invalid(t!("workspace-tree-cannot-move"));
@@ -1225,7 +1230,7 @@ pub fn move_at(root: &Path, path: &Path, dir: &Path) -> io::Result<PathBuf> {
 
     let target = dir.join(name);
     if target == path {
-        return Ok(target);
+        return Ok(winc_backend::fs::Destination::unchanged(target));
     }
     if occupied(&target) {
         let dir_name = dir.file_name().unwrap_or(dir.as_os_str()).to_string_lossy();
@@ -1233,26 +1238,28 @@ pub fn move_at(root: &Path, path: &Path, dir: &Path) -> io::Result<PathBuf> {
         return Err(io::Error::new(io::ErrorKind::AlreadyExists, message));
     }
 
-    winc_backend::fs::rename(path, &target)?;
-    Ok(target)
+    let resolve = crate::document::lsp::followed_under(path);
+    winc_backend::fs::Destination::rename(path, target, resolve)
 }
 
 /// 只改大小写的改名：先改成同一目录下的临时名字，再改成 `target`。
 ///
 /// 不区分大小写的文件系统上，有的环境（部分网络位置、Wine）把只改大小写的改名当作改成自己，
 /// 名字不变也不报错。临时名字换不成 `target` 时改回原来的名字。
-fn rename_case(path: &Path, target: &Path) -> io::Result<()> {
+fn rename_case(
+    path: &Path,
+    target: PathBuf,
+    resolve: bool,
+) -> io::Result<winc_backend::fs::Destination> {
     let name = path
         .file_name()
         .map(|n| n.to_string_lossy())
         .unwrap_or_default();
     let temp = path.with_file_name(format!(".{name}.{}.rename", std::process::id()));
     winc_backend::fs::rename(path, &temp)?;
-    if let Err(e) = winc_backend::fs::rename(&temp, target) {
+    winc_backend::fs::Destination::rename(&temp, target, resolve).inspect_err(|_| {
         let _ = winc_backend::fs::rename(&temp, path);
-        return Err(e);
-    }
-    Ok(())
+    })
 }
 
 /// 是否 `path` 上已有任何条目。

@@ -11,6 +11,7 @@ use super::save_commands::SaveRunKey;
 use super::*;
 
 mod open;
+pub(super) use open::remote_contained_with;
 
 /// `output` 为 `notify` 或 `popup` 的命令成功时显示的输出长度上限（4 KiB，与失败时相同）。
 const NOTIFY_TAIL: usize = 4096;
@@ -321,9 +322,13 @@ impl BackgroundCommand {
             found.mask(&self.mask);
             found
         });
-        // 失败说明的第一行是未翻译的结束方式，其后是输出的最后 4 KiB，只取其中最后几行。
-        let mut failure = (output.failure.as_deref()).map(|text| {
-            let tail = text.split_once('\n').map_or("", |(_, tail)| tail);
+        // 失败说明的第一行是未翻译的结束方式，其后是输出的最后 4 KiB；先遮盖截断末尾再取最后几行。
+        let failure = (output.failure.as_deref()).map(|text| {
+            let mut tail = text
+                .split_once('\n')
+                .map_or("", |(_, tail)| tail)
+                .to_owned();
+            super::secrets::mask(&mut tail, &self.mask, true);
             let lines: Vec<&str> = (tail.lines().rev())
                 .filter(|line| !line.trim().is_empty())
                 .take(FAILURE_LINES)
@@ -331,9 +336,6 @@ impl BackgroundCommand {
             let lines: Vec<&str> = lines.into_iter().rev().collect();
             lines.join("\n")
         });
-        if let Some(text) = &mut failure {
-            super::secrets::mask(text, &self.mask, true);
-        }
         let effect = if failure.is_none() {
             (self.destination).finish(output.stdout, output.cut, &self.mask)
         } else {

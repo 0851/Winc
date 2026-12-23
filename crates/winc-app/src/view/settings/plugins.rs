@@ -60,6 +60,7 @@ pub(super) fn draw_plugin_row(
         Setting::PluginRun(plugin, run) => runs::draw_run(app, frame, row, (plugin, run), clip),
         Setting::PluginLog(plugin) => runs::draw_log(app, frame, row, plugin, clip),
         Setting::PluginShown(_, index) => shown::draw_shown(app, frame, row, index, clip),
+        Setting::PluginFilePage(_, index) => shown::draw_file_page(app, frame, row, index, clip),
         Setting::PluginDetails(index) => {
             if let Some(text) = app.settings.listed.plugin_detail_text.get(index) {
                 draw_details(app, frame, row.row, text, app.palette.text_muted, clip);

@@ -53,7 +53,7 @@ fn typed(app: &mut App, text: &str) {
 
 /// 连接远端主机的面板中各行的文字。
 fn titles(app: &App) -> Vec<String> {
-    let list = app.overlays.picker.remote.as_ref().unwrap();
+    let list = app.overlays.picker.remote().unwrap();
     (app.overlays.picker.hits.iter())
         .map(|&row| list.rows[row].title.clone())
         .collect()
@@ -104,7 +104,7 @@ fn a_folder_on_a_connected_host_opens_as_the_workspace() {
     assert!(!app.overlays.picker.open);
     app.config.remote_enabled = Some(true);
     assert!(app.run_action(Action::RemoteConnect));
-    assert!(app.overlays.picker.open && app.overlays.picker.remote.is_some());
+    assert!(app.overlays.picker.open && app.overlays.picker.remote().is_some());
 
     // 不能作为主机名的输入没有可选的行，回车什么也不做。（列出的主机取自用户的 `ssh` 配置，
     // 这里不对它们作断言。）
@@ -347,7 +347,7 @@ fn a_folder_on_a_connected_host_opens_as_the_workspace() {
 
     // 目录不存在：连接保留，提示找不到，从仍然存在的最近一级上级目录开始选择别的目录；已打开的
     // 目录不变。
-    let browsing = |app: &App| match app.overlays.picker.remote.as_ref().map(|list| &list.stage) {
+    let browsing = |app: &App| match app.overlays.picker.remote().map(|list| &list.stage) {
         Some(crate::app::remote::picker::Stage::Browse { dir, .. }) => Some(dir.clone()),
         _ => None,
     };

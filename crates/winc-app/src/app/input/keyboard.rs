@@ -72,6 +72,12 @@ impl App {
     pub(in crate::app) fn on_key(&mut self, event: &KeyEvent) {
         self.key_pressed(event);
         self.settle_tree();
+        if self.plugins.is_some()
+            && event.state == ElementState::Pressed
+            && !matches!(event.logical_key, Key::Named(NamedKey::Escape))
+        {
+            self.keyboard_page_interaction();
+        }
     }
 
     /// [`Self::on_key`] 中按键本身的处理。
@@ -80,6 +86,7 @@ impl App {
         if event.state != ElementState::Pressed {
             return;
         }
+        self.clear_ime_empty_wait();
         // 模态提示框先于下层的筛选、取色和拖动处理按键。
         let cmd = self.command_held();
         if self.alert_key(&event.logical_key, cmd) || self.lsp_tip_key(event) {
@@ -215,6 +222,7 @@ impl App {
         // 两步组合键的第二步仍由键位表处理；Vim 没有带 `Alt` 的命令，应用绑定的 `Alt` 组合归应用。
         // 就地重命名期间按键照常输入，不交给 Vim 层。
         if self.vim.is_some()
+            && !self.preview_has_focus()
             && !self.lsp_renaming()
             && self.input.pending_chord.is_none()
             && !self.alt_shortcut(event, &base)
@@ -239,6 +247,9 @@ impl App {
         }
 
         match self.focus {
+            Focus::Editor if self.preview_has_focus() => {
+                self.page_key(&event.logical_key);
+            }
             Focus::Editor => self.on_key_editor(&EditorKey::of(event), cmd),
             Focus::Search | Focus::Replace => self.on_key_search(event, &base, cmd),
             Focus::Prompt => self.on_key_prompt(event, &base, cmd),
@@ -271,6 +282,9 @@ impl App {
             Focus::TerminalFind => self.on_key_terminal_find(event, &base, cmd),
             Focus::TerminalRename => self.on_key_terminal_rename(event, &base, cmd),
             Focus::TabRename => self.on_key_tab_rename(event, &base, cmd),
+            Focus::PageField => self.on_key_page_field(event, &base, cmd),
+            Focus::SidebarPage => self.on_key_sidebar_page(event),
+            Focus::PanelPage => self.on_key_panel_page(event),
             Focus::Debug => {}
         }
     }
@@ -535,6 +549,9 @@ impl App {
             if !event.repeat {
                 self.setup_key(event.key);
             }
+            return;
+        }
+        if self.page_key(event.key) {
             return;
         }
         // 面板模式下日志在 Git 面板中，按键经 `Focus::GitPanel` 交给它。
@@ -1084,7 +1101,7 @@ impl App {
                 return;
             }
             // 位置浮窗中 `⌘↩` 把列出的条目放进辅助栏，与在文件中查找的对话框相同。
-            Key::Named(NamedKey::Enter) if cmd && self.overlays.picker.places.is_some() => {
+            Key::Named(NamedKey::Enter) if cmd && self.overlays.picker.places().is_some() => {
                 self.pin_places();
                 return;
             }
@@ -1249,7 +1266,7 @@ impl App {
                     && let Some(text) = &event.text
                     && !text.chars().any(char::is_control)
                 {
-                    self.edit_field(|f| f.insert(text));
+                    self.insert_field_text(text);
                 }
             }
         }

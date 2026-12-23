@@ -23,7 +23,7 @@ impl App {
             return None;
         }
 
-        if let Some(view) = hit(&self.sidebar_tabs(), x, y) {
+        if let Some(view) = self.sidebar_tab_at(x, y) {
             return Some(Hover::ViewTab(view));
         }
         // 第二行的项目和分支，三个视图都一样。
@@ -441,7 +441,7 @@ impl App {
         if parts.bar.contains(x, y) {
             self.set_focus(Focus::Picker);
             // 位置浮窗的标题行没有输入框：筛选文字直接打字输入。
-            if self.overlays.picker.places.is_none() {
+            if self.overlays.picker.places().is_none() {
                 self.click_field(x, y);
             }
             return true;
@@ -518,11 +518,12 @@ impl App {
         }
 
         // 点击切换按钮：已在该页时也把焦点交给它（文件树或搜索输入框）。
-        if let Some(view) = hit(&self.sidebar_tabs(), x, y) {
+        if let Some(view) = self.sidebar_tab_at(x, y) {
             match view {
                 SidebarView::Files => self.show_files(),
                 SidebarView::Search => self.show_global_search(false, None),
                 SidebarView::Commit => self.show_commit(),
+                SidebarView::Plugin(id) => self.show_plugin_view(id),
             }
 
             return true;

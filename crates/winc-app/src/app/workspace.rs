@@ -118,8 +118,14 @@ pub(crate) struct History {
     pub(in crate::app) pending_recent: Vec<(PathBuf, u64)>,
     /// 命令面板中最近使用的命令，最近的在前；未输入查询时先列出这些命令。
     pub(in crate::app) commands: Vec<winc_keymap::Action>,
-    /// 最近关闭的标签（路径和光标位置），⇧⌘T 按关闭的相反顺序重新打开。
-    pub(in crate::app) closed: Vec<(PathBuf, usize)>,
+    /// 最近关闭的文件标签，⇧⌘T 按关闭的相反顺序重新打开。
+    pub(in crate::app) closed: Vec<(PathBuf, ClosedView)>,
+}
+
+/// 恢复文本光标（字符偏移）或文件原先使用的插件页面。
+pub(in crate::app) enum ClosedView {
+    Text(usize),
+    Page(crate::app::plugins::file_pages::FilePage),
 }
 
 /// 侧栏及其中的面板：文件树、搜索、大纲，以及文件树中的重命名和拖入。

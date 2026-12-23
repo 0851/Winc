@@ -43,8 +43,8 @@ pub(crate) enum FormKind {
     Clone(super::clone::CloneForm),
     /// 从 Git 地址安装或更新插件。
     PluginGit(crate::app::plugins::PluginGitForm),
-    /// 新建插件：标识、名称、位置，见 [`crate::app::plugins`]。
-    NewPlugin,
+    /// 新建插件：标识、名称、位置，见 [`crate::app::plugins`]。`code` 为真时生成代码插件。
+    NewPlugin { code: bool },
     /// 新建标签：名称、说明（可不填）；`at` 是标签指向的提交（完整的提交号）。
     Tag { at: String },
     /// 添加远程仓库，或修改 `editing` 的地址。
@@ -171,7 +171,7 @@ impl FormKind {
             | FormKind::Branch { .. }
             | FormKind::Clone(_)
             | FormKind::PluginGit(_)
-            | FormKind::NewPlugin
+            | FormKind::NewPlugin { .. }
             | FormKind::Transfer(_)
             | FormKind::Rebase(_) => None,
         }
@@ -529,7 +529,7 @@ impl App {
         let window = self.layout.window;
         let dialog = self.overlays.form_dialog.as_ref();
         let mut layout = match dialog.map(|d| &d.kind) {
-            Some(FormKind::Clone(_) | FormKind::NewPlugin) => {
+            Some(FormKind::Clone(_) | FormKind::NewPlugin { .. }) => {
                 DialogLayout::clone_form(window, dialog.map_or(0.0, confirm_shown))
             }
             Some(FormKind::PluginGit(_)) => {
@@ -625,7 +625,7 @@ impl App {
             FormKind::Rebase(form) => self.rebase_plan(form, dialog.name.text()),
             FormKind::Clone(form) => self.clone_plan(form),
             FormKind::PluginGit(_) => self.plugin_git_plan(dialog),
-            FormKind::NewPlugin => self.new_plugin_plan(dialog),
+            FormKind::NewPlugin { .. } => self.new_plugin_plan(dialog),
             FormKind::Remote { editing } => {
                 self.remote_plan(editing.as_deref(), dialog.name.text(), dialog.second.text())
             }
@@ -919,7 +919,7 @@ impl App {
             self.submit_plugin_git();
             return;
         }
-        if matches!(dialog.kind, FormKind::NewPlugin) {
+        if matches!(dialog.kind, FormKind::NewPlugin { .. }) {
             self.submit_new_plugin();
             return;
         }
@@ -976,7 +976,7 @@ impl App {
             FormKind::Question(..)
             | FormKind::Connect
             | FormKind::PluginGit(_)
-            | FormKind::NewPlugin
+            | FormKind::NewPlugin { .. }
             | FormKind::ForwardPort(_)
             | FormKind::GoToRevision
             | FormKind::CompareRevision { .. }

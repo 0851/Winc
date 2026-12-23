@@ -581,14 +581,14 @@ fn draw_field_row(
                     if let Some(mut dialog) = app.overlays.plugin_input.take() {
                         let caret = if let Some(field) = dialog.fields.get_mut(index) {
                             if multiline {
-                                let wrap = super::fields::wrap_area_field(
+                                let wrap = super::fields::wrap_ui_area(
                                     app,
                                     frame,
                                     area.w,
                                     &mut field.text,
                                     focused,
                                 );
-                                super::fields::draw_area_field(
+                                super::fields::draw_ui_area(
                                     app,
                                     frame,
                                     area,
