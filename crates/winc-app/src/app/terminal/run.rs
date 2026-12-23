@@ -904,6 +904,9 @@ impl App {
                 } else if let Some(plugin) = &entry.plugin {
                     run.plugin.as_ref().is_some_and(|old| old.id == plugin.id)
                         && run.folder == *folder
+                        && run.config.command == entry.config.command
+                        && run.config.args == entry.config.args
+                        && run.config.cwd == entry.config.cwd
                 } else {
                     run.matches(&entry)
                 }
