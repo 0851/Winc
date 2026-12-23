@@ -36,12 +36,7 @@ impl App {
         let editable = editable_side.is_some();
         if !editable_side.is_some_and(|side| self.diff_source_open(index, side)) {
             let view = self.editor.documents[index].diff.as_deref()?;
-            let parts = self.diff_parts(view);
-            let side = match self.diff_unified_side_at(y) {
-                Some(side) => side,
-                None if parts.panes[RIGHT].text.contains(x, y) => RIGHT,
-                None => LEFT,
-            };
+            let side = self.diff_text_side_at(view, x, y);
             let pos = self.diff_read_pos_at(side, x, y);
             let view = self.editor.documents[index].diff.as_deref_mut()?;
             view.editing = None;
@@ -541,13 +536,17 @@ impl App {
             return None;
         }
         let view = self.editor.active()?.diff.as_deref()?;
-        let side = match self.diff_unified_side_at(y) {
+        let side = self.diff_text_side_at(view, x, y);
+        let pos = self.diff_read_pos_at(side, x, y)?;
+        Some((side, pos))
+    }
+
+    fn diff_text_side_at(&self, view: &DiffView, x: f32, y: f32) -> usize {
+        match self.diff_unified_side_at(y) {
             Some(side) => side,
             None if self.diff_parts(view).panes[RIGHT].text.contains(x, y) => RIGHT,
             None => LEFT,
-        };
-        let pos = self.diff_read_pos_at(side, x, y)?;
-        Some((side, pos))
+        }
     }
 
     /// 鼠标是否位于差异两侧的文字上（只读一侧可以选中，可编辑一侧可以编辑）。

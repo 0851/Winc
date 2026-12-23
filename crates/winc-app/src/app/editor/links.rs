@@ -189,17 +189,17 @@ impl App {
         let line = text.char_to_line(pos.min(text.len_chars()));
         let line_start = text.line_to_char(line);
         let slice = text.line(line);
-        let len = slice.len_chars()
-            - slice
-                .chars_at(slice.len_chars())
-                .reversed()
-                .take_while(|c| matches!(c, '\n' | '\r'))
-                .count();
-        if len > LINE_MAX {
+        if slice.len_chars() > LINE_MAX + 2 {
             return None;
         }
         let col = pos.saturating_sub(line_start);
-        let chars: Vec<char> = slice.chars().take(len).collect();
+        let chars: Vec<char> = slice
+            .chars()
+            .take_while(|c| !matches!(c, '\n' | '\r'))
+            .collect();
+        if chars.len() > LINE_MAX {
+            return None;
+        }
         let range = navigable_name_range(language, &text_side.highlighter, line, &chars, col)?;
         Some(TextLink {
             doc: doc.id,
