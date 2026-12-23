@@ -1062,8 +1062,8 @@ impl App {
         match action {
             StartAction::Settings => self.open_settings(),
             StartAction::NewFile => self.new_file(),
-            StartAction::Open => self.pick(Pick::Open),
-            StartAction::OpenFolder => self.pick(Pick::OpenFolder),
+            StartAction::Open => self.choose_file_to_open(),
+            StartAction::OpenFolder => self.choose_folder_to_open(),
             StartAction::CloneRepository => self.open_clone_dialog(),
             StartAction::Remote => self.open_remote_picker(),
             StartAction::Language | StartAction::Theme => {

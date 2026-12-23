@@ -46,6 +46,22 @@ impl App {
         }
     }
 
+    /// 选择要打开的文件：当前文档或打开着的目录在远端时在同一主机上用内置面板浏览，否则用系统面板。
+    pub(in crate::app) fn choose_file_to_open(&mut self) {
+        match self.remote_file_dir() {
+            Some((target, dir)) => self.browse_remote_to_pick(target, dir, Pick::Open),
+            None => self.pick(Pick::Open),
+        }
+    }
+
+    /// 选择要打开的项目文件：当前文档或打开着的目录在远端时在同一主机上用内置面板浏览，否则用系统面板。
+    pub(in crate::app) fn choose_project_to_open(&mut self) {
+        match self.remote_file_dir() {
+            Some((target, dir)) => self.browse_remote_to_pick(target, dir, Pick::OpenProject),
+            None => self.pick(Pick::OpenProject),
+        }
+    }
+
     /// 选择要打开的目录：打开着远端目录时在同一主机上从它的上级开始浏览，选定后按现有的规则
     /// 在本窗口或新窗口打开；否则用系统面板。
     pub(in crate::app) fn choose_folder_to_open(&mut self) {
@@ -53,6 +69,22 @@ impl App {
             Some((target, dir)) => self.browse_remote_to_open(target, dir),
             None => self.pick(Pick::OpenFolder),
         }
+    }
+
+    /// 当前活动文档或打开着的目录在远端时，返回其主机和起始浏览目录（活动文档的父目录或工作区根目录）。
+    fn remote_file_dir(&self) -> Option<(winc_backend::Target, String)> {
+        if let Some(path) = self.editor.active().and_then(|doc| doc.path.as_deref())
+            && let Some(at) = winc_backend::locate(path)
+        {
+            let full = String::from_utf8_lossy(&at.path);
+            let parent = full.rsplit_once('/').map_or("/", |(up, _)| up);
+            let dir = if parent.is_empty() { "/" } else { parent };
+            return Some((at.target, dir.to_owned()));
+        }
+        let at = winc_backend::locate(self.editor.root()?)?;
+        let dir = String::from_utf8_lossy(&at.path).into_owned();
+        let dir = if dir.is_empty() { "/".to_owned() } else { dir };
+        Some((at.target, dir))
     }
 
     /// 打开着的目录在远端时，返回其主机和上级目录（远端的路径）。
