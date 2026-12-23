@@ -443,7 +443,7 @@ pub enum Setting {
     GitGenerateCommitMessage,
     /// 模型服务的地址（`ai.baseUrl`）；未设置时使用协议的官方地址。
     AiBaseUrl,
-    /// 模型服务的密钥（`ai.apiKey`）。
+    /// 模型服务的密钥，保存在系统凭据存储中；没有保存时使用配置文件中的 `ai.apiKey`。
     AiApiKey,
     /// 模型服务的接口协议（`ai.protocol`）。
     AiProtocol,

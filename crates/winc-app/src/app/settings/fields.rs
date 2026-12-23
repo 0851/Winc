@@ -19,7 +19,7 @@ impl App {
                 .and_then(|list| list.get(slot))
                 .map(|entry| entry.line.clone()),
             None if self.plugin_value_secret(setting).is_some() => None,
-            None if setting == Setting::GithubToken => None,
+            None if matches!(setting, Setting::GithubToken | Setting::AiApiKey) => None,
             None if matches!(setting, Setting::PluginValue(..)) => self.plugin_value_text(setting),
             None if setting == Setting::TerminalShell => self.config.terminal_shell.clone(),
             None if setting == Setting::Proxy => self.config.network_proxy.clone(),
@@ -126,6 +126,7 @@ impl App {
                 self.commit_plugin_field(setting)
             }
             None if setting == Setting::GithubToken => self.commit_github_token(),
+            None if setting == Setting::AiApiKey => self.commit_ai_api_key(value),
             None if let Setting::LspCommand(id, slot) = setting => {
                 self.settings_commit_lsp(id, slot, value)
             }
@@ -238,9 +239,9 @@ impl App {
     }
 }
 
-/// 返回照原样保存的一项文本设置在配置中的值：调用模型的接口地址、模型名、推理强度或密钥
+/// 返回照原样保存的一项文本设置在配置中的值：调用模型的接口地址、模型名或推理强度
 /// （见 [`Setting::is_ai_text`]），粘贴图片的目录、文件名（见 [`Setting::is_markdown_image`]），
-/// 或终端的启动目录。
+/// 终端的启动目录，或单词分隔符。
 fn plain_text(config: &mut Config, setting: Setting) -> &mut Option<String> {
     match setting {
         Setting::AiBaseUrl => &mut config.ai_base_url,
@@ -249,7 +250,6 @@ fn plain_text(config: &mut Config, setting: Setting) -> &mut Option<String> {
         Setting::MarkdownImageFolder => &mut config.markdown_image_folder,
         Setting::MarkdownImageName => &mut config.markdown_image_name,
         Setting::TerminalStartFolder => &mut config.terminal_start_folder,
-        Setting::WordSeparators => &mut config.word_separators,
-        _ => &mut config.ai_api_key,
+        _ => &mut config.word_separators,
     }
 }

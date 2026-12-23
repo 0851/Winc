@@ -2,11 +2,11 @@
 //! 文件。
 //!
 //! macOS 为钥匙串，Windows 为凭据管理器，其他 Unix 平台为 Secret Service（D-Bus）。条目分属
-//! 五个服务名（[`GIT`]、[`KEY`]、[`SSH`]、[`PLUGIN`]、[`GITHUB`]）。Git 条目的名称是
+//! 六个服务名（[`GIT`]、[`KEY`]、[`SSH`]、[`PLUGIN`]、[`GITHUB`]、[`AI`]）。Git 条目的名称是
 //! `协议://主机` 或 `协议://用户名@主机`，SSH 条目的名称是连接目标，两者的内容都是用户名、换行符
 //! 和密码。私钥口令条目的名称是密钥文件的路径，内容是文件摘要、换行符和口令。插件机密设置的条目
-//! 名称是 `插件标识/设置标识`，内容是设置值本身。GitHub 令牌只有一个条目，内容是令牌本身。测试中
-//! 使用进程内的表，不访问系统的凭据存储。
+//! 名称是 `插件标识/设置标识`，内容是设置值本身。GitHub 令牌和模型服务的密钥各只有一个条目，内容
+//! 是令牌或密钥本身。测试中使用进程内的表，不访问系统的凭据存储。
 
 use std::borrow::Cow;
 
@@ -80,6 +80,10 @@ const PLUGIN: &str = "Winc Plugin";
 const GITHUB: &str = "Winc GitHub";
 /// GitHub 令牌的条目名。
 const GITHUB_ENTRY: &str = "token";
+/// 模型服务的密钥的服务名，与插件机密设置分开，插件读不到。
+const AI: &str = "Winc AI";
+/// 模型服务的密钥的条目名。
+const AI_ENTRY: &str = "api-key";
 
 /// 一份已保存的凭据。
 #[derive(Clone, PartialEq, Eq)]
@@ -307,6 +311,28 @@ pub(crate) fn save_github_token(token: &str) -> bool {
 /// 删除已保存的 GitHub 令牌。应在后台线程调用。
 pub(crate) fn forget_github_token() {
     imp::delete(GITHUB, GITHUB_ENTRY);
+}
+
+/// 返回已保存的模型服务的密钥，没有保存或无法读取时返回 `None`。
+///
+/// 访问系统的凭据存储，可能等待用户解锁钥匙串：应在后台线程调用。
+pub(crate) fn find_ai_api_key() -> Option<String> {
+    imp::get(AI, AI_ENTRY)
+}
+
+/// 是否已保存模型服务的密钥。只读取条目名，不读取内容。应在后台线程调用。
+pub(crate) fn has_ai_api_key() -> bool {
+    imp::names(AI).iter().any(|name| name == AI_ENTRY)
+}
+
+/// 保存模型服务的密钥，返回是否成功。应在后台线程调用。
+pub(crate) fn save_ai_api_key(key: &str) -> bool {
+    imp::set(AI, AI_ENTRY, key)
+}
+
+/// 删除已保存的模型服务的密钥。应在后台线程调用。
+pub(crate) fn forget_ai_api_key() {
+    imp::delete(AI, AI_ENTRY);
 }
 
 /// 返回条目 `names` 涉及的地址数：同一地址的两个条目只计一次。

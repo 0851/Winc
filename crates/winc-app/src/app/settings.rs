@@ -5,6 +5,7 @@
 
 pub(crate) mod about;
 mod adopt;
+pub(in crate::app) mod ai_key;
 mod card;
 mod choices;
 pub(in crate::app) mod diagnostics;
@@ -618,7 +619,9 @@ impl App {
             {
                 None
             }
-            SettingsPart::Field(setting @ (Setting::PluginValue(..) | Setting::GithubToken))
+            SettingsPart::Field(
+                setting @ (Setting::PluginValue(..) | Setting::GithubToken | Setting::AiApiKey),
+            )
             | SettingsPart::Action(setting @ Setting::PluginValue(..))
             | SettingsPart::Switch(setting @ Setting::PluginValue(..))
             | SettingsPart::Browse(setting @ Setting::PluginValue(..))
@@ -894,6 +897,9 @@ impl App {
             self.community_page_opened();
             self.plugin_updates_page_opened();
             self.look_up_github_token();
+        }
+        if page == SettingsPage::Ai {
+            self.look_up_ai_api_key();
         }
     }
 

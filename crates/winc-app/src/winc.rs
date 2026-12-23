@@ -1456,6 +1456,7 @@ impl ApplicationHandler<Envelope> for Winc {
                     crate::updates::check();
                 }
             }
+            UserEvent::PluginSecrets(done) => self.secrets_done(event_loop, envelope.to, done),
             event => {
                 // 发出事件的窗口已经关掉了：后台任务的结果没有窗口接收，直接丢弃。
                 if let Some(app) = self.recipient(envelope.to) {

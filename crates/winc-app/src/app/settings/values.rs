@@ -290,6 +290,10 @@ impl App {
         if self.github_token_state() == SecretState::Set {
             changed.push(Setting::GithubToken);
         }
+        // 写在配置文件中的密钥已在上面按配置项列出。
+        if self.ai_api_key_state() == SecretState::Set && !changed.contains(&Setting::AiApiKey) {
+            changed.push(Setting::AiApiKey);
+        }
         if let Some(plugin) = self.active_plugin_detail_index() {
             changed.extend(
                 self.settings
@@ -308,6 +312,9 @@ impl App {
         }
         if setting == Setting::GithubToken {
             return self.clear_github_token();
+        }
+        if setting == Setting::AiApiKey {
+            return self.clear_ai_api_key();
         }
         if setting == Setting::Proxy {
             self.settings_cancel_field();
