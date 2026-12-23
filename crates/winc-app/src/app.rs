@@ -606,6 +606,8 @@ pub enum Focus {
     SearchDialog,
     /// 在文件中查找的对话框的文件掩码输入框。
     SearchMask,
+    /// 在文件中查找的对话框的「排除」输入框。
+    SearchExclude,
     /// 辅助栏的「搜索」标签中的结果列表。
     SearchDock,
     /// 设置浮层中正在编辑的字体名输入框。

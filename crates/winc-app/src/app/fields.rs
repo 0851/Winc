@@ -56,6 +56,7 @@ impl App {
             Focus::Picker => Some(&mut self.overlays.picker.input),
             Focus::SearchDialog => Some(&mut self.search_dialog.query),
             Focus::SearchMask => Some(&mut self.search_dialog.mask),
+            Focus::SearchExclude => Some(&mut self.search_dialog.exclude),
             Focus::Setting => self.settings.editing.as_mut().map(|(_, field)| field),
             Focus::KeySearch => Some(&mut self.settings.keys_query),
             Focus::PluginSearch => Some(&mut self.settings.plugin_query),
@@ -109,7 +110,9 @@ impl App {
                 Focus::GlobalQuery | Focus::GlobalInclude | Focus::GlobalExclude => {
                     self.global_changed(false);
                 }
-                Focus::SearchDialog | Focus::SearchMask => self.search_dialog_changed(false),
+                Focus::SearchDialog | Focus::SearchMask | Focus::SearchExclude => {
+                    self.search_dialog_changed(false)
+                }
                 Focus::Picker => self.picker_refresh(),
                 Focus::Prompt
                     if self.panels.name_input.is_none()
