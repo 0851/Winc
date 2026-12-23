@@ -138,25 +138,29 @@ fn globs(root: &Path, text: &str, exclude: bool) -> Result<Override, GlobError> 
 ///
 /// `{…}`、`[…]` 之内和转义的逗号不分隔。Windows 上 `\` 是路径分隔符，不转义。
 fn patterns(text: &str) -> impl Iterator<Item = &str> {
+    enum Class {
+        Start,
+        Negated,
+        Body,
+    }
     let (mut braces, mut escaped) = (0_usize, false);
-    // 处于字符组之内时，是否还没有读到它的内容。
-    let mut class: Option<bool> = None;
+    let mut class = None;
     text.split(move |c: char| {
         if std::mem::take(&mut escaped) {
             return false;
         }
-        if let Some(empty) = class {
-            // 开头的 `]` 是字符组的内容。
-            class = match c {
-                ']' if !empty => None,
-                '!' | '^' if empty => class,
-                _ => Some(false),
+        if let Some(state) = class.take() {
+            // 只有紧跟 `[` 的一个 `!` 或 `^` 表示否定，首个内容字符可以是 `]`。
+            class = match (state, c) {
+                (Class::Start, '!' | '^') => Some(Class::Negated),
+                (Class::Body, ']') => None,
+                _ => Some(Class::Body),
             };
             return false;
         }
         match c {
             '\\' if !cfg!(windows) => escaped = true,
-            '[' => class = Some(true),
+            '[' => class = Some(Class::Start),
             '{' => braces += 1,
             '}' => braces = braces.saturating_sub(1),
             _ => return c == ',' && braces == 0,
