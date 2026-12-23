@@ -35,4 +35,26 @@ pub(crate) struct ScrollState {
     /// 光标最近一次是用键盘移动的（打字、方向键），而不是鼠标点的：打字机模式只在这时把光标
     /// 所在的行滚到中间，点击、拖选时不滚动。
     pub(in crate::app) keyed: bool,
+    /// 离屏测试的滚动时钟，不需要真实窗口或显示链接。
+    #[cfg(test)]
+    pub(in crate::app) test_now: Option<Instant>,
+}
+
+impl App {
+    fn scroll_now(&self) -> Instant {
+        #[cfg(test)]
+        if let Some(now) = self.scroll.test_now {
+            return now;
+        }
+        Instant::now()
+    }
+
+    fn scroll_clock(&mut self) -> Option<Clock> {
+        let duration = animation::SCROLL_GLIDE;
+        #[cfg(test)]
+        if self.scroll.test_now.is_some() && self.animations_on() {
+            return Some(Clock::frozen(Duration::ZERO, duration));
+        }
+        self.clock(duration)
+    }
 }

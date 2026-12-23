@@ -133,6 +133,7 @@ impl App {
         if caret_shown {
             self.ensure_caret_visible();
         }
+        self.keep_markdown_source_after_layout(before.1);
         self.motion.fold_motion = clock.and_then(|clock| self.fold_motion(before, clock));
         self.reset_blink();
         self.request_redraw();

@@ -182,6 +182,8 @@ impl App {
                 fling: None,
                 wheel: Default::default(),
                 keyed: false,
+                #[cfg(test)]
+                test_now: None,
             },
             jumps: crate::app::editor::Jumps {
                 name_hint: None,

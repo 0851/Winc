@@ -153,10 +153,13 @@ impl App {
             return;
         };
         let (id, to) = (doc.id, doc.scroll_line);
-        let shown = match &self.scroll.glide {
+        let preview = (to != from)
+            .then(|| self.interrupt_markdown_preview())
+            .flatten();
+        let shown = preview.unwrap_or_else(|| match &self.scroll.glide {
             Some(g) if g.doc == id => g.shown(from),
             _ => from,
-        };
+        });
         if (to - shown).abs() < min {
             // 距离较近时直接到达；同一文档正在进行的平滑滚动保留，继续滚向新目标。
             if self.scroll.glide.as_ref().is_some_and(|g| g.doc != id) {
@@ -164,13 +167,11 @@ impl App {
             }
             return;
         }
-        self.scroll.glide = self
-            .clock(crate::app::animation::SCROLL_GLIDE)
-            .map(|clock| ScrollGlide {
-                doc: id,
-                from: shown,
-                clock,
-            });
+        self.scroll.glide = self.scroll_clock().map(|clock| ScrollGlide {
+            doc: id,
+            from: shown,
+            clock,
+        });
     }
 
     /// 视口是否正在平滑滚动到当前文档的某一位置（跳转、居中光标）。
@@ -189,10 +190,7 @@ impl App {
     /// 这种滚动随光标移动开始，移动中的预览光标应跟着目标走；普通滚轮滚动不在此列，光标随文字
     /// 直接移动，不额外滞后。
     pub(crate) fn markdown_caret_scrolls(&self) -> bool {
-        self.scroll
-            .pane_glides
-            .iter()
-            .any(|glide| glide.target == ScrollTarget::Markdown)
+        self.pane_has_glide(ScrollTarget::Markdown)
     }
 
     /// 结束编辑区的平滑滚动，滚动位置停在此刻屏幕上显示的位置。

@@ -45,6 +45,8 @@ pub(super) struct LayoutOutput {
     pub(super) still: Option<(usize, f32)>,
     /// 重排之前各块的绘制位置和是否滑动，见 [`Before`]。
     pub(super) before: Option<(Before, bool, bool)>,
+    /// 预览与源码的映射可能已改变，不能沿用上一帧的对齐位置。
+    pub(super) reflowed: bool,
 }
 
 /// 按 `input` 排出本帧的 Markdown 文档。
@@ -71,6 +73,7 @@ pub(super) fn resolve_layout(
     } = input;
     let mut still = None;
     let mut before = None;
+    let mut reflowed = false;
     // 排版条件、文字和光标所在的叶子块都未变，也没有图片读好、块开合或未排完的块。
     let unchanged = |laid: &Laid| {
         laid.key == key
@@ -94,6 +97,7 @@ pub(super) fn resolve_layout(
             laid
         }
         old => {
+            reflowed = true;
             let hscroll = old.as_ref().map(|l| l.hscroll.clone()).unwrap_or_default();
             let followed = old
                 .as_ref()
@@ -147,11 +151,14 @@ pub(super) fn resolve_layout(
             let same = (old.as_ref())
                 .filter(|l| l.source == source && l.blocks.len() == parsed.blocks.len());
             let top = drawn_scroll(app.preview.markdown.scroll());
-            // 顶边在该块里所占的比例：块的高度变了，顶边仍在同一块的相同比例处。
-            let held = same.and_then(|l| {
-                let (i, off) = l.place_at(top - l.pad)?;
+            // 顶边或跳转终点在块内的比例，块高度变化后仍能找到原有的内容。
+            let hold = |scroll| {
+                let l = same?;
+                let (i, off) = l.place_at(scroll - l.pad)?;
                 Some((i, off / room_below(l, i).max(1.0)))
-            });
+            };
+            let held = hold(top);
+            let goal = app.markdown_glide_goal().and_then(hold);
             let mut window = same.map(|l| l.blocks_in(top - l.pad - area.h, top + area.h * 2.0));
             let mut kept = same.map(|l| l.blocks.clone());
             let was_pending = same.is_some_and(Laid::pending);
@@ -199,12 +206,21 @@ pub(super) fn resolve_layout(
                 (reuse, window) = (Some(laid.fresh()), Some(seen));
                 kept = Some(laid.blocks);
             };
-            // 分帧排版、图片加载完成、收起或展开标题后，视口顶边所在块的屏幕位置不变。
-            let anchored = was_pending || laid.pending() || !loaded.is_empty() || refold;
-            if let Some((i, share)) = held.filter(|_| anchored) {
-                let y = laid.tops[i] + share.min(1.0) * room_below(&laid, i) + pad;
-                app.preview.markdown.set_scroll(y);
+            // 分帧排版、图片和折叠沿用块锚；预览主导或暂与源码脱开时，宽度变化也保位。
+            let anchored = was_pending
+                || laid.pending()
+                || !loaded.is_empty()
+                || refold
+                || app.markdown_keeps_layout_anchor();
+            let at = |(i, share): (usize, f32)| {
+                laid.tops[i] + share.min(1.0) * room_below(&laid, i) + pad
+            };
+            if let Some(held) = held.filter(|_| anchored) {
+                app.preview.markdown.set_scroll(at(held));
                 still = None;
+            }
+            if let Some(goal) = goal {
+                app.set_markdown_glide_goal(at(goal));
             }
             app.preview.markdown.catch_up.pending = laid.pending();
             // 释放了要画的项的块不再使用排版缓存，缓存只保留其余的块用到的条目。
@@ -221,5 +237,6 @@ pub(super) fn resolve_layout(
         laid,
         still,
         before,
+        reflowed,
     }
 }

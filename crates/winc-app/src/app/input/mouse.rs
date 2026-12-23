@@ -407,6 +407,7 @@ impl App {
         if let Some(top) = top {
             self.set_active_scroll(top);
             self.clamp_scroll();
+            self.keep_markdown_source_after_layout(top);
         }
     }
 }

@@ -7,7 +7,6 @@
 use super::*;
 
 use crate::app::HistorySlot;
-use crate::app::animation::SCROLL_GLIDE;
 use crate::app::git::commit::COMMIT_ROW;
 use crate::app::scroll::editor::GLIDE_MIN_ROWS;
 
@@ -34,6 +33,8 @@ const PANES: [ScrollTarget; 14] = [
 pub(crate) struct PaneGlide {
     /// 正在滚动的区域。
     pub(crate) target: ScrollTarget,
+    /// Markdown 预览随窗格和标签交换，过渡只能作用于开始时的预览。
+    markdown: Option<(winc_editor::panes::PaneId, DocumentId)>,
     /// 开始时屏幕上的滚动位置（逻辑像素）。
     pub(crate) from: f32,
     /// 本次过渡的时钟。
@@ -71,6 +72,56 @@ fn snap_rows(row: f64, lh: f32) -> f64 {
 }
 
 impl App {
+    fn pane_glide_scope(
+        &self,
+        target: ScrollTarget,
+    ) -> Option<(winc_editor::panes::PaneId, DocumentId)> {
+        (target == ScrollTarget::Markdown)
+            .then_some(self.preview.markdown.doc)
+            .flatten()
+            .map(|doc| (self.editor.panes.focused, doc))
+    }
+
+    fn pane_glide_index(&self, target: ScrollTarget) -> Option<usize> {
+        let scope = self.pane_glide_scope(target);
+        self.scroll
+            .pane_glides
+            .iter()
+            .position(|g| g.target == target && g.markdown == scope)
+    }
+
+    pub(in crate::app) fn pane_has_glide(&self, target: ScrollTarget) -> bool {
+        self.pane_glide_index(target).is_some()
+    }
+
+    pub(in crate::app) fn discard_pane_glide(&mut self, target: ScrollTarget) {
+        if let Some(i) = self.pane_glide_index(target) {
+            self.scroll.pane_glides.swap_remove(i);
+        }
+    }
+
+    /// 分栏只采一次样，同一进度用于绘制与重排后续接。
+    pub(in crate::app) fn sample_markdown_glide(&self, goal: f32) -> Option<(f32, f32)> {
+        let glide = &self.scroll.pane_glides[self.pane_glide_index(ScrollTarget::Markdown)?];
+        let progress = glide.clock.progress();
+        Some((
+            (glide.from + (goal - glide.from) * progress).round(),
+            progress,
+        ))
+    }
+
+    /// 排版改变了显示点和目标；换算起点以保持这一帧的位置和后续缓动连续。
+    pub(in crate::app) fn rebase_markdown_glide(&mut self, shown: f32, goal: f32, progress: f32) {
+        let Some(i) = self.pane_glide_index(ScrollTarget::Markdown) else {
+            return;
+        };
+        if progress < 1.0 && shown != goal {
+            self.scroll.pane_glides[i].from = goal + (shown - goal) / (1.0 - progress);
+        } else {
+            self.discard_pane_glide(ScrollTarget::Markdown);
+        }
+    }
+
     /// 在区域 `target` 的滚动位置从 `from`（逻辑像素）变为当前值后调用，距离较远时启动跳转过渡。
     ///
     /// 距离不小于 [`GLIDE_MIN_ROWS`] 行（按该区域的行高换算）时过渡，否则直接到达；同一区域已在
@@ -84,11 +135,7 @@ impl App {
         let Some(to) = self.pane_scroll(target) else {
             return;
         };
-        let existing = self
-            .scroll
-            .pane_glides
-            .iter()
-            .position(|g| g.target == target);
+        let existing = self.pane_glide_index(target);
         let shown = existing.map_or(from, |i| {
             let glide = &self.scroll.pane_glides[i];
             glide.clock.between(glide.from, from)
@@ -97,14 +144,16 @@ impl App {
             // 距离较近时直接到达；进行中的过渡保留，继续滚向新目标。
             return;
         }
-        let Some(clock) = self.clock(SCROLL_GLIDE) else {
+        let Some(clock) = self.scroll_clock() else {
             return;
         };
         if let Some(i) = existing {
             self.scroll.pane_glides.swap_remove(i);
         }
+        let markdown = self.pane_glide_scope(target);
         self.scroll.pane_glides.push(PaneGlide {
             target,
+            markdown,
             from: shown,
             clock,
         });
@@ -114,6 +163,9 @@ impl App {
     /// 把区域 `target` 滚动到 `to`（逻辑像素，按 [`Self::set_pane_scroll`] 限制范围），距离较远时
     /// 启动跳转过渡（见 [`Self::glide_pane`]）。
     pub(in crate::app) fn glide_pane_to(&mut self, target: ScrollTarget, to: f32) {
+        if target == ScrollTarget::Markdown && self.settle_markdown_scroll_pair() {
+            self.stop_markdown_wheel();
+        }
         let Some(before) = self.pane_scroll(target) else {
             return;
         };
@@ -144,12 +196,7 @@ impl App {
             self.settle_editor_glide();
             return;
         }
-        let Some(i) = self
-            .scroll
-            .pane_glides
-            .iter()
-            .position(|g| g.target == target)
-        else {
+        let Some(i) = self.pane_glide_index(target) else {
             return;
         };
         let glide = self.scroll.pane_glides.swap_remove(i);
@@ -162,9 +209,19 @@ impl App {
     ///
     /// 在按下鼠标、开始触摸、拖动滚动条时调用，使命中测试与屏幕上看到的内容一致。
     pub(in crate::app) fn settle_glides(&mut self) {
-        self.settle_editor_glide();
-        while let Some(glide) = self.scroll.pane_glides.first().map(|g| g.target) {
-            self.settle_glide_of(glide);
+        if self.settle_markdown_scroll_pair() {
+            self.stop_markdown_wheel();
+        } else {
+            self.settle_editor_glide();
+        }
+        while let Some(target) = self
+            .scroll
+            .pane_glides
+            .iter()
+            .find(|g| g.markdown == self.pane_glide_scope(g.target))
+            .map(|g| g.target)
+        {
+            self.settle_glide_of(target);
         }
     }
 
@@ -176,6 +233,7 @@ impl App {
         if self.motion.fold_motion.is_some() {
             self.scroll.glide = None;
         }
+        self.begin_markdown_scroll_frame();
         let lh = self.fonts.line_height;
         let glide = self.scroll.glide.clone();
         let editor = self.editor.active_mut().map(|doc| {
@@ -197,10 +255,16 @@ impl App {
 
         let mut panes = [None; PANES.len()];
         for (slot, target) in panes.iter_mut().zip(PANES) {
+            if target == ScrollTarget::Markdown && self.markdown_split_peer(target).is_some() {
+                // 分栏自己保存、投影和还原预览目标；只看预览仍走通用路径。
+                continue;
+            }
             let Some(to) = self.pane_scroll(target) else {
                 continue;
             };
-            let glide = self.scroll.pane_glides.iter().find(|g| g.target == target);
+            let glide = self
+                .pane_glide_index(target)
+                .map(|i| &self.scroll.pane_glides[i]);
             let shown = glide.map_or(to, |g| g.clock.between(g.from, to)).round();
             if shown != to {
                 self.set_pane_raw(target, shown);
@@ -239,8 +303,9 @@ impl App {
             if self.pane_scroll(target) == Some(shown) {
                 self.set_pane_raw(target, to);
             } else {
-                self.scroll.pane_glides.retain(|g| g.target != target);
+                self.discard_pane_glide(target);
             }
         }
+        self.end_markdown_scroll_frame();
     }
 }

@@ -44,8 +44,7 @@ impl App {
             && let Some(source) = self.current_source_at(x, y)
         {
             self.place_caret_at_source(source);
-            // 预览不随左侧滚动：点中的字保持在鼠标下方。
-            self.preview.markdown.synced = self.markdown_sync_position();
+            self.detach_markdown_scroll();
         }
     }
 

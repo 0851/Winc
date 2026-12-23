@@ -518,7 +518,9 @@ impl App {
                     Hover::None
                 };
                 app.advance_previews();
+                app.begin_markdown_scroll_frame();
                 app.draw_background_pane(|app| draw(app, false));
+                app.end_markdown_scroll_frame();
             });
         }
         let fx = &mut self.motion.module_fx;

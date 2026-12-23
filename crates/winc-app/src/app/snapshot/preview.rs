@@ -10,6 +10,7 @@ mod drag;
 mod drag_drop;
 mod live;
 mod markdown;
+mod markdown_scroll;
 mod options;
 mod pdf;
 

@@ -171,6 +171,7 @@ impl App {
             (Some(_), Some((cells, _))) if resizing => Some(cells),
             _ => width,
         };
+        let scroll_before = doc.scroll_line;
         let place = TopRow::of(doc);
         // 设置「超长行完整显示」的变化在此生效：各行的宽度和段数随之变化。
         let whole = doc.show_whole_lines(self.config.whole_lines == Some(true));
@@ -191,6 +192,7 @@ impl App {
             self.caches.sticky_cache.clear();
             self.motion.fold_motion = None;
             self.clamp_scroll();
+            self.keep_markdown_source_after_layout(scroll_before);
         }
         if let Some((id, job)) = job {
             self.spawn_wrap_job(id, job);
@@ -214,6 +216,7 @@ impl App {
         let Some(doc) = self.editor.active_mut() else {
             return;
         };
+        let scroll_before = doc.scroll_line;
         let place = TopRow::of(doc);
         doc.show_whole_line(line);
         let wrapping = doc.is_wrapping();
@@ -223,6 +226,7 @@ impl App {
         self.caches.sticky_cache.clear();
         self.motion.fold_motion = None;
         self.clamp_scroll();
+        self.keep_markdown_source_after_layout(scroll_before);
         self.request_redraw();
     }
 
@@ -235,7 +239,7 @@ impl App {
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner),
         );
-        let active = self.editor.active().map(|d| d.id);
+        let active = self.editor.active().map(|d| (d.id, d.scroll_line));
         let mut changed = false;
         let mut redraw = false;
         let mut next_jobs = Vec::new();
@@ -247,7 +251,7 @@ impl App {
             match doc.finish_wrap(result) {
                 winc_editor::FinishWrap::Live => {
                     place.restore(doc, true);
-                    changed |= Some(id) == active;
+                    changed |= active.is_some_and(|(active, _)| id == active);
                     redraw = true;
                 }
                 winc_editor::FinishWrap::Parked => {
@@ -267,6 +271,9 @@ impl App {
             self.caches.sticky_cache.clear();
             self.motion.fold_motion = None;
             self.clamp_scroll();
+            if let Some((_, before)) = active {
+                self.keep_markdown_source_after_layout(before);
+            }
         }
         if redraw {
             self.request_redraw();

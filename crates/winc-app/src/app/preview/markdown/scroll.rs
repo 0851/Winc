@@ -110,6 +110,49 @@ pub(super) struct FindMarks {
     rows: Vec<usize>,
 }
 
+/// 属于当前预览文档。只用源码的目标行判断滚动归属，绘制时的插值不参与比较。
+#[derive(Default)]
+pub(super) struct SplitSync {
+    source: Option<SourceGoal>,
+    frame: Option<SplitFrame>,
+    /// 目录或链接跳转以锚点定位，重排时不退化成对近似行的跳转。
+    anchor: Option<String>,
+}
+
+#[derive(Clone, Copy)]
+struct SourceGoal {
+    row: f64,
+    /// 没有对齐到最终目标（动画中或映射刚改变）时为 `None`。
+    extent: Option<f32>,
+    owner: SplitOwner,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SplitOwner {
+    Source,
+    /// 只在文本仍是接管时的版本时有效：编辑后行与内容的对应已变，由预览反推会移动正在编辑的源码。
+    Preview {
+        revision: u64,
+    },
+    /// 点过预览正文；直到源码有新的滚动目标才重新关联。
+    Detached,
+}
+
+struct SplitFrame {
+    source: f64,
+    at_end: bool,
+    preview: Option<PreviewFrame>,
+}
+
+struct PreviewFrame {
+    /// 目标像素值与本帧的显示样本分开锚定，重排不必结束跳转。
+    goal: f32,
+    goal_at_end: bool,
+    shown: f32,
+    progress: Option<f32>,
+    reflowed: bool,
+}
+
 impl App {
     /// 返回预览查找结果的纵坐标，单位为逻辑像素。
     pub(crate) fn markdown_find_marks(&mut self) -> Option<&[usize]> {
@@ -223,6 +266,10 @@ impl App {
 
     /// 排版完成后将预览滚动到 `y`，不使用过渡。此前待对齐的阅读位置作废。
     fn land_markdown_at(&mut self, y: f32) {
+        if self.markdown_split_doc().is_some() {
+            self.stop_markdown_wheel();
+            self.discard_pane_glide(ScrollTarget::Markdown);
+        }
         self.hold_book_at(y);
         self.scroll_markdown_to(y);
     }
@@ -355,15 +402,15 @@ impl App {
         let key = (self.hits.markdown_toc_blocks.get(i))
             .zip(self.preview.markdown.parsed.as_ref())
             .and_then(|(&block, parsed)| parsed.heading_keys().into_iter().nth(block).flatten());
-        if let Some(key) = key
-            && self.unfold_to_anchor(&key)
+        if let Some(key) = key.as_deref()
+            && self.unfold_to_anchor(key)
         {
             return;
         }
         let Some(&top) = self.hits.markdown_toc_tops.get(i) else {
             return;
         };
-        self.jump_markdown(top, |app| app.glide_pane_to(ScrollTarget::Markdown, top));
+        self.jump_markdown(top, |app| app.glide_to_markdown_anchor(top, key.as_deref()));
         self.preview.markdown.toc_picked = Some((i, self.preview.markdown.scroll()));
         let clock = self.clock(crate::app::animation::TOC_FLASH);
         self.preview.markdown.toc_flash = clock.map(|clock| (i, clock));
@@ -392,12 +439,19 @@ impl App {
                     app.scroll_markdown_to(top);
                     return;
                 }
-                app.glide_pane_to(ScrollTarget::Markdown, top);
+                app.glide_to_markdown_anchor(top, Some(anchor));
             });
             return;
         }
         let to = self.anchor_scroll(anchor, top);
-        self.jump_markdown(top, |app| app.glide_pane_to(ScrollTarget::Markdown, to));
+        self.jump_markdown(top, |app| app.glide_to_markdown_anchor(to, Some(anchor)));
+    }
+
+    fn glide_to_markdown_anchor(&mut self, to: f32, anchor: Option<&str>) {
+        self.glide_pane_to(ScrollTarget::Markdown, to);
+        if self.markdown_split_doc().is_some() && self.pane_has_glide(ScrollTarget::Markdown) {
+            self.preview.markdown.split_scroll.anchor = anchor.map(str::to_owned);
+        }
     }
 
     /// 在跳转的目标上铺一层逐渐淡出的底色，`top`、`height` 是其上边缘（相对内容顶部）和高度。
@@ -417,32 +471,24 @@ impl App {
         }
     }
 
-    /// 将预览滚动到 `y`，分栏时源代码随之滚动到对应位置。
+    /// 将预览滚动到 `y`，分栏时由预览接管滚动，源代码随之到达对应位置。
     pub(crate) fn scroll_markdown_to(&mut self, y: f32) {
         let before = self.preview.markdown.scroll();
         self.preview.markdown.scroll_to(y);
-        if (self.preview.markdown.scroll() - before).abs() > 0.0
-            && self.pointer.cursor_inside
-            && self.preview.markdown.drag.session.is_none()
-        {
+        if self.preview.markdown.scroll() == before {
+            return;
+        }
+        if self.markdown_split_doc().is_some() {
+            self.scroll.glide = None;
+            self.discard_pane_glide(ScrollTarget::Markdown);
+            self.preview.markdown.split_scroll.anchor = None;
+            self.align_source_to_markdown();
+        }
+        if self.pointer.cursor_inside && self.preview.markdown.drag.session.is_none() {
             self.preview.markdown.drag.dismissed_at = None;
             self.refresh_hover();
         }
         self.request_redraw();
-        if shown_area(self).is_none_or(|a| a == self.layout.editor) {
-            return;
-        }
-        let Some(map) = self.markdown_scroll_map() else {
-            return;
-        };
-        let y = self.preview.markdown.scroll();
-        let row = if y > 0.0 && y == self.preview.markdown.max_scroll() {
-            map.max
-        } else {
-            map.row_at(y)
-        };
-        self.set_active_scroll(row);
-        self.preview.markdown.synced = self.markdown_sync_position();
     }
 
     /// 滚动文字，使原文第 `line` 行（小数）位于顶部。
@@ -511,12 +557,245 @@ impl App {
         self.hold_book_at(self.preview.markdown.scroll());
     }
 
-    /// 源代码行按绘制时的精度记录，避免像素取整触发反向同步。
-    pub(super) fn markdown_sync_position(&self) -> Option<(DocumentId, f64, f32)> {
-        let doc = self.editor.active()?;
+    fn markdown_split_doc(&self) -> Option<&Document> {
+        let area = shown_area(self)?;
+        self.editor.active().filter(|doc| {
+            area != self.layout.editor && area.h > 0.0 && self.preview.markdown.doc == Some(doc.id)
+        })
+    }
+
+    /// 两侧共享竖直滚动时的另一侧，限于当前窗格的当前文档。
+    pub(in crate::app) fn markdown_split_peer(&self, target: ScrollTarget) -> Option<ScrollTarget> {
+        let doc = self.markdown_split_doc()?;
+        match target {
+            ScrollTarget::Markdown => Some(ScrollTarget::Editor(doc.id)),
+            ScrollTarget::Editor(id) if doc.id == id => Some(ScrollTarget::Markdown),
+            _ => None,
+        }
+    }
+
+    /// 源码尚未换入显示位置时记录它的目标；来自源码的新目标可取代预览的跳转。
+    pub(in crate::app) fn begin_markdown_scroll_frame(&mut self) {
+        let Some(source) = self.markdown_split_doc().map(|doc| doc.scroll_line) else {
+            return;
+        };
+        let max = self.preview.markdown.max_scroll();
+        let preview = if self.preview_leads_markdown_scroll(source) {
+            let goal = self.preview.markdown.scroll();
+            let sample = self.sample_markdown_glide(goal);
+            let shown = sample.map_or(goal, |(y, _)| y);
+            self.preview.markdown.set_scroll(shown);
+            Some(PreviewFrame {
+                goal,
+                goal_at_end: max > 0.0 && goal == max,
+                shown,
+                progress: sample.map(|(_, progress)| progress),
+                reflowed: false,
+            })
+        } else {
+            self.settle_glide_of(ScrollTarget::Markdown);
+            None
+        };
+        let md = &mut self.preview.markdown;
+        md.split_scroll.frame = Some(SplitFrame {
+            source,
+            at_end: max > 0.0 && md.scroll() >= max,
+            preview,
+        });
+    }
+
+    fn markdown_preview_frame(&self) -> Option<&PreviewFrame> {
+        self.preview
+            .markdown
+            .split_scroll
+            .frame
+            .as_ref()?
+            .preview
+            .as_ref()
+    }
+
+    pub(crate) fn markdown_preview_leads_frame(&self) -> bool {
+        self.markdown_preview_frame().is_some()
+    }
+
+    /// 布局重排时，预览的跳转终点也按同一个块级规则保留，而非保留过期的像素值。
+    pub(crate) fn markdown_glide_goal(&self) -> Option<f32> {
+        let frame = self.markdown_preview_frame()?;
+        frame.progress.map(|_| frame.goal)
+    }
+
+    pub(crate) fn set_markdown_glide_goal(&mut self, goal: f32) {
+        if let Some(frame) = self.preview.markdown.split_scroll.frame.as_mut()
+            && let Some(preview) = &mut frame.preview
+        {
+            preview.goal = goal;
+        }
+    }
+
+    /// 预览先排版再绘制源码，只在绘制源码时换入从预览换算的显示行。
+    pub(crate) fn with_markdown_source_display(&mut self, draw: impl FnOnce(&mut Self)) {
+        let row = self
+            .markdown_preview_frame()
+            .filter(|f| {
+                f.progress.is_some() || f.reflowed || f.shown != self.preview.markdown.scroll()
+            })
+            .and_then(|_| self.source_row_from_markdown());
+        let (Some(row), Some(doc)) = (row, self.editor.active_mut()) else {
+            return draw(self);
+        };
+        let (id, before) = (doc.id, doc.scroll_line);
+        let row = drawn_scroll_line(row, self.fonts.line_height);
+        set_scroll_line(doc, row);
+        draw(self);
+        if let Some(doc) = self
+            .editor
+            .active_mut()
+            .filter(|d| d.id == id && d.scroll_line == row)
+        {
+            set_scroll_line(doc, before);
+        }
+    }
+
+    /// 预览主导时还原目标；排版移动了锚点时保持动画连续，真正的跳转则取代旧目标。
+    pub(in crate::app) fn end_markdown_scroll_frame(&mut self) {
+        let Some(frame) = self
+            .preview
+            .markdown
+            .split_scroll
+            .frame
+            .take()
+            .and_then(|f| f.preview)
+        else {
+            return;
+        };
         let md = &self.preview.markdown;
-        let row = drawn_scroll_line(doc.scroll_line, self.fonts.line_height);
-        Some((doc.id, row, md.layout.as_ref()?.height() - md.area.h))
+        let moved = frame.shown != md.scroll();
+        if let Some(progress) = frame.progress
+            && self.pane_has_glide(ScrollTarget::Markdown)
+        {
+            if frame.reflowed || moved {
+                let max = md.max_scroll();
+                let shown = md.scroll().clamp(0.0, max);
+                let goal = frame.goal.clamp(0.0, max);
+                self.rebase_markdown_glide(shown, goal, progress);
+            }
+            self.preview.markdown.scroll_to(frame.goal);
+        } else {
+            self.preview.markdown.scroll_to(md.scroll());
+        }
+        if frame.reflowed || moved {
+            self.align_source_to_markdown();
+        }
+    }
+
+    fn preview_leads_markdown_scroll(&self, source: f64) -> bool {
+        let Some(revision) = self.editor.active().map(|doc| doc.revision) else {
+            return false;
+        };
+        self.preview
+            .markdown
+            .split_scroll
+            .source
+            .is_some_and(|goal| {
+                goal.row == source && goal.owner == SplitOwner::Preview { revision }
+            })
+    }
+
+    /// 从源码发起新跳转时废弃预览过渡和滚轮余量，不改写刚计算的源码目标。
+    pub(in crate::app) fn interrupt_markdown_preview(&mut self) -> Option<f64> {
+        self.markdown_split_doc()?;
+        self.stop_markdown_wheel();
+        if !self.pane_has_glide(ScrollTarget::Markdown) {
+            return None;
+        }
+        self.settle_glide_of(ScrollTarget::Markdown);
+        self.source_row_from_markdown()
+    }
+
+    /// 在用户开始滚动之前，将正在过渡的两侧停在一个一致的显示位置。
+    pub(in crate::app) fn settle_markdown_scroll_pair(&mut self) -> bool {
+        let Some(source) = self.markdown_split_doc().map(|doc| doc.scroll_line) else {
+            return false;
+        };
+        let preview = self.pane_has_glide(ScrollTarget::Markdown)
+            && self.preview_leads_markdown_scroll(source);
+        let editor = self.caret_scrolls();
+        self.settle_editor_glide();
+        self.settle_glide_of(ScrollTarget::Markdown);
+        if preview {
+            self.align_source_to_markdown();
+        } else if editor {
+            self.keep_markdown_source_after_layout(source);
+            self.sync_markdown_scroll(false);
+        }
+        true
+    }
+
+    /// 预览正文点击只定位源码光标；它引起的源码过渡不应移动鼠标下的内容。
+    pub(super) fn detach_markdown_scroll(&mut self) {
+        if let Some(doc) = self.markdown_split_doc() {
+            self.preview.markdown.split_scroll.source = Some(SourceGoal {
+                row: doc.scroll_line,
+                extent: None,
+                owner: SplitOwner::Detached,
+            });
+        }
+    }
+
+    pub(crate) fn markdown_keeps_layout_anchor(&self) -> bool {
+        self.markdown_preview_leads_frame()
+            || self.markdown_split_doc().is_some_and(|doc| {
+                let sync = &self.preview.markdown.split_scroll;
+                let row = sync.frame.as_ref().map_or(doc.scroll_line, |f| f.source);
+                sync.source
+                    .is_some_and(|goal| goal.owner == SplitOwner::Detached && goal.row == row)
+            })
+    }
+
+    /// 断行、折叠等改的是同一阅读位置的显示行号，不是新的滚动目标。
+    pub(in crate::app) fn keep_markdown_source_after_layout(&mut self, before: f64) {
+        let Some(row) = self.markdown_split_doc().map(|doc| doc.scroll_line) else {
+            return;
+        };
+        if let Some(goal) = self
+            .preview
+            .markdown
+            .split_scroll
+            .source
+            .as_mut()
+            .filter(|g| g.row == before)
+        {
+            goal.row = row;
+            goal.extent = None;
+        }
+    }
+
+    fn source_row_from_markdown(&self) -> Option<f64> {
+        let md = &self.preview.markdown;
+        let max = md.max_scroll();
+        let y = md.scroll().clamp(0.0, max);
+        let map = self.markdown_scroll_map()?;
+        Some(if y > 0.0 && y == max {
+            map.max
+        } else {
+            map.row_at(y)
+        })
+    }
+
+    fn align_source_to_markdown(&mut self) {
+        let Some(row) = self.source_row_from_markdown() else {
+            return;
+        };
+        let Some(revision) = self.editor.active().map(|doc| doc.revision) else {
+            return;
+        };
+        self.set_active_scroll(row);
+        let md = &mut self.preview.markdown;
+        md.split_scroll.source = Some(SourceGoal {
+            row,
+            extent: Some(md.height - md.area.h),
+            owner: SplitOwner::Preview { revision },
+        });
     }
 
     fn markdown_scroll_map(&self) -> Option<SplitScroll<'_>> {
@@ -539,26 +818,81 @@ impl App {
         })
     }
 
-    /// 分栏时源代码滚动或预览重排后，将预览滚动到对应位置。
-    ///
-    /// 绘制预览之前调用。
-    pub(crate) fn sync_markdown_scroll(&mut self) {
-        let Some(now @ (_, row, _)) = self.markdown_sync_position() else {
+    /// 分栏预览排版后，按源码目标判断是否重新关联；已关联时按本帧显示行绘制。
+    pub(crate) fn sync_markdown_scroll(&mut self, reflowed: bool) {
+        let Some(shown) = self.markdown_split_doc().map(|doc| doc.scroll_line) else {
             return;
         };
-        if self.preview.markdown.synced == Some(now) {
+        let md = &self.preview.markdown;
+        let extent = md.height - md.area.h;
+        let sync = &md.split_scroll;
+        let goal = sync.source;
+        let layout_changed = reflowed || goal.and_then(|g| g.extent) != Some(extent);
+        let at_end = sync.frame.as_ref().is_some_and(|f| f.at_end);
+        if let Some(preview) = self.markdown_preview_frame() {
+            if layout_changed {
+                let anchor = sync
+                    .anchor
+                    .as_deref()
+                    .filter(|_| preview.progress.is_some());
+                let at = anchor.and_then(|anchor| {
+                    let (top, _) = laid::anchor_box(self, anchor)?;
+                    Some(self.anchor_scroll(anchor, top))
+                });
+                let md = &mut self.preview.markdown;
+                let max = md.max_scroll();
+                if at_end {
+                    md.scroll_to(max);
+                }
+                if let Some(preview) = md
+                    .split_scroll
+                    .frame
+                    .as_mut()
+                    .and_then(|f| f.preview.as_mut())
+                {
+                    preview.reflowed = true;
+                    preview.goal = at.unwrap_or(if preview.goal_at_end {
+                        max
+                    } else {
+                        preview.goal
+                    });
+                }
+            }
+            return;
+        }
+        let target = sync.frame.as_ref().map_or(shown, |f| f.source);
+        let same = goal.filter(|g| g.row == target);
+        if same.is_some_and(|g| g.owner == SplitOwner::Detached) {
+            // 明确读到文末时维持文末，否则沿用重排算出的原阅读块。不重新对齐到源码。
+            let md = &mut self.preview.markdown;
+            md.scroll_to(if at_end { md.max_scroll() } else { md.scroll() });
+            return;
+        }
+        let lh = self.fonts.line_height;
+        let drawn = drawn_scroll_line(shown, lh);
+        let moving = drawn != drawn_scroll_line(target, lh);
+        if !moving && !reflowed && same.is_some_and(|g| g.extent == Some(extent)) {
             return;
         }
         let Some(map) = self.markdown_scroll_map() else {
             return;
         };
-        let y = if map.max > 0.0 && row >= drawn_scroll_line(map.max, self.fonts.line_height) {
+        // 停住时按未取整的目标换算：源码的一个像素可能对应预览的十几个像素（例如高图），按取整后的
+        // 行换算，编辑后改由源码主导时预览会跳动。
+        let row = if moving { drawn } else { target };
+        let y = if map.max > 0.0 && row >= map.max {
             self.preview.markdown.max_scroll()
         } else {
             map.y_at(row)
         };
-        self.preview.markdown.scroll_to(y);
-        self.preview.markdown.synced = Some(now);
+        let md = &mut self.preview.markdown;
+        md.scroll_to(y);
+        // 不把插值写进同步目标，否则下一帧会把投影当成用户的新滚动。
+        md.split_scroll.source = Some(SourceGoal {
+            row: target,
+            extent: (!moving).then_some(extent),
+            owner: SplitOwner::Source,
+        });
     }
 }
 

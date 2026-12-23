@@ -196,7 +196,7 @@ pub(crate) struct BeforeBlock {
 
 impl Before {
     pub(crate) fn of(app: &App, laid: &Laid) -> Before {
-        let scroll = app.preview.markdown.scroll();
+        let scroll = winc_layout::drawn_scroll(app.preview.markdown.scroll());
         let motion = app.preview.markdown.motion.as_ref();
         let blocks = laid
             .blocks

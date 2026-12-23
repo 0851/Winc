@@ -107,8 +107,7 @@ pub(super) fn draw_editor(app: &mut App, frame: &mut Frame<'_>) {
 
 /// 绘制编辑区中文字区以外的视图；当前标签显示文字时不绘制，返回它的下标。
 fn draw_surface(app: &mut App, frame: &mut Frame<'_>) -> Option<usize> {
-    // Markdown、PDF 预览绘制时重新填充；预览不显示时若仍保留，滚轮和点击事件会被预览接收。
-    app.preview.markdown.area = Rect::default();
+    // PDF 预览绘制时重新填充；预览不显示时不接收滚轮和点击。
     app.preview.pdf.area = Rect::default();
     app.preview.pdf.page = None;
     app.preview.pdf.strip = Rect::default();

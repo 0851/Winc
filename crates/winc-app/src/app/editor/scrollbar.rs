@@ -282,6 +282,14 @@ impl Scrollbars {
             std::mem::swap(&mut self.reveals[at], &mut other.reveals[at]);
         }
     }
+
+    /// 所画帧实际传给滚动条的位置，不读取恢复后的滚动目标。
+    #[cfg(test)]
+    pub(in crate::app) fn painted_scroll(&self, area: ScrollArea) -> f32 {
+        let reveal = &self.reveals[area.index()];
+        assert!(reveal.area.is_some(), "missing {area:?} scrollbar");
+        reveal.seen.expect("painted scroll position").1
+    }
 }
 
 /// 滚动条滑块此刻的样子。

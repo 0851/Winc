@@ -94,6 +94,8 @@ pub struct WheelGlide {
     pub(crate) shift: bool,
     /// 开始时的前台窗格：在其他窗格上滚动时临时换到前台的那个。
     pub(crate) pane: winc_editor::panes::PaneId,
+    /// Markdown 预览没有把文档标识放在滚动目标里，切换标签后不能复用剩余距离。
+    markdown: Option<DocumentId>,
 }
 
 impl WheelGlide {
@@ -276,17 +278,40 @@ impl App {
 
         let origin = self.pointer.mouse;
         let target = self.scroll_target_at(origin.0, origin.1);
-        // 滚轮和触控板由用户直接控制：该区域的跳转过渡停在屏幕上显示的位置，从该位置继续。
-        self.settle_glide_of(target);
+        let shift = self.wheel_shift(dx, !continuous);
+        // 分栏共享竖直位置；横向滚动不打断阅读位置的过渡。
+        if self.markdown_split_peer(target).is_some() {
+            if (dx, dy) == (0.0, 0.0) {
+                return;
+            }
+            if dy != 0.0 && !(shift && matches!(target, ScrollTarget::Editor(_))) {
+                self.settle_markdown_scroll_pair();
+            }
+        } else {
+            self.settle_glide_of(target);
+        }
         self.scroll.fling = None;
         if !continuous && self.wheel_glides(delta) && self.next_wheel_glide() {
             self.start_wheel_glide((dx, dy));
         } else {
             self.scroll.wheel.glide = None;
-            let shift = self.wheel_shift(dx, !continuous);
             self.scroll_target_by(target, origin, shift, (dx, dy));
         }
         self.pace_wheel_frame();
+    }
+
+    /// 取消当前 Markdown 预览及分栏源码的滚轮余量，其他窗格和区域不受影响。
+    pub(in crate::app) fn stop_markdown_wheel(&mut self) {
+        if self.scroll.wheel.glide.as_ref().is_some_and(|g| {
+            g.pane == self.editor.panes.focused
+                && if g.target == ScrollTarget::Markdown {
+                    g.markdown == self.editor.active().map(|doc| doc.id)
+                } else {
+                    self.markdown_split_peer(g.target).is_some()
+                }
+        }) {
+            self.scroll.wheel.glide = None;
+        }
     }
 
     /// 是否把竖直滚动按横向处理：按住 `Shift` 转动鼠标滚轮。
@@ -367,6 +392,10 @@ impl App {
     /// Windows 和 macOS 14 起按显示器的刷新率绘制；其他系统上按计时器绘制，帧与屏幕刷新不同步，
     /// 过渡只增加绘制量而不会更平滑。
     fn next_wheel_glide(&self) -> bool {
+        #[cfg(test)]
+        if self.scroll.test_now.is_some() {
+            return self.smooth_scrolling() && self.animations_on();
+        }
         #[cfg(any(target_os = "macos", windows))]
         let follows_refresh = self.frame.display_link.is_some();
         #[cfg(not(any(target_os = "macos", windows)))]
@@ -384,22 +413,25 @@ impl App {
 
     /// 在鼠标所在的区域追加滚动距离 `delta`（逻辑像素）。
     ///
-    /// 进行中的过渡滚动同一区域且方向相同时，从当前画面位置继续并累积目标；方向相反时从当前
-    /// 位置重新开始。滚动其他区域时，未完成的距离立即作用于原来的区域，原来的区域在另一个
-    /// 窗格里时丢掉。
+    /// 同方向滚动同一区域时续接；反向时从当前画面重新开始。跨到共享位置的另一侧时丢弃
+    /// 旧的剩余距离，不能让旧的一侧在接管时再写一次位置。其他区域沿用原来的结算规则。
     fn start_wheel_glide(&mut self, delta: (f32, f32)) {
         let origin = self.pointer.mouse;
         let target = self.scroll_target_at(origin.0, origin.1);
+        let peer = self.markdown_split_peer(target);
         let shift = self.wheel_shift(delta.0, true);
-        let now = Instant::now();
+        let now = self.scroll_now();
         let pane = self.editor.panes.focused;
+        let active = self.editor.active().map(|doc| doc.id);
         let mut continued = false;
-        if let Some(mut glide) = self.scroll.wheel.glide.take().filter(|g| g.pane == pane) {
+        if let Some(mut glide) = self.scroll.wheel.glide.take().filter(|g| {
+            g.pane == pane && (g.target != ScrollTarget::Markdown || g.markdown == active)
+        }) {
             let same_place = glide.target == target && glide.shift == shift;
             if same_place && glide.extend(delta) {
                 self.scroll.wheel.glide = Some(glide);
                 continued = true;
-            } else if !same_place {
+            } else if !same_place && Some(glide.target) != peer {
                 self.scroll_target_by(glide.target, glide.origin, glide.shift, glide.rest());
             }
         }
@@ -414,6 +446,9 @@ impl App {
                 origin,
                 shift,
                 pane,
+                markdown: (target == ScrollTarget::Markdown)
+                    .then_some(active)
+                    .flatten(),
             });
         }
         self.request_redraw();
@@ -441,13 +476,16 @@ impl App {
 
     /// 应用本帧的一段滚动距离。
     fn step_wheel_glide(&mut self) {
+        let now = self.scroll_now();
         let Some(glide) = &mut self.scroll.wheel.glide else {
             return;
         };
-        let (target, origin, shift) = (glide.target, glide.origin, glide.shift);
-        let now = Instant::now();
+        let (target, origin, shift, markdown) =
+            (glide.target, glide.origin, glide.shift, glide.markdown);
         let (delta, done) = glide.take_step(now);
-        let gone = self.scroll_target_at(origin.0, origin.1) != target;
+        let gone = self.scroll_target_at(origin.0, origin.1) != target
+            || (target == ScrollTarget::Markdown
+                && markdown != self.editor.active().map(|doc| doc.id));
         if done || gone {
             self.scroll.wheel.glide = None;
         }

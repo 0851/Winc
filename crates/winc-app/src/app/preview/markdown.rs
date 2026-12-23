@@ -291,11 +291,8 @@ pub(crate) struct MarkdownPreview {
     find_serial: u64,
     /// 查找匹配在滚动条上对应的内容位置。
     find_marks: Option<scroll::FindMarks>,
-    /// 分栏时上一次两侧对齐的状态：文档、对齐到像素的源代码滚动行、预览高度与视口高度之差。
-    ///
-    /// 左侧滚动（滚轮、光标移出屏幕、输入）或预览重排后，下一帧按左侧重新对齐右侧；
-    /// 在右侧滚动时直接对齐左侧，并记录该状态。
-    pub synced: Option<(DocumentId, f64, f32)>,
+    /// 分栏滚动的目标和阅读锚定，随当前预览文档及模式重置。
+    split_scroll: scroll::SplitSync,
     /// 可编辑的预览中拖动选择文字的状态。
     ///
     /// 依次为起点（字符偏移，双击时为起始词的范围）、是否按词扩展、
@@ -481,7 +478,7 @@ impl Default for MarkdownPreview {
             find_doc: None,
             find_serial: 0,
             find_marks: None,
-            synced: None,
+            split_scroll: Default::default(),
             live_drag: None,
             goal: None,
             line_end: None,
@@ -612,6 +609,7 @@ impl MarkdownPreview {
     fn reset(&mut self, doc: Option<DocumentId>) {
         self.leave_book();
         self.doc = doc;
+        self.split_scroll = Default::default();
         self.parsed = None;
         self.parse_serial = self.parse_serial.wrapping_add(1);
         self.numbers = None;
@@ -701,6 +699,7 @@ impl App {
         let shown = shown_area(self).is_some();
         let Some(doc) = self.editor.active().filter(|_| shown) else {
             if self.preview.markdown.doc.is_some() {
+                self.discard_pane_glide(ScrollTarget::Markdown);
                 self.preview.markdown.reset(None);
                 self.keep_markdown_drag_current();
             }
@@ -708,6 +707,7 @@ impl App {
         };
         let (id, revision) = (doc.id, doc.revision);
         if self.preview.markdown.doc != Some(id) {
+            self.discard_pane_glide(ScrollTarget::Markdown);
             self.preview.markdown.reset(Some(id));
             self.keep_markdown_drag_current();
         }
@@ -1053,9 +1053,12 @@ impl App {
         let step = self.fonts.line_height * 2.0;
         let page = (area.h * 0.9).max(step);
         let back = self.pointer.modifiers.shift_key();
-        let y = self.preview.markdown.scroll();
         // 方向键逐段滚动，直接到达；翻页和到两端的跳转平滑滚动。
         let small = matches!(key, Key::Named(NamedKey::ArrowUp | NamedKey::ArrowDown)) && !cmd;
+        if small && self.settle_markdown_scroll_pair() {
+            self.stop_markdown_wheel();
+        }
+        let y = self.preview.markdown.scroll();
         let to = match key {
             Key::Named(NamedKey::ArrowUp) if cmd => 0.0,
             Key::Named(NamedKey::ArrowDown) if cmd => f32::MAX,
@@ -1157,8 +1160,14 @@ impl App {
         if old == mode || !doc.preview_kind().is_some_and(PreviewKind::typeset) {
             return None;
         }
+        let id = doc.id;
+        if old == PreviewMode::Split || mode == PreviewMode::Split {
+            self.stop_markdown_wheel();
+            self.discard_pane_glide(ScrollTarget::Markdown);
+            self.preview.markdown.split_scroll = Default::default();
+        }
         if mode == PreviewMode::Preview {
-            self.preview.markdown.align = Some(doc.id);
+            self.preview.markdown.align = Some(id);
             // 开始编辑之前预览不画选区：收为选区终点处的光标，输入不会替换看不见的文字。
             if let Some(doc) = self.editor.active_mut() {
                 doc.collapse_selections();

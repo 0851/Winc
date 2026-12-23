@@ -114,8 +114,16 @@ fn draw_pane(app: &mut App, frame: &mut Frame<'_>, front: bool) {
         }
     }
     if !partial || frame.damaged(app.layout.editor) {
-        draw_editor(app, frame);
-        editor::draw_split(app, frame);
+        // 预览不显示时不能接收鼠标；本帧绘制时重新登记区域。
+        app.preview.markdown.area = Rect::default();
+        if app.markdown_preview_leads_frame() {
+            // 先排预览，源码按这一帧实际画出的预览位置滚动（包括本帧的重排）。
+            editor::draw_split(app, frame);
+            app.with_markdown_source_display(|app| draw_editor(app, frame));
+        } else {
+            draw_editor(app, frame);
+            editor::draw_split(app, frame);
+        }
         preview::markdown::draw_diagram_view(app, frame);
         git::merge::draw_side_panes(app, frame);
     }

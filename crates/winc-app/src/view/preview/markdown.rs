@@ -230,6 +230,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
         mut laid,
         still,
         before,
+        reflowed,
     } = layout::resolve_layout(
         app,
         frame,
@@ -258,9 +259,9 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     keep_caret_still(app, still, &laid);
     app.preview.markdown.layout = Some(laid);
     app.follow_live_caret();
-    // 分栏时预览跟随源代码滚动，切到仅预览时对齐一次。
+    // 分栏按权威的一侧绘制同帧位置，切到仅预览时仍只对齐一次。
     if area != app.layout.editor {
-        app.sync_markdown_scroll();
+        app.sync_markdown_scroll(reflowed);
     } else {
         app.align_markdown_once();
     }
@@ -275,7 +276,8 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     let mut laid = app.preview.markdown.layout.take().expect("刚放进去");
 
     let max = (app.preview.markdown.height - area.h).max(0.0);
-    let scroll = app.preview.markdown.scroll().min(max);
+    // 分栏的滚动位置保留小数，不经过通用的取整；在此取整，文字与底色才一起移动。
+    let scroll = drawn_scroll(app.preview.markdown.scroll()).min(max);
     let origin_y = area.y + pad - scroll;
     if let Some((before, slide, reordered)) = before {
         let muted = p.text_muted;
