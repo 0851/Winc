@@ -300,7 +300,7 @@ impl App {
             MenuTarget::SmoothCaret => (0..winc_config::SmoothCaret::ALL.len())
                 .map(|i| MenuEntry::Item(MenuCommand::SmoothCaret(i), true))
                 .collect(),
-            MenuTarget::DefaultShell => default_shell_menu(self.terminal.shells.len()),
+            MenuTarget::DefaultShell => default_shell_menu(self.local_shells().len()),
             MenuTarget::HostShell => default_shell_menu(self.host_shells().len()),
             MenuTarget::Proxy => ProxyMode::LISTED
                 .iter()

@@ -130,6 +130,30 @@ impl App {
         }
     }
 
+    /// 把编辑区向上（`down` 为真时向下）滚动一行，光标不动。返回是否已处理。
+    ///
+    /// 作用于文本、差异和可编辑的 Markdown 预览。焦点在 Git 面板、表格或只读的预览上，以及显示
+    /// 图片、日志等其他内容时返回 `false`，按键仍按该视图原有的方式处理。
+    pub(in crate::app) fn scroll_one_line(&mut self, down: bool) -> bool {
+        if self.git_panel_focused() || self.table_focused() || self.markdown_focused() {
+            return false;
+        }
+        let step = if down { 1.0 } else { -1.0 } * self.fonts.line_height;
+        if self.markdown_live() {
+            self.scroll_markdown_to(self.preview.markdown.scroll() + step);
+            return true;
+        }
+        let Some(doc) = self.editor.active() else {
+            return false;
+        };
+        if !doc.shows_text() && doc.diff.is_none() {
+            return false;
+        }
+        self.scroll_editor_by_pixels(doc.id, 0.0, -step);
+        self.request_redraw();
+        true
+    }
+
     /// 视口以上的内容变高、变矮，文档 `doc` 的滚动位置随之移动了 `delta` 行后调用：正在进行的
     /// 平滑滚动的起点一起移动，屏幕上的内容不跳。
     pub(in crate::app) fn shift_scroll_glide(&mut self, doc: DocumentId, delta: f64) {

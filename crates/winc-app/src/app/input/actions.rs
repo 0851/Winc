@@ -359,6 +359,7 @@ impl App {
             InsertLineBelow => editing(self, Command::OpenLine { below: true }),
             InsertLineAbove => editing(self, Command::OpenLine { below: false }),
             ScrollToCenter => self.recenter_caret(),
+            ScrollLineUp | ScrollLineDown => return self.scroll_one_line(action == ScrollLineDown),
             IndentLines => editing(self, Command::IndentLines),
             OutdentLines => editing(self, Command::Outdent),
             MoveLinesUp => editing(self, Command::MoveLines { down: false }),
