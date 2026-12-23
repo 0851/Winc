@@ -328,3 +328,38 @@ fn search_dialog_tracks_the_sidebar_directory_and_open_files_scope() {
 
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+/// 拆分编辑器后打开全局搜索对话框且鼠标位于后台窗格上时，绘制帧不应重入借用字体系统导致崩溃。
+#[test]
+fn split_pane_search_dialog_draw_does_not_reborrow_font_system() {
+    let dir = search_folder("split-search-draw");
+    let a = dir.join("a.txt");
+    std::fs::write(&a, "needle alpha\n").unwrap();
+
+    let mut app = app_with(&dir, false);
+    app.open_path(&a);
+    app.run_action(winc_keymap::Action::SplitRight);
+    paint(&mut app);
+
+    let bg_id = app
+        .background_panes()
+        .into_iter()
+        .next()
+        .expect("split should produce a background pane");
+    let bg = app
+        .panes
+        .rects
+        .iter()
+        .find(|pane| pane.id == bg_id)
+        .expect("background pane should be laid out")
+        .editor;
+    app.pointer.mouse = (bg.x + bg.w / 2.0, bg.y + bg.h / 2.0);
+    app.open_search_dialog();
+    app.search_dialog.query.set_text("needle");
+    app.search_dialog_changed(true);
+    app.search_dialog.engine.wait();
+    app.poll_search_dialog(Instant::now());
+    paint(&mut app);
+
+    std::fs::remove_dir_all(dir).unwrap();
+}

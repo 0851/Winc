@@ -304,6 +304,7 @@ pub(super) fn paint_once(app: &mut App) {
 fn draw(app: &mut App) {
     let mut renderer = app.frame.renderer.take().unwrap();
     app.declare_base(&mut renderer);
+    app.prepare_background_hover();
     renderer.draw(|frame| view::draw(app, frame));
     app.frame.renderer = Some(renderer);
 }
