@@ -160,7 +160,8 @@ fn take_with_fields<'a>(
                         .trim_start_matches([' ', '\t', '\r', '\n']);
                 }
             }
-            rest = rest.strip_prefix(close)?;
+            // 上面的循环只在 `rest` 以闭括号开头时退出，开括号为空容器时也满足这个条件。
+            rest = &rest[close.len_utf8()..];
         }
         b'"' => rest = string_end(start)?,
         b't' => rest = start.strip_prefix("true")?,

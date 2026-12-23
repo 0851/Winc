@@ -71,8 +71,8 @@ impl PositionEncoding {
         if pos.line >= text.len_lines() {
             return Some(text.len_chars());
         }
-        let start = text.try_line_to_char(pos.line).ok()?;
-        let line = text.get_line(pos.line)?;
+        let start = text.line_to_char(pos.line);
+        let line = text.line(pos.line);
         let mut end = start + line.len_chars();
         if end > start && text.get_char(end - 1) == Some('\n') {
             end -= 1;
@@ -103,14 +103,19 @@ impl PositionEncoding {
     }
 
     /// 把按此编码给出的协议范围改写为编码 `to` 的写法；范围不在 `text` 中时返回 `None`。
+    ///
+    /// # Panics
+    ///
+    /// 范围通过校验后内部的字符偏移总能换算为位置，断言失败时 panic。
     pub fn convert(self, text: &Rope, range: Range, to: Self) -> Option<Range> {
+        let chars = self.char_range(text, range)?;
         if self == to {
             return Some(range);
         }
-        let chars = self.char_range(text, range)?;
+        // `char_range` 已按行尾裁剪并校验编码边界，得到的字符偏移一定在文本中。
         Some(Range {
-            start: to.position(text, chars.start)?,
-            end: to.position(text, chars.end)?,
+            start: to.position(text, chars.start).expect("字符偏移在文本中"),
+            end: to.position(text, chars.end).expect("字符偏移在文本中"),
         })
     }
 }
