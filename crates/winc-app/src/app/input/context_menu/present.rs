@@ -170,6 +170,12 @@ impl App {
             MenuTarget::AuxTab(tab)
         } else if self.outline_header_context_target(x, y) {
             MenuTarget::OutlineHeader
+        } else if self.layout.open_editors.contains(x, y)
+            && let Some(
+                crate::app::OpenEditorTarget::Row(id) | crate::app::OpenEditorTarget::Close(id),
+            ) = winc_layout::hit(&self.hits.open_editors, x, y)
+        {
+            MenuTarget::Tab(id)
         } else if let Some(id) = self.terminal_tab_context_target(x, y) {
             MenuTarget::TerminalTab(id)
         } else if let Some((id, block)) = self.terminal_context_target(x, y) {
@@ -203,6 +209,7 @@ impl App {
     ///
     /// 目标文档已不存在时不弹出。
     pub(in crate::app) fn open_context_menu(&mut self, target: MenuTarget, at: (f32, f32)) {
+        self.dismiss_tooltip();
         let above = self.overlays.menu_above.take();
         // 提交菜单里的操作都在日志所在的仓库里做：先换到这个仓库，菜单按它的分支列出。
         if matches!(target, MenuTarget::LogCommit(_) | MenuTarget::LogCommits(_)) {
@@ -290,7 +297,7 @@ impl App {
             MenuTarget::SmoothCaret => (0..winc_config::SmoothCaret::ALL.len())
                 .map(|i| MenuEntry::Item(MenuCommand::SmoothCaret(i), true))
                 .collect(),
-            MenuTarget::DefaultShell => default_shell_menu(self.terminal.shells.len()),
+            MenuTarget::DefaultShell => default_shell_menu(self.local_shells().len()),
             MenuTarget::HostShell => default_shell_menu(self.host_shells().len()),
             MenuTarget::Proxy => ProxyMode::LISTED
                 .iter()
@@ -800,7 +807,7 @@ impl App {
                 // 与当前标签、其他标签比较：这个标签不能比较时都没有；右键的就是当前标签时前一项
                 // 不可用，其他标签列在子菜单中。
                 if crate::app::editor::compare::comparable(doc) {
-                    menu.extend(self.compare_tab_entries(*id));
+                    menu.extend(self.compare_tab_entries(*id, &targets));
                 }
                 if path.is_some_and(|path| self.can_run_script(path)) {
                     menu.extend([
@@ -1152,11 +1159,12 @@ impl App {
                 )
             }
             MenuTarget::LogCommits(oids) => {
-                let enabled = self.log_commits_squashable(oids);
+                let enabled = self.log_commits_rewritable(oids);
                 let pickable = self.log_commits_pickable(oids);
                 let mut menu = vec![
                     MenuEntry::Item(MenuCommand::LogCherryPick, pickable),
                     MenuEntry::Item(MenuCommand::LogSquashCommits, enabled),
+                    MenuEntry::Item(MenuCommand::LogDropCommit, enabled),
                 ];
                 if oids.len() == 2 {
                     menu.extend([

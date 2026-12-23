@@ -127,6 +127,7 @@ impl App {
                 max_scroll_x: None,
                 line_widths: ((winc_editor::DocumentId(0), 0, 0, 0), Default::default()),
                 ruler_cache: None,
+                word_cache: std::collections::HashMap::new(),
                 highlight_pending: false,
                 brace_cache: std::collections::HashMap::new(),
             },
@@ -174,6 +175,7 @@ impl App {
                 name_input: None,
                 global: GlobalSearch::default(),
                 outline: OutlineState::default(),
+                open_editors: Default::default(),
             },
             scroll: crate::app::scroll::ScrollState {
                 bars: Scrollbars::default(),

@@ -105,8 +105,11 @@ impl App {
                 MenuCommand::LogCherryPick if self.log_commits_pickable(&oids) => {
                     self.cherry_pick_commits(oids)
                 }
-                MenuCommand::LogSquashCommits if self.log_commits_squashable(&oids) => {
+                MenuCommand::LogSquashCommits if self.log_commits_rewritable(&oids) => {
                     self.start_squash_commits(oids)
+                }
+                MenuCommand::LogDropCommit if self.log_commits_rewritable(&oids) => {
+                    self.start_drop_commits(oids)
                 }
                 MenuCommand::LogCompareCommits => self.compare_log_commits(&oids),
                 _ => {}
@@ -313,7 +316,7 @@ impl App {
                 MenuCommand::SaveProjectAs | MenuCommand::SaveProject => self.ask_save_project(),
                 MenuCommand::ChangeProjectIcon => self.pick(Pick::ProjectIcon),
                 MenuCommand::ResetProjectIcon => self.reset_project_icon(),
-                MenuCommand::OpenProject => self.pick(Pick::OpenProject),
+                MenuCommand::OpenProject => self.choose_remote_or_pick(Pick::OpenProject),
                 MenuCommand::OpenGroup(i) => self.open_group(i),
                 MenuCommand::GroupFolder(i, j) => self.open_group_folder(i, j),
                 MenuCommand::OpenWslFolder(i) => {
@@ -516,8 +519,8 @@ impl App {
             MenuTarget::DefaultShell => match command {
                 MenuCommand::DefaultShell(None) => self.set_terminal_shell(None),
                 MenuCommand::DefaultShell(Some(i)) => {
-                    if let Some(shell) = self.terminal.shells.get(i) {
-                        self.set_terminal_shell(Some(shell.command.clone()));
+                    if let Some(shell) = self.local_shells().into_iter().nth(i) {
+                        self.set_terminal_shell(Some(shell.command));
                     }
                 }
                 MenuCommand::DefaultShellCustom => {
@@ -800,7 +803,7 @@ impl App {
             },
             MenuTarget::NewTabContext => match command {
                 MenuCommand::NewUntitled => self.new_file(),
-                MenuCommand::OpenFile => self.pick(crate::app::Pick::Open),
+                MenuCommand::OpenFile => self.choose_remote_or_pick(crate::app::Pick::Open),
                 MenuCommand::OpenFolder => self.choose_folder_to_open(),
                 MenuCommand::NewEditorTerminal => self.new_editor_terminal(None),
                 MenuCommand::OpenRecentFile(i) => {
@@ -826,11 +829,17 @@ impl App {
                 MenuCommand::NewSshTerminal => self.open_terminal_host_picker(),
                 _ => {}
             },
-            MenuTarget::TreeTools => {
-                if let Some(tool) = tree_tool_of(command) {
-                    self.run_tree_tool(tool);
+            MenuTarget::TreeTools => match command {
+                MenuCommand::ToggleOpenEditors => self.toggle_open_editors_visible(),
+                MenuCommand::ToggleOutlineSection => {
+                    self.settings_toggle(winc_layout::Setting::Outline);
                 }
-            }
+                _ => {
+                    if let Some(tool) = tree_tool_of(command) {
+                        self.run_tree_tool(tool);
+                    }
+                }
+            },
             // 目录菜单的文件直接打开（`PopupRow::Entry`），片段与插件按钮菜单的命令在开头处理。
             MenuTarget::Folder | MenuTarget::Snippet(_) | MenuTarget::PluginOverflow => {}
         }
@@ -927,6 +936,8 @@ impl App {
                 }
             }
             MenuCommand::CommitCheck(on) => self.stage_paths(&[target], on),
+            MenuCommand::GitAddFile => self.stage_paths(&[target], true),
+            MenuCommand::GitCommitFile => self.commit_file(&target),
             MenuCommand::GitRollbackFile => self.confirm_commit_rollback(vec![target]),
             MenuCommand::NewFile | MenuCommand::NewFolder => {
                 // 右键时已选中了那一行（空白处则取消选中），新建的位置由选中的行决定。
@@ -1102,6 +1113,11 @@ impl App {
             MenuCommand::Save => self.save_tab(id, false),
             MenuCommand::SaveAs => self.pick(Pick::SaveAs(id)),
             MenuCommand::Rename => self.open_tab_rename(id),
+            MenuCommand::CompareFiles => {
+                if let [left, right] = targets.as_slice() {
+                    self.compare_with_tab(*left, docs[*right].id);
+                }
+            }
             MenuCommand::CompareWithActive => self.compare_with_active(id),
             MenuCommand::CompareWithTab(i) => self.compare_with_tab(i, id),
             MenuCommand::FileHistory => {
@@ -1122,6 +1138,16 @@ impl App {
             MenuCommand::CommitCheck(on) => {
                 if let Some(path) = path {
                     self.stage_paths(&[path], on);
+                }
+            }
+            MenuCommand::GitAddFile => {
+                if let Some(path) = path {
+                    self.stage_paths(&[path], true);
+                }
+            }
+            MenuCommand::GitCommitFile => {
+                if let Some(path) = path {
+                    self.commit_file(&path);
                 }
             }
             MenuCommand::GitRollbackFile => {

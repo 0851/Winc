@@ -149,7 +149,17 @@ fn draw_actions(
         return;
     }
     let p = &*app.palette;
-    let (ahead, behind) = (app.git.status.as_ref()).map_or((0, 0), |s| (s.ahead, s.behind));
+    let (ahead, behind) = if app.picker_lists_locations() && app.git.repositories.len() >= 2 {
+        app.git.repositories.iter().fold((0u32, 0u32), |(a, b), r| {
+            let state = app.place_state(r);
+            (
+                a.saturating_add(state.ahead),
+                b.saturating_add(state.behind),
+            )
+        })
+    } else {
+        (app.git.status.as_ref()).map_or((0, 0), |s| (s.ahead, s.behind))
+    };
     let size = app.fonts.ui_small;
     for (i, part) in GIT_PICKER_ACTION_LIST.into_iter().enumerate() {
         let y = area.y + GIT_PICKER_ACTIONS_TOP + i as f32 * PICKER_ROW;
@@ -557,9 +567,23 @@ fn draw_place_row(
     place: &Place,
     hits: &mut Vec<(Rect, PickerPart)>,
 ) {
-    let (check, text) = line.columns(place.depth);
+    let (check, mut text) = line.columns(place.depth);
     if place.current {
         line.draw_check(frame, check);
+    }
+    if place.depth == 0
+        && app.git.repositories.len() >= 2
+        && let Some(repo_index) = app.git.repositories.iter().position(|r| r == &place.path)
+    {
+        let dot_size = 7.0;
+        let dot = Rect::new(
+            text,
+            (line.row.y + (line.row.h - dot_size) / 2.0).round(),
+            dot_size,
+            dot_size,
+        );
+        frame.rect_clipped(dot, 2.0, app.palette.git_lane(repo_index as u8), line.clip);
+        text += dot_size + 6.0;
     }
     let mut right = line.right();
     let more = (place.worktree.is_some() || !place.missing)

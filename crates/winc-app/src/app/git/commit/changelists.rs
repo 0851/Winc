@@ -629,6 +629,7 @@ mod tests {
             unstaged,
             from: None,
             is_dir: false,
+            is_submodule: false,
         }
     }
 

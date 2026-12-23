@@ -1258,14 +1258,8 @@ impl App {
         self.git_rediscover();
         self.restart_exited_watcher();
         self.check_user_snippets();
-        // `.git` 在监视范围内时分支、储藏的变化已由监视报告，只补查一次工作区状态；否则（打开的
-        // 是仓库中的子目录、工作树或子模块，或没有监视）连同分支、储藏一起重读。
-        if self.git_watched() {
-            self.git.others_wanted = true;
-            self.git_refresh_status();
-        } else {
-            self.git_refresh();
-        }
+        // `.git` 在可靠监视范围内时，获焦期间的变化已由监视实时报告，只补查未被监视的仓库。
+        self.git_recheck_unwatched();
         let live = self
             .disk
             .watcher

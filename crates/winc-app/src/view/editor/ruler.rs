@@ -199,6 +199,42 @@ fn occurrence_lines(app: &mut App, index: usize) -> Option<Arc<[usize]>> {
     lines
 }
 
+/// 光标所在的词是否在文件中不止出现一次的缓存：键为（文档、版本号、词）。
+pub(crate) type WordCache = ((winc_editor::DocumentId, u64, Vec<char>), bool);
+
+/// 返回标签 `index` 中要在屏幕上标注的出现。`segments` 是屏幕上的行。
+///
+/// 屏幕上只有光标所在的词本身时查找整个文件，别处也出现就标注，标注因此不随滚动出现或消失。
+/// 结果按窗格缓存，文件超过 [`RULER_SCAN_MAX`] 时只查找屏幕上的行。
+pub(super) fn screen_occurrences(
+    app: &mut App,
+    index: usize,
+    segments: &[Range<usize>],
+) -> Option<Occurrences> {
+    let doc = &app.editor.documents[index];
+    let text = doc.text();
+    let occurrences = Occurrences::of(doc)?;
+    if occurrences.count(text, segments) >= 2 {
+        return Some(occurrences);
+    }
+    // 选区本身不标注，屏幕上没有其他出现时无需再找。
+    if occurrences.skip.is_some() || text.rope()?.len_bytes() > RULER_SCAN_MAX {
+        return None;
+    }
+    let pane = app.editor.panes.focused;
+    let key = (doc.id, doc.revision, occurrences.needle.clone());
+    let repeated = match app.caches.word_cache.get(&pane) {
+        Some((cached, repeated)) if *cached == key => *repeated,
+        _ => {
+            let all = 0..text.line_count();
+            let repeated = occurrences.count(text, std::slice::from_ref(&all)) >= 2;
+            app.caches.word_cache.insert(pane, (key, repeated));
+            repeated
+        }
+    };
+    repeated.then_some(occurrences)
+}
+
 /// 光标所在的词（或选中的一小段文字）在屏幕上其他出现位置的查找条件；这些位置铺一层淡底色，
 /// 便于辨认同一标识符的使用位置。
 ///
@@ -308,8 +344,8 @@ impl Occurrences {
         line_occurrences(chars, &self.needle, self.whole_word)
     }
 
-    /// 返回 `segments` 所指的屏幕行范围内的出现次数；计数到 2 即停止，因此结果最大为 2。
-    pub(super) fn count(&self, text: &impl Lines, segments: &[Range<usize>]) -> usize {
+    /// 返回 `segments` 所指的行范围内的出现次数。计数到 2 即停止，因此结果最大为 2。
+    fn count(&self, text: &impl Lines, segments: &[Range<usize>]) -> usize {
         let mut count = 0;
         let mut chars = Vec::new();
         let needle: String = self.needle.iter().collect();

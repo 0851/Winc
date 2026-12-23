@@ -211,6 +211,9 @@ impl Deploy {
                 &words,
             ));
         }
+        if let Some(distro) = target.distro() {
+            return Ok(super::wsl::deploy_command(distro, &words));
+        }
         let (program, values) = words.split_at(3);
         let mut command = ssh(target, options);
         command.args(PROBE).args(program);

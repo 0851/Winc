@@ -67,10 +67,17 @@ pub fn disconnect_all() {
 
 /// 是否有到 `target` 的可用连接：已登记，且没有中断。
 pub fn is_connected(target: &Target) -> bool {
+    connection_to(target).is_some()
+}
+
+/// 返回到 `target` 的可用连接的弱引用，没有时返回 `None`。重新连接后得到的是另一个连接，记下的
+/// 主机信息可以据此判断是否过期。
+pub fn connection_to(target: &Target) -> Option<std::sync::Weak<Connection>> {
     let connections = CONNECTIONS.lock().unwrap_or_else(PoisonError::into_inner);
     (connections.as_ref())
         .and_then(|all| all.get(target))
-        .is_some_and(|connection| !connection.link.closed())
+        .filter(|connection| !connection.link.closed())
+        .map(Arc::downgrade)
 }
 
 /// 是否到 `target` 的连接上有请求在等待，而对端已有 20 秒没有任何动静：网络多半已经

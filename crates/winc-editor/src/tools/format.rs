@@ -956,7 +956,7 @@ impl Formatter {
             None if remote => {
                 let mut command = std::process::Command::new(program);
                 command.current_dir(cwd);
-                command.envs(crate::remote_env::tool_env(cwd, true));
+                command.envs(crate::remote_env::tool_env(cwd));
                 command
             }
             None => {

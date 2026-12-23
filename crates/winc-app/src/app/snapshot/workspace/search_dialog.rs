@@ -297,3 +297,34 @@ fn open_files_scope_refreshes_on_reopen_only_when_documents_change() {
 
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+/// 侧栏的目录和「仅搜索打开的文件」开关决定对话框的搜索范围，即使查询文字未变。
+#[test]
+fn search_dialog_tracks_the_sidebar_directory_and_open_files_scope() {
+    let dir = search_folder("panel-open-files");
+    std::fs::create_dir(dir.join("other")).unwrap();
+    for name in ["src/open.txt", "src/closed.txt", "other/open.txt"] {
+        std::fs::write(dir.join(name), format!("needle {name}")).unwrap();
+    }
+    let mut app = app_with(&dir, false);
+    app.open_path(&dir.join("src/open.txt"));
+    app.open_path(&dir.join("other/open.txt"));
+    app.panels.global.query.set_text("needle");
+
+    let mut search = |folder: &str, open_only| {
+        app.panels.global.include.set_text(folder);
+        app.panels.global.open_only = open_only;
+        app.open_search_dialog_from_panel();
+        app.search_dialog.engine.wait();
+        app.poll_search_dialog(Instant::now());
+        let lines = app.collect_engine_lines(&app.search_dialog.engine);
+        app.close_search_dialog();
+        lines
+    };
+    assert_eq!(search("./src", false).lines().count(), 2);
+    assert_eq!(search("./other", false), "needle other/open.txt");
+    assert_eq!(search("./src", true), "needle src/open.txt");
+    assert_eq!(search("./src", false).lines().count(), 2);
+
+    std::fs::remove_dir_all(dir).unwrap();
+}

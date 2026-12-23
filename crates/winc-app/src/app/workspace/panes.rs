@@ -430,6 +430,9 @@ impl App {
         self.caches
             .brace_cache
             .retain(|pane, _| alive.contains(pane));
+        self.caches
+            .word_cache
+            .retain(|pane, _| alive.contains(pane));
     }
 
     pub(in crate::app) fn showing_background_pane(&self) -> bool {

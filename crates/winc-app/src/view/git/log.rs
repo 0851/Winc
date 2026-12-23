@@ -944,10 +944,19 @@ fn draw_list(
                     | LogTarget::RefsMore(r)
             ) if r == i
         );
+        let merged_into_head = view
+            .unmerged
+            .as_ref()
+            .is_some_and(|set| !set.contains(&commit.oid));
+        let merged_fill = merged_into_head.then(|| p.text.alpha(0.055));
+        if let Some(color) = merged_fill {
+            frame.rect_clipped(row, 0.0, color, list);
+        }
         let fill = row_color(p, selected, focused, hovered);
         if let Some(color) = fill {
             frame.rect_clipped(band, row_radii(i, selected, is_selected), color, list);
         }
+        let fill = fill.or(merged_fill);
 
         if let Some(root) = commit.repository.as_deref() {
             let color = p.git_lane(app.log_repository_color(root));
@@ -985,7 +994,11 @@ fn draw_list(
         let full = frame.measure(Font::ui(app.fonts.ui), &commit.subject);
         let refs = badges(p, commit, compact_remote);
         let merge = commit.parents.len() > 1;
-        let color = if merge { p.text_muted } else { p.text };
+        let color = if merge || (merged_into_head && !selected) {
+            p.text_muted
+        } else {
+            p.text
+        };
 
         let (fitted, badges_x, end, row_end) = if refs_col {
             let col_pad = 8.0;

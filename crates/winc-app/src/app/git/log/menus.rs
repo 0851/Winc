@@ -213,20 +213,18 @@ impl App {
         Some(oids)
     }
 
-    /// 选中的提交 `oids` 能否压缩：它们在日志里连成一段（`⌘` 单击选中的不相连的几个提交不能），
-    /// 没有别的 Git 操作在进行，日志与提交视图是同一个仓库，而且都在当前分支上。是否在当前
-    /// 分支上连续，读出变基范围时再查（见 [`App::start_squash_commits`]）。
-    pub(in crate::app) fn log_commits_squashable(&self, oids: &[String]) -> bool {
+    /// 选中的提交 `oids` 能否改写（压缩或批量删除）：没有别的 Git 操作在进行，日志与提交视图是
+    /// 同一个仓库，而且都在当前分支上（支持 `Shift` 连续多选和 `⌘` 间隔多选）。
+    pub(in crate::app) fn log_commits_rewritable(&self, oids: &[String]) -> bool {
         let Some(view) = self.log_view() else {
             return false;
         };
         let actions = self.log_commit_actions(oids.first().map_or("", String::as_str), true);
         let same = self.active_log_root() == self.git.root.as_deref();
-        let contiguous = view.marked.is_empty();
         let on_head = oids
             .iter()
             .all(|oid| view.commit_row(oid).is_some() && view.on_head(oid) != Some(false));
-        actions.enabled && same && contiguous && on_head
+        actions.enabled && same && on_head
     }
 
     /// 选中的提交 `oids` 能否一起拣选到当前分支：没有别的 Git 操作在进行，日志与提交视图是同一个
@@ -540,7 +538,7 @@ impl App {
                 t!("git-remote-remove-confirm-detail").to_owned(),
                 t!("git-remote-remove-confirm-button"),
             ),
-            LogConfirmed::DropCommit(plan) => super::super::rewrite::drop_prompt(plan),
+            LogConfirmed::DropCommit(plan, oids) => super::super::rewrite::drop_prompt(plan, oids),
             // 删除储藏、分支的确认在分支菜单中进行，不经过这里。
             LogConfirmed::DropStash(_)
             | LogConfirmed::DropStashes(_)
@@ -626,7 +624,7 @@ impl App {
             }
             LogConfirmed::DeleteTag(name, target) => self.delete_tag(name, target),
             LogConfirmed::RemoveRemote(name) => self.remove_remote(name),
-            LogConfirmed::DropCommit(plan) => self.drop_commit(*plan),
+            LogConfirmed::DropCommit(plan, oids) => self.drop_commit(*plan, oids),
         }
     }
 }

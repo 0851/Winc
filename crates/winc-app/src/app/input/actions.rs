@@ -150,12 +150,12 @@ impl App {
             NewFileInRoot => self.start_new_file_in_root(),
             NewWindow => self.new_window(None),
             ReloadFromDisk => self.reload_from_disk(),
-            OpenFile => self.pick(Pick::Open),
+            OpenFile => self.choose_remote_or_pick(Pick::Open),
             OpenFolder => self.choose_folder_to_open(),
             OpenWslFolder => self.open_wsl_folder(),
             AddFolder => self.ask_add_folder(),
             SaveProjectAs => self.ask_save_project(),
-            OpenProject => self.pick(Pick::OpenProject),
+            OpenProject => self.choose_remote_or_pick(Pick::OpenProject),
             RemoteConnect => self.open_remote_picker(),
             RemoteDisconnect => self.remote_disconnect(),
             RemoteForwardPort => self.open_forward_port_dialog(),
@@ -381,6 +381,7 @@ impl App {
             InsertLineBelow => editing(self, Command::OpenLine { below: true }),
             InsertLineAbove => editing(self, Command::OpenLine { below: false }),
             ScrollToCenter => self.recenter_caret(),
+            ScrollLineUp | ScrollLineDown => return self.scroll_one_line(action == ScrollLineDown),
             IndentLines => editing(self, Command::IndentLines),
             OutdentLines => editing(self, Command::Outdent),
             MoveLinesUp => editing(self, Command::MoveLines { down: false }),
@@ -848,6 +849,9 @@ impl App {
                 .collect()
         } else if self.focus == Focus::CommitList {
             self.commit_selection()
+        } else if self.focus == Focus::Tree {
+            let workspace = self.editor.workspace.as_ref();
+            workspace.map(|w| w.selection()).unwrap_or_default()
         } else {
             self.shortcut_target().into_iter().collect()
         };
@@ -1165,7 +1169,8 @@ impl App {
     /// 打开文件树中选中的条目：目录切换展开状态，文件在编辑区打开，选中了多项时打开其中的
     /// 各个文件。
     ///
-    /// `keep_focus` 为真时焦点保留在文件树，便于继续用方向键选择下一项。
+    /// `keep_focus` 为真时焦点保留在文件树，便于继续用方向键选择下一项；启用预览标签时在
+    /// 预览标签中打开。
     fn open_selected(&mut self, keep_focus: bool) {
         let Some(ws) = &self.editor.workspace else {
             return;
@@ -1184,7 +1189,11 @@ impl App {
         }
         let path = entry.path.clone();
         self.editor.choose_spelling(&path);
-        self.open_path(&path);
+        if keep_focus && self.preview_on_click() {
+            self.preview_path(&path);
+        } else {
+            self.open_path(&path);
+        }
         // 预览后焦点留在文件树；文件树没有显示时（从命令面板执行）焦点留在打开的编辑区。
         if keep_focus
             && self.panels.sidebar.visible

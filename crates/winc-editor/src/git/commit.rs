@@ -2,7 +2,8 @@
 //!
 //! [`Git::unstage`]、[`Git::stage_content`] 改写暂存区，[`Git::commit`] 提交暂存区的内容，
 //! [`Git::rollback`] 把文件恢复为 `HEAD` 中的版本，[`Git::discard_unstaged`] 把工作区恢复为暂存区
-//! 中的版本。路径过多时各命令分批运行（[`path_batches`]）。
+//! 中的版本，[`Git::update_submodules`] 把子模块工作区更新为暂存区记录的提交。路径过多时各命令
+//! 分批运行（[`path_batches`]）。
 
 use super::*;
 
@@ -36,6 +37,9 @@ impl Git {
         paths: &[PathBuf],
     ) -> Result<(), String> {
         self.require_trust(root)?;
+        if paths.is_empty() {
+            return Ok(());
+        }
         let source = source.map(|rev| format!("--source={rev}"));
         for batch in path_batches(root, paths) {
             let mut command = self.command(root);
@@ -80,6 +84,31 @@ impl Git {
                 command.args(restore).args(batch);
                 self.run(&mut command, STATUS_TIMEOUT, &cancel)?;
             }
+        }
+        Ok(())
+    }
+
+    /// 把子模块 `paths` 的工作区更新为父仓库暂存区记录的 gitlink 提交
+    /// （`git submodule update --checkout -- <路径>`）。
+    ///
+    /// 只改动子模块的工作区，不修改父仓库的暂存区；固定使用检出方式，不受
+    /// `submodule.<name>.update` 配置影响。子模块中有会被覆盖的本地修改时 `git` 失败。
+    ///
+    /// # Errors
+    ///
+    /// 仓库不受信任、`git` 报错时返回它的说明。
+    pub fn update_submodules(&self, root: &Path, paths: &[PathBuf]) -> Result<(), String> {
+        self.require_trust(root)?;
+        if paths.is_empty() {
+            return Ok(());
+        }
+        let cancel = Cancel::default();
+        for batch in path_batches(root, paths) {
+            let mut command = self.command(root);
+            command
+                .args(["submodule", "update", "--checkout", "--"])
+                .args(batch);
+            self.run(&mut command, OPERATION_TIMEOUT, &cancel)?;
         }
         Ok(())
     }

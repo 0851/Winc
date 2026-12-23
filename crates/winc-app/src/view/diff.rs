@@ -41,7 +41,7 @@ use crate::app::vim::CaretShape;
 use crate::app::{DIFF_TEXT_PAD, DiffParts, DiffTarget, Focus, HunkKind};
 use crate::icons::Direction;
 pub(in crate::view) use ribbon::draw_ribbon;
-use winc_layout::{DIFF_LANES, Ruler, editor_content_height};
+use winc_layout::{DIFF_LANES, DIFF_RULER_MIN, Ruler, editor_content_height};
 
 /// 中间一栏勾选框的边长（逻辑像素）；「»」按钮的图标尺寸相同，左右成对。
 const DIFF_BUTTON: f32 = 13.0;
@@ -196,6 +196,11 @@ pub(super) fn draw_diff(app: &mut App, frame: &mut Frame<'_>, index: usize) {
     // 绘制时需要推进两侧的着色状态，同时读取 `app` 的字体和配色：先从文档中取出差异，绘制后恢复。
     // 逐行追溯要读差异两侧的文字和开关，在取出差异之前更新。
     app.update_diff_blame(index);
+    let doc_id = app.editor.documents[index].id;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64);
+    let line_blame = app.diff_inline_blame(doc_id, now);
     let Some(mut view) = app.editor.documents[index].diff.take() else {
         return;
     };
@@ -217,7 +222,8 @@ pub(super) fn draw_diff(app: &mut App, frame: &mut Frame<'_>, index: usize) {
         ],
         x: doc.scroll_x,
     };
-    let edit = edit_state(app, &view, scroll, parts.body.h);
+    let mut edit = edit_state(app, &view, scroll, parts.body.h);
+    edit.inline_blame = line_blame;
     let mut hits = Vec::new();
     // 展开或折叠的过渡：滚动位置改变、该段已不处于展开状态时不再绘制过渡。
     let shift = (app.motion.diff_fold.as_ref())
@@ -267,6 +273,8 @@ struct EditState {
     modal: Option<(usize, (usize, usize), CaretShape)>,
     /// 查找的一侧及该侧文字在查找文本中的起点。
     searched: Option<(usize, usize)>,
+    /// 当前焦点侧光标行的行尾追溯标注：`(所在侧, 行号, 标注文字)`。
+    inline_blame: Option<(usize, usize, String)>,
 }
 
 /// 读取右侧对应文档的光标和选区；多光标只取右侧文档第 `lines` 行（左闭右开）内的部分。
@@ -338,6 +346,7 @@ fn edit_state(app: &App, view: &DiffView, scroll: Scroll, height: f32) -> EditSt
         read_caret,
         modal,
         searched: snapshot.map(|side| (side, 0)),
+        inline_blame: None,
     }
 }
 
@@ -994,6 +1003,36 @@ fn draw_body(
         if last && view.collapsed_code_fold(side, line).is_some() {
             let x = axis.x(row_x.end() + text::SUB);
             code_fold::draw_ellipsis(app, frame, (side, line), (x, y), pane.text, hits);
+        } else if last
+            && let Some((blame_side, blame_line, text)) = &edit.inline_blame
+            && *blame_side == side
+            && *blame_line == line
+        {
+            let x = axis.x(row_x.end() + 4 * text::SUB);
+            let has_scrollbar = pane.text.right() >= parts.body.right() - 1.0;
+            let right = pane.text.right()
+                - if has_scrollbar {
+                    SCROLLBAR_HIT + 4.0
+                } else {
+                    4.0
+                };
+            let clip = Rect::new(
+                pane.text.x,
+                pane.text.y,
+                (right - pane.text.x).max(0.0),
+                pane.text.h,
+            );
+            if let Some(hit) = super::editor::draw_inline_blame_tail(
+                app,
+                frame,
+                clip,
+                (x, y),
+                baseline,
+                line,
+                text,
+            ) {
+                app.hits.inline_blame = Some(hit);
+            }
         }
 
         // 光标处字符的位置与宽度；行尾与空行上的光标占一格。
@@ -1250,7 +1289,7 @@ pub(super) fn mark_hunk(
             continue;
         }
         let rows = (base + span.start).floor() as usize..(base + span.end).ceil() as usize;
-        ruler.mark(frame, DIFF_LANES[side], rows, colors[side]);
+        ruler.mark_min(frame, DIFF_LANES[side], rows, DIFF_RULER_MIN, colors[side]);
     }
 }
 

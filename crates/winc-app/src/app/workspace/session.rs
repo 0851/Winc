@@ -376,9 +376,17 @@ impl App {
         let session = self.state.session_for(&root).cloned();
         self.restore_group(session.as_ref());
         self.add_idea_modules(&root);
-        if let Some(session) = session.as_ref() {
-            self.restore_lsp_origins(&session.lsp_origins);
-        }
+        self.restore_session_extras(session.as_ref());
+    }
+
+    /// 恢复会话里的附加状态：LSP 来源映射、工作区最近文件与「已打开的编辑器」面板开关。
+    fn restore_session_extras(&mut self, session: Option<&winc_config::Session>) {
+        let Some(session) = session else {
+            return;
+        };
+        self.restore_lsp_origins(&session.lsp_origins);
+        self.restore_recent_files(&session.recent_files);
+        self.panels.open_editors.visible = session.open_editors;
     }
 
     /// 是否正在后台读取备份、还没有恢复打开的目录的标签；这时编辑区显示正在恢复。
@@ -408,9 +416,7 @@ impl App {
         let restored = restore_prepared(&mut self.editor, session.as_ref(), prepared, plugins);
         self.reveal_restored();
         self.adopt_restored(restored);
-        if let Some(session) = session.as_ref() {
-            self.restore_lsp_origins(&session.lsp_origins);
-        }
+        self.restore_session_extras(session.as_ref());
         if session
             .as_ref()
             .is_some_and(|session| session.sidebar_hidden)
@@ -530,6 +536,7 @@ impl App {
         self.panels.tree.motion = None;
         self.panels.tree.scroll = 0.0;
         self.panels.tree.scroll_x = 0.0;
+        self.history.files.clear();
         self.history.closed.clear();
         self.jumps.navigation.clear();
         // 旧目录的标签都已关闭时立即解除本窗口对旧目录语言服务器的占用，不再等到空闲超时。
@@ -570,30 +577,57 @@ impl App {
     /// 目录 `folder` 开在另一个窗口里时请应用层切到该窗口，返回是否存在已打开 `folder` 的窗口。
     ///
     /// Wayland 上应用不能自行切换窗口：凭本窗口（用户正在操作的窗口）申请的激活令牌切换，令牌
-    /// 发来后再请求（见 `App::activation_token_done`）。合成器不一定照办，可能只把该窗口标记为
+    /// 发来后再请求（见 `App::request_focus`）。合成器不一定照办，可能只把该窗口标记为
     /// 需要注意，因此同时在本窗口说明目录已开在另一个窗口中。
     pub(in crate::app) fn focus_window_with(&mut self, folder: &Path) -> bool {
         let Some(key) = self.link.shared.window_with(folder, self.link.key) else {
             return false;
         };
         #[cfg(all(unix, not(target_os = "macos")))]
-        if let Some(window) = (self.window.handle.clone()).filter(|w| crate::wayland::is_wayland(w))
+        if self
+            .window
+            .handle
+            .as_ref()
+            .is_some_and(|w| crate::wayland::is_wayland(w))
         {
-            use winit::platform::startup_notify::WindowExtStartupNotify;
             let name = winc_editor::display_name(folder);
             self.flash(winc_i18n::t!(
                 "workspace-folder-open-elsewhere",
                 name = name
             ));
+        }
+        self.request_focus(key);
+        true
+    }
+
+    /// 请求切到编号为 `key` 的窗口；当前窗口已持有焦点时不重复激活。
+    pub(crate) fn request_focus(&mut self, key: crate::winc::WindowKey) {
+        if self.link.key == Some(key)
+            && !self.window.hidden
+            && self.window.handle.as_ref().is_some_and(|w| w.has_focus())
+        {
+            #[cfg(all(unix, not(target_os = "macos")))]
+            {
+                self.opening.handoff = None;
+            }
+            return;
+        }
+        #[cfg(all(unix, not(target_os = "macos")))]
+        if let Some(window) = self
+            .window
+            .handle
+            .as_ref()
+            .filter(|w| crate::wayland::is_wayland(w))
+        {
+            use winit::platform::startup_notify::WindowExtStartupNotify;
             if let Ok(serial) = window.request_activation_token() {
                 self.opening.handoff = Some((serial, key));
-                return true;
+                return;
             }
         }
         self.link
             .shared
             .request(crate::winc::Request::Focus(key, None));
-        true
     }
 
     /// 合成器发来了编号为 `serial` 的激活令牌 `token`：是为切换窗口申请的，就凭它切过去。
@@ -741,6 +775,7 @@ impl App {
         }
         let sidebar_hidden = !self.panels.sidebar.visible;
         let outline_open = self.panels.outline.open;
+        let open_editors = self.panels.open_editors.visible;
         let outline_height = self.panels.outline.height;
         let locked = (self.editor.documents.iter()).filter(|doc| doc.is_locked());
         let readonly = locked.filter_map(|doc| doc.path.clone()).collect();
@@ -768,6 +803,16 @@ impl App {
         let earlier = self.state.session_for(&folder).and_then(|s| s.window);
         let window = self.window_frame_now().or(earlier);
         let lsp_origins = self.lsp.session_origins(&self.editor);
+        let recent_files = if self.records_recent_files() {
+            self.history
+                .files
+                .iter()
+                .filter(|path| self.folder_root(path).is_some())
+                .cloned()
+                .collect()
+        } else {
+            Vec::new()
+        };
         self.update_state(move |state| {
             places::record(state, &places);
             state.remember_files(&files);
@@ -804,6 +849,7 @@ impl App {
                 readonly_all,
                 sidebar_hidden,
                 outline_open,
+                open_editors,
                 outline_height,
                 window,
                 panes,
@@ -811,6 +857,7 @@ impl App {
                 aux,
                 page_tabs,
                 lsp_origins,
+                recent_files,
             });
         });
     }
@@ -1037,8 +1084,8 @@ impl App {
         match action {
             StartAction::Settings => self.open_settings(),
             StartAction::NewFile => self.new_file(),
-            StartAction::Open => self.pick(Pick::Open),
-            StartAction::OpenFolder => self.pick(Pick::OpenFolder),
+            StartAction::Open => self.choose_remote_or_pick(Pick::Open),
+            StartAction::OpenFolder => self.choose_folder_to_open(),
             StartAction::CloneRepository => self.open_clone_dialog(),
             StartAction::Remote => self.open_remote_picker(),
             StartAction::Language | StartAction::Theme => {

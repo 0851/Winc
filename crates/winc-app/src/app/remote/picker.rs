@@ -55,8 +55,8 @@ enum Purpose {
     Open,
     /// 把远端的目录加入项目（见 [`App::browse_remote_to_add`]）。
     Add,
-    /// 选本机的目录或文件，交给面板种类 `Pick` 原来的流程（见 [`App::browse_local_folders`]）。
-    #[cfg_attr(not(all(unix, not(target_os = "macos"))), allow(dead_code))]
+    /// 选本机或远端的目录或文件，交给面板种类 `Pick` 原来的流程（见 [`App::browse_local_folders`]
+    /// 与 [`App::browse_remote_to_pick`]）。
     Pick(Pick),
     /// 选主机，在其上新建终端：只有主机阶段（见 [`App::open_terminal_host_picker`]）。
     Terminal,
@@ -297,9 +297,7 @@ fn entries(target: Option<&Target>, dir: &str) -> Result<Entries, String> {
         let link = entry.kind.is_symlink();
         let names = if entry.kind.is_dir() || link && winc_backend::fs::is_dir(entry.path()) {
             &mut found.folders
-        } else if (target.is_none() || opens_on_host(Path::new(&entry.name)))
-            && (entry.kind.is_file() || link && winc_backend::fs::is_file(entry.path()))
-        {
+        } else if entry.kind.is_file() || link && winc_backend::fs::is_file(entry.path()) {
             &mut found.files
         } else {
             continue;
@@ -357,6 +355,30 @@ impl App {
         });
         let dir = recent.unwrap_or_else(|| home.clone());
         self.browse_host(target, home, dir, Purpose::Open);
+    }
+
+    /// 打开着主机 `target` 上的目录时选文件或项目打开：从 `dir` 开始浏览，选定后交给 `kind` 的流程。
+    pub(in crate::app) fn browse_remote_to_pick(
+        &mut self,
+        target: Target,
+        dir: String,
+        kind: Pick,
+    ) {
+        let home = self
+            .remote
+            .visited
+            .get(&target)
+            .map(|(known, _)| known.clone())
+            .unwrap_or_default();
+        let dir = if dir.is_empty() { "/".to_owned() } else { dir };
+        self.show_remote_picker(
+            Stage::Browse {
+                target: Some(target),
+                home,
+                dir,
+            },
+            Purpose::Pick(kind),
+        );
     }
 
     /// 打开着主机 `target` 上的目录时选别的目录打开：从 `dir`（通常是打开着的目录的上级）开始
@@ -585,16 +607,27 @@ impl App {
             listed.insert(at, target.as_str().to_owned());
             kept.push(target.as_str().to_owned());
         }
-        for host in super::hosts() {
-            kept.push(host.to_owned());
-            if !listed.iter().any(|known| known == host) {
-                listed.push(host.to_owned());
+        // WSL 的发行版在配置里的主机之前。
+        let distros = crate::system::wsl_distributions().iter();
+        let distros = distros.filter_map(|distro| Some(Target::wsl(distro)?.as_str().to_owned()));
+        for host in distros.chain(super::hosts().iter().map(|host| host.to_string())) {
+            if !listed.contains(&host) {
+                listed.push(host.clone());
             }
+            kept.push(host);
         }
         for host in &listed {
-            let Some(target) = Target::new(host).filter(|_| fits(host)) else {
+            let Some(target) = Target::new(host) else {
                 continue;
             };
+            let distro = target.distro();
+            let title = distro.map_or_else(
+                || host.clone(),
+                |distro| t!("workspace-remote-wsl-connected", distro = distro),
+            );
+            if !fits(host) && !fits(&title) {
+                continue;
+            }
             // 只标出已连接的主机；选中一行后可用的按键写在行尾，不在每一行重复说明。
             let detail = if winc_backend::remote::is_connected(&target) {
                 t!("workspace-picker-remote-connected")
@@ -602,11 +635,11 @@ impl App {
                 ""
             };
             rows.push(Row {
-                title: host.clone(),
+                title,
                 detail: detail.to_owned(),
                 icon: RowIcon::Host,
                 removable: !kept.contains(host),
-                hint: (!target.is_container()).then(|| t!("workspace-picker-remote-hint-edit")),
+                hint: (target.is_ssh()).then(|| t!("workspace-picker-remote-hint-edit")),
                 action: RowAction::Host(target),
             });
         }
@@ -698,10 +731,10 @@ impl App {
         if host.is_none() {
             let mut ssh_hosts: Vec<Target> = winc_backend::remote::connected()
                 .into_iter()
-                .filter(|target| !target.is_container())
+                .filter(Target::is_ssh)
                 .collect();
             for name in super::hosts() {
-                if let Some(target) = Target::new(name).filter(|t| !t.is_container())
+                if let Some(target) = Target::new(name).filter(Target::is_ssh)
                     && !ssh_hosts.contains(&target)
                 {
                     ssh_hosts.push(target);
@@ -804,9 +837,14 @@ impl App {
             };
             rows.extend(folders.map(enter));
             if opening || picks_file {
-                let any = !matches!(purpose, Purpose::Pick(Pick::OpenProject));
-                let files = (matching(&entries.files, typed).into_iter())
-                    .filter(|name| any || winc_config::project_kind(Path::new(name)).is_some());
+                let files =
+                    (matching(&entries.files, typed).into_iter()).filter(|name| match purpose {
+                        Purpose::Open => opens_on_host(Path::new(name)),
+                        Purpose::Pick(Pick::OpenProject) => {
+                            winc_config::project_kind(Path::new(name)).is_some()
+                        }
+                        _ => true,
+                    });
                 for name in files.take(MAX_FILE_ROWS) {
                     // 写出完整名字的文件排在最前：输入或粘贴路径后按 `↩` 打开的就是它。
                     let exact = picks_file && name == typed;
@@ -816,10 +854,15 @@ impl App {
                 }
             }
         }
-        // 打开远端目录时最后一行改从本机选：远端的窗口同样可以打开本机的目录。
-        if opening && target.is_some() && typed.is_empty() {
+        // 打开远端目录或文件时最后一行改从本机选：远端的窗口同样可以打开本机的目录或文件。
+        if (opening || picks_file) && target.is_some() && typed.is_empty() {
             let title = t!("workspace-picker-remote-local");
-            rows.push(row(title, RowIcon::Folder, None, RowAction::Local));
+            let icon = if picks_file {
+                RowIcon::File
+            } else {
+                RowIcon::Folder
+            };
+            rows.push(row(title, icon, None, RowAction::Local));
         }
         rows
     }
@@ -954,8 +997,12 @@ impl App {
             }
             (RowAction::Up, Some((_, dir))) => self.remote_picker_go(parent(&dir)),
             (RowAction::Local, _) => {
+                let local = match purpose {
+                    Purpose::Pick(kind) => kind,
+                    _ => Pick::OpenFolder,
+                };
                 self.close_picker();
-                self.pick(Pick::OpenFolder);
+                self.pick(local);
             }
             (RowAction::Here | RowAction::Enter(_) | RowAction::File(_) | RowAction::Up, None) => {}
         }
@@ -991,11 +1038,11 @@ impl App {
     }
 
     /// 关闭面板，在连接对话框中填上 `target`；`start` 为真时立即开始连接，否则留给用户修改。
-    /// 容器目标直接发起连接，不经过 SSH 主机/端口输入框。
+    /// 容器和 WSL 目标直接发起连接，不经过 SSH 主机/端口输入框。
     fn connect_from_picker(&mut self, target: &Target, start: bool) {
         self.set_dialog_after();
         self.close_picker();
-        if target.is_container() {
+        if !target.is_ssh() {
             let after = self.remote.dialog_after;
             self.remote_open(target.clone(), String::new(), after);
             return;
@@ -1101,7 +1148,7 @@ impl App {
             Stage::Hosts => {
                 let edited = match (key, row.map(|row| &row.action)) {
                     (Key::Named(NamedKey::Tab), Some(RowAction::Host(target)))
-                        if !target.is_container() =>
+                        if target.is_ssh() =>
                     {
                         target.clone()
                     }

@@ -117,7 +117,8 @@ impl App {
                     generation,
                     result,
                     stream,
-                } => self.log_commits_arrived(doc, generation, result, stream),
+                    unmerged,
+                } => self.log_commits_arrived(doc, generation, result, stream, unmerged),
                 Loaded::Pinned {
                     doc,
                     generation,
@@ -368,7 +369,7 @@ impl App {
                         self.sync_log_files_panel();
                         self.reveal_log_files_selected();
                         self.relayout();
-                        self.clamp_scroll();
+                        self.show_first_hunk(index);
                         match line {
                             Some(line) => self.land_diff_line(line),
                             None => self.land_diff_file(),
@@ -400,6 +401,7 @@ impl App {
         generation: u64,
         result: Result<Vec<Commit>, String>,
         stream: Option<RepositoryLog>,
+        unmerged: Option<std::collections::HashSet<String>>,
     ) {
         let Some(view) = self
             .git
@@ -410,6 +412,9 @@ impl App {
             return;
         };
         let arrival = view.finish(generation, result);
+        if matches!(arrival, Arrival::Applied { first: true }) {
+            view.unmerged = unmerged;
+        }
         // 结果已应用且尚未读取完毕时保留流，用于读取下一批；其余情况（作废、读取完毕、出错）移除。
         if let (Arrival::Applied { .. }, false, Some(stream)) = (arrival, view.complete, stream) {
             self.git.log.streams.insert(doc, (generation, stream));

@@ -157,6 +157,8 @@ impl Action {
             InsertLineBelow => "Insert Line Below",
             InsertLineAbove => "Insert Line Above",
             ScrollToCenter => "Scroll to Center",
+            ScrollLineUp => "Scroll Line Up",
+            ScrollLineDown => "Scroll Line Down",
             IndentLines => "Indent Line",
             OutdentLines => "Outdent Line",
             MoveLinesUp => "Move Line Up",

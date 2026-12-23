@@ -104,16 +104,11 @@ impl PreviewCache {
 
 impl App {
     fn inline_blame_preview_location(&self, line: usize) -> Option<(&Path, &str, &BlameFile, u32)> {
-        let doc = self.editor.active()?;
-        if !self.inline_blame_on(doc.id)
-            || self.hits.inline_blame?.1 != line
-            || doc.text().line_of(doc.selection.head) != line
-            || !doc.selection.is_empty()
-            || !doc.extra_selections().is_empty()
-        {
+        let (key, cursor_line) = self.active_inline_blame_key()?;
+        if cursor_line != line || self.hits.inline_blame?.1 != line {
             return None;
         }
-        let entry = self.git.blame.data.get(&BlameKey::Doc(doc.id))?;
+        let entry = self.git.blame.data.get(&key)?;
         let commit = entry
             .blame
             .commits

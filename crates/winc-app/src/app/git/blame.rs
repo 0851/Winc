@@ -230,6 +230,19 @@ impl App {
         }
     }
 
+    /// `key` 是否仅用于当前行尾追溯（未打开逐行追溯一栏）：此时未跟踪文件跳过运行，失败也静默。
+    fn is_inline_only_blame(&self, key: BlameKey) -> bool {
+        match key {
+            BlameKey::Doc(id) => !self.git.blame.is_on(id),
+            BlameKey::Side(id, side) => self
+                .editor
+                .document(id)
+                .and_then(|d| d.diff.as_deref())
+                .is_some_and(|v| !v.blamed[side]),
+            BlameKey::Section(..) => false,
+        }
+    }
+
     /// 差异一侧 `key` 开着追溯时它的文字、版本号和追溯来源；没有开着时为 `None`。
     fn blame_side(&self, key: BlameKey) -> Option<(&Rope, u64, &BlameSource)> {
         let (view, side) = match key {
@@ -247,8 +260,71 @@ impl App {
             BlameKey::Doc(_) => return None,
         };
         let half = view.side(side);
-        let source = half.blame.as_ref().filter(|_| view.blamed[side])?;
+        let inline = matches!(key, BlameKey::Side(id, s) if self.diff_inline_blame_cursor(id).is_some_and(|(cs, _)| cs == s));
+        let source = half
+            .blame
+            .as_ref()
+            .filter(|_| view.blamed[side] || inline)?;
         Some((&half.text, half.revision(), source))
+    }
+
+    /// 差异标签 `id` 启用行尾追溯时返回当前单光标所在的 `(side, line)`；未启用、有选区、多光标
+    /// 或该侧没有 Git 追溯来源（如未暂存差异的左侧暂存区）时返回 `None`。
+    pub(crate) fn diff_inline_blame_cursor(&self, id: DocumentId) -> Option<(usize, usize)> {
+        if !self.inline_blame_on(id) {
+            return None;
+        }
+        let view = self.editor.document(id)?.diff.as_deref()?;
+        let (side, line) = if let Some(side) = view.editing
+            && let Some(source) = self.diff_editing_doc(view)
+        {
+            if !source.selection.is_empty() || !source.extra_selections().is_empty() {
+                return None;
+            }
+            (side, source.text().line_of(source.selection.head))
+        } else {
+            let (side, pos) = self
+                .vim_diff_caret(view)
+                .map(|(side, pos, _)| (side, pos))
+                .or_else(|| {
+                    view.read_selection
+                        .is_some_and(|selection| selection.range.0 == selection.range.1)
+                        .then(|| view.read_caret())
+                        .flatten()
+                })?;
+            let text = &view.side(side).text;
+            (side, text.char_to_line(pos.min(text.len_chars())))
+        };
+        view.side(side).blame.is_some().then_some((side, line))
+    }
+
+    /// 返回当前活动文档（普通编辑器或差异视图）行尾追溯对应的 `(BlameKey, line)`。
+    pub(in crate::app::git) fn active_inline_blame_key(&self) -> Option<(BlameKey, usize)> {
+        let doc = self.editor.active()?;
+        if doc.diff.is_some() {
+            let (side, line) = self.diff_inline_blame_cursor(doc.id)?;
+            return Some((self.diff_blame_key(doc.id, side), line));
+        }
+        let single = doc.selection.is_empty() && doc.extra_selections().is_empty();
+        if !single || !self.inline_blame_on(doc.id) {
+            return None;
+        }
+        Some((
+            BlameKey::Doc(doc.id),
+            doc.text().line_of(doc.selection.head),
+        ))
+    }
+
+    /// 将 `key` 第 `line` 行的追溯结果格式化为行尾标注文字。
+    fn inline_blame_text(&self, key: BlameKey, line: usize, now: i64) -> Option<String> {
+        let blame = self.blame_of_key(key)?;
+        let index = *blame.lines.get(line)?;
+        let commit = blame.commits.get(index as usize)?;
+        if commit.uncommitted {
+            return Some(t!("git-blame-uncommitted").to_owned());
+        }
+        let time = blame_time(commit, now);
+        Some(format!("{}, {time} · {}", commit.author, commit.summary))
     }
 
     /// 当前行追溯的内容：光标所在的行和「作者, 时间 · 提交说明」，尚未提交的行是「尚未提交的
@@ -257,20 +333,22 @@ impl App {
     /// 有选区、有多个光标或还没有追溯结果时为 `None`。
     pub(crate) fn inline_blame(&self, now: i64) -> Option<(usize, String)> {
         let doc = self.editor.active()?;
-        let single = doc.selection.is_empty() && doc.extra_selections().is_empty();
-        if !single || !self.inline_blame_on(doc.id) {
+        if doc.diff.is_some() {
             return None;
         }
-        let line = doc.text().line_of(doc.selection.head);
-        let commit = self.blame_commit(line)?;
-        if commit.uncommitted {
-            return Some((line, t!("git-blame-uncommitted").to_owned()));
-        }
-        let time = blame_time(&commit, now);
-        Some((
-            line,
-            format!("{}, {time} · {}", commit.author, commit.summary),
-        ))
+        let (key, line) = self.active_inline_blame_key()?;
+        Some((line, self.inline_blame_text(key, line, now)?))
+    }
+
+    /// 差异视图 `id` 的行尾追溯内容：`(所在侧, 行号, 标注文字)`。
+    pub(crate) fn diff_inline_blame(
+        &self,
+        id: DocumentId,
+        now: i64,
+    ) -> Option<(usize, usize, String)> {
+        let (side, line) = self.diff_inline_blame_cursor(id)?;
+        let key = self.diff_blame_key(id, side);
+        Some((side, line, self.inline_blame_text(key, line, now)?))
     }
 
     /// 切换当前文档的逐行追溯（命令「Git：逐行追溯」）。
@@ -440,10 +518,10 @@ impl App {
         let Some(source) = self.blame_source(key) else {
             return;
         };
-        // 只为当前行追溯时，未跟踪、被忽略的文件不跑：`git blame` 必然失败，停止输入后又跑一次。
+        // 只为当前行追溯时，未跟踪、被忽略的工作区文件不跑：`git blame` 必然失败，停止输入后又跑一次。
         // 开着追溯一栏时仍然跑，失败了说明原因。
-        if let BlameKey::Doc(id) = key
-            && !self.git.blame.is_on(id)
+        if self.is_inline_only_blame(key)
+            && matches!(source.version, BlameVersion::Worktree(_))
             && self.blame_untracked(&source.root, &source.path)
         {
             return;
@@ -577,7 +655,7 @@ impl App {
             if !self.blame_wanted(done.key) || !self.blame_source_matches(done.key, &done.source) {
                 continue;
             }
-            let inline_only = matches!(done.key, BlameKey::Doc(id) if !self.git.blame.is_on(id));
+            let inline_only = self.is_inline_only_blame(done.key);
             let done = match done.result {
                 Err(_) if inline_only => Computed {
                     result: Ok(Blame::default()),
@@ -673,10 +751,28 @@ impl App {
         Some((rect, blame_label(&commit)))
     }
 
+    /// 返回当前活动文档（普通编辑器或差异视图）行尾追溯第 `line` 行的提交与所在仓库根目录。
+    fn inline_blame_commit(&self, line: usize) -> Option<(BlameCommit, PathBuf)> {
+        let (key, cursor_line) = self.active_inline_blame_key()?;
+        if cursor_line != line {
+            return None;
+        }
+        let entry = self.git.blame.data.get(&key)?;
+        let index = *entry.blame.lines.get(line)?;
+        let commit = entry.blame.commits.get(index as usize)?.clone();
+        Some((commit, entry.source.root.clone()))
+    }
+
     /// 处理对逐行追溯一栏或行尾标注中第 `line` 行的点击：在日志标签中选中对应的提交。
     ///
     /// 文件在另一个仓库里时（打开的目录里有几个仓库）先切换到那个仓库：提交在它的日志里。
     pub(in crate::app) fn click_blame(&mut self, line: usize) {
+        if self.editor.active().is_some_and(|doc| doc.diff.is_some()) {
+            if let Some((commit, root)) = self.inline_blame_commit(line) {
+                self.show_blamed_commit(&commit, Some(root));
+            }
+            return;
+        }
         let Some(commit) = self.blame_commit(line) else {
             return;
         };
@@ -691,19 +787,15 @@ impl App {
     ///
     /// 尚未提交的行或已有缓存时不发起请求。
     pub(crate) fn request_inline_blame_message(&mut self, line: usize) {
-        let Some(commit) = self.blame_commit(line).filter(|c| !c.uncommitted) else {
+        let Some((commit, root)) = self
+            .inline_blame_commit(line)
+            .filter(|(c, _)| !c.uncommitted)
+        else {
             return;
         };
         if self.git.blame.messages.contains_key(&commit.oid) {
             return;
         }
-        let Some(root) = (self.editor.active())
-            .and_then(|doc| self.blame_path(doc.id))
-            .map(|(root, _)| root)
-            .or_else(|| self.merge_review_root())
-        else {
-            return;
-        };
         if self.git.blame.messages.len() >= MESSAGE_CACHE {
             self.git.blame.messages.clear();
         }
@@ -731,7 +823,9 @@ impl App {
         if hit_line != line {
             return None;
         }
-        let commit = self.blame_commit(line).filter(|c| !c.uncommitted)?;
+        let (commit, _) = self
+            .inline_blame_commit(line)
+            .filter(|(c, _)| !c.uncommitted)?;
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_secs() as i64);

@@ -204,6 +204,22 @@ impl App {
         };
         let query = view.query.clone();
         let repositories = view.repositories.clone();
+        let current_branch = self
+            .git
+            .status
+            .as_ref()
+            .filter(|_| self.git.root.as_deref() == Some(root.as_path()))
+            .and_then(|s| match s.head.as_ref()? {
+                winc_editor::git::Head::Branch(name) => Some(name.as_str()),
+                _ => None,
+            });
+        let check_unmerged = request.skip == 0
+            && repositories.is_empty()
+            && !query.branches.is_empty()
+            && query
+                .branches
+                .iter()
+                .any(|b| b != "HEAD" && Some(b.as_str()) != current_branch);
         let sender = self.git.log.results.0.clone();
         // 从上一批的流继续读取；从头读取（`skip` 为 0）或已重新读取时新建流，旧的流随之结束。
         let held = self
@@ -224,6 +240,11 @@ impl App {
         };
         self.spawn_git(UserEvent::GitLog, move |tool| {
             let read = |git: Git| {
+                let unmerged = if check_unmerged {
+                    git.unmerged_commits(&root, &query.branches, &cancel).ok()
+                } else {
+                    None
+                };
                 let mut stream = match held {
                     Some(stream) => stream,
                     None => {
@@ -250,17 +271,18 @@ impl App {
                         stream
                     }
                 };
-                Ok((stream.next(request.max)?, stream))
+                Ok((stream.next(request.max)?, stream, unmerged))
             };
-            let (result, stream) = match tool.map_err(|e| unusable(&e)).and_then(read) {
-                Ok((commits, stream)) => (Ok(commits), Some(stream)),
-                Err(e) => (Err(e), None),
+            let (result, stream, unmerged) = match tool.map_err(|e| unusable(&e)).and_then(read) {
+                Ok((commits, stream, unmerged)) => (Ok(commits), Some(stream), unmerged),
+                Err(e) => (Err(e), None, None),
             };
             let _ = sender.send(Loaded::Commits {
                 doc: id,
                 generation: request.generation,
                 result,
                 stream,
+                unmerged,
             });
         });
     }

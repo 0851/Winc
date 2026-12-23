@@ -384,17 +384,24 @@ impl App {
     }
 
     /// 是否需要重新核对仓库：变化涉及的本机仓库已消失，或变化涉及远端仓库（由后台核对）。
-    pub(super) fn git_repositories_changed(&self, changes: &winc_editor::Changes) -> bool {
+    pub(super) fn git_repositories_changed(
+        &self,
+        changes: &winc_editor::Changes,
+        origin: Option<&Path>,
+    ) -> bool {
+        let in_scope =
+            |repo: &Path| origin.is_none_or(|dir| repo.starts_with(dir) || dir.starts_with(repo));
         let affected = |repo: &Path| {
-            changes.rescan
-                || changes.repository
-                || changes.paths.iter().any(|p| repo.starts_with(p))
+            in_scope(repo)
+                && (changes.rescan
+                    || changes.repository
+                    || changes.paths.iter().any(|p| repo.starts_with(p)))
         };
         if let Some(root) = self.git.root.as_deref() {
             if winc_backend::is_remote(root) {
                 return affected(root) || self.git.repositories.iter().any(|r| affected(r));
             }
-            if (changes.git || affected(root)) && self.git_root_stale() {
+            if ((changes.git && in_scope(root)) || affected(root)) && self.git_root_stale() {
                 return true;
             }
         }
@@ -492,9 +499,30 @@ impl App {
     /// 换成文档路径的写法再找一次（见 [`winc_editor::Editor::document_path`]）。
     pub(in crate::app) fn repo_of(&self, path: &Path) -> Option<(PathBuf, PathBuf)> {
         let owner = |path: &Path| {
-            let repos = self.git.repositories.iter().chain(&self.git.root);
-            let inside = repos.filter(|repo| path.starts_with(repo));
-            inside.max_by_key(|repo| repo.as_os_str().len()).cloned()
+            let mut owners: Vec<&PathBuf> = (self.git.repositories.iter().chain(&self.git.root))
+                .filter(|repo| path.starts_with(repo))
+                .collect();
+            owners.sort_by_key(|repo| std::cmp::Reverse(repo.as_os_str().len()));
+            let root = owners.first().copied()?;
+            // 路径正好是一个仓库的根目录时，只有它在某个外层仓库的状态里是子模块，才归外层
+            // 仓库；当前仓库、普通嵌套仓库和同级仓库都保持原来的归属。
+            if root.as_path() != path || self.git.root.as_deref() == Some(path) {
+                return Some(root.clone());
+            }
+            let parent = owners
+                .iter()
+                .copied()
+                .filter(|repo| repo.as_path() != path)
+                .find(|repo| {
+                    self.status_in(repo, |status| {
+                        status
+                            .entries
+                            .iter()
+                            .any(|entry| entry.path == path && entry.is_submodule)
+                    })
+                    .unwrap_or(false)
+                });
+            Some(parent.cloned().unwrap_or_else(|| root.clone()))
         };
         if let Some(root) = owner(path) {
             return Some((root, path.to_path_buf()));

@@ -58,6 +58,14 @@ fn include_and_exclude_globs() {
         ),
         ("./src", "", vec!["src/a.rs", "src/a.ts", "src/deep/b.rs"]),
         ("src/deep, docs", "", vec!["docs/d.md", "src/deep/b.rs"]),
+        // 花括号内的逗号属于模式，不分隔两个模式。
+        (
+            "src/*.{rs,ts}, docs",
+            "",
+            vec!["docs/d.md", "src/a.rs", "src/a.ts"],
+        ),
+        // `[!!]` 中第二个 `!` 是字面量，后面的 `docs` 是独立的排除规则。
+        ("", "[!!]*.ts, docs", vec!["src/a.rs", "src/deep/b.rs"]),
         ("", "*.ts, docs", vec!["src/a.rs", "src/deep/b.rs"]),
         ("src", "deep", vec!["src/a.rs", "src/a.ts", "web/src/c.ts"]),
     ];

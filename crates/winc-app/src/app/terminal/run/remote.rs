@@ -50,7 +50,7 @@ pub(super) fn remote_run(config: &RunConfig, root: &Path) -> Option<Launch> {
 fn posix(at: &Location, config: &RunConfig) -> String {
     let host = winc_backend::remote::host(&at.target);
     let own = crate::app::remote::hosts::shell(&at.target);
-    let fallback = if at.target.is_container() {
+    let fallback = if !at.target.is_ssh() {
         "${SHELL:-/bin/sh}"
     } else {
         "$SHELL"

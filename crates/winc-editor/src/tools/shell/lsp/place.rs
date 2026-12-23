@@ -225,7 +225,7 @@ impl Shell {
     /// 加上环境变量 `env`。
     ///
     /// 本机为以格式化工具的登录环境运行的命令；发行版内经 `wsl.exe` 运行；远端经连接运行，标准
-    /// 输入保持打开，`PATH` 取用户登录 shell 的，再加上用户为那台主机设置的变量（见
+    /// 输入保持打开，环境取用户登录 shell 的，再加上用户为那台主机设置的变量（见
     /// [`remote_env::tool_env`]）。`env` 在这些之后设置，同名时以它为准。要等待远端应答，应在
     /// 后台线程调用。
     ///
@@ -262,7 +262,7 @@ impl Shell {
                 let mut exec = args
                     .iter()
                     .fold(Exec::new(bytes), |exec, arg| exec.arg(arg));
-                let host = remote_env::tool_env(root, true);
+                let host = remote_env::tool_env(root);
                 exec = (host.iter().chain(env)).fold(exec, |exec, (k, v)| exec.env(k, v));
                 remote_spawn(root, &exec.keep_stdin())
             }

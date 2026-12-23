@@ -276,8 +276,8 @@ pub enum LogConfirmed {
     DeleteTag(String, winc_editor::git::TagTarget),
     /// 移除一个远程仓库。
     RemoveRemote(String),
-    /// 删除范围里的第一个提交，之后的提交重新应用（[`App::drop_commit`]）。
-    DropCommit(Box<winc_editor::git::RebasePlan>),
+    /// 删除范围里指定的提交，其余提交重新应用（[`App::drop_commit`]）。
+    DropCommit(Box<winc_editor::git::RebasePlan>, Vec<String>),
 }
 
 /// 一个提交上的本地分支；签出时优先签出该分支，不进入分离的 `HEAD`。
@@ -314,6 +314,7 @@ enum Loaded {
         generation: u64,
         result: Result<Vec<Commit>, String>,
         stream: Option<RepositoryLog>,
+        unmerged: Option<std::collections::HashSet<String>>,
     },
     /// 从头读取时按提交号找到的提交（[`RepositoryLog::take_pinned`]），先于第一批交回。
     Pinned {

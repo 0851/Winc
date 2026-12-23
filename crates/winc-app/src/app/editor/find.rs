@@ -246,6 +246,7 @@ impl App {
         } else {
             self.bars.find.input.set_text(&query);
             self.bars.find.input.set_caret(query.len(), false);
+            self.bars.search.query = query.clone();
             self.set_focus(Focus::Search);
             self.search_changed();
         }

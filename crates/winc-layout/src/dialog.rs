@@ -72,6 +72,8 @@ pub enum DialogPart {
     Checkout,
     /// 新建分支的「跟踪所选远程分支」。
     Track,
+    /// 多仓库推送对话框中的第 `i` 个仓库勾选项。
+    PushRepo(usize),
 }
 
 /// 新建工作树对话框的整套几何；绘制、悬停和点击都从这里取位置。
@@ -132,6 +134,92 @@ impl DialogLayout {
         let mut layout = Self::form(window, false, options, lines);
         std::mem::swap(&mut layout.branch, &mut layout.base);
         layout
+    }
+
+    /// 计算多仓库「推送提交」对话框的几何：宽 `REBASE_W`，中部是统一的仓库与提交树列表（`list`），
+    /// 每个仓库的勾选行以 [`DialogPart::PushRepo`] 记在 `options`、提交预览区域按同下标记在 `values`，
+    /// 列表下方为纵向排列的「推送标签 / 强制推送」勾选项，底部右侧为取消和主按钮。
+    pub fn multi_push(window: Rect, commit_lines: &[usize]) -> Self {
+        let w = REBASE_W.min(window.w - SETTINGS_MARGIN * 2.0).max(0.0);
+        let inner = (w - SETTINGS_PAD * 2.0).max(0.0);
+        let x = SETTINGS_PAD;
+        let header = Rect::new(0.0, 0.0, w, SETTINGS_HEADER);
+        let close = Rect::new(
+            w - 12.0 - BUTTON,
+            (SETTINGS_HEADER - BUTTON) / 2.0,
+            BUTTON,
+            BUTTON,
+        );
+
+        let list_pad = 10.0;
+        let list_top = header.bottom() + 4.0;
+        let mut y = list_top + list_pad;
+        let row_x = x + list_pad;
+        let row_w = (inner - list_pad * 2.0).max(0.0);
+        let mut options = Vec::with_capacity(commit_lines.len() + 2);
+        let mut values = Vec::with_capacity(commit_lines.len());
+        for (i, &lines) in commit_lines.iter().enumerate() {
+            if i > 0 {
+                y += 6.0;
+            }
+            let row = Rect::new(row_x, y, row_w, DIALOG_FIELD_H);
+            options.push((DialogPart::PushRepo(i), row));
+            y += row.h;
+            if lines > 0 {
+                let h = lines as f32 * QUESTION_LINE_H;
+                values.push(Rect::new(row_x + 34.0, y, (row_w - 34.0).max(0.0), h));
+                y += h + 2.0;
+            } else {
+                values.push(Rect::default());
+            }
+        }
+        let list_h = (y + list_pad - list_top).max(DIALOG_FIELD_H + list_pad * 2.0);
+        let list = Rect::new(x, list_top, inner, list_h);
+
+        // 下方勾选项与列表内仓库复选框共用同一条左对齐竖线，避免上下视觉错位。
+        let mut opt_y = list.bottom() + 10.0;
+        for part in [DialogPart::Copy, DialogPart::Track] {
+            let row = Rect::new(row_x, opt_y, row_w, DIALOG_FIELD_H);
+            options.push((part, row));
+            opt_y += row.h;
+        }
+
+        let footer_y = opt_y + 14.0;
+        let confirm = Rect::new(
+            x + inner - DIALOG_BUTTON_W,
+            footer_y,
+            DIALOG_BUTTON_W,
+            SETTINGS_CONTROL_H,
+        );
+        let cancel = Rect::new(
+            confirm.x - 8.0 - DIALOG_BUTTON_W,
+            footer_y,
+            DIALOG_BUTTON_W,
+            SETTINGS_CONTROL_H,
+        );
+
+        let h = confirm.bottom() + SETTINGS_PAD;
+        let room = (window.h - h).max(0.0);
+        let (dx, dy) = (
+            (window.x + (window.w - w) / 2.0).round(),
+            (window.y + room * 0.42).round(),
+        );
+        let at = |r: Rect| Rect::new(r.x + dx, r.y + dy, r.w, r.h);
+
+        DialogLayout {
+            card: at(Rect::new(0.0, 0.0, w, h)),
+            list: at(list),
+            values: values
+                .into_iter()
+                .map(|r| if r.w > 0.0 { at(r) } else { r })
+                .collect(),
+            header: at(header),
+            close: at(close),
+            options: options.into_iter().map(|(p, r)| (p, at(r))).collect(),
+            cancel: at(cancel),
+            confirm: at(confirm),
+            ..DialogLayout::default()
+        }
     }
 
     /// [`DialogLayout::compute`] 的实现；`lines` 不为 0 时各行之后多一块 `lines` 行高的只读

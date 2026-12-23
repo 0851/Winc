@@ -328,6 +328,8 @@ pub struct Session {
     pub sidebar_hidden: bool,
     /// 左侧文件树下方的大纲是否展开；没有记录过的目录为 `false`。
     pub outline_open: bool,
+    /// 左侧文件树上方的「已打开的编辑器」面板是否显示；默认关闭。
+    pub open_editors: bool,
     /// 左侧大纲展开时的高度（逻辑像素）；0 表示默认值。
     pub outline_height: f32,
     /// 开着这个目录的窗口关闭时的大小和位置；没有记录时用 [`State::window`]。
@@ -342,6 +344,8 @@ pub struct Session {
     pub page_tabs: Vec<file_pages::PageTab>,
     /// 工作区外经 LSP 导航打开的文件及其借用的来源工作区根目录。
     pub lsp_origins: Vec<(PathBuf, PathBuf)>,
+    /// 该目录中最近打开过的文件（含已关闭文件），按最近优先排列，供 `⌘E` / `⌘P` 跨重启使用。
+    pub recent_files: Vec<PathBuf>,
 }
 
 /// 现场里的终端面板：各标签的工作目录（按标签栏中的顺序）、正在看的标签、面板开着没有、大小。

@@ -238,7 +238,7 @@ pub enum MenuCommand {
     /// 文件树里多选时：在编辑区打开选中的各个文件（目录跳过）；搜索结果里：打开这一行所在的
     /// 文件，匹配行还选中这一处。
     OpenFiles,
-    /// 文件树里正好选中两个文件时：并排比较它们。
+    /// 文件树或标签栏里正好选中两个文件时，并排比较它们。
     CompareFiles,
     /// 保存右键点击的标签。
     Save,
@@ -631,6 +631,10 @@ pub enum MenuCommand {
     BlameShowCommit,
     /// 提交视图里的文件：在编辑区打开文件本身。
     GitOpenFile,
+    /// 变更列表模式下从文件右键添加到 Git（`git add`）。
+    GitAddFile,
+    /// 变更列表模式下从文件右键提交此文件（切到提交面板、仅勾选此文件并聚焦输入框）。
+    GitCommitFile,
     /// 提交视图里的文件：回滚这一个文件（先确认）。
     GitRollbackFile,
     /// 提交视图：储藏选中的文件（先输入说明）。
@@ -810,6 +814,10 @@ pub enum MenuCommand {
     TreeCollapseAll,
     /// 文件树工具栏的「⋯」：定位当前文件。
     TreeLocate,
+    /// 文件树工具栏的「⋯」：显示或隐藏「已打开的编辑器」面板。
+    ToggleOpenEditors,
+    /// 文件树工具栏的「⋯」：启用或关闭「大纲」面板（联动设置 `editor.outline`）。
+    ToggleOutlineSection,
     /// 打开文件树的过滤框。
     TreeFilter,
     SelectAll,
@@ -1118,9 +1126,12 @@ fn tree_tool_of(command: MenuCommand) -> Option<TreeTool> {
 }
 
 impl App {
-    /// 文件树工具栏「⋯」的菜单：列出收起的各个工具，按工具栏中的顺序排列。
+    /// 文件树工具栏「⋯」的菜单：列出收起的各个工具，以及「已打开的编辑器」「大纲」等视图开关。
+    ///
+    /// 有收起的工具时把视图开关收进「视图」子菜单，避免顶层菜单把不可勾选的操作项与可勾选的视图
+    /// 开关混排在一起；工具全部展开时直接列出视图开关。
     fn tree_tools_menu(&self) -> Vec<MenuEntry> {
-        winc_layout::folded_tools(self.hits.tree_tools.len())
+        let mut entries: Vec<MenuEntry> = winc_layout::folded_tools(self.hits.tree_tools.len())
             .iter()
             .map(|&tool| {
                 let command = match tool {
@@ -1132,7 +1143,22 @@ impl App {
                 };
                 MenuEntry::Item(command, true)
             })
-            .collect()
+            .collect();
+        let mut views = vec![MenuEntry::Item(MenuCommand::ToggleOpenEditors, true)];
+        if self.config.outline_position.unwrap_or_default() == winc_config::OutlinePosition::Sidebar
+        {
+            views.push(MenuEntry::Item(MenuCommand::ToggleOutlineSection, true));
+        }
+        if entries.is_empty() {
+            views
+        } else {
+            entries.push(MenuEntry::Separator);
+            entries.push(MenuEntry::Submenu(
+                winc_i18n::t!("menu-view").to_owned(),
+                views,
+            ));
+            entries
+        }
     }
 
     /// 处理对项目名的点击：在项目名下方弹出最近项目菜单。

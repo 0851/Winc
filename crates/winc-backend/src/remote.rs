@@ -20,6 +20,7 @@ mod terminal;
 #[cfg(test)]
 mod tests;
 mod wire;
+mod wsl;
 
 use std::cell::Cell;
 use std::collections::HashMap;
@@ -42,8 +43,8 @@ pub use host::{Host, Shell, arch, host};
 pub(crate) use registry::connection;
 use registry::{CONNECTION_EPOCH, CONNECTIONS};
 pub use registry::{
-    connected, connection_epoch, connection_state, disconnect, disconnect_all, is_connected,
-    is_stalled, register, requests,
+    connected, connection_epoch, connection_state, connection_to, disconnect, disconnect_all,
+    is_connected, is_stalled, register, requests,
 };
 pub use running::{Feed, Running, Stopper, spawn};
 #[cfg(feature = "test-support")]

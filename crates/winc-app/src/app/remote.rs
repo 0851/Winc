@@ -534,7 +534,7 @@ fn connect(
     let askpass = target
         .ssh_target()
         .and_then(|_| listener.and_then(Listener::askpass));
-    // 探测间隔和连接时限只在用户没有为该主机设置时添加，不覆盖用户的设置；本机容器不经 ssh。
+    // 探测间隔和连接时限只在用户没有为该主机设置时添加，不覆盖用户的设置。本机容器和 WSL 不经 ssh。
     let options = match target.ssh_target() {
         Some(ssh_host) => remote::Ssh {
             batch: askpass.is_none(),
@@ -569,10 +569,8 @@ fn connect(
         other => other.to_string(),
     };
     // 已知是登录 shell 为 cmd 或 PowerShell 的 Windows 主机时直接用那里的命令，不再先探测一次。
-    // 容器始终按 POSIX 方式进入，不做 Windows 主机探测。
-    let known = (!target.is_container())
-        .then(|| windows_shell(target))
-        .flatten();
+    // 容器和 WSL 发行版始终按 POSIX 方式进入，不做 Windows 主机探测。
+    let known = target.is_ssh().then(|| windows_shell(target)).flatten();
     let deployed = match known {
         Some(shell) => Err(ConnectError::Windows(shell)),
         None => {

@@ -233,6 +233,10 @@ pub enum Action {
     InsertLineAbove,
     /// 把光标所在行滚到编辑区中间。
     ScrollToCenter,
+    /// 编辑区向上滚动一行，光标不动。
+    ScrollLineUp,
+    /// 编辑区向下滚动一行，光标不动。
+    ScrollLineDown,
     IndentLines,
     OutdentLines,
     MoveLinesUp,

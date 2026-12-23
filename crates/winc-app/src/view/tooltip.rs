@@ -17,6 +17,10 @@ use crate::app::{COMMIT_ROW, CommitTarget, HistoryTarget, ResultRow};
 /// 鼠标在按钮上停留满 `TOOLTIP_DELAY`（500 毫秒）才显示，避免鼠标扫过时闪现。提示位于按钮
 /// 下方并水平居中；下方放不下时（状态栏上的按钮）改在上方；概览标尺上的提示位于标尺左侧。
 pub(super) fn draw_tooltip(app: &mut App, frame: &mut Frame<'_>) {
+    // 菜单打开时不绘制悬停提示，避免盖在菜单后方或与菜单重叠。
+    if app.popup().is_some() || app.overlays.has_native_menu() {
+        return;
+    }
     // 停留时间不足时不拼接提示文字，也不查找命中框。
     let delay = app.tooltip_delay();
     let rested = app
