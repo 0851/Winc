@@ -25,14 +25,15 @@ pub fn palette() -> &'static [Action] {
 
 /// 按 `query` 搜索命令，返回 [`palette()`] 中的下标，匹配度高的在前。
 ///
-/// 在标题或英文名中连续出现的匹配优于分散出现的匹配，位置越靠前越好。匹配不区分大小写，
-/// 忽略空白字符。`query` 为空时按原顺序返回全部命令。
+/// 在标题或英文名中连续出现的匹配优于分散出现的匹配，位置越靠前越好；拼音的匹配见
+/// [`rate_pinyin`]。匹配不区分大小写，忽略空白字符。`query` 为空时按原顺序返回全部命令。
 pub fn search_palette(query: &str) -> Vec<usize> {
     let needle = needle(query);
     if needle.is_empty() {
         return (0..palette().len()).collect();
     }
 
+    let typed: String = needle.iter().collect();
     let mut scored: Vec<(u32, usize)> = palette()
         .iter()
         .enumerate()
@@ -40,6 +41,7 @@ pub fn search_palette(query: &str) -> Vec<usize> {
             let best = [action.title(), action.english()]
                 .into_iter()
                 .filter_map(|text| rate(&needle, text))
+                .chain(rate_pinyin(&typed, action.pinyin()))
                 .min()?;
             Some((best, i))
         })
@@ -82,6 +84,18 @@ pub(in crate::app) fn rate(needle: &[char], text: &str) -> Option<u32> {
         first.get_or_insert(at);
     }
     Some(1000 + first.unwrap_or(0) as u32)
+}
+
+/// 返回 `typed` 与 `pinyin` 中以空格分隔的全拼、首字母的匹配得分，不匹配时返回 `None`。
+///
+/// 只认连续出现的匹配。从词首开始的排在 [`rate`] 的连续匹配之后、分散匹配之前；从词中开始的
+/// 排在最后，否则输入英文缩写 `gb` 时，拼音 `guangbiao` 会排到 `Go Back` 前面。
+fn rate_pinyin(typed: &str, pinyin: &str) -> Option<u32> {
+    let at = pinyin
+        .split(' ')
+        .filter_map(|word| word.find(typed))
+        .min()?;
+    Some(if at == 0 { 500 } else { 2000 + at as u32 })
 }
 
 fn palette_score(query: &[char], names: &[&str]) -> Option<u32> {
@@ -410,5 +424,25 @@ impl App {
         self.history.commands.truncate(5);
         self.run_action(action);
         self.request_redraw();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 全拼和首字母都能搜到命令；从词中开始的拼音匹配不排到英文缩写前面。
+    #[test]
+    fn pinyin_finds_commands_without_burying_english_abbreviations() {
+        let rank = |query: &str, action: Action| {
+            search_palette(query)
+                .into_iter()
+                .position(|i| palette()[i] == action)
+                .unwrap_or_else(|| panic!("{query} does not find {}", action.english()))
+        };
+        assert_eq!(rank("dakailianjie", Action::OpenLink), 0);
+        assert_eq!(rank("dklj", Action::OpenLink), 0);
+        // `tianjiaguangbiao` 的中间含有 `gb`。
+        assert!(rank("gb", Action::GoBack) < rank("gb", Action::AddCursorAbove));
     }
 }
