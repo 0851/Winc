@@ -159,7 +159,7 @@ pub(super) fn prepare(
     if submodule {
         return prepare_submodule(git, root, path, oid, kind);
     }
-    if entry.is_some_and(|entry| entry.is_dir) {
+    if entry.is_some_and(|entry| entry.is_dir) || winc_backend::fs::is_dir(path) {
         return Err(t!("git-diff-directory", name = name));
     }
     // 改名的文件左侧取改名前的路径。
@@ -284,7 +284,8 @@ fn prepare_submodule(
         (_, true) => worktree_title(false).to_owned(),
         (_, false) => t!("git-diff-side-worktree-missing").to_owned(),
     };
-    let language = winc_syntax::detect(&name);
+    // 两侧内容固定为 `Subproject commit <oid>` 纯文本，不按子模块目录名猜测语法高亮。
+    let language = winc_syntax::detect("");
     let left = DiffSide::new(left_title, old.as_deref().unwrap_or(""), None, language)
         .with_missing(old.is_none());
     let right = DiffSide::new(right_title, new.as_deref().unwrap_or(""), None, language)

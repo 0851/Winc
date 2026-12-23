@@ -1133,8 +1133,8 @@ impl App {
         let submodule = self
             .git
             .root
-            .clone()
-            .and_then(|root| self.status_entry(&root, &section.path))
+            .as_deref()
+            .and_then(|root| self.status_entry(root, &section.path))
             .is_some_and(|entry| entry.is_submodule);
         let tab = super::diffs::DiffTab::new(section.path, tab.oid, section.kind, submodule);
         self.git.diff_tabs.insert(id, tab);

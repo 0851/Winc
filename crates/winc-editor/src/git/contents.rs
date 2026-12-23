@@ -40,18 +40,25 @@ pub struct SubmoduleCommits {
     pub worktree: Option<String>,
 }
 
-/// 解析 `ls-tree -z` 或 `ls-files --stage -z` 的一条记录中的 gitlink 提交号。
+/// 解析 `ls-tree -z` 或 `ls-files --stage -z` 的一条记录中的 gitlink 阶段与提交号。
 ///
-/// 两种记录的字段顺序不同（`160000 commit <oid>\t路径` 与 `160000 <oid> 0\t路径`），但模式都是
-/// `160000`，提交号是其中唯一符合对象号格式的字段。
-fn gitlink_oid(record: &[u8]) -> Option<String> {
+/// 两种记录的字段顺序不同（`160000 commit <oid>\t路径` 与 `160000 <oid> <stage>\t路径`），
+/// 只有模式为 `160000` 且对象号合法的记录才返回。
+fn gitlink_record(record: &[u8]) -> Option<(Option<&[u8]>, String)> {
     let meta = record.split(|b| *b == b'\t').next()?;
     let mut fields = meta.split(|b| *b == b' ');
     if fields.next()? != b"160000" {
         return None;
     }
-    let oid = fields.find(|field| std::str::from_utf8(field).is_ok_and(is_commit_hash))?;
-    std::str::from_utf8(oid).ok().map(str::to_owned)
+    let second = fields.next()?;
+    let third = fields.next()?;
+    let (oid, stage) = if second == b"commit" {
+        (third, None)
+    } else {
+        (second, Some(third))
+    };
+    let oid = std::str::from_utf8(oid).ok()?;
+    is_commit_hash(oid).then(|| (stage, oid.to_owned()))
 }
 
 impl Git {
@@ -94,8 +101,20 @@ impl Git {
         let mut command = self.command(root);
         command.args(args).arg(relative);
         let stdout = self.run(&mut command, SHOW_TIMEOUT, cancel)?;
-        let record = stdout.split(|b| *b == 0).find(|record| !record.is_empty());
-        Ok(record.and_then(gitlink_oid))
+        let mut fallback = None;
+        for record in stdout
+            .split(|b| *b == 0)
+            .filter(|record| !record.is_empty())
+        {
+            if let Some((stage, oid)) = gitlink_record(record) {
+                // 冲突时 `ls-files --stage` 依次输出阶段 1/2/3，优先取正常条目（0）或我方（2）。
+                if matches!(stage, None | Some(b"0") | Some(b"2")) {
+                    return Ok(Some(oid));
+                }
+                fallback.get_or_insert(oid);
+            }
+        }
+        Ok(fallback)
     }
 
     /// 子模块工作区当前检出的提交号；没有子模块仓库（未初始化、空目录或目录不存在）或还没有

@@ -26,7 +26,11 @@ fn undoing_the_boundary_commit_of_a_shallow_clone_keeps_the_branch() {
         git.stage(&origin, std::slice::from_ref(&a)).unwrap();
         git.commit(&origin, text.trim(), false).unwrap();
     }
-    let url = format!("file://{}", origin.display());
+    let url = if cfg!(windows) {
+        format!("file:///{}", origin.to_string_lossy().replace('\\', "/"))
+    } else {
+        format!("file://{}", origin.display())
+    };
     sh(&dir, &["clone", "-q", "--depth", "1", &url, "shallow"]);
     let head = git.last_commit(&shallow).unwrap();
 
@@ -71,7 +75,11 @@ fn submodule_repo(name: &str) -> Option<(PathBuf, PathBuf, String, String)> {
         }
     }
     run(&parent, &["commit", "-q", "--allow-empty", "-m", "parent"]);
-    let url = format!("file://{}", origin.display());
+    let url = if cfg!(windows) {
+        format!("file:///{}", origin.to_string_lossy().replace('\\', "/"))
+    } else {
+        format!("file://{}", origin.display())
+    };
     run(
         &parent,
         &[
@@ -191,6 +199,15 @@ fn updating_submodules_restores_pointer_changes() {
     git.update_submodules(&parent, &[]).unwrap();
     assert_eq!(head(&sub), old, "没有路径时不该更新全部子模块");
 
+    // 子模块工作区有会被覆盖的本地修改时，`submodule update` 失败并返回原因，工作区保持不变。
+    std::fs::write(sub.join("a.txt"), "dirty\n").unwrap();
+    let error = git
+        .update_submodules(&parent, std::slice::from_ref(&sub))
+        .unwrap_err();
+    assert!(!error.is_empty());
+    assert_eq!(head(&sub), old, "更新失败时子模块工作区不变");
+    std::fs::write(sub.join("a.txt"), "one\n").unwrap();
+
     // 未暂存的指针变化：只更新子模块工作区，不改暂存区。
     git.update_submodules(&parent, std::slice::from_ref(&sub))
         .unwrap();
@@ -216,35 +233,6 @@ fn updating_submodules_restores_pointer_changes() {
         .unwrap();
     assert_eq!(head(&sub), new);
 
-    let _ = remove_repo(parent.parent().unwrap());
-}
-
-/// 子模块工作区有会被覆盖的本地修改时，`submodule update` 失败并返回原因，不当作成功。
-#[test]
-fn updating_submodules_reports_failure() {
-    let Some(git) = real_git() else { return };
-    let Some((parent, sub, old, new)) = submodule_repo("git-submodule-update-failure") else {
-        return;
-    };
-    fixture_command(&sub)
-        .args(["checkout", "-q", &old])
-        .output()
-        .unwrap();
-    std::fs::write(sub.join("a.txt"), "dirty\n").unwrap();
-    let error = git
-        .update_submodules(&parent, std::slice::from_ref(&sub))
-        .unwrap_err();
-    assert!(!error.is_empty());
-    let out = fixture_command(&sub)
-        .args(["rev-parse", "HEAD"])
-        .output()
-        .unwrap();
-    assert_eq!(
-        String::from_utf8_lossy(&out.stdout).trim(),
-        old,
-        "更新失败时子模块工作区不变"
-    );
-    assert_ne!(old, new);
     let _ = remove_repo(parent.parent().unwrap());
 }
 

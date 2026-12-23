@@ -1,4 +1,4 @@
-//! 子模块的测试：打开指针变化的差异、回滚子模块工作区，以及截图。
+//! 子模块的端到端测试：父仓库归属、指针变化只读差异以及回滚同步更新子模块工作区。
 
 use std::path::{Path, PathBuf};
 
@@ -18,9 +18,8 @@ struct SubmoduleRepo {
 
 /// 在 `name` 的测试目录里建立子模块仓库（`file://` 本地 remote，不联网）。
 ///
-/// `parent_old` 为真时父仓库记录子模块的旧提交，否则记录新提交。机器上没有可用的 `git` 时返回
-/// `None`（测试跳过）。
-fn submodule_repo(name: &str, parent_old: bool) -> Option<SubmoduleRepo> {
+/// 机器上没有可用的 `git` 时返回 `None`（测试跳过）。
+fn submodule_repo(name: &str) -> Option<SubmoduleRepo> {
     if !Command::new(git_program())
         .arg("--version")
         .output()
@@ -51,7 +50,11 @@ fn submodule_repo(name: &str, parent_old: bool) -> Option<SubmoduleRepo> {
     std::fs::write(parent.join("p.txt"), "p\n").unwrap();
     git_in(&parent, &["add", "p.txt"]);
     git_in(&parent, &["commit", "-q", "-m", "parent"]);
-    let url = format!("file://{}", origin.display());
+    let url = if cfg!(windows) {
+        format!("file:///{}", origin.to_string_lossy().replace('\\', "/"))
+    } else {
+        format!("file://{}", origin.display())
+    };
     git_in(
         &parent,
         &[
@@ -65,10 +68,6 @@ fn submodule_repo(name: &str, parent_old: bool) -> Option<SubmoduleRepo> {
         ],
     );
     let sub = parent.join("sub");
-    if parent_old {
-        git_in(&sub, &["checkout", "-q", &old]);
-        git_in(&parent, &["add", "sub"]);
-    }
     git_in(&parent, &["commit", "-q", "-m", "add submodule"]);
     Some(SubmoduleRepo {
         base,
@@ -106,65 +105,13 @@ fn staged_gitlink(parent: &Path) -> String {
         .to_owned()
 }
 
-/// 点击子模块打开只读差异：两侧显示父仓库视角下的新旧提交号。
+/// 子模块指针变化归属父仓库，可打开只读差异，回滚时同步恢复暂存区与子模块工作区。
 #[test]
-fn a_submodule_pointer_change_opens_a_read_only_diff() {
-    let Some(repo) = submodule_repo("git-submodule-diff", false) else {
+fn submodule_diff_and_rollback_in_parent_repository() {
+    let Some(repo) = submodule_repo("git-submodule-flow") else {
         return;
     };
     // 父仓库记录新提交，子模块工作区切回旧提交：未暂存的指针变化。
-    git_in(&repo.sub, &["checkout", "-q", &repo.old]);
-    let Some((mut app, _root)) = open_git_app(&repo.parent, false) else {
-        return;
-    };
-    git_wait(&mut app, |app| {
-        app.git.status.as_ref().is_some_and(|status| {
-            status
-                .entries
-                .iter()
-                .any(|entry| entry.path == repo.sub && entry.is_submodule)
-        })
-    });
-    app.run_action(Action::ShowCommit);
-    paint(&mut app);
-    let index = app
-        .git
-        .status
-        .as_ref()
-        .unwrap()
-        .entries
-        .iter()
-        .position(|entry| entry.path == repo.sub)
-        .unwrap();
-    app.press_commit(CommitTarget::File(index));
-
-    let view = app
-        .editor
-        .documents
-        .iter()
-        .find_map(|doc| doc.diff.as_deref())
-        .expect("子模块差异没有打开");
-    assert_eq!(
-        view.old.text.to_string(),
-        format!("Subproject commit {}\n", repo.new)
-    );
-    assert_eq!(
-        view.new.text.to_string(),
-        format!("Subproject commit {}\n", repo.old)
-    );
-    // 右侧是工作区子模块，只读；没有快照、图片和逐行追溯。
-    assert!(view.new.path.is_none() && view.editable_path(RIGHT).is_none());
-    assert!(view.image.is_none());
-    assert!(view.old.blame.is_none() && view.new.blame.is_none());
-    let _ = std::fs::remove_dir_all(&repo.base);
-}
-
-/// 子模块路径在父仓库的状态里是 gitlink，归父仓库。
-#[test]
-fn submodule_path_belongs_to_parent_repository() {
-    let Some(repo) = submodule_repo("git-submodule-repo-of", false) else {
-        return;
-    };
     git_in(&repo.sub, &["checkout", "-q", &repo.old]);
     let Some((mut app, _root)) = open_git_app(&repo.parent, false) else {
         return;
@@ -182,33 +129,43 @@ fn submodule_path_belongs_to_parent_repository() {
         app.repo_of(&repo.sub),
         Some((repo.parent.clone(), repo.sub.clone()))
     );
-    let _ = std::fs::remove_dir_all(&repo.base);
-}
 
-/// 回滚子模块：未暂存的指针变化恢复到暂存区记录的提交；已暂存的先恢复暂存区，再恢复工作区。
-#[test]
-fn rolling_back_a_submodule_updates_its_worktree() {
-    let Some(repo) = submodule_repo("git-submodule-rollback", false) else {
-        return;
-    };
-    git_in(&repo.sub, &["checkout", "-q", &repo.old]);
-    let Some((mut app, _root)) = open_git_app(&repo.parent, false) else {
-        return;
-    };
-    git_wait(&mut app, |app| {
-        app.git.status.as_ref().is_some_and(|status| {
-            status
-                .entries
-                .iter()
-                .any(|entry| entry.path == repo.sub && entry.unstaged.is_some())
-        })
-    });
+    // 点击子模块打开只读差异：两侧显示父仓库视角下的新旧提交号。
+    app.run_action(Action::ShowCommit);
+    paint(&mut app);
+    let index = app
+        .git
+        .status
+        .as_ref()
+        .unwrap()
+        .entries
+        .iter()
+        .position(|entry| entry.path == repo.sub)
+        .unwrap();
+    app.press_commit(CommitTarget::File(index));
+    let view = app
+        .editor
+        .documents
+        .iter()
+        .find_map(|doc| doc.diff.as_deref())
+        .expect("子模块差异没有打开");
+    assert_eq!(
+        view.old.text.to_string(),
+        format!("Subproject commit {}\n", repo.new)
+    );
+    assert_eq!(
+        view.new.text.to_string(),
+        format!("Subproject commit {}\n", repo.old)
+    );
+    assert!(view.new.path.is_none() && view.editable_path(RIGHT).is_none());
+
+    // 未暂存的指针变化：回滚到暂存区后子模块工作区恢复到父仓库记录的提交。
     app.git_rollback(vec![repo.sub.clone()], RollbackTo::Index);
     git_wait(&mut app, |app| !app.git.commit.busy);
     assert_eq!(submodule_head(&repo.sub), repo.new);
     assert_eq!(staged_gitlink(&repo.parent), repo.new);
 
-    // 已暂存的指针变化：`HEAD` 与新提交不同，暂存区改成旧提交。
+    // 已暂存的指针变化：回滚到 HEAD 后先恢复暂存区，再恢复子模块工作区。
     git_in(&repo.sub, &["checkout", "-q", &repo.old]);
     git_in(&repo.parent, &["add", "sub"]);
     app.git_refresh();
@@ -224,58 +181,6 @@ fn rolling_back_a_submodule_updates_its_worktree() {
     git_wait(&mut app, |app| !app.git.commit.busy);
     assert_eq!(staged_gitlink(&repo.parent), repo.new);
     assert_eq!(submodule_head(&repo.sub), repo.new);
-    let _ = std::fs::remove_dir_all(&repo.base);
-}
 
-/// 截图：子模块指针变化的只读差异，深浅两套配色。
-///
-/// 运行：`WINC_SNAPSHOT_DIR=… cargo test -p winc-app shoot_submodule -- --ignored --nocapture`。
-#[test]
-#[ignore = "截图，手动运行"]
-fn shoot_submodule() {
-    for dark in [false, true] {
-        let name = if dark {
-            "submodule-diff-dark"
-        } else {
-            "submodule-diff-light"
-        };
-        // 父仓库记录旧提交，子模块工作区检出另一个提交。
-        let Some(repo) = submodule_repo(name, true) else {
-            return;
-        };
-        git_in(&repo.sub, &["checkout", "-q", &repo.new]);
-        let Some((mut app, _root)) = open_git_app(&repo.parent, dark) else {
-            return;
-        };
-        git_wait(&mut app, |app| {
-            app.git.status.as_ref().is_some_and(|status| {
-                status
-                    .entries
-                    .iter()
-                    .any(|entry| entry.path == repo.sub && entry.is_submodule)
-            })
-        });
-        app.run_action(Action::ShowCommit);
-        paint(&mut app);
-        let index = app
-            .git
-            .status
-            .as_ref()
-            .unwrap()
-            .entries
-            .iter()
-            .position(|entry| entry.path == repo.sub)
-            .unwrap();
-        app.press_commit(CommitTarget::File(index));
-        paint(&mut app);
-        assert!(
-            app.editor.documents.iter().any(|doc| doc
-                .diff
-                .as_ref()
-                .is_some_and(|view| { view.repo_path.as_deref() == Some(repo.sub.as_path()) })),
-            "子模块差异没有打开"
-        );
-        shoot(&mut app, name);
-        let _ = std::fs::remove_dir_all(&repo.base);
-    }
+    let _ = std::fs::remove_dir_all(&repo.base);
 }

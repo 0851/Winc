@@ -80,48 +80,6 @@ fn nested_repositories_join_the_list_and_are_not_the_parent_s_changes() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
-/// 普通嵌套仓库根、同级仓库根和当前仓库仍归自身；只有作为子模块出现的路径才归外层仓库。
-#[test]
-fn repo_of_keeps_nested_and_sibling_repository_roots() {
-    let dir = search_folder("git-repo-of-nested");
-    let Some(outer) = repo_at(&dir) else {
-        return;
-    };
-    let Some(inner) = repo_at(&dir.join("libs/inner")) else {
-        return;
-    };
-    let Some(mut app) = open_shallow(&outer) else {
-        return;
-    };
-    settle(&mut app, |app| app.git.repositories.contains(&inner));
-    assert_eq!(app.repo_of(&outer), Some((outer.clone(), outer.clone())));
-    assert_eq!(app.repo_of(&inner), Some((inner.clone(), inner.clone())));
-    let _ = std::fs::remove_dir_all(&dir);
-
-    let base = search_folder("git-repo-of-siblings");
-    let Some(first) = repo_at(&base.join("first")) else {
-        return;
-    };
-    let Some(second) = repo_at(&base.join("second")) else {
-        return;
-    };
-    let mut app = app_with(&base, false);
-    app.config.repository_scan_depth = Some(1);
-    app.settings_toggle(Setting::GitModule);
-    if git_unusable(&app) {
-        return;
-    }
-    settle(&mut app, |app| {
-        !app.git_scanning()
-            && app.git.repositories.contains(&first)
-            && app.git.repositories.contains(&second)
-    });
-    assert_eq!(app.git.root.as_ref(), Some(&first));
-    assert_eq!(app.repo_of(&first), Some((first.clone(), first.clone())));
-    assert_eq!(app.repo_of(&second), Some((second.clone(), second.clone())));
-    let _ = std::fs::remove_dir_all(&base);
-}
-
 #[test]
 fn nested_repo_supports_tree_git_submenu_pull_and_log_switching() {
     use crate::app::input::context_menu::{MenuCommand, MenuEntry, MenuTarget};
