@@ -167,10 +167,16 @@ fn patterns(text: &str) -> impl Iterator<Item = &str> {
 }
 
 /// 把 Windows 上用 `\` 分隔的路径规则换成 `/` 分隔；其他系统上 `\` 是 glob 的转义符，原样返回。
+#[cfg(windows)]
 fn separators(pattern: &str) -> std::borrow::Cow<'_, str> {
-    if cfg!(windows) {
-        pattern.replace('\\', "/").into()
-    } else {
-        pattern.into()
-    }
+    pattern.replace('\\', "/").into()
 }
+
+/// 其他系统上 `\` 是 glob 的转义符，原样返回。
+#[cfg(not(windows))]
+fn separators(pattern: &str) -> std::borrow::Cow<'_, str> {
+    pattern.into()
+}
+
+#[cfg(test)]
+mod tests;

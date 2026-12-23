@@ -78,7 +78,10 @@ impl Places {
         let base = base.trim_end_matches(separators);
         let head = value.get(..base.len()).filter(|_| !base.is_empty())?;
         let same = if self.windows {
-            head.eq_ignore_ascii_case(base)
+            let separator = |byte: u8| if byte == b'/' { b'\\' } else { byte };
+            head.bytes()
+                .zip(base.bytes())
+                .all(|(a, b)| separator(a).eq_ignore_ascii_case(&separator(b)))
         } else {
             head == base
         };
@@ -320,4 +323,19 @@ impl<'a> Host<'a> {
             Err(_) => None,
         }
     }
+}
+
+#[test]
+fn windows_formatter_labels_treat_both_path_separators_equally() {
+    let places = Places {
+        root: Some(r"C:\Work\Proj".into()),
+        home: Some(r"C:\Users\Me".into()),
+        windows: true,
+    };
+    assert_eq!(places.label("c:/work/proj/src/a.rs"), "src/a.rs");
+    assert_eq!(places.label("c:/users/me/src/a.rs"), r"~\src/a.rs");
+    assert_eq!(
+        places.label("c:/work/project/src/a.rs"),
+        "c:/work/project/src/a.rs"
+    );
 }
