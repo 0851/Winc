@@ -218,6 +218,9 @@ impl App {
     ) -> Result<bool, String> {
         let name = self.plugin_display_name(plugin);
         let unavailable = || t!("settings-plugin-code-unavailable", name = name.as_str());
+        if self.link.shared.is_plugin_fs_locked(plugin) {
+            return Err(unavailable());
+        }
         let launch = (self.contributions())
             .and_then(|all| all.code.get(plugin))
             .map(|code| code.launch.clone())
@@ -259,34 +262,44 @@ impl App {
         process.generation = generation;
         process.launch = Some(pending);
         process.command.clone_from(&command);
-        let mut old = Vec::new();
-        for page in plugins.pages.of_plugin_mut(plugin) {
+        let mut reopen = Vec::new();
+        let mut titles = Vec::new();
+        let active = self.plugins.as_ref().map(|p| &p.active);
+        for page in self.plugins.as_ref().into_iter().flat_map(|p| {
+            p.pages
+                .iter()
+                .filter(|p| !p.detached() && p.plugin == plugin)
+        }) {
+            let title = page.file.as_deref().map_or_else(
+                || {
+                    let target = CodeTarget::Page {
+                        plugin: plugin.into(),
+                        page: page.page.clone(),
+                    };
+                    active
+                        .map(|a| a.code_title(&target))
+                        .unwrap_or("")
+                        .to_owned()
+                },
+                |file| winc_editor::display_name(file).into_owned(),
+            );
+            titles.push((page.doc, title));
+            reopen.push(page.doc);
+        }
+        self.reset_plugin_pages(plugin, |page| {
             page.view.near_end = None;
             page.view.reveal = None;
-            old.push(std::mem::replace(&mut page.state, PageState::Starting));
-            if let Some(at) = self.editor.page_index(page.doc) {
-                let title = page.file.as_deref().map_or_else(
-                    || {
-                        plugins
-                            .active
-                            .code_title(&CodeTarget::Page {
-                                plugin: plugin.into(),
-                                page: page.page.clone(),
-                            })
-                            .to_owned()
-                    },
-                    |file| winc_editor::display_name(file).into_owned(),
-                );
+            PageState::Starting
+        });
+        for (doc, title) in titles {
+            if let Some(at) = self.editor.page_index(doc) {
                 self.editor.documents[at].title = Some(title);
             }
-            process.reopen.push_back(page.doc);
         }
-        for &doc in &process.reopen {
-            self.preview.pages.retire(doc, |bytes, layout| {
-                plugins.pages.storage.release(bytes, layout);
-            });
-        }
-        plugins.pages.release_states(plugin, old);
+        process.reopen.extend(reopen);
+        let Some(plugins) = self.plugins.as_mut() else {
+            return Err(unavailable());
+        };
         plugins.code.begin(self.editor.root(), plugin, process);
         let source = plugins.code.source.clone();
         let started = t!("plugin-log-code-started", command = command);
@@ -355,35 +368,19 @@ impl App {
 
     /// 把插件 `plugin` 的全部页面显示为已停止，说明为 `message`。
     pub(in crate::app) fn code_fail_pages(&mut self, plugin: &str, message: &str) {
-        let Some(plugins) = self.plugins.as_mut() else {
-            return;
-        };
-        if plugins
-            .code
-            .running
-            .get(plugin)
+        if self
+            .plugins
+            .as_ref()
+            .and_then(|p| p.code.running.get(plugin))
             .is_some_and(|p| p.phase == Phase::Draining)
         {
             return;
         }
-        let mut old = Vec::new();
-        let mut docs = Vec::new();
         let message = Arc::<str>::from(message);
-        for page in plugins.pages.of_plugin_mut(plugin) {
-            plugins.timers.take_players(page.doc);
-            docs.push(page.doc);
-            old.push(std::mem::replace(
-                &mut page.state,
-                PageState::Failed(message.clone()),
-            ));
-        }
-        for doc in docs {
-            self.preview.pages.retire(doc, |bytes, layout| {
-                plugins.pages.storage.release(bytes, layout);
-            });
-        }
-        if !old.is_empty() {
-            plugins.pages.release_states(plugin, old);
+        if !self
+            .reset_plugin_pages(plugin, |_| PageState::Failed(message.clone()))
+            .is_empty()
+        {
             self.request_redraw();
         }
     }

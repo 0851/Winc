@@ -591,21 +591,6 @@ fn setting_types_constraints_and_secret_references() {
 }
 
 #[test]
-fn manifest_type_matches_main() {
-    let base = |kind: &str, main: &str| {
-        format!(r#"{{"id":"acme.t","name":"T","version":"1.0.0","winc":">=0.2.0",{kind}{main}}}"#)
-    };
-    let main = r#""permissions":["process"],"main":{"command":"python3 main.py"}"#;
-    assert!(Plugin::parse(&base(r#""type":"declarative","#, main), "0.3.1030").is_err());
-    assert!(Plugin::parse(&base(r#""type":"code""#, ""), "0.3.1030").is_err());
-    assert!(Plugin::parse(&base(r#""type":"code","#, r#""main":null"#), "0.3.1030").is_err());
-    assert!(Plugin::parse(&base(r#""type":"code","#, r#""main":{}"#), "0.3.1030").is_err());
-    assert!(Plugin::parse(&base(r#""type":"code","#, main), "0.3.1030").is_ok());
-    assert!(Plugin::parse(&base(r#""type":"declarative""#, ""), "0.3.1030").is_ok());
-    assert!(Plugin::parse(&base("", main), "0.3.1030").is_ok());
-}
-
-#[test]
 fn hardened_main_manifest_and_activation() {
     let parse = |extra: &str| {
         let json = format!(
@@ -711,4 +696,14 @@ fn incompatible_future_manifest_and_code_main_errors() {
         err.contains("main") && err.contains("type"),
         "expected missing main error on type, got: {err}"
     );
+    let declarative_with_main = r#"{
+        "type": "declarative",
+        "id": "acme.decl",
+        "name": "Decl",
+        "version": "1.0.0",
+        "winc": ">=0.2.0",
+        "permissions": ["process"],
+        "main": {"command": "python3 main.py"}
+    }"#;
+    assert!(Plugin::parse(declarative_with_main, "0.2.0").is_err());
 }

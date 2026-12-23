@@ -247,8 +247,8 @@ pub enum UserEvent {
     WindowControlsChanged(WindowControls),
     /// 后台读取主题目录的开始时刻、主题列表和读取中遇到的问题。
     ThemesLoaded(Instant, Box<(Themes, Vec<String>)>),
-    /// 后台已读取本机插件目录。
-    PluginsLoaded(Instant, Arc<plugins::PluginCatalog>),
+    /// 后台已读取本机插件目录（含启动时刻与刷新序号）。
+    PluginsLoaded(Instant, u64, Arc<plugins::PluginCatalog>),
     /// 本机插件目录需要重新读取。
     RefreshPlugins,
     /// 后台插件命令已结束。
@@ -283,6 +283,8 @@ pub enum UserEvent {
     PluginRemove(PathBuf),
     /// 后台已完成插件目录中的操作。
     PluginOperation(Box<Result<plugins::PluginOperation, String>>),
+    /// 后台已完成加锁的插件目录操作（完成后释放对应插件的 FS 锁）。
+    PluginFsOperation(String, Box<Result<plugins::PluginOperation, String>>),
     /// 安装前重新取得的索引，先应用撤销记录，再下载归档。
     PluginRegistryLoaded(u64, Box<plugins::CommunityOutcome>),
     /// 后台已完成插件 Git 仓库克隆和校验。

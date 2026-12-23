@@ -16,7 +16,7 @@ use winc_layout::PluginDoc;
 
 static INSTALL_EPOCHS: OnceLock<Mutex<HashMap<PathBuf, u64>>> = OnceLock::new();
 
-pub(super) fn bump_install_epoch(folder: &Path) {
+fn bump_install_epoch(folder: &Path) {
     let map = INSTALL_EPOCHS.get_or_init(Default::default);
     let mut map = map.lock().unwrap_or_else(PoisonError::into_inner);
     *map.entry(folder.to_path_buf()).or_insert(0) += 1;
@@ -1049,11 +1049,11 @@ impl App {
     }
 
     pub(in crate::app) fn install_plugin(&mut self, prepared: InstallPlugin) {
-        if prepared.old.is_some() && self.keep_editing_pages(Some(&prepared.id)) {
-            self.plugin_update_installed(None);
+        self.plugin_update_installing(&prepared.id);
+        if prepared.old.is_some() && self.keep_editing_pages_anywhere(Some(&prepared.id)) {
+            self.plugin_update_installed(Some(&prepared.id));
             return;
         }
-        self.plugin_update_installing(&prepared.id);
         // 下载或等待替换确认期间，所选提交可能已被撤销或下架。
         if let Some(source) = prepared
             .git_source
@@ -1077,7 +1077,7 @@ impl App {
         };
         if let Ok(manifest) = &plugin.manifest {
             let id = manifest.id.clone();
-            if self.keep_editing_pages(Some(&id)) {
+            if self.keep_editing_pages_anywhere(Some(&id)) {
                 return;
             }
         }
@@ -1124,7 +1124,7 @@ impl App {
         let development = plugin.development;
         let root = catalog.folder.clone();
         if let Some(check) = records.clone()
-            && self.keep_editing_pages(Some(&check))
+            && self.keep_editing_pages_anywhere(Some(&check))
         {
             return;
         }
@@ -1203,7 +1203,7 @@ impl App {
         })
     }
 
-    pub(super) fn run_plugin_fs_operation(
+    fn run_plugin_fs_operation(
         &mut self,
         plugin_id: Option<String>,
         work: impl FnOnce() -> Result<PluginOperation, String> + Send + 'static,
@@ -1222,6 +1222,7 @@ impl App {
                 }
                 let result = work();
                 self.plugin_operation(result);
+                self.code_settled();
             }
         } else {
             self.run_plugin_operation(work);
@@ -1245,7 +1246,7 @@ impl App {
         }
     }
 
-    pub(in crate::app) fn plugin_operation(&mut self, result: Result<PluginOperation, String>) {
+    pub(crate) fn plugin_operation(&mut self, result: Result<PluginOperation, String>) {
         match result {
             Ok(PluginOperation::Installed {
                 folder,

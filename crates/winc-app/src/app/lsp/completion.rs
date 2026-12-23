@@ -189,6 +189,8 @@ pub(super) struct CompletionState {
     serial: u64,
     /// 最近一次发起查询是否由触发字符触发。
     trigger_character: bool,
+    /// 当前由插件专属触发字符打开，不补发语言服务器查询。
+    skip_lsp: bool,
     /// 选中候选的说明卡片。
     doc: doc::DocState,
     /// 代码插件参与补全的状态。
@@ -274,14 +276,11 @@ impl App {
                 self.dismiss_lsp_completion();
                 return None;
             };
-            let edited = before
-                .is_some_and(|(doc, revision, _)| doc == cursor.doc && revision != cursor.revision);
-            let typed = before.is_some_and(|(doc, revision, head)| {
-                doc == cursor.doc && revision != cursor.revision && head < cursor.head
+            let edited = before.is_some_and(|(d, r, _)| d == cursor.doc && r != cursor.revision);
+            let typed = before.is_some_and(|(d, r, h)| {
+                d == cursor.doc && r != cursor.revision && h < cursor.head
             });
-            let chain_ok = self
-                .editor
-                .active()
+            let chain_ok = (self.editor.active())
                 .is_some_and(|d| self.lsp.completion.plugin.chain_grows(d, cursor));
             if !chain_ok {
                 self.cancel_completion_chain();
@@ -295,7 +294,9 @@ impl App {
             {
                 // 先按新前缀筛选，只有服务器结果不完整或尚无 LSP 结果时才安排后台刷新。
                 let refresh = edited && list.incomplete;
-                let need_lsp = !list.has_lsp && self.lsp_any(|caps| caps.completion.is_some());
+                let need_lsp = !list.has_lsp
+                    && !self.lsp.completion.skip_lsp
+                    && self.lsp_any(|caps| caps.completion.is_some());
                 if keep_lsp {
                     self.lsp.completion.due = None;
                 } else {
@@ -306,10 +307,9 @@ impl App {
                 }
                 self.show_completion_rows(cursor);
                 if (refresh || need_lsp) && !keep_lsp {
-                    let kind = if need_lsp {
-                        CompletionTrigger::Invoked
-                    } else {
-                        CompletionTrigger::Incomplete
+                    let kind = match need_lsp {
+                        true => CompletionTrigger::Invoked,
+                        false => CompletionTrigger::Incomplete,
                     };
                     self.lsp.completion.due = Some((now + DEBOUNCE, kind));
                 }
@@ -398,9 +398,8 @@ impl App {
 
     /// 关闭语言服务器补全并取消尚未回到界面的查询。
     pub(in crate::app) fn dismiss_lsp_completion(&mut self) {
-        self.lsp.completion.list = None;
-        self.lsp.completion.dismissed = false;
-        self.lsp.completion.trigger_character = false;
+        let c = &mut self.lsp.completion;
+        (c.list, c.dismissed, c.trigger_character, c.skip_lsp) = (None, false, false, false);
         self.cancel_completion_refresh();
         self.clear_completion_plugins();
         self.clear_completion_doc();
@@ -470,17 +469,21 @@ impl App {
         self.lsp.completion.due = None;
         self.lsp.completion.seen = Some((cursor.doc, cursor.revision, cursor.head));
         self.lsp.completion.trigger_character = matches!(trigger, CompletionTrigger::Character(_));
+        let keep_skip =
+            matches!(trigger, CompletionTrigger::Incomplete) && self.lsp.completion.skip_lsp;
         let char_only = match &trigger {
             CompletionTrigger::Character(c) if cursor.head == cursor.start => Some(c.clone()),
             _ => None,
         };
-        let servers = self.lsp_any(|caps| {
-            caps.completion.as_ref().is_some_and(|o| {
-                char_only
-                    .as_ref()
-                    .is_none_or(|c| o.trigger_characters.contains(c))
-            })
-        });
+        let servers = !keep_skip
+            && self.lsp_any(|caps| {
+                caps.completion.as_ref().is_some_and(|o| {
+                    char_only
+                        .as_ref()
+                        .is_none_or(|c| o.trigger_characters.contains(c))
+                })
+            });
+        self.lsp.completion.skip_lsp = keep_skip || (char_only.is_some() && !servers);
         self.ask_completion_plugins(cursor, &trigger, servers);
         if !servers {
             self.lsp.completion.lsp_pending = None;
@@ -554,12 +557,8 @@ impl App {
         &mut self,
         lists: Vec<(ServerKey, PositionEncoding, Completion)>,
     ) {
-        let pending = self
-            .lsp
-            .completion
-            .lsp_pending
-            .take()
-            .map(|(at, text, _)| (at, text));
+        let pending = self.lsp.completion.lsp_pending.take();
+        let pending = pending.map(|(at, text, _)| (at, text));
         let Some(current) = self.completion_cursor() else {
             self.dismiss_lsp_completion();
             return;
@@ -620,15 +619,7 @@ impl App {
         let Some(list) = self.hold_for_transform(list, selected.clone()) else {
             return;
         };
-        let refresh = current.revision != cursor.revision && list.incomplete;
-        self.lsp.completion.list = Some(list);
-        self.merge_plugin_items();
-        self.show_completion_rows(current);
-        self.restore_completion_row(selected);
-        if refresh && self.lsp.completion.due.is_none() {
-            self.lsp.completion.due =
-                Some((Instant::now() + DEBOUNCE, CompletionTrigger::Incomplete));
-        }
+        self.install_completion_list(list, current, selected);
     }
 
     /// 从完整列表与插件代码片段索引按当前前缀筛选，使用公共补全列表的行和滚动状态。

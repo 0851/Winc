@@ -1245,7 +1245,7 @@ impl App {
                 .then(|| hidden::project_switch_key(&project.root, &approval.id))
         });
         if !on {
-            if self.keep_editing_pages(Some(&approval.id)) {
+            if self.keep_editing_pages_anywhere(Some(&approval.id)) {
                 return;
             }
             if let Some(key) = &requested {

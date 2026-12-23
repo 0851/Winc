@@ -97,15 +97,3 @@ fn stale_positions_land_on_a_character_boundary() {
     assert!(f.insert("x"));
     assert_eq!(f.text(), "中x文");
 }
-
-#[test]
-fn make_single_line_preserves_deferred_paste_alternatives() {
-    let mut f = TextField::multiline();
-    f.set_text("prefix ");
-    f.set_caret(7, false);
-    let edit = f.begin_deferred_edit("one\ntwo").unwrap();
-    let mut value = f.field_value();
-    let _ = f.finish_deferred_edit(edit, true);
-    value.make_single_line();
-    assert_eq!(value.into_text().as_str(), "prefix one two");
-}

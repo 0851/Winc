@@ -615,7 +615,9 @@ fn draw_ready(app: &mut App, frame: &mut Frame<'_>, doc: DocumentId, area: Rect)
         };
         page.view = view;
         page.inputs = inputs;
-        page.focus = focus.take().or(typing.take());
+        if let Some(saved) = focus.take().or(typing.take()) {
+            page.focus = Some(saved);
+        }
         if placed {
             app.apply_page_focus(doc);
         } else {

@@ -889,6 +889,8 @@ impl App {
             | UserEvent::WindowControlsChanged(_)
             | UserEvent::ThemesLoaded(..)
             | UserEvent::PluginsLoaded(..)
+            | UserEvent::PluginOperation(..)
+            | UserEvent::PluginFsOperation(..)
             | UserEvent::RefreshPlugins => {}
             UserEvent::PluginRootEntries(entries) => self.receive_plugin_root(*entries),
             UserEvent::PluginLargeSelection(selection) => {
@@ -907,7 +909,6 @@ impl App {
             UserEvent::PluginPrepared(prepared) => self.plugin_found(*prepared),
             UserEvent::PluginReplace(prepared) => self.install_plugin(*prepared),
             UserEvent::PluginRemove(folder) => self.remove_plugin(folder),
-            UserEvent::PluginOperation(result) => self.plugin_operation(*result),
             UserEvent::PluginRegistryLoaded(id, outcome) => {
                 self.plugin_registry_loaded(id, *outcome)
             }

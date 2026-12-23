@@ -100,7 +100,7 @@ impl App {
 
     /// 同 [`Self::write_document_with`]；`as_is` 为真时不做保存前的整理（见
     /// `Document::tidy_for_save`），原样写出。
-    pub(in crate::app) fn write_document_as(
+    fn write_document_as(
         &mut self,
         id: DocumentId,
         to: Option<PathBuf>,

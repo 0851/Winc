@@ -154,7 +154,7 @@ impl Anchor {
 
 /// 比较路径前缀；Windows 上统一普通盘符/UNC 与 verbatim 前缀并忽略普通段大小写（WSL 保持大小写敏感）。
 #[cfg(windows)]
-pub(super) fn normalized_components(path: &Path) -> Vec<String> {
+fn normalized_components(path: &Path) -> Vec<String> {
     use std::path::Prefix;
     let mut out = Vec::new();
     let mut case_sensitive = false;
@@ -203,7 +203,8 @@ pub(in crate::fs) fn starts_with_root(path: &Path, root: &Path) -> bool {
     path.starts_with(root)
 }
 
-pub(in crate::fs) fn same_path(a: &Path, b: &Path) -> bool {
+/// 判断两个路径是否指向同一位置，兼容 Windows 盘符大小写与 verbatim 前缀。
+pub fn same_path(a: &Path, b: &Path) -> bool {
     #[cfg(windows)]
     if !crate::is_remote(a) && !crate::is_remote(b) {
         return normalized_components(a) == normalized_components(b);
@@ -212,7 +213,7 @@ pub(in crate::fs) fn same_path(a: &Path, b: &Path) -> bool {
 }
 
 /// 返回 `target` 相对于 `root` 的子路径，兼容 Windows 盘符大小写与 verbatim 前缀。
-pub(in crate::fs) fn strip_root_relative(target: &Path, root: &Path) -> Option<PathBuf> {
+pub fn strip_root_relative(target: &Path, root: &Path) -> Option<PathBuf> {
     if !starts_with_root(target, root) {
         return None;
     }

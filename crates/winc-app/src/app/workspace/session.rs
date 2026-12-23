@@ -902,7 +902,7 @@ impl App {
     }
 
     /// 在后台重新读出状态文件：其他 winc 进程可能修改了最近列表。读不出来时保留内存中的状态。
-    pub(in crate::app) fn reload_state(&mut self) {
+    pub(crate) fn reload_state(&mut self) {
         let Some(path) = self.store.state_path.clone() else {
             return;
         };

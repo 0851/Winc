@@ -190,6 +190,46 @@ impl App {
         }
     }
 
+    /// 查找或新建停靠在侧栏（`panel = false`）或面板（`panel = true`）中的页面，返回 `(doc, opened)`。
+    pub(super) fn ensure_docked_page(
+        &mut self,
+        plugin: &str,
+        page: &str,
+        panel: bool,
+    ) -> Option<(DocumentId, bool)> {
+        let existing = (self.plugins.as_ref()).and_then(|p| p.pages.docked(plugin, page));
+        if let Some(doc) = existing {
+            return Some((doc, false));
+        }
+        let doc = self.editor.allocate_id();
+        let plugins = self.plugins.as_mut()?;
+        if plugins.pages.full() {
+            self.notify(
+                NoticeKind::Error,
+                t!("plugin-page-limit", count = code::MAX_PAGES),
+            );
+            return None;
+        }
+        plugins
+            .pages
+            .push_docked(PluginPage::docked_new(doc, plugin, page, panel));
+        Some((doc, true))
+    }
+
+    /// 结束停靠在侧栏或面板中的页面输入法组字与焦点。
+    pub(super) fn blur_docked_page(&mut self, panel: bool) {
+        let matches = |page: &PluginPage| if panel { page.panel } else { page.sidebar };
+        if self.focus == Focus::PageField
+            && let Some(doc) = self.plugins.as_ref().and_then(|p| p.pages.typing)
+            && self.plugin_page(doc).is_some_and(matches)
+        {
+            self.leave_page_field(doc);
+            self.set_focus(Focus::Editor);
+        } else if panel && self.focus == Focus::PanelPage {
+            self.set_focus(Focus::Editor);
+        }
+    }
+
     /// 把侧栏切换到序号为 `id` 的插件页面并显示侧栏，键盘焦点交给页面。页面第一次显示时登记
     /// 页面，进程已在运行时告诉进程页面已打开，没有运行时启动它。
     pub(in crate::app) fn show_plugin_view(&mut self, id: u32) {
@@ -199,26 +239,8 @@ impl App {
         else {
             return;
         };
-        let existing = (self.plugins.as_ref()).and_then(|p| p.pages.docked(&plugin, &page));
-        let opened = existing.is_none();
-        let doc = match existing {
-            Some(doc) => doc,
-            None => {
-                let doc = self.editor.allocate_id();
-                let Some(plugins) = self.plugins.as_mut() else {
-                    return;
-                };
-                if plugins.pages.full() {
-                    self.notify(
-                        NoticeKind::Error,
-                        t!("plugin-page-limit", count = code::MAX_PAGES),
-                    );
-                    return;
-                }
-                let page = PluginPage::docked_new(doc, &plugin, &page, false);
-                plugins.pages.push_docked(page);
-                doc
-            }
+        let Some((doc, opened)) = self.ensure_docked_page(&plugin, &page, false) else {
+            return;
         };
         self.set_sidebar_view(SidebarView::Plugin(id));
         if !self.panels.sidebar.visible {
@@ -311,13 +333,7 @@ impl App {
 
     /// 隐藏侧栏页面时结束所属输入框的组字和键盘焦点。
     pub(in crate::app) fn blur_sidebar_page(&mut self) {
-        if self.focus == Focus::PageField
-            && let Some(doc) = self.plugins.as_ref().and_then(|p| p.pages.typing)
-            && self.plugin_page(doc).is_some_and(|page| page.sidebar)
-        {
-            self.leave_page_field(doc);
-            self.set_focus(Focus::Editor);
-        }
+        self.blur_docked_page(false);
     }
 
     /// 页面 `doc` 是否正在显示：它是当前标签，或是侧栏、面板正在显示的页面。

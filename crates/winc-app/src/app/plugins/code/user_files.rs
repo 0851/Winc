@@ -156,7 +156,7 @@ impl UserFiles {
     }
 
     /// 页面关闭时放弃尚未完成的附件和排队的动作，释放批次槽位，保留此前已冲刷的控件取值改动。
-    pub(super) fn forget_page(&mut self, doc: DocumentId, out: &mut Vec<PageEvent>) {
+    fn forget_page(&mut self, doc: DocumentId, out: &mut Vec<PageEvent>) {
         let mut i = 0;
         while i < self.pending.len() {
             if self.pending[i].doc == Some(doc) {
@@ -236,38 +236,17 @@ impl Batch {
     }
 
     /// 两次动作之间，每个输入框只保留最后一份文字快照。
-    pub(super) fn push(&mut self, mut event: PageEvent) -> bool {
-        let value = |e: &PageEvent| matches!(e, PageEvent::Input { .. } | PageEvent::Change { .. });
-        if value(&event) {
-            let same = |e: &PageEvent| match (e, &event) {
-                (PageEvent::Input { id, .. }, PageEvent::Input { id: key, .. }) => id == key,
-                (
-                    PageEvent::Change { id, property, .. },
-                    PageEvent::Change {
-                        id: key,
-                        property: name,
-                        ..
-                    },
-                ) => id == key && property == name,
-                _ => false,
-            };
+    pub(super) fn push(&mut self, event: PageEvent) -> bool {
+        let is_value = is_value_event(&event);
+        if is_value {
             if let Some(old) = self
                 .after
                 .iter_mut()
                 .rev()
-                .take_while(|e| value(e))
-                .find(|e| same(e))
+                .take_while(|e| is_value_event(e))
+                .find(|e| same_value_event(e, &event))
             {
-                if let (
-                    PageEvent::Input {
-                        value: previous, ..
-                    },
-                    PageEvent::Input { value, .. },
-                ) = (&*old, &mut event)
-                {
-                    value.deferred_only &= previous.deferred_only;
-                }
-                *old = event;
+                replace_value_event(old, event);
                 return true;
             }
         } else if self.after.len() >= MAX_ACTIONS {
@@ -278,11 +257,12 @@ impl Batch {
     }
 }
 
-fn push_closing_value(events: &mut Vec<PageEvent>, mut event: PageEvent) {
-    if !matches!(event, PageEvent::Input { .. } | PageEvent::Change { .. }) {
-        return;
-    }
-    if let Some(old) = events.iter_mut().find(|existing| match (existing, &event) {
+fn is_value_event(event: &PageEvent) -> bool {
+    matches!(event, PageEvent::Input { .. } | PageEvent::Change { .. })
+}
+
+fn same_value_event(a: &PageEvent, b: &PageEvent) -> bool {
+    match (a, b) {
         (PageEvent::Input { id, .. }, PageEvent::Input { id: key, .. }) => id == key,
         (
             PageEvent::Change { id, property, .. },
@@ -293,17 +273,28 @@ fn push_closing_value(events: &mut Vec<PageEvent>, mut event: PageEvent) {
             },
         ) => id == key && property == name,
         _ => false,
-    }) {
-        if let (
-            PageEvent::Input {
-                value: previous, ..
-            },
-            PageEvent::Input { value, .. },
-        ) = (&*old, &mut event)
-        {
-            value.deferred_only &= previous.deferred_only;
-        }
-        *old = event;
+    }
+}
+
+fn replace_value_event(slot: &mut PageEvent, mut event: PageEvent) {
+    if let (
+        PageEvent::Input {
+            value: previous, ..
+        },
+        PageEvent::Input { value, .. },
+    ) = (&*slot, &mut event)
+    {
+        value.deferred_only &= previous.deferred_only;
+    }
+    *slot = event;
+}
+
+fn push_closing_value(events: &mut Vec<PageEvent>, event: PageEvent) {
+    if !is_value_event(&event) {
+        return;
+    }
+    if let Some(old) = events.iter_mut().find(|e| same_value_event(e, &event)) {
+        replace_value_event(old, event);
         return;
     }
     events.push(event);

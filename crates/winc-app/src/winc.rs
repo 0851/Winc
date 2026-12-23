@@ -287,6 +287,8 @@ pub struct Shared {
     /// 各窗口中尚未保存的插件文件页面所属插件；每处理完一个事件刷新一次。
     dirty_plugin_pages: RefCell<Vec<(WindowKey, String)>>,
     pending_plugin_fs: PendingPluginFs,
+    /// 正在执行目录替换/删除的插件及其引用计数，期间禁止重新启动进程。
+    fs_locked_plugins: RefCell<std::collections::HashMap<String, usize>>,
     /// 窗口的个数（含关着、等着从程序坞叫回来的窗口）。
     count: Cell<usize>,
     requests: RefCell<Vec<Request>>,
@@ -752,19 +754,7 @@ impl Winc {
                 false
             }
             Request::PluginGrantsChanged(from) => {
-                if self.windows.len() > 1
-                    && let Some(source) = from
-                        .and_then(|key| self.windows.iter().find(|s| s.key == key))
-                        .map(|s| s.app.state.clone())
-                {
-                    for slot in &mut self.windows {
-                        if Some(slot.key) != *from {
-                            slot.app.state.adopt_plugin_approvals(&source);
-                            slot.app.refresh_plugins();
-                            slot.app.request_redraw();
-                        }
-                    }
-                }
+                self.sync_plugin_grants(*from);
                 false
             }
             Request::RestartCodePlugin(plugin) => {
@@ -812,31 +802,7 @@ impl Winc {
             _ => true,
         });
         requests.extend(dropped.map(|key| Request::Focus(key, None)));
-        let fs_ops = std::mem::take(&mut *self.shared.pending_plugin_fs.0.borrow_mut());
-        for (from, plugin, work) in fs_ops {
-            let handles: Vec<winc_lsp::ExitHandle> = self
-                .windows
-                .iter_mut()
-                .filter_map(|slot| slot.app.stop_code_plugin_for_fs(&plugin))
-                .collect();
-            let proxy = from
-                .and_then(|key| self.windows.iter().find(|slot| slot.key == key))
-                .or_else(|| self.windows.first())
-                .and_then(|slot| slot.app.link.proxy.clone());
-            winc_editor::background::spawn_blocking(move || {
-                let deadline = Instant::now() + std::time::Duration::from_secs(2);
-                for handle in handles {
-                    let left = deadline.saturating_duration_since(Instant::now());
-                    if !left.is_zero() {
-                        handle.wait(left);
-                    }
-                }
-                let result = work();
-                if let Some(proxy) = proxy {
-                    let _ = proxy.send_event(UserEvent::PluginOperation(Box::new(result)));
-                }
-            });
-        }
+        self.flush_plugin_fs_ops();
         // 启动时恢复的窗口经请求建立：请求都做完后再记，不会只记下一部分窗口。
         if requests.is_empty() && !exit {
             self.record_windows();
@@ -1399,8 +1365,16 @@ impl ApplicationHandler<Envelope> for Winc {
             UserEvent::PluginCommandFinished(done) => {
                 self.plugin_command_finished(event_loop, envelope.to, done);
             }
-            UserEvent::PluginsLoaded(started, catalog) => self.apply_plugins(started, catalog),
+            UserEvent::PluginsLoaded(started, seq, catalog) => {
+                self.apply_plugins(started, seq, catalog)
+            }
             UserEvent::RefreshPlugins => self.refresh_plugin_watch(),
+            UserEvent::PluginOperation(result) => {
+                self.deliver_plugin_operation(envelope.to, None, *result);
+            }
+            UserEvent::PluginFsOperation(plugin, result) => {
+                self.deliver_plugin_operation(envelope.to, Some(&plugin), *result);
+            }
             UserEvent::ThemesLoaded(started, loaded) => {
                 let (themes, problems) = *loaded;
                 self.apply_theme_reload(started, themes, problems);

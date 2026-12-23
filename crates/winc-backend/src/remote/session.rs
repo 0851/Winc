@@ -120,16 +120,17 @@ impl Session {
         )
     }
 
-    pub(crate) fn inspect(
+    fn query_file_meta(
         &self,
         path: &Path,
         access: &crate::fs::FileAccess<'_>,
-    ) -> io::Result<(PathBuf, Metadata)> {
+        mode: u8,
+    ) -> io::Result<Vec<u8>> {
         let payload = self
             .file_payload(path, access)?
             .flag(false)
             .flag(false)
-            .u8(3);
+            .u8(mode);
         let (id, replies) = self.submit(
             kind::FILE,
             payload.finish(),
@@ -140,15 +141,27 @@ impl Session {
         if result.is_err() && self.connection.link.forget(id) {
             self.connection.link.cancel(id);
         }
-        let data = result?;
+        result
+    }
+
+    fn checked_virtual_path(&self, raw: &[u8]) -> io::Result<PathBuf> {
+        if !raw.starts_with(b"/") || raw.contains(&0) {
+            return Err(wire::invalid("invalid file path"));
+        }
+        Ok(crate::virtual_path(&self.target, raw))
+    }
+
+    pub(crate) fn inspect(
+        &self,
+        path: &Path,
+        access: &crate::fs::FileAccess<'_>,
+    ) -> io::Result<(PathBuf, Metadata)> {
+        let data = self.query_file_meta(path, access, 3)?;
         let mut input = Reader::new(&data);
         let metadata = wire::read_metadata(&mut input)?;
         let real = input.bytes()?;
         input.finish()?;
-        if !real.starts_with(b"/") || real.contains(&0) {
-            return Err(wire::invalid("invalid file path"));
-        }
-        Ok((crate::virtual_path(&self.target, real), metadata))
+        Ok((self.checked_virtual_path(real)?, metadata))
     }
 
     /// 在指定连接上解析文件位置。
@@ -161,26 +174,8 @@ impl Session {
         path: &Path,
         access: &crate::fs::FileAccess<'_>,
     ) -> io::Result<PathBuf> {
-        let payload = self
-            .file_payload(path, access)?
-            .flag(false)
-            .flag(false)
-            .flag(true);
-        let (id, replies) = self.submit(
-            kind::FILE,
-            payload.finish(),
-            access.deadline,
-            access.cancelled,
-        )?;
-        let result = receive(&replies, access.deadline, access.cancelled).and_then(finish);
-        if result.is_err() && self.connection.link.forget(id) {
-            self.connection.link.cancel(id);
-        }
-        let real = result?;
-        if !real.starts_with(b"/") || real.contains(&0) {
-            return Err(wire::invalid("invalid file path"));
-        }
-        Ok(crate::virtual_path(&self.target, &real))
+        let real = self.query_file_meta(path, access, 1)?;
+        self.checked_virtual_path(&real)
     }
 
     fn remote_paths(&self, path: &Path, root: Option<&Path>) -> io::Result<(Vec<u8>, Vec<u8>)> {

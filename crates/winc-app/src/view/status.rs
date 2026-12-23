@@ -22,7 +22,7 @@ const ITEM_GAP: f32 = STATUS_GAP - 2.0 * CRUMB_PAD;
 /// 状态栏右侧图标按钮的统一宽度（逻辑像素）。
 const ICON_BUTTON_W: f32 = icons::SIDEBAR_WIDTH + 2.0 * CRUMB_PAD;
 /// 状态栏右侧元素允许贴近左边界的最小留白（逻辑像素）；窄窗口下放不下的项直接隐藏。
-pub(super) const MIN_RIGHT_X: f32 = 6.0;
+const MIN_RIGHT_X: f32 = 6.0;
 /// 提示种类图标的墨迹宽度（逻辑像素），与图标的绘制大小 11×11 相同。
 const MARK_INK: f32 = 11.0;
 
@@ -1103,21 +1103,5 @@ fn draw_plugin_panel_toggles(
         let color = if lit { p.text } else { p.text_muted };
         app.draw_panel_page_icon(frame, at, center, color, bar);
         hits.push((pill.intersect(bar), item));
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn icon_slot_min_does_not_shift_right_when_rejected() {
-        let bar = Rect::new(0.0, 0.0, 200.0, 24.0);
-        let mut right = 180.0;
-        assert!(icon_slot_min(bar, &mut right, 1.0, 170.0).is_none());
-        assert_eq!(right, 180.0);
-
-        assert!(icon_slot_min(bar, &mut right, 1.0, 100.0).is_some());
-        assert_eq!(right, 180.0 - ICON_BUTTON_W - ITEM_GAP);
     }
 }

@@ -1301,17 +1301,32 @@ impl App {
         result: Result<Json, Failure>,
         receipt: Option<Receipt>,
     ) {
+        self.send_code_answer(plugin, id, method, result, receipt, true);
+    }
+
+    /// 统一记录错误并向插件进程发送 JSON-RPC 应答（可选会话回执包装）。
+    pub(super) fn send_code_answer(
+        &mut self,
+        plugin: &str,
+        id: Json,
+        method: &'static str,
+        result: Result<Json, Failure>,
+        receipt: Option<Receipt>,
+        log_error: bool,
+    ) {
         let bytes = id.as_str().map_or(0, str::len)
             + 1024
             + match &result {
                 Ok(_) => 0,
                 Err((_, text)) => {
-                    let line = t!(
-                        "plugin-log-code-request-failed",
-                        method = method,
-                        reason = text.as_str()
-                    );
-                    self.code_log(plugin, &line);
+                    if log_error {
+                        let line = t!(
+                            "plugin-log-code-request-failed",
+                            method = method,
+                            reason = text.as_str()
+                        );
+                        self.code_log(plugin, &line);
+                    }
                     text.len()
                 }
             };

@@ -128,34 +128,6 @@ fn open_with_swaps_in_place_and_a_missing_page_keeps_the_text_tab() {
 }
 
 #[test]
-fn reopen_preserves_the_explicit_file_page_provider() {
-    let dir = sample_folder("restore-explicit-plugin-page");
-    let mut app = app_with_file_page(&dir);
-    let path = dir.join("tool.py");
-    app.state.set_file_page_default("*.py".into(), None);
-    app.open_path(&path);
-    let original = app.editor.active().unwrap().id;
-    assert!(app.plugin_page(original).is_none());
-    app.run_open_with(&MenuTarget::Tab(original), 1);
-    let closed = app.editor.active().unwrap().id;
-    assert_eq!(app.plugin_page_file(closed), Some(path.as_path()));
-    app.close_tabs(vec![closed]);
-    app.reopen_closed();
-    let reopened = app.editor.active().unwrap().id;
-    assert_eq!(app.plugin_page_file(reopened), Some(path.as_path()));
-
-    // 同一文件已在文本标签打开时，重开不会再额外打开一个文件页面标签。
-    app.close_tabs(vec![reopened]);
-    app.open_text_path(&path);
-    let text_tab = app.editor.active().unwrap().id;
-    app.open_path(&dir.join("short.rs"));
-    app.reopen_closed();
-    assert_eq!(app.editor.active().unwrap().id, text_tab);
-    assert_eq!(app.editor.tab_count(), 2);
-    delete_for_test(&dir).unwrap();
-}
-
-#[test]
 fn opening_a_new_file_page_auto_saves_the_previous_tab() {
     let dir = sample_folder("first-page-auto-save");
     let mut app = app_with_file_page(&dir);

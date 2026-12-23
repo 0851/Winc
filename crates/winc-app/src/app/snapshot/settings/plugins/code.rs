@@ -397,30 +397,6 @@ fn workspace_subscription_follows_consecutive_saves() {
     delete_for_test(&dir).unwrap();
 }
 
-/// 没有用户操作时 `winc/applyEdit` 被拒绝，文本不变，原因写入插件的输出记录。
-#[test]
-fn apply_edit_without_an_interaction_is_refused() {
-    let dir = sample_folder("settings-plugin-code-apply-edit-denied");
-    let (mut app, document, revision) = editor_with_plugin(&dir);
-    let original = whole_text(&app);
-    let params = Json::object([
-        ("document", document),
-        ("revision", Json::Number(revision)),
-        ("edits", Json::Array(vec![edit(1.0, 1.0, 3.0, "pub fn")])),
-    ]);
-    app.code_message(
-        "acme.a",
-        &request(Json::Number(1.0), "winc/applyEdit", params),
-    );
-    let reply = last_reply(&mut app);
-    let code = reply.get("error").and_then(|e| e.get("code")?.as_number());
-    assert_eq!(code, Some(-32004.0));
-    assert_eq!(whole_text(&app), original);
-    let log = app.plugin_runtime.command_runs.logs.text("acme.a").unwrap();
-    assert!(log.contains("winc/applyEdit"), "{log}");
-    delete_for_test(&dir).unwrap();
-}
-
 /// 插件打开页面不会更新操作许可，切换标签也不会改变编辑许可的目标。
 #[test]
 fn page_navigation_cannot_renew_or_redirect_grants() {
@@ -507,10 +483,23 @@ fn apply_edit_normalizes_crlf_and_interaction_errors_use_32004() {
 
     let doc = app.editor.active().unwrap();
     assert_eq!(doc.line_ending, winc_core::LineEnding::CrLf);
-    let (id, rev) = (
-        Json::Number(doc.id.0 as f64),
-        Json::Number(doc.revision as f64),
+    let (id, rev) = (doc.id.0 as f64, doc.revision as f64);
+    let no_grant_edit = Json::object([
+        ("document", Json::Number(id)),
+        ("revision", Json::Number(rev)),
+        ("edits", Json::Array(vec![edit(1.0, 1.0, 1.0, "x")])),
+    ]);
+    app.code_message(
+        "acme.a",
+        &request(text("no-grant"), "winc/applyEdit", no_grant_edit),
     );
+    assert_eq!(
+        last_reply(&mut app)
+            .get("error")
+            .and_then(|e| e.get("code")),
+        Some(&Json::Number(-32004.0))
+    );
+    let (id, rev) = (Json::Number(id), Json::Number(rev));
     app.code_interacted("acme.a");
     let params = Json::object([
         ("document", id),

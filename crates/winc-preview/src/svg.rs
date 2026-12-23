@@ -485,7 +485,7 @@ impl Drawing {
     /// # Errors
     ///
     /// XML 语法错误或根元素不是 `<svg>` 时返回原因。
-    pub fn parse_tinted(
+    fn parse_tinted(
         text: &str,
         base: Option<&Path>,
         glyphs: Option<Arc<dyn Glyphs>>,

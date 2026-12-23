@@ -109,7 +109,7 @@ impl App {
                 move |ok| ok.then(|| UserEvent::PluginApproved(Box::new(approval.clone()))),
             );
         } else {
-            if self.keep_editing_pages(Some(&approval.id)) {
+            if self.keep_editing_pages_anywhere(Some(&approval.id)) {
                 return;
             }
             self.approve_plugin(approval);

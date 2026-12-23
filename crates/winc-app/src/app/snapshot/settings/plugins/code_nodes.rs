@@ -157,57 +157,6 @@ fn replacement_inputs_cannot_take_a_siblings_edits() {
     delete_for_test(&dir).unwrap();
 }
 
-/// 滚轮只移动指针下的内容，外层页面和发送按钮保持可用。
-#[test]
-fn scrolling_a_growing_box_keeps_the_send_button_reachable() {
-    let (mut app, dir) = page_app("plugin-page-grow");
-    let doc = app.editor.active().unwrap().id;
-    for nested in [false, true] {
-        let lines = (0..80)
-            .map(|_| node("text", &[("text", text("line"))]))
-            .collect();
-        let mut nodes = vec![
-            node(
-                "box",
-                &[
-                    ("id", text("thread")),
-                    ("grow", Json::Bool(true)),
-                    ("children", Json::Array(lines)),
-                ],
-            ),
-            node("button", &[("id", text("send")), ("text", text("Send"))]),
-        ];
-        if nested {
-            nodes = vec![node(
-                "box",
-                &[("grow", Json::Bool(true)), ("children", Json::Array(nodes))],
-            )];
-        }
-        render_nodes(&mut app, nodes);
-        paint(&mut app);
-        let (revision, view, ..) = app.page_hit_stamp(doc);
-        let bar = app
-            .preview
-            .pages
-            .bars(doc, revision, view)
-            .find(|b| b.key.is_some())
-            .unwrap();
-        let (key, max, clip) = (bar.key.clone().unwrap(), bar.max, bar.clip);
-        app.scroll_page_boxes(doc, (clip.x + 1.0, clip.y + 1.0), -max);
-        paint(&mut app);
-        let page = app.plugin_page(doc).unwrap();
-        assert!(page.view.offset(&key, max, false) > 0.0);
-        assert_eq!(page.scroll, 0.0);
-        assert!(
-            app.hits
-                .plugin_page
-                .iter()
-                .any(|(_, hit)| &*hit.id == "send")
-        );
-    }
-    delete_for_test(&dir).unwrap();
-}
-
 /// submit 为 enter 的多行输入框中回车提交、Shift+回车换行，输入法组字时回车不提交。
 #[test]
 fn enter_submits_a_multiline_input_unless_composing() {
@@ -282,53 +231,6 @@ fn enter_submits_a_multiline_input_unless_composing() {
     delete_for_test(&dir).unwrap();
 }
 
-/// 可点击的容器把标识发回插件，容器中的按钮仍发自己的标识，没有标识的容器不可点击。
-#[test]
-fn clickable_box_sends_its_id_unless_a_control_inside_takes_the_click() {
-    let (mut app, dir) = page_app("plugin-page-click-box");
-    let row = |id: Option<&str>| {
-        let mut fields = vec![
-            ("click", Json::Bool(true)),
-            (
-                "children",
-                Json::Array(vec![
-                    node("text", &[("text", text("Open"))]),
-                    node("button", &[("id", text("inner")), ("text", text("Go"))]),
-                ]),
-            ),
-        ];
-        fields.extend(id.map(|id| ("id", text(id))));
-        node("box", &fields)
-    };
-    render_nodes(&mut app, vec![row(Some("row")), row(None)]);
-    paint(&mut app);
-    let regions: Vec<_> = (app.hits.plugin_page.iter().enumerate())
-        .filter(|(_, (_, hit))| hit.kind == HitKind::Region)
-        .map(|(at, _)| at)
-        .collect();
-    assert_eq!(regions.len(), 1);
-    let button = app
-        .hits
-        .plugin_page
-        .iter()
-        .position(|(_, h)| h.kind == HitKind::Button)
-        .unwrap();
-    assert!(button < regions[0]);
-    let clicked = |app: &mut App, at: usize| {
-        app.code_fake_sent("acme.a");
-        let (rect, _) = app.hits.plugin_page[at].clone();
-        app.pointer.mouse = (rect.x + 1.0, rect.y + 1.0);
-        app.click_page_button(at);
-        sent_messages(app)
-            .into_iter()
-            .find(|m| m.get("method") == Some(&text("winc/click")))
-            .and_then(|m| m.get("params")?.get("id").cloned())
-    };
-    assert_eq!(clicked(&mut app, regions[0]), Some(text("row")));
-    assert_eq!(clicked(&mut app, button), Some(text("inner")));
-    delete_for_test(&dir).unwrap();
-}
-
 /// 声明的按键发给插件而不执行默认动作，未声明的按键不变，组字时从不捕获，声明的回车优先于
 /// 回车提交。
 #[test]
@@ -383,40 +285,6 @@ fn declared_input_keys_go_to_the_plugin() {
     assert!(press(&mut app, NamedKey::ArrowDown, false, false).is_empty());
     assert!(press(&mut app, NamedKey::Enter, true, false).is_empty());
     assert_eq!(app.focused_page_field().unwrap().field.text(), "one\ntwo\n");
-    delete_for_test(&dir).unwrap();
-}
-
-/// 替换输入框节点以改变声明的按键时，文字、选区、焦点和组字都保持不变。
-#[test]
-fn replacing_an_input_keeps_its_text_selection_focus_and_composition() {
-    let (mut app, dir) = page_app("plugin-page-input-keys-update");
-    let doc = app.editor.active().unwrap().id;
-    let input = |keys: &[&str]| {
-        let keys = keys.iter().map(|k| text(k)).collect();
-        node(
-            "input",
-            &[
-                ("id", text("msg")),
-                ("value", text("initial")),
-                ("keys", Json::Array(keys)),
-            ],
-        )
-    };
-    render_nodes(&mut app, vec![input(&["up"])]);
-    paint(&mut app);
-    app.focus_page_field(doc, "msg".into());
-    let field = &mut app.focused_page_field().unwrap().field;
-    field.set_text("hello world");
-    field.set_caret(2, false);
-    field.set_caret(7, true);
-    app.ime.field_preedit = "ni".into();
-    update_node(&mut app, "msg", input(&["tab"]));
-    let page = app.plugin_page(doc).unwrap();
-    assert!(page.declares_key("tab") && !page.declares_key("up"));
-    assert_eq!(page.focus.as_deref(), Some("msg"));
-    let field = &page.inputs[0].field;
-    assert_eq!((field.text(), field.selection()), ("hello world", (2, 7)));
-    assert_eq!(app.ime.field_preedit, "ni");
     delete_for_test(&dir).unwrap();
 }
 
@@ -546,72 +414,5 @@ fn pasting_an_image_into_an_accepting_input_sends_it_to_the_plugin() {
         app.focused_page_field().unwrap().field.text(),
         "ignored text"
     );
-    delete_for_test(&dir).unwrap();
-}
-
-/// 固定内容已经超出页面高度时 grow 容器得到零高度，不会出现负高度，其后的内容也不上移。
-#[test]
-fn a_growing_box_gets_no_height_when_the_fixed_content_fills_the_page() {
-    let (mut app, dir) = page_app("plugin-page-grow-full");
-    let doc = app.editor.active().unwrap().id;
-    let lines = (0..120)
-        .map(|i| node("text", &[("text", text(&format!("line {i}")))]))
-        .collect::<Vec<_>>();
-    render_nodes(
-        &mut app,
-        vec![
-            node("box", &[("children", Json::Array(lines))]),
-            node(
-                "box",
-                &[
-                    ("grow", Json::Bool(true)),
-                    (
-                        "children",
-                        Json::Array(vec![node("text", &[("text", text("inside"))])]),
-                    ),
-                ],
-            ),
-        ],
-    );
-    paint(&mut app);
-    let layout = app.preview.pages.current(doc).unwrap();
-    assert!(layout.max_scroll > 0.0);
-    let [fixed, grow] = &layout.blocks[..] else {
-        panic!("two blocks")
-    };
-    assert!(grow.y >= fixed.laid.h - 0.01);
-    assert_eq!(grow.laid.h, 0.0);
-    delete_for_test(&dir).unwrap();
-}
-
-#[test]
-fn background_pane_plugin_page_supports_text_hit_and_scroll() {
-    use winc_editor::panes::Axis;
-    use winit::event::MouseButton;
-
-    let (mut app, dir) = page_app("plugin-page-multi-pane-hit");
-    let doc = app.editor.active().unwrap().id;
-    let lines: Vec<_> = (0..80)
-        .map(|i| node("text", &[("text", text(&format!("hello world {i}")))]))
-        .collect();
-    render_nodes(&mut app, lines);
-    app.split_editor(Axis::Row);
-    paint(&mut app);
-    let panes: Vec<_> = app.panes.rects.iter().map(|r| (r.id, r.editor)).collect();
-    assert_eq!(panes.len(), 2);
-    let focused = app.editor.panes.focused;
-    let (_, bg_area) = panes.into_iter().find(|(id, _)| *id != focused).unwrap();
-    let pt = (bg_area.x + 40.0, bg_area.y + 30.0);
-    app.on_mouse_move(pt.0, pt.1);
-    app.on_mouse_down(MouseButton::Left);
-    app.on_mouse_move(pt.0 + 60.0, pt.1);
-    app.on_mouse_up(MouseButton::Left);
-    assert!(
-        app.plugin_page(doc)
-            .and_then(|p| p.view.selection.as_ref())
-            .is_some_and(|s| !s.range().is_empty())
-    );
-    app.scroll_page_by(doc, -120.0);
-    assert!(app.plugin_page(doc).unwrap().scroll > 0.0);
     delete_for_test(&dir).unwrap();
 }

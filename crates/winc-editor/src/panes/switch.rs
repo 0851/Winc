@@ -211,7 +211,7 @@ impl Editor {
     }
 
     /// 前台窗格里固定的标签数；它们排在最左边。
-    pub fn pinned_tabs(&self) -> usize {
+    pub(crate) fn pinned_tabs(&self) -> usize {
         self.tabs().iter().filter(|doc| doc.is_pinned()).count()
     }
 

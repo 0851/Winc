@@ -255,89 +255,67 @@ fn deferred_revert_requires_the_same_diff_after_loading() {
 }
 
 #[test]
-fn deferred_diff_input_is_discarded_after_moving_to_another_caret() {
+fn deferred_diff_input_is_discarded_on_caret_move_or_text_change() {
     use crate::app::diff::DeferredTyping;
     use winc_editor::diff_view::{DiffSide, DiffView, RIGHT, ReadSelection};
 
-    let dir = sample_folder("git-diff-moved-caret");
-    let file = dir.join("work.txt");
-    let before = "right a\nright b\n";
-    std::fs::write(&file, before).unwrap();
-    let mut app = app_with(&dir, false);
-    app.open_path(&file);
-    let index = app.editor.active.unwrap();
-    let source = app.editor.active().unwrap().id;
-    let language = winc_syntax::detect("work.txt");
-    app.show_compare(
-        "fixture",
-        DiffView::new(
-            DiffSide::new("HEAD", "left a\nleft b\n", None, language),
-            DiffSide::new("worktree", before, Some(file.clone()), language),
-        ),
-    );
-    let tab = app.editor.active().unwrap().id;
     let caret = |at| ReadSelection {
         side: RIGHT,
         range: (at, at),
     };
-    app.diff.type_after_load = Some(DeferredTyping {
-        tab,
-        source,
-        section: None,
-        path: file,
-        selection: caret(0),
-        shown: ropey::Rope::from_str(before),
-        text: "X".into(),
-    });
-    let view = app.editor.active_mut().unwrap().diff.as_mut().unwrap();
-    view.read_selection = Some(caret("right a\n".len()));
-    app.diff_source_loaded(index);
-    let doc = app.editor.document(source).unwrap();
-    assert_eq!(doc.text().rope().unwrap().to_string(), before);
-    assert!(!doc.is_dirty());
-    std::fs::remove_dir_all(dir).unwrap();
-}
-
-#[test]
-fn deferred_diff_input_is_discarded_if_the_loaded_text_changed() {
-    use crate::app::diff::DeferredTyping;
-    use winc_editor::diff_view::{DiffSide, DiffView, RIGHT, ReadSelection};
-
-    let dir = sample_folder("git-diff-changed-before-load");
-    let file = dir.join("work.txt");
-    let shown = "right a\nright b\n";
-    let loaded = "new line\nright a\nright b\n";
-    std::fs::write(&file, loaded).unwrap();
-    let mut app = app_with(&dir, false);
-    app.open_path(&file);
-    let index = app.editor.active.unwrap();
-    let source = app.editor.active().unwrap().id;
-    let language = winc_syntax::detect("work.txt");
-    app.show_compare(
-        "fixture",
-        DiffView::new(
-            DiffSide::new("HEAD", "left a\nleft b\n", None, language),
-            DiffSide::new("worktree", shown, Some(file.clone()), language),
+    let cases = [
+        (
+            "git-diff-moved-caret",
+            "right a\nright b\n",
+            "right a\nright b\n",
+            caret(0),
+            caret("right a\n".len()),
         ),
-    );
-    let doc = app.editor.active_mut().unwrap();
-    let selection = ReadSelection {
-        side: RIGHT,
-        range: (0, 5),
-    };
-    doc.diff.as_mut().unwrap().read_selection = Some(selection);
-    app.diff.type_after_load = Some(DeferredTyping {
-        tab: doc.id,
-        source,
-        section: None,
-        path: file,
-        selection,
-        shown: ropey::Rope::from_str(shown),
-        text: "X".into(),
-    });
-    app.diff_source_loaded(index);
-    let doc = app.editor.document(source).unwrap();
-    assert_eq!(doc.text().rope().unwrap().to_string(), loaded);
-    assert!(!doc.is_dirty());
-    std::fs::remove_dir_all(dir).unwrap();
+        (
+            "git-diff-changed-before-load",
+            "right a\nright b\n",
+            "new line\nright a\nright b\n",
+            ReadSelection {
+                side: RIGHT,
+                range: (0, 5),
+            },
+            ReadSelection {
+                side: RIGHT,
+                range: (0, 5),
+            },
+        ),
+    ];
+    for (name, shown, loaded, saved_sel, live_sel) in cases {
+        let dir = sample_folder(name);
+        let file = dir.join("work.txt");
+        std::fs::write(&file, loaded).unwrap();
+        let mut app = app_with(&dir, false);
+        app.open_path(&file);
+        let index = app.editor.active.unwrap();
+        let source = app.editor.active().unwrap().id;
+        let language = winc_syntax::detect("work.txt");
+        app.show_compare(
+            "fixture",
+            DiffView::new(
+                DiffSide::new("HEAD", "left a\nleft b\n", None, language),
+                DiffSide::new("worktree", shown, Some(file.clone()), language),
+            ),
+        );
+        let doc = app.editor.active_mut().unwrap();
+        doc.diff.as_mut().unwrap().read_selection = Some(live_sel);
+        app.diff.type_after_load = Some(DeferredTyping {
+            tab: doc.id,
+            source,
+            section: None,
+            path: file,
+            selection: saved_sel,
+            shown: ropey::Rope::from_str(shown),
+            text: "X".into(),
+        });
+        app.diff_source_loaded(index);
+        let doc = app.editor.document(source).unwrap();
+        assert_eq!(doc.text().rope().unwrap().to_string(), loaded);
+        assert!(!doc.is_dirty());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 }

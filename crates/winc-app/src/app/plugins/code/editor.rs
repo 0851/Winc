@@ -259,40 +259,19 @@ impl App {
                 }
             }
         };
-        let result = match result {
-            Ok(result) => Ok(result),
+        let (log_error, result) = match result {
+            Ok(result) => (false, Ok(result)),
             Err(failure) => {
                 let text = failure.text();
+                let is_params = matches!(failure, Failure::Params(_));
                 if let Failure::Params(reason) = &failure {
                     self.code_invalid(plugin, reason);
-                } else {
-                    let line = t!(
-                        "plugin-log-code-request-failed",
-                        method = method,
-                        reason = text.as_str()
-                    );
-                    self.code_log(plugin, &line);
                 }
-                Err((failure.code(), text))
+                (!is_params, Err((failure.code(), text)))
             }
         };
-        let process = (self.plugins.as_mut()).and_then(|p| p.code.running.get_mut(plugin));
-        if let Some(process) = process {
-            let bytes = id.as_str().map_or(0, str::len)
-                + 1024
-                + result.as_ref().err().map_or(0, |e| e.1.len());
-            let receipt = editor_request.then(|| receipt.clone());
-            process.send_with(bytes, Instant::now(), move || {
-                let body = match result {
-                    Ok(result) => messages::response(id.clone(), result),
-                    Err((code, text)) => messages::error_response(id.clone(), code, &text),
-                };
-                match receipt {
-                    Some(receipt) => host::session_response(&receipt, id, method, body),
-                    None => body,
-                }
-            });
-        }
+        let receipt = editor_request.then_some(receipt);
+        self.send_code_answer(plugin, id, method, result, receipt.cloned(), log_error);
     }
 
     /// 返回插件读写的文档：当前标签是文本文档时为它，否则为本窗口最近使用过的文本文档。
@@ -390,6 +369,11 @@ impl App {
             .or_else(|| {
                 doc.opened_path
                     .as_deref()
+                    .filter(|p| winc_backend::fs::touches_git(p))
+            })
+            .or_else(|| {
+                doc.file_source()
+                    .map(|(p, _)| p)
                     .filter(|p| winc_backend::fs::touches_git(p))
             })
         {

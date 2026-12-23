@@ -325,7 +325,7 @@ impl App {
             Setting::RemoteModule => self.config.remote_enabled = Some(on),
             Setting::LspModule => self.config.lsp_enabled = Some(on),
             Setting::PluginsModule => {
-                if !on && self.keep_editing_pages(None) {
+                if !on && self.keep_editing_pages_anywhere(None) {
                     return;
                 }
                 self.config.plugins_enabled = Some(on);

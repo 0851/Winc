@@ -148,7 +148,7 @@ impl MarkdownPreview {
     /// 排版只需要图片的宽高，绘制只需要显示大小的像素。不在绘制范围内的图片释放像素和解码后
     /// 的图片；在绘制范围内、像素已经齐全的图片只释放解码后的图片。占用的内存因此只取决于
     /// 屏幕上的图片，与文档中图片的数量无关；图片再次进入绘制范围时重新读取。
-    pub(crate) fn release_images(&mut self, shown: &[PathBuf], wanted: &[PathBuf]) {
+    fn release_images(&mut self, shown: &[PathBuf], wanted: &[PathBuf]) {
         for (path, slot) in &mut self.images {
             let ImageSlot::Ready {
                 picture,

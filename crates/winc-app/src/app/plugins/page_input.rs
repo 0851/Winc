@@ -496,7 +496,7 @@ impl App {
             Key::Named(NamedKey::ArrowLeft) => self.step_focused_page_tab(doc, true),
             Key::Named(NamedKey::ArrowRight) => self.step_focused_page_tab(doc, false),
             Key::Named(NamedKey::Enter) => {
-                self.click_focused_page_button(doc);
+                self.press_focused_page_node(doc, true);
             }
             _ if space => {
                 if self.press_focused_page_node(doc, false).is_none() {
@@ -560,11 +560,6 @@ impl App {
         } else {
             page.view.reveal = Some(Reveal::Node(key.to_owned()));
         }
-    }
-
-    /// 回车激活页面 `doc` 上的焦点节点，返回其焦点键。
-    pub(in crate::app) fn click_focused_page_button(&mut self, doc: DocumentId) -> Option<String> {
-        self.press_focused_page_node(doc, true)
     }
 
     fn press_focused_page_node(&mut self, doc: DocumentId, enter: bool) -> Option<String> {

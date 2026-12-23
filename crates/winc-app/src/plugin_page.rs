@@ -973,12 +973,17 @@ impl PageLayouts {
         for layout in &mut self.entries {
             if let Some(keys) = layout.dependencies.get(&path) {
                 layout.key.revision = 0;
+                let mut clear_frozen = false;
                 for key in keys {
                     layout.cache.remove(key);
                     if layout.pending && layout.blocks.last().is_some_and(|b| b.hash == *key) {
                         layout.pending = false;
+                        clear_frozen = true;
                         layout.progress = Progress::default();
                     }
+                }
+                if clear_frozen {
+                    layout.clear_frozen();
                 }
             }
         }
@@ -988,6 +993,7 @@ impl PageLayouts {
     pub(crate) fn replace_media(&mut self, doc: DocumentId, new: &PageTree) {
         for layout in self.entries.iter_mut().filter(|l| l.doc == doc) {
             let mut last = layout.blocks.len();
+            let mut changed = false;
             layout.blocks.retain(|block| {
                 last -= 1;
                 let at = block.first;
@@ -995,6 +1001,7 @@ impl PageLayouts {
                     && (at >= new.roots.len() || hash != new.roots[at].hash)
                 {
                     layout.cache.remove(&block.hash);
+                    changed = true;
                     if last == 0 && layout.pending {
                         layout.pending = false;
                         layout.progress = Progress::default();
@@ -1003,6 +1010,15 @@ impl PageLayouts {
                 }
                 true
             });
+            let frozen_stale = layout.frozen.as_ref().is_some_and(|(blocks, _)| {
+                blocks.iter().any(|b| {
+                    b.media
+                        .is_some_and(|h| b.first >= new.roots.len() || h != new.roots[b.first].hash)
+                })
+            });
+            if changed || frozen_stale {
+                layout.clear_frozen();
+            }
         }
     }
 

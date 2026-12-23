@@ -835,18 +835,48 @@ impl App {
         if self.plugin_input_key(&event.logical_key) {
             return;
         }
+        if self.plugin_input_focus_in_text() {
+            self.on_key_field(event, base, cmd);
+        }
+    }
+
+    pub(super) fn plugin_input_focus_in_text(&self) -> bool {
         let focus = self.overlays.plugin_input.as_ref().map(|d| d.focus);
-        let in_text = match focus {
-            Some(PluginInputPart::Field(index)) => self
+        matches!(focus, Some(PluginInputPart::Field(index))
+            if self
                 .overlays
                 .plugin_input
                 .as_ref()
                 .and_then(|d| d.fields.get(index))
-                .is_some_and(PluginInputField::is_text_input),
-            _ => false,
-        };
-        if in_text {
-            self.on_key_field(event, base, cmd);
+                .is_some_and(PluginInputField::is_text_input))
+    }
+
+    pub(super) fn activate_plugin_input_field(&mut self, index: usize, click: Option<(f32, f32)>) {
+        let target = self
+            .overlays
+            .plugin_input
+            .as_ref()
+            .and_then(|d| d.fields.get(index))
+            .map(|f| {
+                (
+                    matches!(f.kind, PluginFieldKind::Button { .. }),
+                    f.spec.kind,
+                )
+            });
+        match target {
+            Some((true, _)) => self.trigger_plugin_dialog_row_button(index),
+            Some((false, InputType::Boolean)) => self.toggle_plugin_input_bool(index),
+            Some((false, InputType::Flags)) => {
+                self.toggle_plugin_flag(index, click.map(|(_, y)| y));
+            }
+            Some((false, InputType::Choice)) => self.open_plugin_input_choice_menu(index),
+            Some((false, _)) => {
+                if let Some((x, y)) = click {
+                    self.click_field(x, y);
+                    self.request_redraw();
+                }
+            }
+            None => {}
         }
     }
 
@@ -891,32 +921,11 @@ impl App {
                     .and_then(|d| d.fields.get(index))
                     .is_some_and(|f| f.disabled) => {}
             PluginInputPart::Field(index) => {
-                let target = self
-                    .overlays
-                    .plugin_input
-                    .as_ref()
-                    .and_then(|d| d.fields.get(index))
-                    .map(|f| {
-                        (
-                            matches!(f.kind, PluginFieldKind::Button { .. }),
-                            f.spec.kind,
-                        )
-                    });
                 if let Some(dialog) = self.overlays.plugin_input.as_mut() {
                     dialog.set_focus(PluginInputPart::Field(index));
                 }
                 self.set_focus(Focus::PluginInput);
-                match target {
-                    Some((true, _)) => self.trigger_plugin_dialog_row_button(index),
-                    Some((false, InputType::Boolean)) => self.toggle_plugin_input_bool(index),
-                    Some((false, InputType::Flags)) => self.toggle_plugin_flag(index, Some(y)),
-                    Some((false, InputType::Choice)) => self.open_plugin_input_choice_menu(index),
-                    Some((false, _)) => {
-                        self.click_field(x, y);
-                        self.request_redraw();
-                    }
-                    None => {}
-                }
+                self.activate_plugin_input_field(index, Some((x, y)));
             }
         }
     }

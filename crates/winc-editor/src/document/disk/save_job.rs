@@ -409,6 +409,7 @@ impl SaveFormat {
         &self,
         path: &Path,
         root: &Path,
+        allow_git: bool,
         text: &str,
         private: bool,
         expected: Metadata,
@@ -426,7 +427,11 @@ impl SaveFormat {
             true,
             private,
             Some(&Some(expected)),
-            |options| StagedSave::prepare_bounded(path, root, options, |out| out.write_all(bytes)),
+            |options| {
+                StagedSave::prepare_bounded(path, root, allow_git, options, |out| {
+                    out.write_all(bytes)
+                })
+            },
         )
     }
 }

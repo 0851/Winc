@@ -24,7 +24,7 @@ pub(in crate::app::plugins) mod nodes;
 mod place;
 mod process;
 mod saving;
-mod scope;
+pub(super) mod scope;
 mod spec;
 mod status;
 mod targets;

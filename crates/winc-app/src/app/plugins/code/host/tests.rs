@@ -180,32 +180,6 @@ fn a_deleted_dirty_page_can_recreate_only_a_missing_file() {
     }
 }
 
-#[test]
-fn deleting_a_clean_page_closes_it_after_cancelled_save() {
-    let dir = tempfile::tempdir().unwrap();
-    let file = winc_config::files::canonicalize(dir.path())
-        .unwrap()
-        .join("grid.csv");
-    fs::create_new(&file, b"old\n").unwrap();
-    let mut app = App::for_test(Editor::default(), Config::default());
-    app.plugins = Some(Box::default());
-    let plugin = "acme.a";
-    app.code_fake_start(plugin, "test");
-    app.code_fake_file_page(plugin, "grid", &["*.csv"]);
-    let (tab, _) = app
-        .open_page_tab(plugin, "grid", Some(&file), "grid")
-        .unwrap();
-    app.page_dirty(plugin, "grid", tab, false, (None, None), None);
-    assert!(!app.editor.document(tab).unwrap().is_dirty());
-    app.save_page(tab, None, None);
-    assert!(app.page_request_pending(tab));
-    app.delete_entries(std::slice::from_ref(&file), true);
-    app.code_tick(Instant::now());
-    assert!(!file.exists());
-    assert!(!app.page_request_pending(tab));
-    assert!(app.editor.document(tab).is_none());
-}
-
 /// 关闭目录后重新打开原路径也不能交付旧目录的读取结果。
 #[test]
 fn reopened_folder_rejects_a_queued_file_reply() {

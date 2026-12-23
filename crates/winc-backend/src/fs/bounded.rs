@@ -1,6 +1,7 @@
 //! 在文件所在的主机上核对访问范围和文件大小。
 
 pub(super) mod anchor;
+pub use anchor::{same_path, strip_root_relative};
 
 use std::ffi::OsStr;
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -456,24 +457,14 @@ impl FileAccess<'_> {
                 }
                 #[cfg(windows)]
                 {
-                    let mut tries = 0u64;
-                    loop {
-                        match std::fs::rename(tmp, dest) {
-                            Err(e) if e.kind() == io::ErrorKind::PermissionDenied => {
-                                if dest.is_dir() || tries >= 20 {
-                                    return Err(e);
-                                }
-                                tries += 1;
-                                std::thread::sleep(std::time::Duration::from_millis(5 * tries));
-                                self.check()?;
-                                let latest = check()?;
-                                if expected.is_some() && latest != initial {
-                                    return Err(io::ErrorKind::AlreadyExists.into());
-                                }
-                            }
-                            result => return result,
+                    replace_windows_checked(tmp, dest, || {
+                        self.check()?;
+                        let latest = check()?;
+                        if expected.is_some() && latest != initial {
+                            return Err(io::ErrorKind::AlreadyExists.into());
                         }
-                    }
+                        Ok(())
+                    })
                 }
                 #[cfg(not(windows))]
                 {
@@ -718,12 +709,12 @@ pub fn resolve_nested(path: &Path) -> io::Result<PathBuf> {
     }
 }
 
-/// Windows 下按 `expected` 版本循环重试原子替换，不退回跳过版本校验的 `replace_aside`。
+/// Windows 下循环重试原子替换，并在每次重试前执行 `recheck` 校验。
 #[cfg(windows)]
 pub(in crate::fs) fn replace_windows_checked(
     tmp: &Path,
     dest: &Path,
-    expected: Option<&Option<Metadata>>,
+    mut recheck: impl FnMut() -> io::Result<()>,
 ) -> io::Result<()> {
     let mut tries = 0u64;
     loop {
@@ -734,11 +725,45 @@ pub(in crate::fs) fn replace_windows_checked(
                 }
                 tries += 1;
                 std::thread::sleep(std::time::Duration::from_millis(5 * tries));
-                save::check_version(dest, expected)?;
+                recheck()?;
             }
             result => return result,
         }
     }
+}
+
+/// 在 `root` 下规范化并锁定目标父目录，拒绝越界、符号链接及未获允许的 `.git` 段。
+pub(in crate::fs) fn pin_bounded(
+    path: &Path,
+    root: &Path,
+    allow_git: bool,
+    existing_only: bool,
+) -> io::Result<(PathBuf, PathBuf, anchor::Anchor)> {
+    crate::ensure_local(path)?;
+    crate::ensure_local(root)?;
+    anchor::check_local_path(path)?;
+    anchor::check_local_path(root)?;
+    let real_root = canonical(root)?;
+    let real = if existing_only {
+        canonical(path)?
+    } else {
+        resolve_nested(path)?
+    };
+    if !anchor::starts_with_root(&real, &real_root) || anchor::same_path(&real, &real_root) {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
+    if !allow_git && relative_touches_git(&real, &real_root) {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
+    if !existing_only {
+        let parent = real.parent().ok_or(io::ErrorKind::InvalidInput)?;
+        ensure_dir_bounded(parent, &real_root, &real_root, allow_git, &|| Ok(()))?;
+    }
+    #[cfg(unix)]
+    let anchor = anchor::pin(&real)?;
+    #[cfg(windows)]
+    let anchor = anchor::pin(&real, &real_root)?;
+    Ok((real_root, real, anchor))
 }
 
 /// 逐级锁定并按需创建位于 `real_root` 下的目录（从 `start` 起），拒绝任何符号链接与 `.git` 段。
@@ -797,26 +822,7 @@ pub fn save_bounded(
     options: &SaveOptions<'_>,
     write: impl FnOnce(&mut dyn io::Write) -> io::Result<()>,
 ) -> Result<Metadata, SaveError> {
-    crate::ensure_local(path)?;
-    crate::ensure_local(root)?;
-    anchor::check_local_path(path)?;
-    anchor::check_local_path(root)?;
-    let real_root = canonical(root)?;
-    let real = resolve_nested(path)?;
-    if !anchor::starts_with_root(&real, &real_root) || anchor::same_path(&real, &real_root) {
-        return Err(io::Error::from(io::ErrorKind::PermissionDenied).into());
-    }
-    if !allow_git && relative_touches_git(&real, &real_root) {
-        return Err(io::Error::from(io::ErrorKind::PermissionDenied).into());
-    }
-    let parent = real
-        .parent()
-        .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidInput))?;
-    ensure_dir_bounded(parent, &real_root, &real_root, allow_git, &|| Ok(()))?;
-    #[cfg(unix)]
-    let anchor = anchor::pin(&real)?;
-    #[cfg(windows)]
-    let anchor = anchor::pin(&real, &real_root)?;
+    let (_real_root, real, anchor) = pin_bounded(path, root, allow_git, false)?;
     save::save_local_bounded(&anchor.path, options, write, |tmp, dest| {
         let _guard = publication(&real)
             .lock()
@@ -833,7 +839,7 @@ pub fn save_bounded(
         #[cfg(unix)]
         return anchor.replace(tmp);
         #[cfg(windows)]
-        return replace_windows_checked(tmp, dest, options.expected);
+        return replace_windows_checked(tmp, dest, || save::check_version(dest, options.expected));
         #[cfg(not(any(unix, windows)))]
         return crate::local::replace_file(tmp, dest);
     })

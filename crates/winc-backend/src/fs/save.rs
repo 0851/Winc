@@ -155,7 +155,7 @@ pub(super) fn save_local(
 /// # Errors
 ///
 /// 目标不可写、写入失败或发布失败时返回错误。
-pub(super) fn save_local_with(
+fn save_local_with(
     path: &Path,
     options: &SaveOptions<'_>,
     write: impl FnOnce(&mut dyn Write) -> io::Result<()>,
@@ -211,40 +211,19 @@ impl StagedSave {
     ///
     /// # Errors
     ///
-    /// 目标不在 `root` 内、经过 `.git`、遇到符号链接、版本不符或写入失败时返回保存错误。
+    /// 目标不在 `root` 内、未获允许经过 `.git`、遇到符号链接、版本不符或写入失败时返回保存错误。
     pub fn prepare_bounded(
         target: &Path,
         root: &Path,
+        allow_git: bool,
         options: &SaveOptions<'_>,
         write: impl FnOnce(&mut dyn Write) -> io::Result<()>,
     ) -> Result<Self, SaveError> {
         let Some(&Some(expected)) = options.expected else {
             return Err(io::Error::from(io::ErrorKind::InvalidInput).into());
         };
-        crate::ensure_local(target)?;
-        crate::ensure_local(root)?;
-        super::bounded::anchor::check_local_path(target)?;
-        super::bounded::anchor::check_local_path(root)?;
-        #[allow(
-            clippy::disallowed_methods,
-            reason = "根目录与目标统一使用系统返回的绝对路径"
-        )]
-        let real_root = std::fs::canonicalize(root)?;
-        #[allow(
-            clippy::disallowed_methods,
-            reason = "根目录与目标统一使用系统返回的绝对路径"
-        )]
-        let real = std::fs::canonicalize(target)?;
-        if !super::bounded::anchor::starts_with_root(&real, &real_root)
-            || super::bounded::anchor::same_path(&real, &real_root)
-            || super::bounded::relative_touches_git(&real, &real_root)
-        {
-            return Err(io::Error::from(io::ErrorKind::PermissionDenied).into());
-        }
-        #[cfg(unix)]
-        let anchor = super::bounded::anchor::pin(&real)?;
-        #[cfg(windows)]
-        let anchor = super::bounded::anchor::pin(&real, &real_root)?;
+        let (_real_root, real, anchor) =
+            super::bounded::pin_bounded(target, root, allow_git, true)?;
         let mut temporary = PathBuf::new();
         let written = write_local(&anchor.path, options, true, write, |tmp, _| {
             temporary = tmp.to_owned();
@@ -276,11 +255,9 @@ impl StagedSave {
             self.anchor.replace(&self.temporary)?;
         }
         #[cfg(windows)]
-        super::bounded::replace_windows_checked(
-            &self.temporary,
-            &self.anchor.path,
-            Some(&Some(self.expected)),
-        )?;
+        super::bounded::replace_windows_checked(&self.temporary, &self.anchor.path, || {
+            check_version(&self.anchor.path, Some(&Some(self.expected)))
+        })?;
         #[cfg(not(any(unix, windows)))]
         replace_file(&self.temporary, &self.anchor.path)?;
         self.temporary.clear();

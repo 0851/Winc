@@ -1074,7 +1074,7 @@ mod item;
 mod list;
 mod mark;
 mod parse_options;
-pub use budget::{parse_bounded, parse_bounded_at, storage};
+pub use budget::{parse_bounded_at, storage};
 mod shrink;
 mod source;
 pub mod syntax;

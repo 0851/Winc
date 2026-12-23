@@ -99,20 +99,6 @@ pub(in crate::app) fn read_for_compare(
 /// 已打开的文档：（标识，版本号），以及它的内容。
 pub(in crate::app) type OpenedText = ((DocumentId, u64), Rope);
 
-/// 返回比较 `left` 与 `right` 的差异，两栏的标题为 `titles`；读取失败时返回
-/// 提示文字。
-///
-/// `opened` 是已打开的文档的标识、版本和内容，比较它们而不读文件；其余一侧读取对应文件，
-/// 调用条件同 [`read_for_compare`]。
-pub(in crate::app) fn compare_view(
-    paths: [PathBuf; 2],
-    titles: [String; 2],
-    opened: [Option<OpenedText>; 2],
-    indent_heuristic: bool,
-) -> Result<DiffView, String> {
-    compare_view_cancellable(paths, titles, opened, None, indent_heuristic)
-}
-
 /// 比较两侧文件，在读取之间及计算差异前检查请求是否已取消。
 ///
 /// # Errors
@@ -286,7 +272,7 @@ impl App {
         let indent_heuristic = self.editor.diff_indent_heuristic;
         self.spawn_then(UserEvent::FilesCompared, move || {
             for (left, right, titles, paths, opened) in titled {
-                let view = compare_view(paths, titles, opened, indent_heuristic);
+                let view = compare_view_cancellable(paths, titles, opened, None, indent_heuristic);
                 let names = [&left, &right].map(|path| display_name(path).into_owned());
                 let compared = Compared {
                     origin,

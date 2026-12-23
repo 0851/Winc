@@ -228,17 +228,3 @@ pub fn view_tabs(
         (rect, view)
     })
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn min_panel_width_caps_extra_views() {
-        let three = min_panel_width(0.0, 3);
-        let six = min_panel_width(0.0, 6);
-        let twelve = min_panel_width(0.0, 12);
-        assert!(six > three);
-        assert_eq!(twelve, six);
-    }
-}

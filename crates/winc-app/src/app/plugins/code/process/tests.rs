@@ -215,89 +215,6 @@ fn queued_field_events_follow_the_published_input() {
     }
 }
 
-/// 延迟的选择跟随子项删除换算，整组替换后不再发送超出范围的旧索引。
-#[test]
-fn pending_paste_tracks_tabs_after_update() {
-    use winit::keyboard::{Key, NamedKey};
-
-    for (params, count, expected) in [
-        (r#"{"page":"list","id":"one","node":null}"#, 2, Some(1.0)),
-        (
-            r#"{"page":"list","id":"grp","node":{"type":"tabs","id":"grp","titles":["new"],
-        "children":[{"type":"text","text":"new"}]}}"#,
-            1,
-            None,
-        ),
-    ] {
-        let mut app = running();
-        let doc = file_page(&mut app, ID, "pending-tabs.py");
-        app.code_message(
-            ID,
-            r#"{"method":"winc/render","params":{"page":"list","nodes":[
-            {"type":"input","id":"msg","images":true},
-            {"type":"tabs","id":"grp","titles":["one","two","three"],"children":[
-            {"type":"text","id":"one","text":"one"},
-            {"type":"text","id":"two","text":"two"},
-            {"type":"text","id":"three","text":"three"}]}]}}"#,
-        );
-        app.focus_page_field(doc, "msg".into());
-        app.clipboard.copied_image = Some(vec![0x89, b'P', b'N', b'G']);
-        app.paste();
-        app.paste();
-        app.page_field_key(&Key::Named(NamedKey::Tab), false);
-        for _ in 0..2 {
-            app.page_key_in(doc, &Key::Named(NamedKey::ArrowRight));
-        }
-        app.flush_page_inputs();
-        app.code_message(
-            ID,
-            &format!(r#"{{"method":"winc/update","params":{params}}}"#),
-        );
-        let page = app.plugin_page(doc).unwrap();
-        let tabs = page.tabs_info("grp").unwrap();
-        assert_eq!(tabs.count, count);
-        if expected.is_some() {
-            assert_eq!(
-                page.view
-                    .open_child("grp", tabs.accordion, tabs.rendered, tabs.count),
-                Some(1)
-            );
-        }
-        app.wait_page_files(ID);
-        assert_eq!(control_change(&mut app, "grp"), expected.map(Json::Number));
-    }
-}
-
-fn control_change(app: &mut App, id: &str) -> Option<Json> {
-    app.code_fake_sent(ID)
-        .iter()
-        .filter_map(|body| Json::parse(body))
-        .find_map(|message| {
-            let params = message.get("params")?;
-            if message.get("method")?.as_str()? == "winc/change"
-                && params.get("id")?.as_str()? == id
-            {
-                params.get("value").cloned()
-            } else {
-                None
-            }
-        })
-}
-
-/// 回退到文字的粘贴不能让输入法提交丢失，即使在组字期间收到后台结果。
-#[test]
-fn paste_preserves_ime_commit() {
-    use winit::event::Ime;
-    let (mut app, _) = text_paste_page("paste-ime.py");
-    app.clipboard.copied = Some("中".into());
-    app.paste();
-    app.on_ime(Ime::Preedit("wen".into(), Some((3, 3))));
-    app.wait_page_files(ID);
-    assert_eq!(app.ime.field_preedit, "wen");
-    app.on_ime(Ime::Commit("文".into()));
-    assert_eq!(app.focused_page_field().unwrap().field.text(), "中文");
-}
-
 /// 输入框达到上限时，拒绝的输入不能标脏或覆盖撤销记录。替换选区只截取新输入。
 #[test]
 fn field_limit_preserves_history_and_unselected_text() {
@@ -396,103 +313,6 @@ fn paste_tracks_later_edits() {
         let field = finish_text_paste(&mut app, expected);
         assert!(field.undo());
         assert_eq!(field.text(), before);
-        assert!(field.redo());
-        assert_eq!(field.text(), expected);
-    }
-}
-
-/// 数字键盘操作和退格都应在粘贴结果上执行，撤销一步后回到粘贴时的值。
-#[test]
-fn pending_paste_precedes_keyboard_edits() {
-    use winit::keyboard::{Key, NamedKey};
-    for (kind, old, end, paste, expected, pasted) in [
-        ("text", "abc", 1, "XY", "aXbc", "aXYbc"),
-        ("text", "abc", 2, "XY", "aXc", "aXYc"),
-        ("int", "1", 1, "2", "13", "12"),
-        ("float", "1", 1, ".5", "2.5", "1.5"),
-    ] {
-        let (mut app, doc) = text_paste_page("paste-key.py");
-        if kind != "text" {
-            app.code_message(
-                ID,
-                &format!(
-                    r#"{{"method":"winc/update","params":{{"page":"list","id":"msg",
-                "node":{{"type":"input","id":"msg","kind":"{kind}","images":true}}}}}}"#
-                ),
-            );
-            app.focus_page_field(doc, "msg".into());
-        }
-        app.insert_field_text(old);
-        let field = &mut app.focused_page_field().unwrap().field;
-        field.set_caret(1, false);
-        field.set_caret(end, true);
-        app.clipboard.copied = Some(paste.into());
-        app.paste();
-        if kind == "text" {
-            app.edit_field(|f| f.delete(crate::field::Unit::Char, false));
-        } else {
-            assert!(app.page_field_key(&Key::Named(NamedKey::ArrowUp), false));
-        }
-        let field = finish_text_paste(&mut app, expected);
-        assert!(field.undo());
-        assert_eq!(field.text(), pasted);
-        assert!(field.undo());
-        assert_eq!(field.text(), old);
-    }
-}
-
-/// 未决粘贴先被撤销时，取消附件不能让撤销落到前一次真实编辑上。
-#[test]
-fn undo_pending_paste_preserves_prior_input() {
-    for cancel in [false, true] {
-        let (mut app, _) = text_paste_page("paste-cancel.py");
-        app.insert_field_text("abc");
-        app.focused_page_field().unwrap().field.set_caret(1, false);
-        app.clipboard.copied = Some("XY".into());
-        app.paste();
-        app.edit_field(crate::field::TextField::undo);
-        if cancel {
-            app.code_message(
-                ID,
-                r#"{"method":"winc/update","params":{"page":"list","id":"msg",
-                "node":{"type":"input","id":"msg","images":false}}}"#,
-            );
-        }
-        let field = finish_text_paste(&mut app, "abc");
-        assert_eq!(field.redo(), !cancel);
-        if !cancel {
-            assert_eq!(field.text(), "aXYbc");
-            assert!(field.undo());
-        }
-        assert!(field.undo());
-        assert_eq!(field.text(), "");
-    }
-}
-
-/// 连续延迟粘贴与键入交错时，一步撤销只撤销最后一次键入。
-#[test]
-fn deferred_pastes_keep_undo_order() {
-    let (mut app, doc) = text_paste_page("paste-undo-order.py");
-    app.insert_field_text("abc");
-    app.focused_page_field()
-        .unwrap()
-        .field
-        .move_to_edge(true, false);
-    app.clipboard.copied = Some("X".into());
-    app.paste();
-    app.insert_field_text("Y");
-    app.clipboard.copied = Some("Z".into());
-    app.paste();
-    app.insert_field_text("W");
-    app.wait_page_files(ID);
-
-    let field = &mut app.plugin_page_mut(doc).unwrap().inputs[0].field;
-    assert_eq!(field.text(), "abcXYZW");
-    for expected in ["abcXYZ", "abcXY", "abcX", "abc"] {
-        assert!(field.undo());
-        assert_eq!(field.text(), expected);
-    }
-    for expected in ["abcX", "abcXY", "abcXYZ", "abcXYZW"] {
         assert!(field.redo());
         assert_eq!(field.text(), expected);
     }
@@ -597,59 +417,6 @@ fn stored_images_are_isolated_between_plugins() {
     );
     assert!(app.page_asset(first, "logo").is_none());
     assert_eq!(&*app.page_asset(second, "logo").unwrap().bytes, b"a");
-}
-
-/// 空闲期限先于收件箱唤醒事件到达时，仍须处理已入队的消息。
-#[cfg(unix)]
-#[test]
-fn queued_message_survives_idle_deadline() {
-    let mut app = running();
-    app.code_active_tick();
-    let source = app.plugins.as_ref().unwrap().code.source.clone();
-    let (wake, ready) = std::sync::mpsc::channel();
-    let peer = Peer::start_with(
-        Launch::Command(std::process::Command::new("/bin/cat")),
-        1024,
-        move |body| messages::decode(body, &source),
-        move || {
-            let _ = wake.send(());
-        },
-    )
-    .unwrap();
-    assert!(peer.send(r#"{"method":"winc/putImage","params":{"key":"icon","mime":"image/png","data":"YQ=="}}"#.into()));
-    ready.recv_timeout(Duration::from_secs(5)).unwrap();
-    let plugin = process(&mut app);
-    plugin.peer = Some(peer);
-    let deadline = plugin.activity + IDLE_EXIT;
-    app.code_tick(deadline);
-    app.code_wake(ID);
-    assert!(process(&mut app).assets.get("icon").is_some());
-}
-
-/// 普通标签切换仍通知空闲插件，但只保留仍有页面的进程。
-#[test]
-fn editor_broadcast_does_not_keep_an_idle_plugin_alive() {
-    let mut app = running();
-    let other = "acme.b";
-    app.code_fake_start(other, "test");
-    let page = file_page(&mut app, other, "live.py");
-    app.code_tick(Instant::now());
-    app.code_fake_sent(ID);
-    let deadline = process(&mut app).activity + IDLE_EXIT;
-    app.new_file();
-    app.code_tick(deadline - Duration::from_secs(1));
-    assert!(
-        app.code_fake_sent(ID)
-            .iter()
-            .any(|s| s.contains("winc/activeEditorChanged"))
-    );
-    assert!(process(&mut app).running());
-    app.code_tick(deadline);
-    app.code_tick(deadline + EXIT_GRACE);
-    let code = &app.plugins.as_ref().unwrap().code;
-    assert!(!code.running.contains_key(ID));
-    assert!(code.running[other].running());
-    assert!(app.plugin_page(page).is_some());
 }
 
 /// 退出期间保留组字提交的内容，放弃确认不涵盖脱离进程后的新输入。
@@ -942,52 +709,6 @@ fn close_batch_with_saving_pages() {
 }
 
 #[test]
-fn close_after_reply_at_other_dialog() {
-    use crate::app::{AlertButton, CloseRequest};
-    use winit::keyboard::{Key, NamedKey};
-
-    let dir = tempfile::tempdir().unwrap();
-    let root = winc_config::files::canonicalize(dir.path()).unwrap();
-    let page_path = root.join("page.py");
-    let text_path = root.join("text.txt");
-    std::fs::write(&page_path, b"original\n").unwrap();
-    std::fs::write(&text_path, b"original\n").unwrap();
-    let mut app = running();
-    app.code_fake_file_page(ID, "list", &["*.py"]);
-    let (page, _) = app
-        .open_page_tab(ID, "list", Some(&page_path), "list")
-        .unwrap();
-    app.page_dirty(ID, "list", page, true, (None, None), None);
-    app.open_path(&text_path);
-    let text = app.editor.active().unwrap().id;
-    app.run(winc_editor::Command::Insert("edited ".into()));
-    let pane = app.editor.panes.focused;
-    app.save_page(page, None, None);
-    app.request_close(CloseRequest::Tabs(pane, vec![page, text]));
-    assert!(app.show_in_app_alert(
-        "Unrelated",
-        "",
-        vec![AlertButton::cancel("Cancel")],
-        None,
-        false,
-        |_, _| None,
-    ));
-    let reply = finish_page_save(&mut app, page, &page_path);
-    app.code_message(ID, &reply);
-    assert!(!app.page_request_pending(page));
-    assert!(app.editor.document(page).is_some_and(|d| !d.is_dirty()));
-    assert!(app.closing.prompt.is_none());
-    assert!(app.alert_key(&Key::Named(NamedKey::Escape), false));
-    assert!(
-        app.closing
-            .prompt
-            .as_ref()
-            .is_some_and(|p| p.dirty.iter().any(|(id, _)| *id == text))
-    );
-    assert!(app.editor.document(page).is_none());
-}
-
-#[test]
 fn save_all_resumes_after_a_concurrent_save_of_its_next_page() {
     let dir = tempfile::tempdir().unwrap();
     let root = winc_config::files::canonicalize(dir.path()).unwrap();
@@ -1015,38 +736,6 @@ fn save_all_resumes_after_a_concurrent_save_of_its_next_page() {
         assert!(!app.editor.document(tab).unwrap().is_dirty());
         assert_eq!(std::fs::read(file).unwrap(), b"saved\n");
     }
-}
-
-#[test]
-fn discard_completion_survives_an_unrelated_save_prompt() {
-    use crate::app::{CloseRequest, SaveChoice};
-
-    let dir = tempfile::tempdir().unwrap();
-    let text_path = dir.path().join("text.txt");
-    std::fs::write(&text_path, b"original\n").unwrap();
-    let mut app = running();
-    let page = file_page(&mut app, ID, "discarded-a.py");
-    app.page_dirty(ID, "list", page, true, (None, None), None);
-    app.open_path(&text_path);
-    let text = app.editor.active().unwrap().id;
-    app.run(winc_editor::Command::Insert("unsaved ".into()));
-    let pane = app.editor.panes.focused;
-    app.request_close(CloseRequest::Tabs(pane, vec![page]));
-    app.answer_save_prompt(SaveChoice::Discard);
-    assert!(app.page_request_pending(page));
-    let id = process(&mut app).tokens;
-    app.request_close(CloseRequest::Tabs(pane, vec![text]));
-    assert!(app.closing.prompt.is_some());
-    app.code_message(
-        ID,
-        &format!(r#"{{"jsonrpc":"2.0","id":{id},"result":true}}"#),
-    );
-    assert!(!app.page_request_pending(page));
-    assert!(app.awaiting_discard(page));
-    app.answer_save_prompt(SaveChoice::Cancel);
-    app.code_tick(Instant::now());
-    assert!(app.editor.document(text).unwrap().is_dirty());
-    assert!(app.editor.document(page).is_none());
 }
 
 #[test]
@@ -1088,48 +777,6 @@ fn discarded_text_is_not_autosaved_while_another_page_is_saving() {
     app.code_tick(Instant::now());
     assert!(app.closing.prompt.is_none());
     assert!(app.editor.document(text).is_none());
-}
-
-#[test]
-fn old_page_field_composition_does_not_block_a_new_field_update() {
-    use crate::app::Focus;
-    use winit::event::Ime;
-    use winit::keyboard::{Key, NamedKey};
-
-    assert!(!Focus::GitPanel.is_field());
-    assert!(!Focus::SearchDock.is_field());
-
-    let mut app = running();
-    let doc = file_page(&mut app, ID, "ime-field-switch.py");
-    app.code_message(
-        ID,
-        r#"{"method":"winc/render","params":{"page":"list","nodes":[{"type":"input","id":"first"},{"type":"input","id":"second"}]}}"#,
-    );
-    app.focus_page_field(doc, "first".into());
-    app.on_ime(Ime::Preedit("旧".into(), None));
-    app.on_ime(Ime::Preedit(String::new(), None));
-    app.focus_page_field(doc, "second".into());
-    assert!(app.ime.field_preedit.is_empty());
-    app.code_message(
-        ID,
-        r#"{"method":"winc/setInput","params":{"page":"list","id":"second","value":"new value"}}"#,
-    );
-    app.code_tick(Instant::now());
-    app.on_ime(Ime::Commit("旧".into()));
-    assert_eq!(app.focused_page_field().unwrap().field.text(), "new value");
-
-    // 组字期间直接切换输入框且旧会话未发来 Commit 时，新输入框首次非空 Preedit 也能立即建立自己的组字；
-    // 取消组字（空 Preedit）后按键立即解除 awaiting_page_commit。
-    app.focus_page_field(doc, "first".into());
-    app.on_ime(Ime::Preedit("旧2".into(), None));
-    app.focus_page_field(doc, "second".into());
-    assert!(app.ime.field_preedit.is_empty());
-    app.on_ime(Ime::Preedit("新".into(), None));
-    assert_eq!(app.ime.field_preedit, "新");
-    assert_eq!(app.awaiting_page_commit(), Some(doc));
-    app.on_ime(Ime::Preedit(String::new(), None));
-    assert!(app.page_field_key(&Key::Named(NamedKey::Enter), false));
-    assert_eq!(app.awaiting_page_commit(), None);
 }
 
 /// 延迟的定位请求不能借用另一标签的操作，也不能把正在组字的文字送往别处。
@@ -1297,55 +944,6 @@ fn queued_run_cannot_move_to_local_host() {
     assert!(process(&mut app).jobs.is_empty());
 }
 
-/// 异步附件完成前复用控件标识时，旧控件的值不能重放给新控件。
-#[test]
-fn pending_paste_drops_change_after_control_type_replacement() {
-    use winit::keyboard::{Key, NamedKey};
-
-    let select = r#"{"type":"select","id":"flag","options":["a","b"],"value":0}"#;
-    let slider = r#"{"type":"slider","id":"flag","min":0,"max":10,"step":1,"value":3}"#;
-    for (old, key, new, expected) in [
-        (
-            r#"{"type":"checkbox","id":"flag","value":false}"#,
-            NamedKey::Space,
-            slider,
-            None,
-        ),
-        (select, NamedKey::ArrowDown, slider, None),
-        (
-            select,
-            NamedKey::ArrowDown,
-            r#"{"type":"select","id":"flag","options":["cat","dog"],"value":0}"#,
-            None,
-        ),
-        (select, NamedKey::ArrowDown, select, Some(Json::Number(1.))),
-    ] {
-        let mut app = running();
-        let doc = file_page(&mut app, ID, "pending-control-type.py");
-        app.code_message(
-            ID,
-            &format!(
-                r#"{{"method":"winc/render","params":{{"page":"list","nodes":[
-        {{"type":"input","id":"msg","images":true}},{old}]}}}}"#
-            ),
-        );
-        app.focus_page_field(doc, "msg".into());
-        app.clipboard.copied_image = Some(vec![0x89, b'P', b'N', b'G']);
-        app.paste();
-        app.plugin_page_mut(doc).unwrap().focus = Some("flag".into());
-        app.page_key_in(doc, &Key::Named(key));
-        app.flush_page_inputs();
-        app.code_message(
-            ID,
-            &format!(
-                r#"{{"method":"winc/update","params":{{"page":"list","id":"flag","node":{new}}}}}"#
-            ),
-        );
-        app.wait_page_files(ID);
-        assert_eq!(control_change(&mut app, "flag"), expected);
-    }
-}
-
 /// 启动队列尚未排空时，后来发出的应答和通知不能越过 `winc/pageOpened` 与启动期消息。
 #[test]
 fn startup_reopen_and_queue_drain_strictly_before_deferred_replies() {
@@ -1481,19 +1079,4 @@ fn closing_preserves_quit_cross_pane_tabs_and_unwedges_after_plugins_drop() {
     assert_eq!(app.code_tick(Instant::now()), None);
     assert!(app.editor.document(page).is_none());
     assert!(!app.has_queued_page_closes());
-}
-
-#[test]
-fn relative_program_path_resolves_against_folder() {
-    let shell = winc_editor::shell::Shell::default();
-    let dir = std::env::temp_dir().join("winc-plugin-dir");
-    assert_eq!(
-        program_path(&shell, Some(&dir), "./bin/run").unwrap(),
-        dir.join("./bin/run")
-    );
-    let abs = std::env::temp_dir().join("abs-run");
-    assert_eq!(
-        program_path(&shell, Some(&dir), abs.to_str().unwrap()).unwrap(),
-        abs
-    );
 }

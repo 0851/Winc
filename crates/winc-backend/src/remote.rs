@@ -906,7 +906,9 @@ pub const ASKPASS_SOCKET: &str = "WINC_ASKPASS_SOCKET";
 impl Exec {
     /// 在虚拟根运行内部命令时沿用服务进程的工作目录。
     fn set_directory(&mut self, host: Host, path: Vec<u8>) {
-        if !(host.is_windows() && path == b"/" && self.program == wire::SELF) {
+        if host.is_windows() && path == b"/" && self.program == wire::SELF {
+            self.cwd.clear();
+        } else {
             self.cwd = path;
         }
     }

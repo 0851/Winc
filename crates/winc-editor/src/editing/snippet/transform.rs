@@ -70,7 +70,7 @@ impl Transform {
     }
 
     /// 对 `value` 执行有界替换，输出达到 `max_bytes` 时立即截断并返回。
-    pub fn apply_bounded(&self, value: &str, max_bytes: usize) -> String {
+    pub(super) fn apply_bounded(&self, value: &str, max_bytes: usize) -> String {
         let Replacement {
             regex,
             format,

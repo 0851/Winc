@@ -257,7 +257,7 @@ impl Document {
     ///
     /// 插件的跟踪状态不计入 [`Document::lsp_attached`]，也不随 [`Document::detach_all_lsp`]
     /// 解除。
-    pub fn attach_plugin(&mut self, plugin: u64) -> Option<Rope> {
+    fn attach_plugin(&mut self, plugin: u64) -> Option<Rope> {
         if self.is_pending() || !self.shows_text() || self.text.rope().is_none() {
             return None;
         }

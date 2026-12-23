@@ -57,11 +57,7 @@ pub(crate) fn read(reader: &mut impl BufRead, body: &mut Vec<u8>) -> io::Result<
 /// # Errors
 ///
 /// 读取失败、报头无效或帧未读完时返回错误。
-pub(crate) fn read_limited(
-    reader: &mut impl BufRead,
-    body: &mut Vec<u8>,
-    max: u64,
-) -> io::Result<Frame> {
+fn read_limited(reader: &mut impl BufRead, body: &mut Vec<u8>, max: u64) -> io::Result<Frame> {
     read_with_overflow(reader, body, max, |_, _| Ok(()))
 }
 

@@ -443,15 +443,6 @@ impl Editor {
         self.open_output(self.output_named(title), title, text)
     }
 
-    /// 更新标题为 `title` 的输出标签，不切换标签：`more` 有值时接在末尾（光标和滚动位置不动），
-    /// 否则把内容换成 `text`。没有这个标签时不做事，返回是否有这个标签。
-    ///
-    /// 用于输出在标签开着的时候有了新内容：标签已经关闭时不再打开。
-    pub fn refresh_output(&mut self, title: &str, more: Option<&str>, text: &str) -> bool {
-        self.output_named(title)
-            .is_some_and(|id| self.refresh_output_at(id, title, more, text))
-    }
-
     fn output_named(&self, title: &str) -> Option<DocumentId> {
         self.documents
             .iter()

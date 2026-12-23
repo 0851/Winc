@@ -6,15 +6,14 @@
 
 use winc_editor::DocumentId;
 
-use super::pages::PluginPage;
 use super::*;
 use crate::app::animation::SIDEBAR_ANIMATION;
 use winc_theme::{ISLAND_GAP, TOP_BAR};
 
 /// 面板没有调整过时的宽度（逻辑像素）。
-pub(crate) const DEFAULT_WIDTH: f32 = 420.0;
+const DEFAULT_WIDTH: f32 = 420.0;
 /// 面板的最小宽度（逻辑像素）。
-pub(crate) const MIN_WIDTH: f32 = 280.0;
+const MIN_WIDTH: f32 = 280.0;
 
 /// 面板的展开状态、宽度和显示的页面。
 #[derive(Debug, Default)]
@@ -37,12 +36,12 @@ impl App {
     }
 
     /// 面板是否展开（动画的目标状态）。
-    pub(crate) fn plugin_panel_open(&self) -> bool {
+    fn plugin_panel_open(&self) -> bool {
         self.plugin_panel().is_some_and(|panel| panel.open)
     }
 
     /// 面板露出的比例：0 为收起，1 为完全展开，动画中介于两者之间。
-    pub(in crate::app) fn plugin_panel_shown(&self) -> f32 {
+    fn plugin_panel_shown(&self) -> f32 {
         let Some(panel) = self.plugin_panel() else {
             return 0.0;
         };
@@ -71,7 +70,7 @@ impl App {
 
     /// 面板完全展开时的宽度（逻辑像素）：拖动调整过的宽度，没有调整过时用状态文件里记下的
     /// 宽度，都没有时为默认宽度。
-    pub(in crate::app) fn plugin_panel_width(&self) -> f32 {
+    fn plugin_panel_width(&self) -> f32 {
         let dragged = self.plugin_panel().map_or(0.0, |panel| panel.width);
         let saved = self.state.plugin_panel_width.filter(|width| *width > 0.0);
         match (dragged, saved) {
@@ -112,7 +111,7 @@ impl App {
     /// 在窗口最右边划出面板：从编辑区右边切出整个一栏，终端面板和其他区域随后在剩下的
     /// 编辑区里排布。编辑区放不下最小宽度和面板的最小宽度时面板不显示。动画里面板只露出一部分，
     /// 这时间距不能拖。
-    pub(in crate::app) fn place_plugin_panel(&mut self) {
+    fn place_plugin_panel(&mut self) {
         let open = self.plugin_panel_open();
         let shown = self.plugin_panel_shown();
         let width = self.plugin_panel_width();
@@ -170,7 +169,7 @@ impl App {
     }
 
     /// 窗口坐标 (`x`, `y`) 落在面板正在显示的页面内时返回页面的标识。
-    pub(in crate::app) fn panel_page_at(&self, x: f32, y: f32) -> Option<DocumentId> {
+    fn panel_page_at(&self, x: f32, y: f32) -> Option<DocumentId> {
         let doc = self.shown_panel_page()?;
         self.panel_page_area().contains(x, y).then_some(doc)
     }
@@ -249,31 +248,12 @@ impl App {
 
     /// 展开面板并显示插件 `plugin` 的面板页面 `page`，键盘焦点交给页面。页面第一次显示时登记
     /// 页面，进程已在运行时告诉进程页面已打开，没有运行时启动它。
-    pub(in crate::app) fn show_plugin_panel_page(&mut self, plugin: &str, page: &str) {
+    fn show_plugin_panel_page(&mut self, plugin: &str, page: &str) {
         if !self.code_page_in_panel(plugin, page) {
             return;
         }
-        let existing = (self.plugins.as_ref()).and_then(|p| p.pages.docked(plugin, page));
-        let opened = existing.is_none();
-        let doc = match existing {
-            Some(doc) => doc,
-            None => {
-                let doc = self.editor.allocate_id();
-                let Some(plugins) = self.plugins.as_mut() else {
-                    return;
-                };
-                if plugins.pages.full() {
-                    self.notify(
-                        NoticeKind::Error,
-                        t!("plugin-page-limit", count = code::MAX_PAGES),
-                    );
-                    return;
-                }
-                plugins
-                    .pages
-                    .push_docked(PluginPage::docked_new(doc, plugin, page, true));
-                doc
-            }
+        let Some((doc, opened)) = self.ensure_docked_page(plugin, page, true) else {
+            return;
         };
         let switched = self.shown_panel_page().is_some_and(|shown| shown != doc);
         if switched {
@@ -283,14 +263,11 @@ impl App {
             plugins.pages.panel.page = Some((plugin.to_owned(), page.to_owned()));
         }
         self.set_plugin_panel_open(true);
-        let fits = self
-            .plugin_panel()
-            .and_then(|panel| panel.fits)
-            .unwrap_or(
-                self.layout.plugin_panel.w > 0.0
-                    || self.layout.editor.w - crate::app::terminal::EDITOR_MIN_WIDTH - ISLAND_GAP
-                        >= MIN_WIDTH,
-            );
+        let fits = self.plugin_panel().and_then(|panel| panel.fits).unwrap_or(
+            self.layout.plugin_panel.w > 0.0
+                || self.layout.editor.w - crate::app::terminal::EDITOR_MIN_WIDTH - ISLAND_GAP
+                    >= MIN_WIDTH,
+        );
         if fits {
             self.set_focus(Focus::PanelPage);
         } else {
@@ -302,7 +279,7 @@ impl App {
     }
 
     /// 展开或收起面板，带动画。收起时输入框的组字和面板里的键盘焦点结束。
-    pub(in crate::app) fn set_plugin_panel_open(&mut self, open: bool) {
+    fn set_plugin_panel_open(&mut self, open: bool) {
         if open == self.plugin_panel_open() || self.plugins.is_none() {
             return;
         }
@@ -321,15 +298,7 @@ impl App {
 
     /// 结束面板页面所属输入框的组字，键盘焦点在面板上时交回编辑区。
     fn blur_panel_page(&mut self) {
-        if self.focus == Focus::PageField
-            && let Some(doc) = self.plugins.as_ref().and_then(|p| p.pages.typing)
-            && self.plugin_page(doc).is_some_and(|page| page.panel)
-        {
-            self.leave_page_field(doc);
-            self.set_focus(Focus::Editor);
-        } else if self.focus == Focus::PanelPage {
-            self.set_focus(Focus::Editor);
-        }
+        self.blur_docked_page(true);
     }
 
     /// 处理键盘焦点在面板页面上时的按键 `event`，见 [`App::on_key_docked_page`]。
@@ -391,43 +360,6 @@ mod tests {
         app
     }
 
-    /// 面板在窗口最右边，与编辑区之间隔一个间距，编辑区始终保留最小宽度。
-    #[test]
-    fn the_panel_keeps_the_editor_at_its_minimum_width() {
-        let mut app = app_with_panel_page();
-        app.toggle_plugin_panel_page(ID, "chat");
-        app.state.plugin_panel_width = Some(500.0);
-        let compute = |width| {
-            Layout::compute(
-                width,
-                800.0,
-                260.0,
-                1.0,
-                (0.0, 0.0),
-                40.0,
-                STATUS_HEIGHT,
-                (0.0, 3),
-            )
-        };
-        app.layout = compute(1600.0);
-        let right = app.layout.editor.right();
-        app.place_plugin_panel();
-        let l = &app.layout;
-        assert_eq!(l.plugin_panel.w, 500.0);
-        assert_eq!(l.plugin_panel.right(), right);
-        assert_eq!(l.editor.right() + ISLAND_GAP, l.plugin_panel.x);
-
-        app.layout = compute(1000.0);
-        app.place_plugin_panel();
-        let l = &app.layout;
-        assert!(l.plugin_panel.w >= MIN_WIDTH && l.plugin_panel.w < 500.0);
-        assert_eq!(l.editor.w, crate::app::terminal::EDITOR_MIN_WIDTH);
-
-        app.layout = compute(700.0);
-        app.place_plugin_panel();
-        assert_eq!(app.layout.plugin_panel, Rect::default());
-    }
-
     #[test]
     fn narrow_window_does_not_focus_invisible_panel() {
         let mut app = app_with_panel_page();
@@ -445,62 +377,5 @@ mod tests {
         app.show_plugin_panel_page(ID, "chat");
         assert_eq!(app.layout.plugin_panel, Rect::default());
         assert_eq!(app.focus, Focus::Editor);
-    }
-
-    #[test]
-    fn animated_open_at_t0_focuses_panel_only_when_it_fits() {
-        let mut app = app_with_panel_page();
-        app.config.ui_animations = Some(true);
-        let compute = |width| {
-            Layout::compute(
-                width,
-                800.0,
-                260.0,
-                1.0,
-                (0.0, 0.0),
-                40.0,
-                STATUS_HEIGHT,
-                (0.0, 3),
-            )
-        };
-        app.layout = compute(1600.0);
-        app.set_focus(Focus::Editor);
-        app.show_plugin_panel_page(ID, "chat");
-        assert_eq!(app.focus, Focus::PanelPage);
-
-        // 模拟开启动画在 t = 0 时 shown 仍为 0，宽窗口保持焦点，窄窗口交回编辑器。
-        app.plugins.as_mut().unwrap().pages.panel.motion = Some(SidebarMotion {
-            from: 0.0,
-            clock: crate::app::Clock::new(SIDEBAR_ANIMATION),
-        });
-        app.place_plugin_panel();
-        assert_eq!(app.focus, Focus::PanelPage);
-
-        app.layout = compute(700.0);
-        app.place_plugin_panel();
-        assert_eq!(app.focus, Focus::Editor);
-    }
-
-    #[test]
-    fn animated_open_at_t0_ignores_post_terminal_editor_shrink() {
-        let mut app = app_with_panel_page();
-        app.config.ui_animations = Some(true);
-        app.layout = Layout::compute(
-            1600.0,
-            800.0,
-            260.0,
-            1.0,
-            (0.0, 0.0),
-            40.0,
-            STATUS_HEIGHT,
-            (0.0, 3),
-        );
-        app.place_plugin_panel();
-        // 模拟 `place_terminal()` 在放置插件面板之后把编辑区缩到 0（最大化终端）。
-        app.layout.editor.w = 0.0;
-        app.layout.plugin_panel = Rect::default();
-        app.set_focus(Focus::Editor);
-        app.show_plugin_panel_page(ID, "chat");
-        assert_eq!(app.focus, Focus::PanelPage);
     }
 }

@@ -295,7 +295,8 @@ pub fn spawn(dir: &Path, exec: &Exec) -> io::Result<Running> {
 /// 在 `target` 上启动 `exec`，见 [`spawn`]。
 pub(super) fn start(target: &Target, mut exec: Exec) -> io::Result<Running> {
     let connection = connection(target)?;
-    exec.set_directory(connection.host(), exec.cwd.clone());
+    let cwd = std::mem::take(&mut exec.cwd);
+    exec.set_directory(connection.host(), cwd);
     // 输出随到随读的命令没有答复输入请求的一方。
     exec.ask = false;
     exec.paced = true;

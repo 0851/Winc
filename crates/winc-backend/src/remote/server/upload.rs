@@ -51,7 +51,7 @@ impl Upload {
     }
 
     /// 核对目标路径属于本机且未越出受约束保存的 `root`，返回主机路径。
-    pub(super) fn checked_target(&self) -> io::Result<PathBuf> {
+    fn checked_target(&self) -> io::Result<PathBuf> {
         let target = host_path::native(&self.path)?;
         crate::ensure_local(&target)?;
         if let Some(root) = self.root.as_deref() {

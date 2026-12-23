@@ -33,7 +33,7 @@ struct Boundary {
 /// 一行放不下时在最近的可折行处折行，整个词移到下一行；一个词比一行还宽时从放不下的字素处
 /// 折行。哪里可以折行与编辑区相同（[`winc_core::wrap::can_break`]）：`，。）` 不放在行首，`（`
 /// 不留在行末。有焦点时输入法组字中的文字插在光标处一起折行。
-pub(super) fn wrap_area_field(
+fn wrap_area_field(
     app: &App,
     frame: &mut Frame<'_>,
     width: f32,

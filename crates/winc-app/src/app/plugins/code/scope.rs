@@ -73,7 +73,7 @@ fn canonical_under(
     if winc_backend::is_remote(root) || winc_backend::is_remote(path) {
         return None;
     }
-    let rel = path.strip_prefix(root).ok()?;
+    let rel = winc_backend::fs::strip_root_relative(path, root)?;
     let real = real_root
         .map(Path::to_path_buf)
         .or_else(|| winc_config::files::canonicalize(root).ok())?;
@@ -81,9 +81,30 @@ fn canonical_under(
 }
 
 fn paths_match(a: &Path, b: &Path, roots: (Option<&Path>, Option<&Path>)) -> bool {
-    a == b
-        || canonical_under(a, roots).is_some_and(|ca| ca == b)
-        || canonical_under(b, roots).is_some_and(|cb| cb == a)
+    winc_backend::fs::same_path(a, b)
+        || canonical_under(a, roots).is_some_and(|ca| winc_backend::fs::same_path(&ca, b))
+        || canonical_under(b, roots).is_some_and(|cb| winc_backend::fs::same_path(&cb, a))
+}
+
+/// 若 `file` 位于工作区逻辑根或已缓存真实根内，返回命中的根目录（有缓存时不回退系统解析）。
+pub(in crate::app::plugins) fn match_workspace_root(
+    file: &Path,
+    (root, real): (Option<&Path>, Option<&Path>),
+) -> Option<PathBuf> {
+    let root = root?;
+    if inside(file, root) {
+        return Some(root.to_path_buf());
+    }
+    if let Some(real) = real {
+        return inside(file, real).then(|| real.to_path_buf());
+    }
+    if !winc_backend::is_remote(root)
+        && let Ok(cr) = winc_config::files::canonicalize(root)
+        && inside(file, &cr)
+    {
+        return Some(cr);
+    }
+    None
 }
 
 impl Identity {
@@ -183,24 +204,10 @@ impl Check {
     ) -> Option<bool> {
         let dir = match root(grants, roots.0) {
             Ok(None) => return Some(true),
-            Ok(Some(dir)) => {
-                if inside(path, dir) {
-                    dir.to_owned()
-                } else if let Some(real) = roots.1 {
-                    if inside(path, real) {
-                        real.to_owned()
-                    } else {
-                        return Some(false);
-                    }
-                } else if !winc_backend::is_remote(dir)
-                    && let Ok(real) = winc_config::files::canonicalize(dir)
-                    && inside(path, &real)
-                {
-                    real
-                } else {
-                    return Some(false);
-                }
-            }
+            Ok(Some(_)) => match match_workspace_root(path, roots) {
+                Some(dir) => dir,
+                None => return Some(false),
+            },
             _ => return Some(false),
         };
         if let Some(check) = slot {

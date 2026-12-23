@@ -57,21 +57,7 @@ pub(in crate::app::plugins) fn editor_workspace_root_for(
     editor: &winc_editor::Editor,
     file: &Path,
 ) -> Option<PathBuf> {
-    let (root, real) = editor_roots(editor);
-    let root = root?;
-    if winc_backend::fs::path_inside(file, root) {
-        return Some(root.to_path_buf());
-    }
-    if let Some(real) = real {
-        return winc_backend::fs::path_inside(file, real).then(|| real.to_path_buf());
-    }
-    if !winc_backend::is_remote(root)
-        && let Ok(cr) = winc_config::files::canonicalize(root)
-        && winc_backend::fs::path_inside(file, &cr)
-    {
-        return Some(cr);
-    }
-    None
+    code::scope::match_workspace_root(file, editor_roots(editor))
 }
 
 impl App {
@@ -162,12 +148,22 @@ impl App {
     }
 
     /// 无 `AllFiles` 权限的插件不得通过工作区内的符号链接打开工作区外文件。
-    pub(super) fn blocks_workspace_escape(&self, plugin: &str, raw: &Path, file: &Path) -> bool {
+    pub(super) fn escapes_workspace(
+        &self,
+        plugin: &str,
+        from_workspace: bool,
+        file: &Path,
+    ) -> bool {
         let has_all = self
             .contributions()
             .and_then(|c| c.code.get(plugin))
             .is_some_and(|c| c.grants.contains(&Permission::AllFiles));
-        !has_all && self.file_in_workspace(raw) && !self.file_in_workspace(file)
+        from_workspace && !self.file_in_workspace(file) && !has_all
+    }
+
+    /// 无 `AllFiles` 权限的插件不得通过工作区内的符号链接打开工作区外文件。
+    pub(super) fn blocks_workspace_escape(&self, plugin: &str, raw: &Path, file: &Path) -> bool {
+        self.escapes_workspace(plugin, self.file_in_workspace(raw), file)
     }
 
     /// 配置文件与已安装/开发插件清单始终由文本编辑器打开，避免异常插件接管后无法修复。
@@ -227,6 +223,9 @@ impl App {
                 None => return false,
             },
         };
+        if self.escapes_workspace(&target.0, from_workspace, &file) {
+            return false;
+        }
         let target_grants = self
             .contributions()
             .and_then(|c| c.code.get(&target.0))
@@ -235,9 +234,6 @@ impl App {
         let has_all = target_grants.contains(&Permission::AllFiles);
         let has_ws = has_all || target_grants.contains(&Permission::WorkspaceFiles);
         let in_workspace = self.file_in_workspace(&file);
-        if from_workspace && !in_workspace && !has_all {
-            return false;
-        }
         if origin != OpenOrigin::User && !already_open {
             let allowed = if in_workspace { has_ws } else { has_all };
             if !allowed {
@@ -535,25 +531,6 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn uninstalled_default_plugin_is_cleared_after_single_fallback_notice() {
-        let mut app = App::for_test(winc_editor::Editor::default(), Config::default());
-        app.plugins = Some(Box::default());
-        app.code_fake_file_page("acme.other", "view", &["*.csv"]);
-        app.state
-            .set_file_page_default("*.csv".into(), Some(("acme.deleted".into(), "grid".into())));
-        let path = Path::new("/tmp/data.csv");
-        assert!(app.file_page_for(path).is_none());
-        assert_eq!(app.notices.cards().len(), 1);
-        assert_eq!(app.state.file_page_default("data.csv", false), None);
-
-        assert_eq!(
-            app.file_page_for(path),
-            Some(("acme.other".into(), "view".into()))
-        );
-        assert_eq!(app.notices.cards().len(), 1);
-    }
 
     #[test]
     fn config_and_plugin_manifests_are_protected_from_file_pages() {

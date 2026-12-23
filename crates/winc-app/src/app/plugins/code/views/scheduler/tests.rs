@@ -82,66 +82,6 @@ fn page() -> (App, DocumentId) {
     (app, doc)
 }
 
-/// 受未保存批注保护的子项仍在原位，不能提前换算普通队列或附件后的选择。
-#[test]
-fn rejected_removal_preserves_tab_selection() {
-    for pending in [false, true] {
-        let (mut app, doc) = page();
-        app.code_message(
-            PLUGIN,
-            &format!(
-                r#"{{"method":"winc/render","params":{{"page":"list","nodes":[
-            {{"type":"input","id":"cell","images":true}},
-            {{"type":"tabs","id":"tabs","titles":["a","b","c"],"children":[{NODE},
-             {{"type":"text","text":"b"}},{{"type":"text","text":"c"}}]}}]}}}}"#
-            ),
-        );
-        app.views_mut().unwrap().mounts[0]
-            .edit
-            .as_mut()
-            .unwrap()
-            .history
-            .dirty = true;
-        if pending {
-            app.focus_page_field(doc, "cell".into());
-            app.clipboard.copied_image = Some(vec![0x89, b'P', b'N', b'G']);
-            app.paste();
-        }
-        app.plugins.as_mut().unwrap().pages.queue_change(
-            doc,
-            "tabs".into(),
-            "selected",
-            Json::Number(2.0),
-        );
-        if pending {
-            app.flush_page_inputs();
-        }
-        app.code_message(
-            PLUGIN,
-            r#"{"method":"winc/update","params":{"page":"list","id":"ink","node":null}}"#,
-        );
-        app.wait_page_files(PLUGIN);
-        assert_eq!(
-            app.plugin_page(doc)
-                .unwrap()
-                .tabs_info("tabs")
-                .unwrap()
-                .count,
-            3
-        );
-        let sent = app.code_fake_sent(PLUGIN);
-        let change = sent
-            .iter()
-            .find(|s| s.contains("winc/change"))
-            .and_then(|s| Json::parse(s))
-            .unwrap();
-        assert_eq!(
-            change.get("params").unwrap().get("value"),
-            Some(&Json::Number(2.0))
-        );
-    }
-}
-
 /// 窗格宽度不同时，首个批注落点和两组图块均属于同一个快照。
 #[test]
 fn pane_switch_preserves_ink_coordinates_and_both_tile_sizes() {

@@ -95,10 +95,24 @@ impl PageRow {
 }
 
 impl PageLayout {
+    fn frozen_bytes(&self) -> usize {
+        self.frozen.as_ref().map_or(0, |(blocks, _)| {
+            bytes(blocks) + blocks.iter().map(|b| b.laid.bytes()).sum::<usize>()
+        })
+    }
+
+    pub(super) fn clear_frozen(&mut self) -> usize {
+        let fb = self.frozen_bytes();
+        self.frozen = None;
+        self.storage = self.storage.saturating_sub(fb);
+        fb
+    }
+
     pub(super) fn account(&mut self, tree: &PageTree) {
         // 节点文字、图片附属数据和可变标签按整页上界预留。
         self.storage = size_of::<Self>()
             + bytes(&self.blocks)
+            + self.frozen_bytes()
             + tree.layout_bytes()
             + self.progress.bytes()
             + self.blocks.len() * 256
@@ -217,6 +231,10 @@ impl PageLayouts {
             } else {
                 &mut space
             };
+            if layout.drawn && base + layout.details > *allowance && layout.frozen.is_some() {
+                let fb = layout.clear_frozen();
+                base = base.saturating_sub(fb);
+            }
             layout.trim_fields(allowance.saturating_sub(base));
             let charge = base + layout.details;
             if charge > *allowance {
@@ -224,6 +242,7 @@ impl PageLayouts {
                     redraw |= !layout.too_large;
                     layout.too_large = true;
                     layout.pending = false;
+                    layout.frozen = None;
                     layout.progress = Progress::default();
                     layout.memo = PageMemo::default();
                     layout.named = HashMap::new();
@@ -241,6 +260,7 @@ impl PageLayouts {
                     layout.storage = size_of::<PageLayout>();
                     layout.geometry_bytes = Arc::new(0);
                 } else {
+                    layout.frozen = None;
                     layout.storage = 0;
                 }
             } else {
@@ -251,5 +271,65 @@ impl PageLayouts {
         }
         self.entries.retain(|layout| layout.storage != 0);
         redraw
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn test_layout() -> PageLayout {
+        PageLayout {
+            doc: DocumentId(1),
+            pane: None,
+            background: None,
+            placement: (0.0, 0.0, 1.0),
+            wraps: HashMap::new(),
+            labels: HashMap::new(),
+            readouts: HashMap::new(),
+            shown: Vec::new(),
+            key: LayoutKey {
+                revision: 1,
+                width: 400.0,
+                font: [14.0, 14.0],
+                images: 0,
+                theme: 0,
+                view: 0,
+                height: None,
+            },
+            resident: Vec::new(),
+            typing: None,
+            edit: 0,
+            storage: LAYOUT_BYTES + 1024,
+            geometry_bytes: Arc::new(0),
+            details: 0,
+            blocks: Vec::new(),
+            dependencies: HashMap::new(),
+            drawn: true,
+            cache: HashMap::new(),
+            named: HashMap::new(),
+            pending: true,
+            frozen: Some((Vec::new(), 120.0)),
+            too_large: false,
+            progress: Progress::default(),
+            sections: HashMap::new(),
+            memo: PageMemo::default(),
+            height: 0.0,
+            max_scroll: 0.0,
+            viewport: (0.0, 0.0),
+            bars: PageBars::default(),
+        }
+    }
+
+    #[test]
+    fn evict_clears_frozen_blocks_on_too_large() {
+        let mut layouts = PageLayouts::default();
+        layouts.entries.push(test_layout());
+        assert!(layouts.evict());
+        let layout = &layouts.entries[0];
+        assert!(layout.too_large);
+        assert!(layout.frozen.is_none());
+        assert_eq!(layout.display_height(), 0.0);
+        assert_eq!(layout.storage, size_of::<PageLayout>());
     }
 }

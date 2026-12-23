@@ -357,7 +357,7 @@ impl App {
     }
 
     /// 异步应答后重新检查所有文档和备份，只跳过已明确放弃的版本。
-    pub(in crate::app) fn close_checked(
+    fn close_checked(
         &mut self,
         request: CloseRequest,
         mut discarded: Vec<(DocumentId, (u64, u64))>,
@@ -1025,7 +1025,7 @@ impl App {
     }
 
     /// 在所有未保存的修改都已保存或放弃之后，执行 `request` 对应的关闭。
-    pub(in crate::app) fn finish_close(&mut self, request: CloseRequest) {
+    fn finish_close(&mut self, request: CloseRequest) {
         if !matches!(request, CloseRequest::Tabs(..)) {
             self.closing.saved.clear();
             self.closing.discarded.clear();

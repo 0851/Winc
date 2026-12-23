@@ -62,6 +62,7 @@ fn checked_save_preserves_a_later_write() {
     let staged = StagedSave::prepare_bounded(
         &file,
         &dir,
+        false,
         &SaveOptions {
             expected: Some(&version),
             ..in_memory()

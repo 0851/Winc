@@ -652,7 +652,14 @@ impl App {
                             let format = format.ok_or_else(host::lost)?;
                             let version = resolved.version.ok_or_else(changed)?;
                             let staged = format
-                                .stage_text_copy(&resolved.path, &root, &text, private, version)
+                                .stage_text_copy(
+                                    &resolved.path,
+                                    &root,
+                                    matches!(mode, Mode::Restore),
+                                    &text,
+                                    private,
+                                    version,
+                                )
                                 .map_err(|e| write_error(&path, &e))?;
                             resolved.disk = Disk::Staged(staged, private);
                         }

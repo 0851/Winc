@@ -315,3 +315,50 @@ fn stale_incomplete_lsp_reply_after_backspace_keeps_valid_popup() {
         .collect();
     assert_eq!(rows, ["foo_one", "for_two"]);
 }
+
+#[test]
+fn plugin_only_trigger_character_is_not_clobbered_by_lsp_on_filter() {
+    use winc_editor::Command;
+
+    let mut app = App::for_test(
+        winc_editor::Editor::default(),
+        winc_config::Config::default(),
+    );
+    app.plugins = Some(Box::default());
+    app.new_file();
+    app.editor.active_mut().unwrap().set_language("short.rs");
+    app.code_fake_documents("acme.at", &["rust"]);
+    app.code_fake_completion_with("acme.at", false, &["@"]);
+    app.code_fake_start("acme.at", "test");
+    app.code_tick(Instant::now());
+    app.focus = crate::app::Focus::Editor;
+
+    app.run(Command::Insert("@".into()));
+    app.request_completion(CompletionTrigger::Character("@".into()));
+    let req = app
+        .code_fake_sent("acme.at")
+        .into_iter()
+        .filter_map(|s| winc_config::Json::parse(&s))
+        .find(|m| m.get("method").and_then(winc_config::Json::as_str) == Some("winc/completion"))
+        .unwrap();
+    let req_id = req.get("id").unwrap().compact();
+    app.code_message(
+        "acme.at",
+        &format!(
+            r#"{{"jsonrpc":"2.0","id":{req_id},"result":{{"items":[{{"label":"@param"}}]}}}}"#
+        ),
+    );
+    assert!(app.lsp.completion.skip_lsp);
+    assert!(app.lsp.completion.list.as_ref().is_some_and(|l| !l.has_lsp));
+
+    app.run(Command::Insert("p".into()));
+    app.lsp_completion_tick(Instant::now());
+    assert!(app.lsp.completion.due.is_none());
+
+    app.request_completion(CompletionTrigger::Incomplete);
+    assert!(app.lsp.completion.skip_lsp);
+    assert!(app.lsp.completion.lsp_pending.is_none());
+
+    app.dismiss_lsp_completion();
+    assert!(!app.lsp.completion.skip_lsp);
+}

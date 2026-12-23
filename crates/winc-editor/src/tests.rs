@@ -60,7 +60,7 @@ fn output_refresh_preserves_a_dirty_page_with_the_same_title() {
     let index = editor.open_page(title);
     let page = editor.documents[index].id;
     editor.documents[index].history.mark_unsaved();
-    assert!(!editor.refresh_output(title, None, "first"));
+    assert!(!editor.refresh_output_at(page, title, None, "first"));
     let output = editor.show_output_at(Some(page), title, "second");
     assert_ne!(output, page);
     assert!(editor.refresh_output_at(output, "Git Output", Some("more"), ""));
@@ -141,7 +141,8 @@ fn terminal_tabs_are_not_replaced_by_same_named_tool_output() {
     let output = editor.show_output("build", "compiler output");
     assert_ne!(editor.documents[output].id, terminal);
     assert_ne!(editor.documents[output].id, other);
-    editor.refresh_output("build", Some("\nfinished"), "");
+    let output_id = editor.documents[output].id;
+    editor.refresh_output_at(output_id, "build", Some("\nfinished"), "");
     assert_eq!(
         editor.documents[output].text().rope().unwrap().to_string(),
         "compiler output\nfinished"

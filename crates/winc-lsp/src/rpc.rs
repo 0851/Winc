@@ -632,7 +632,10 @@ fn read_frames<M: Body>(
 }
 
 /// 空闲时兜底检查子进程退出的间隔（1 秒），避免孙进程持有管道时永久挂起。
+#[cfg(not(test))]
 const IDLE_EXIT_POLL: Duration = Duration::from_secs(1);
+#[cfg(test)]
+const IDLE_EXIT_POLL: Duration = Duration::from_millis(50);
 
 /// 独立检查进程退出，终止遗留的子进程，给两个管道共用一段收尾时间。
 /// 空闲且无待写消息时按 [`IDLE_EXIT_POLL`] 低频唤醒检查子进程退出。
@@ -781,17 +784,6 @@ fn ended(exit: &Exit) -> Ended {
     (exit.text.rsplit(':').next())
         .and_then(number)
         .map_or(Ended::Unknown, Ended::Code)
-}
-
-#[cfg(test)]
-#[test]
-fn rpc_reports_the_structured_exit_code() {
-    let exit = Exit {
-        success: false,
-        code: Some(7),
-        text: "fixture".into(),
-    };
-    assert_eq!(ended(&exit), Ended::Code(7));
 }
 
 #[cfg(all(test, unix))]

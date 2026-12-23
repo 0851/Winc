@@ -90,12 +90,7 @@ impl App {
             let Some((plugin, page)) = chosen.filter(|_| self.may_be_file(&path)) else {
                 continue;
             };
-            let has_all = self
-                .contributions()
-                .and_then(|c| c.code.get(&plugin))
-                .is_some_and(|c| c.grants.contains(&Permission::AllFiles));
-            let in_workspace = self.file_in_workspace(&file);
-            if from_workspace && !in_workspace && !has_all {
+            if self.escapes_workspace(&plugin, from_workspace, &file) {
                 continue;
             }
             let title = self.code_page_title(&plugin, &page, Some(&file));
