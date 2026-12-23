@@ -6,6 +6,7 @@ use winc_syntax::Token;
 use super::*;
 use crate::app::editor::definition::{Place, Places};
 use crate::app::hits::SearchPreview;
+use crate::app::workspace::search_dialog::preview::PreviewLines;
 use crate::app::workspace::search_dialog::{
     CLOSE_MARK, DialogPart, DialogParts, DockParts, PREVIEW_PAD, SIDE,
 };
@@ -51,7 +52,7 @@ fn draw_results_scrollbar(app: &mut App, frame: &mut Frame<'_>, list: Rect) {
 /// 样式与其他对话框相同：标题行右端是范围、「在底部显示」和关闭按钮，输入框、分段控件和按钮
 /// 沿用侧栏搜索、设置和表单对话框的样式，结果列表与跳转到定义的列表相同。
 fn draw_dialog(app: &mut App, frame: &mut Frame<'_>) {
-    let context = app.search_dialog_context();
+    app.load_search_preview();
     let parts = dialog_parts(app, frame);
     let p = &*app.palette;
     let card = parts.card;
@@ -229,17 +230,16 @@ fn draw_dialog(app: &mut App, frame: &mut Frame<'_>) {
             let room = (head.right() - PICKER_ICON_X - end - 8.0).max(0.0);
             let dir = ellipsize(frame, dir, app.fonts.ui_small, room);
             ui_text_small(frame, app, end + 8.0, head, &dir, p.text_dim, card);
-            let (at, first, lines, tokens) = context.as_ref()?;
+            let lines = d.preview.lines()?;
             frame.within(parts.preview, |frame| {
                 let len = d.lens.get(d.selected).copied();
-                let lines = (lines.as_slice(), tokens.as_slice());
                 Some(draw_context(
                     app,
                     frame,
                     parts.preview,
-                    (*at, *first),
                     lines,
                     (place, len),
+                    d.preview.x,
                 ))
             })
         })
@@ -307,17 +307,12 @@ fn dock_tip(app: &App) -> String {
     format!("{name}{}{key}", winc_layout::TIP_KEY)
 }
 
-/// 返回对话框、底部面板「搜索」标签和位置浮窗中悬停处的提示：按钮的名称和快捷键，「目录」是
+/// 返回对话框和底部面板「搜索」标签中悬停处的提示：按钮的名称和快捷键，「目录」是
 /// 目录的相对路径。
 pub(in crate::view) fn tooltip(app: &App, frame: &mut Frame<'_>) -> Option<(Rect, String)> {
     use winc_keymap::{KeyCode, Mods, Os, Stroke};
     use winc_layout::{SearchButton, TIP_KEY};
     let part = match app.pointer.hover {
-        Hover::PickerPart(crate::app::PickerPart::DockPlaces) => {
-            let rect = (app.hits.picker_parts.iter())
-                .find(|(_, part)| *part == crate::app::PickerPart::DockPlaces)?;
-            return Some((rect.0, dock_tip(app)));
-        }
         Hover::SearchDock(DialogPart::Option(i)) => {
             let button = [SearchButton::Case, SearchButton::Word, SearchButton::Regex][i];
             return Some((app.docked_parts()?.options[i], button.label()));
@@ -400,7 +395,7 @@ pub(in crate::view) fn draw_dock(app: &mut App, frame: &mut Frame<'_>) {
     let Some(dock) = app.docked_parts() else {
         return;
     };
-    let context = app.search_dialog_context();
+    app.load_search_preview();
     let card = app.results_card();
     let row = dock.summary;
     match app.search_dialog.places.as_ref() {
@@ -434,7 +429,7 @@ pub(in crate::view) fn draw_dock(app: &mut App, frame: &mut Frame<'_>) {
             let divider = Rect::new(dock.preview.x, dock.preview.y, 1.0, dock.preview.h);
             frame.rect_clipped(divider, 0.0, p.separator, card);
             let place = places.items.get(d.selected)?;
-            let (at, first, lines, tokens) = context.as_ref()?;
+            let lines = d.preview.lines()?;
             // 第一行与列表的第一行在同一高度上居中。
             let lead =
                 crate::app::PICKER_PAD + (crate::app::PICKER_ROW - app.fonts.line_height) / 2.0;
@@ -446,14 +441,13 @@ pub(in crate::view) fn draw_dock(app: &mut App, frame: &mut Frame<'_>) {
             );
             frame.within(dock.preview, |frame| {
                 let len = d.lens.get(d.selected).copied();
-                let lines = (lines.as_slice(), tokens.as_slice());
                 Some(draw_context(
                     app,
                     frame,
                     area,
-                    (*at, *first),
                     lines,
                     (place, len),
+                    d.preview.x,
                 ))
             })
         })
@@ -712,16 +706,21 @@ fn summary(app: &App) -> (String, Color) {
 /// 在预览区 `area` 中绘制选中处周围的几行：左侧是行号，选中的一行铺底色、匹配铺琥珀色底；
 /// 返回代码区域的几何，横向滚动和滑块用（见 [`SearchPreview`]）。
 ///
-/// `at` 是选中行与首行的行号，均从 0 起。`len` 是匹配的字符数。
-/// 各行共用横向滚动位置，首次绘制时使选中行的匹配可见。
-fn draw_context(
+/// `len` 是匹配的字符数。各行共用横向滚动量 `scroll`，为 `None` 时使选中行的匹配可见。
+pub(in crate::view) fn draw_context(
     app: &App,
     frame: &mut Frame<'_>,
     area: Rect,
-    (at, first): (usize, usize),
-    (lines, tokens): (&[String], &[Vec<Token>]),
+    preview: PreviewLines<'_>,
     (place, len): (&Place, Option<usize>),
+    scroll: Option<f32>,
 ) -> SearchPreview {
+    let PreviewLines {
+        at,
+        first,
+        lines,
+        tokens,
+    } = preview;
     let p = &*app.palette;
     let line_h = app.fonts.line_height;
     let top = area.y + PREVIEW_PAD;
@@ -768,7 +767,7 @@ fn draw_context(
         }
         _ => 0.0,
     };
-    let scroll = app.search_dialog.preview_x.unwrap_or(auto).clamp(0.0, max);
+    let scroll = scroll.unwrap_or(auto).clamp(0.0, max);
     let (ascent, descent) = (app.metrics.mono.ascent, app.metrics.mono.descent);
     for (k, text) in lines.iter().enumerate() {
         let n = first + k;

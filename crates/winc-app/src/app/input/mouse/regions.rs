@@ -1,6 +1,7 @@
 //! 各区域的点击：全局搜索面板、设置浮层、快速打开、输入框、文件树、编辑区。
 
 use super::*;
+use crate::app::editor::definition::PlacesKind;
 use winc_layout::PanelButton;
 
 impl App {
@@ -455,6 +456,10 @@ impl App {
             // 分组标题点击没有反应。
             if self.picker_row_selectable(index) {
                 self.overlays.picker.selected = index;
+                // 位置浮窗中单击一项在旁边窗格打开，跳转历史仍回到原来的窗格。
+                if let Some(places) = self.overlays.picker.places_mut() {
+                    places.beside |= places.kind != PlacesKind::JumpHistory;
+                }
                 self.picker_accept();
             }
         }

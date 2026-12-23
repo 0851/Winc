@@ -53,7 +53,7 @@ impl App {
     }
 
     /// 把位置浮窗列出的书签、用法或定义放进面板，关闭浮窗（浮窗中 `⌘↩`，Windows、Linux 上为
-    /// `Ctrl+↩`，或标题行的「在面板中显示」）。每种条目一个标签，已有同种的标签时换掉其中的条目。
+    /// `Ctrl+↩`）。每种条目一个标签，已有同种的标签时换掉其中的条目。
     ///
     /// 列出的是浮窗中的全部条目，不受筛选文字影响；之后的修改不再反映到列表中（书签除外），与
     /// 查找结果相同。
@@ -109,7 +109,7 @@ impl App {
         d.hits = (0..items.len()).collect();
         d.selected = d.selected.min(items.len().saturating_sub(1));
         // 预览按（路径，行号）缓存：书签的行号不变而文字改了时同样要重新取。
-        d.context = None;
+        d.preview.forget();
         if let Some(places) = &mut d.places {
             places.set_items(items);
         }

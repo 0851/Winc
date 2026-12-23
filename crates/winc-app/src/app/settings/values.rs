@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::app::plugins::secrets::SecretState;
+use crate::credentials::AppSecret;
 
 impl App {
     /// 返回「光标样式」设置项 `setting` 当前的选择：终端页的取终端设置，其余取编辑器设置。
@@ -287,8 +288,12 @@ impl App {
             keys.filter(|&&c| self.vim_key_changed(c))
                 .map(|&c| Setting::VimKey(c)),
         );
-        if self.github_token_state() == SecretState::Set {
-            changed.push(Setting::GithubToken);
+        // 写在配置文件中的密钥已在上面按配置项列出。
+        for secret in AppSecret::ALL {
+            let setting = secret.setting();
+            if self.app_secret_state(secret) == SecretState::Set && !changed.contains(&setting) {
+                changed.push(setting);
+            }
         }
         if let Some(plugin) = self.active_plugin_detail_index() {
             changed.extend(
@@ -306,8 +311,12 @@ impl App {
         if matches!(setting, Setting::PluginValue(..)) {
             return self.reset_plugin_value(setting);
         }
-        if setting == Setting::GithubToken {
-            return self.clear_github_token();
+        if let Some(secret) = AppSecret::of(setting) {
+            self.settings_cancel_field();
+            if secret == AppSecret::AiApiKey {
+                self.remove_configured_ai_api_key();
+            }
+            return self.clear_app_secret(secret);
         }
         if setting == Setting::Proxy {
             self.settings_cancel_field();

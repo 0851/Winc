@@ -319,7 +319,11 @@ impl App {
                     find.field.wheel_scroll(-along);
                 }
             }
-            ScrollTarget::Picker if self.overlays.picker.places().is_some() => self.step_places(dy),
+            ScrollTarget::Picker if self.overlays.picker.places().is_some() => {
+                if !(sx.abs() > sy.abs() && self.scroll_places_preview(origin, sx)) {
+                    self.step_places(dy);
+                }
+            }
             ScrollTarget::Tabs => self.scroll_pane_by(target, along),
             ScrollTarget::CommitMessage => {
                 // 上限在绘制时按文字的行数收紧。

@@ -30,6 +30,7 @@ impl App {
         let prev_hover = self.pointer.hover;
         self.follow_pointer(x, y);
         if moved {
+            self.select_hovered_place();
             self.restart_blame_hover(prev_hover != self.pointer.hover);
         }
     }
