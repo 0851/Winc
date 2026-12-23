@@ -2,21 +2,26 @@
 
 use super::*;
 
-/// 「名称 → 启动命令」的对象（`terminal.shells`）。命令为空的项略过，记入 `problems`。
+/// 「名称 → 启动命令」的对象（`terminal.shells`）。名称或命令为空的项略过，记入 `problems`。
 pub(super) const SHELLS: Field = Field {
     key: "shells",
     hint: Hint::Object,
     read: |config, value, name, problems| {
         let shells = string_map(value, name, problems).unwrap_or_default();
         config.terminal_shells = (shells.into_iter())
-            .map(|(shell, command)| (shell, command.trim().to_owned()))
-            .filter(|(shell, command)| {
-                let ok = !command.is_empty();
-                if !ok {
-                    let name = format!("{name}.{shell}");
-                    problems.key(shell).push(t!("config-empty", name = name));
+            .filter_map(|(raw, command)| {
+                let shell = raw.trim();
+                let command = command.trim();
+                if shell.is_empty() {
+                    problems.key(&raw).push(t!("config-empty", name = name));
+                    return None;
                 }
-                ok
+                if command.is_empty() {
+                    let entry = format!("{name}.{shell}");
+                    problems.key(&raw).push(t!("config-empty", name = entry));
+                    return None;
+                }
+                Some((shell.to_owned(), command.to_owned()))
             })
             .collect();
     },
