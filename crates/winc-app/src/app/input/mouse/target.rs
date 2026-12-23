@@ -1122,6 +1122,21 @@ impl App {
                 });
         }
 
+        if self.merge_panes_placed() {
+            if let Some(found) = DIFF_HSCROLL
+                .iter()
+                .enumerate()
+                .find_map(|(side, &(_, bar))| {
+                    let (track, scroll_x, max_x) = self.merge_side_hscroll(side)?;
+                    let thumb = hscrollbar_thumb(track, scroll_x, track.w + max_x)?;
+                    (track.contains(x, y) && y >= track.bottom() - SCROLLBAR_HIT)
+                        .then(|| (bar, grab(x, thumb.x, thumb.w)))
+                })
+            {
+                return Some(found);
+            }
+        }
+
         let track = self.text_hscroll_track();
         if track.contains(x, y)
             && y >= track.bottom() - SCROLLBAR_HIT

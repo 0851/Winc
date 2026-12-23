@@ -30,6 +30,8 @@ use crate::app::{App, UserEvent};
 
 /// 三栏合并的标题行高度（逻辑像素），等于差异视图的标题栏高度。
 pub(crate) const PANE_HEADER: f32 = crate::app::diff::DIFF_HEADER;
+/// 三栏合并两侧行号与文字的间距（逻辑像素）。
+pub(crate) const PANE_PAD: f32 = 8.0;
 /// 三栏合并底部操作栏的高度（逻辑像素）：容纳一排按钮和上下留白。
 pub(crate) const PANE_FOOTER: f32 = 44.0;
 /// 三栏合并中栏与栏之间连接带的宽度（逻辑像素）：容纳 20 逻辑像素宽的按钮和两侧的曲线。
@@ -108,12 +110,50 @@ pub(crate) struct MergePanes {
     folded: bool,
     /// 正在后台计算对齐的文档版本号。
     pub(in crate::app) aligning: Option<u64>,
+    /// 左右两栏各自的横向滚动偏移（逻辑像素）。
+    pub scroll_x: [f32; 2],
+    /// 左右两栏按 `tab_width` 缓存的最长行显示宽度（定点单元）。
+    widest_units: [std::cell::Cell<Option<(usize, usize)>>; 2],
+}
+
+/// 三栏合并单侧（左或右）内部各区域矩形。
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct MergeSideLayout {
+    pub body: Rect,
+    pub blame_col: Rect,
+    pub gutter: Rect,
+    pub text: Rect,
 }
 
 impl MergePanes {
     /// 第 `side` 侧（第一个父提交 0、第二个 1）在三栏中的编号：左 0、右 2。
     pub(crate) const fn part_of(side: usize) -> usize {
         side * 2
+    }
+
+    /// 返回第 `side` 侧最长行的显示宽度（定点单元），按 `tab_width` 缓存。
+    pub(crate) fn widest_units(&self, side: usize, tab_width: usize) -> usize {
+        if let Some((cached, units)) = self.widest_units[side].get()
+            && cached == tab_width
+        {
+            return units;
+        }
+        let rule = winc_core::text::CellRule::new(tab_width, false);
+        let mut widest = 0;
+        let _ = self.sides[side].text.visit_lines(
+            0,
+            winc_core::text::MAX_LINE_BYTES,
+            |_, _, content| {
+                widest = widest.max(winc_core::text::text_units(
+                    content.chars().take(winc_core::text::MAX_LINE_CHARS),
+                    0,
+                    rule,
+                ));
+                std::ops::ControlFlow::<()>::Continue(())
+            },
+        );
+        self.widest_units[side].set(Some((tab_width, widest)));
+        widest
     }
 
     /// 接收文档版本 `revision` 的对齐；比已有的结果旧时丢弃，因为后台任务不保证按提交顺序完成。
@@ -351,6 +391,8 @@ impl App {
             aligned: None,
             folded: false,
             aligning: None,
+            scroll_x: [0.0; 2],
+            widest_units: [std::cell::Cell::new(None), std::cell::Cell::new(None)],
         });
     }
 
@@ -397,6 +439,8 @@ impl App {
             aligned: None,
             folded: false,
             aligning: None,
+            scroll_x: [0.0; 2],
+            widest_units: [std::cell::Cell::new(None), std::cell::Cell::new(None)],
         });
     }
 
@@ -518,6 +562,81 @@ impl App {
     /// 三栏合并是否正在显示两侧。
     pub(crate) fn merge_panes_placed(&self) -> bool {
         self.git.merge.pane_rects[0].w > 0.0
+    }
+
+    /// 计算三栏合并第 `side` 侧内部正文、追溯栏、行号栏与文字区的矩形。
+    pub(crate) fn merge_side_layout(
+        &self,
+        side: usize,
+        total: usize,
+        blamed: bool,
+    ) -> MergeSideLayout {
+        let rect = self.git.merge.pane_rects[side];
+        let body_y = rect.y + PANE_HEADER;
+        let body = Rect::new(rect.x, body_y, rect.w, (rect.h - PANE_HEADER).max(0.0));
+        let digits = total.to_string().len().max(2) as f32;
+        let gutter_w = (digits * self.metrics.cell + PANE_PAD * 2.0).round();
+        let blame_w = if blamed {
+            crate::app::git::blame::REVIEW_BLAME_W
+        } else {
+            0.0
+        };
+        let (blame_col, gutter, text) = if side == 0 {
+            let blame_col = Rect::new(rect.right() - blame_w, body.y, blame_w, body.h);
+            let gutter = Rect::new(blame_col.x - gutter_w, body.y, gutter_w, body.h);
+            (
+                blame_col,
+                gutter,
+                Rect::new(rect.x, body.y, (gutter.x - rect.x).max(0.0), body.h),
+            )
+        } else {
+            let blame_col = Rect::new(rect.x, body.y, blame_w, body.h);
+            let gutter = Rect::new(blame_col.right(), body.y, gutter_w, body.h);
+            (
+                blame_col,
+                gutter,
+                Rect::new(
+                    gutter.right(),
+                    body.y,
+                    (rect.right() - gutter.right()).max(0.0),
+                    body.h,
+                ),
+            )
+        };
+        MergeSideLayout {
+            body,
+            blame_col,
+            gutter,
+            text,
+        }
+    }
+
+    /// 返回三栏合并第 `side` 侧横向滚动条的轨道、当前偏移和最大滚动量；不可滚动时最大量为 0。
+    pub(crate) fn merge_side_hscroll(&self, side: usize) -> Option<(Rect, f32, f32)> {
+        if !self.merge_panes_placed() {
+            return None;
+        }
+        let panes = self.git.merge.panes.as_ref()?;
+        let total = panes.sides[side].text.len_lines();
+        let blamed = panes.blamed[MergePanes::part_of(side)];
+        let layout = self.merge_side_layout(side, total, blamed);
+        let cell = self.metrics.cell;
+        let tab_width = self.editor.active_tab_width();
+        let widest =
+            panes.widest_units(side, tab_width) as f32 * (cell / winc_core::text::SUB as f32);
+        let max_x = (widest - layout.text.w + PANE_PAD + cell * 8.0).max(0.0);
+        let scroll_x = panes.scroll_x[side].clamp(0.0, max_x);
+        Some((layout.text, scroll_x, max_x))
+    }
+
+    /// 按像素增量 `dx`（向右滚动为负）横向滚动三栏合并第 `side` 侧。
+    pub(in crate::app) fn scroll_merge_side_x(&mut self, side: usize, dx: f32) {
+        let Some((_, _, max_x)) = self.merge_side_hscroll(side) else {
+            return;
+        };
+        if let Some(panes) = self.git.merge.panes.as_mut() {
+            panes.scroll_x[side] = (panes.scroll_x[side] - dx).clamp(0.0, max_x);
+        }
     }
 
     /// 在绘制前同步三栏合并：收起已解决的文件，将光标不在其中的冲突折叠为一行，按需重新计算对齐。

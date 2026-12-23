@@ -623,6 +623,12 @@ impl App {
                     && let Some(doc) = self.editor.active_mut()
                 {
                     doc.scroll_x = scroll_for_thumb(track.x, track.w, thumb.w, x, grab, bars.max);
+                } else if let Some((track, scroll_x, max_x)) = self.merge_side_hscroll(side)
+                    && let Some(thumb) = hscrollbar_thumb(track, scroll_x, track.w + max_x)
+                    && let Some(panes) = self.git.merge.panes.as_mut()
+                {
+                    panes.scroll_x[side] =
+                        scroll_for_thumb(track.x, track.w, thumb.w, x, grab, max_x);
                 }
                 self.request_redraw();
             }
