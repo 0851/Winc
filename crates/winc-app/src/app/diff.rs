@@ -470,7 +470,7 @@ impl App {
             .as_ref()?
             .entries
             .iter()
-            .find(|e| e.path == path && !e.is_dir)
+            .find(|e| e.path == path && !e.is_dir && !e.is_submodule)
     }
 
     /// 暂存或取消暂存第 `hunk` 处改动：已全部暂存时取消暂存，否则暂存其余的部分。

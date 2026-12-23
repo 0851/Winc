@@ -51,6 +51,54 @@ fn jump_to_source_uses_the_diff_caret_and_the_idea_shortcut() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+/// 选中未跟踪的目录时不打开差异标签，提示目录不显示差异，而不是读取失败。
+#[test]
+fn selecting_an_untracked_folder_does_not_open_a_diff() {
+    use winc_editor::git::{Change, Entry};
+
+    let Some((mut app, root)) = git_app("git-untracked-folder", false) else {
+        return;
+    };
+    let notes = root.join("notes");
+    std::fs::create_dir_all(&notes).unwrap();
+    app.run_action(Action::ShowCommit);
+    git_wait(&mut app, |app| app.git.status.is_some());
+    // Git 的 `? notes/` 目录条目（`is_dir`）与普通未跟踪文件走同一条选择路径。
+    let entry = app
+        .git
+        .status
+        .as_mut()
+        .unwrap()
+        .entries
+        .iter_mut()
+        .find(|entry| entry.untracked())
+        .unwrap();
+    *entry = Entry {
+        path: notes,
+        from: None,
+        staged: None,
+        unstaged: Some(Change::Untracked),
+        is_dir: true,
+        is_submodule: false,
+    };
+    paint(&mut app);
+    let index = app
+        .git
+        .status
+        .as_ref()
+        .unwrap()
+        .entries
+        .iter()
+        .position(|entry| entry.is_dir)
+        .unwrap();
+    let tabs = app.editor.documents.len();
+    app.press_commit(CommitTarget::File(index));
+    assert_eq!(app.editor.documents.len(), tabs, "未跟踪目录不应打开标签");
+    let expected = winc_i18n::t!("git-diff-directory", name = "notes");
+    assert_eq!(app.status.message.as_deref(), Some(expected.as_str()));
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// 截图：当前文件改动的并排差异，深浅两套配色。
 #[test]
 #[ignore]
