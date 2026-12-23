@@ -603,6 +603,11 @@ pub(crate) fn open_targets(editor: &mut Editor, args: &cli::Args) -> Opened {
                 problems.push(winc_i18n::t!("cmd-cli-wait-folder", path = path));
                 continue;
             }
+            // Windows 上的 `\\wsl$` 目录留给 `App::open_folder_now` 升级为 `winc-server` 连接。
+            if winc_editor::wsl::locate_here(&target.path).is_some() {
+                project.get_or_insert_with(|| target.path.clone());
+                continue;
+            }
             if let Err(e) = editor.open_folder(&target.path) {
                 let (path, error) = (target.path.display().to_string(), e.to_string());
                 problems.push(winc_i18n::t!(
@@ -875,5 +880,8 @@ pub(crate) fn launch_home(state: &State, args: &cli::Args) -> Option<PathBuf> {
 /// 目录已不存在时不做任何事，开始页的最近列表仍保留该条目。标签由 `app::restore_at_launch`
 /// 按现场恢复。
 pub(crate) fn open_session_folder(editor: &mut Editor, session: &Session) -> bool {
+    if winc_editor::wsl::locate_here(&session.folder).is_some() {
+        return false;
+    }
     winc_backend::fs::is_dir(&session.folder) && editor.open_folder(&session.folder).is_ok()
 }

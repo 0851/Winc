@@ -512,9 +512,7 @@ impl App {
                 .plugins
                 .as_ref()
                 .and_then(|p| p.interface.root_git_hosts(self.editor.root())),
-            remote: self.editor.root().is_some_and(|root| {
-                winc_backend::is_remote(root) || winc_editor::wsl::locate_here(root).is_some()
-            }),
+            remote: self.editor.root().is_some_and(winc_backend::is_remote),
             platform,
         }
     }

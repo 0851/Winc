@@ -720,7 +720,7 @@ impl Git {
     /// 仓库 `root` 是否有可用的 `git`：本机的仓库需要本机的 `git`，发行版和远端主机上的仓库
     /// 使用各自系统中的 `git`。
     pub fn reaches(&self, root: &Path) -> bool {
-        self.local || winc_backend::is_remote(root) || crate::wsl::locate_here(root).is_some()
+        self.local || winc_backend::is_remote(root)
     }
 
     /// 在仓库 `root` 里运行 `git status`。
@@ -1001,7 +1001,7 @@ impl Git {
             args.extend(batch.iter().cloned());
             return self.operate(root, &args);
         }
-        let native = !winc_backend::is_remote(root) && crate::wsl::locate_here(root).is_none();
+        let native = !winc_backend::is_remote(root);
         if cfg!(windows) && native {
             return Err(winc_i18n::t!("git-stash-too-many").to_owned());
         }
@@ -1048,7 +1048,7 @@ impl Git {
         // 本机的 `git`（不是远端主机和 WSL 里的）在联网的命令上跟随系统的代理设置；暂存、提交
         // 这些不联网的命令不读系统设置，不为它们多跑一个进程。
         let online = online(args.iter().map(AsRef::as_ref));
-        if online && !winc_backend::is_remote(root) && crate::wsl::locate_here(root).is_none() {
+        if online && !winc_backend::is_remote(root) {
             if self.plugin {
                 crate::proxy::apply(&mut command);
             } else {
@@ -1106,8 +1106,7 @@ impl Git {
     /// 为 `command` 设置 [`Git::with_askpass`] 指定的 askpass 程序。
     ///
     /// `git` 优先使用凭据助手，没有结果时才运行该程序。`SSH_ASKPASS_REQUIRE` 使 `ssh` 不依赖
-    /// `DISPLAY` 和控制终端。WSL 发行版内的 `git` 经互操作运行该程序，`WSLENV` 另外列出
-    /// [`crate::wsl::ASKPASS_ENV`]；发行版禁用了互操作时程序无法运行，需要输入时 `git` 报错。
+    /// `DISPLAY` 和控制终端。
     fn ask_through(&self, root: &Path, command: &mut Command) {
         let Some(askpass) = &self.askpass else {
             return;
@@ -1119,10 +1118,7 @@ impl Git {
             .env("SSH_ASKPASS", &askpass.program)
             .env("SSH_ASKPASS_REQUIRE", "force")
             .env(ASKPASS_ENDPOINT, &askpass.endpoint);
-        if crate::wsl::locate_here(root).is_some() {
-            let list = format!("{}:{}", crate::wsl::GIT_ENV, crate::wsl::ASKPASS_ENV);
-            command.env("WSLENV", list);
-        } else if askpass.credential_helper && locate::runs_here(root) {
+        if askpass.credential_helper && locate::runs_here(root) {
             locate::add_credential_helper(command, &askpass.program);
         }
     }
@@ -1220,25 +1216,12 @@ impl Git {
                 .envs(env.filter(|(name, _)| !REPOSITORY_ENV.contains(&name.as_str())));
             return command;
         }
-        let mut command = match crate::wsl::locate_here(root) {
-            None => {
-                let mut command = self.shell.command(&self.program);
-                // 只对本机依赖 MSYS2 运行时的 `git` 关掉参数展开，原因见 `msys` 模块。
-                if self.msys {
-                    msys::set_options(&mut command);
-                }
-                command.arg("-C").arg(root);
-                command
-            }
-            Some(place) => {
-                let mut command = self.shell.command(Path::new("wsl.exe"));
-                crate::wsl::enter(&mut command, &place.distro);
-                command
-                    .args(["--exec", "git", "-C", &place.path])
-                    .env("WSLENV", crate::wsl::GIT_ENV);
-                command
-            }
-        };
+        let mut command = self.shell.command(&self.program);
+        // 只对本机依赖 MSYS2 运行时的 `git` 关掉参数展开，原因见 `msys` 模块。
+        if self.msys {
+            msys::set_options(&mut command);
+        }
+        command.arg("-C").arg(root);
         for name in REPOSITORY_ENV {
             command.env_remove(name);
         }
@@ -1247,8 +1230,7 @@ impl Git {
 
     /// 返回文件在 `git` 中的模式：可执行文件为 `100755`，其余为 `100644`。
     ///
-    /// Windows 无法读取发行版中文件的可执行位，因此在发行版内查询；文件系统没有可执行位时沿用
-    /// 暂存区中记录的模式。查询失败时返回错误：按不可执行处理会使提交移除文件的可执行位。
+    /// 文件系统没有可执行位时沿用暂存区中记录的模式。
     fn file_mode(
         &self,
         root: &Path,
@@ -1256,16 +1238,6 @@ impl Git {
         relative: &OsStr,
         cancel: &Cancel,
     ) -> Result<&'static str, String> {
-        if let Some(place) = crate::wsl::locate_here(path) {
-            let mut command = self.shell.command(Path::new("wsl.exe"));
-            crate::wsl::enter(&mut command, &place.distro);
-            command
-                .args(["--exec", "test", "-x", &place.path])
-                .stderr(Stdio::piped());
-            let output = process::run(&mut command, Vec::new(), SHOW_TIMEOUT, cancel)
-                .map_err(|e| describe(&e))?;
-            return mode_from_test(output.status.code()).ok_or_else(|| failure(&output.stderr));
-        }
         if let Ok(meta) = winc_backend::fs::metadata(path)
             && let Some(unix) = meta.unix
         {
@@ -1422,15 +1394,6 @@ fn joined_arg(parts: &[&OsStr]) -> OsString {
         out.push(part);
         out
     })
-}
-
-/// 把 `test -x` 的退出码转换为文件在 `git` 中的模式；其他退出码表示查询失败，返回 `None`。
-fn mode_from_test(code: Option<i32>) -> Option<&'static str> {
-    match code {
-        Some(0) => Some("100755"),
-        Some(1) => Some("100644"),
-        _ => None,
-    }
 }
 
 /// 会访问网络、需要代理的 `git` 子命令。

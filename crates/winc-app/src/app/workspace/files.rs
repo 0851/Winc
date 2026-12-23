@@ -1405,10 +1405,7 @@ impl App {
             .as_ref()
             .is_some_and(winc_editor::Watcher::reliable);
         if !live {
-            // 发行版无法访问时目录都读不到，保留现有的文件树。
-            if self.editor.root().is_none_or(winc_editor::wsl::reachable) {
-                self.rescan_tree(|_| {});
-            }
+            self.rescan_tree(|_| {});
             self.overlays.picker.stale = true;
         }
 

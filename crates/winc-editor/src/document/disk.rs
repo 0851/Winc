@@ -376,10 +376,9 @@ impl Document {
         let Some(path) = &self.path else {
             return false;
         };
-        winc_backend::fs::metadata(path).map_or_else(
-            |_| crate::wsl::reachable(path),
-            |metadata| !metadata.readonly && !self.disk_differs(&metadata),
-        )
+        winc_backend::fs::metadata(path).map_or(true, |metadata| {
+            !metadata.readonly && !self.disk_differs(&metadata)
+        })
     }
 
     /// 文件在最近一次读写时还在，现在磁盘上没有了（被其他程序删除、移动、重命名，或切换分支）。
@@ -393,7 +392,6 @@ impl Document {
         };
         self.disk_mtime.is_some()
             && winc_backend::fs::metadata(path).is_err_and(|e| winc_backend::fs::is_absent(&e))
-            && crate::wsl::reachable(path)
     }
 
     /// 磁盘文件是否与最近一次读写时不同：修改时间或大小变了。
@@ -578,7 +576,7 @@ impl Document {
         match winc_backend::fs::metadata(path) {
             Ok(metadata) => self.check_disk_with(Some(&metadata)),
             Err(error) => {
-                if winc_backend::fs::is_absent(&error) && crate::wsl::reachable(path) {
+                if winc_backend::fs::is_absent(&error) {
                     self.set_deleted_on_disk(true);
                 }
                 self.check_disk_with(None)

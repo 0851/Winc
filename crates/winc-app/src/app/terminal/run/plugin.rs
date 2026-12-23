@@ -824,17 +824,13 @@ fn command_folder(folder: Option<&Path>) -> PathBuf {
         .unwrap_or_default()
 }
 
-/// 目录 `folder` 中的命令是否在本机运行，而不是在远程主机或 WSL 发行版中运行。
+/// 目录 `folder` 中的命令是否在本机运行，而不是在远端主机中运行。
 fn on_this_machine(folder: &Path) -> bool {
-    winc_backend::locate(folder).is_none() && winc_editor::wsl::locate_here(folder).is_none()
+    winc_backend::locate(folder).is_none()
 }
 
 fn same_host(path: &Path, folder: &Path) -> bool {
-    match (winc_backend::locate(path), winc_backend::locate(folder)) {
-        (Some(file), Some(folder)) => file.target == folder.target,
-        (None, None) => winc_editor::wsl::same_system(path, folder),
-        _ => false,
-    }
+    winc_editor::host::same_host(path, folder)
 }
 
 /// 把 `output.path` 展开后位于命令目录 `folder` 之内的绝对路径换成相对于该目录、以 `/` 分隔的
@@ -864,9 +860,6 @@ fn native_path(path: &Path) -> Option<String> {
             return winc_backend::host_path::windows_text(&at.path);
         }
         return String::from_utf8(at.path).ok();
-    }
-    if let Some(at) = winc_editor::wsl::locate_here(path) {
-        return Some(at.path);
     }
     path.to_str().map(str::to_owned)
 }
