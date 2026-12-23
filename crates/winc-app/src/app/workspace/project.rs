@@ -9,7 +9,10 @@
 
 use std::path::{Path, PathBuf};
 
-use winc_config::{PROJECT_EXTENSION, ProjectError, ProjectKind, read_project, write_project};
+use winc_config::{
+    PROJECT_EXTENSION, ProjectError, ProjectFolder, ProjectKind, read_project_file, write_project,
+    write_project_named,
+};
 use winc_i18n::t;
 
 use super::files::Pick;
@@ -25,8 +28,19 @@ pub(crate) struct ProjectFolders {
     pub native: bool,
     /// 打开的目录：项目文件中的第一个目录。
     pub root: PathBuf,
+    /// 第一个目录在项目文件中写的显示名；没有写时为 `None`。
+    pub root_name: Option<String>,
     /// 附加的目录，按文件中的顺序，不含打开的目录。
-    pub extra: Vec<PathBuf>,
+    pub extra: Vec<FolderItem>,
+    /// 打开项目时自动新建的终端，按文件中的顺序。
+    pub terminals: Vec<winc_config::ProjectTerminal>,
+}
+
+/// 附加目录与其在文件中写的显示名；目录为同一个项目路径时保留名字以便在文件树中消歧。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FolderItem {
+    pub path: PathBuf,
+    pub name: Option<String>,
 }
 
 /// 读取项目文件 `file` 中的目录，路径按打开时记录的写法（见 [`winc_editor::given_path`]）。
@@ -37,20 +51,37 @@ pub(crate) struct ProjectFolders {
 ///
 /// 同 [`read_project`]。
 pub(crate) fn project_folders(file: &Path) -> Result<ProjectFolders, ProjectError> {
-    let given = |path: PathBuf| winc_editor::given_path(&path);
-    let mut folders = read_project(file)?.into_iter().map(|f| given(f.path));
-    let root = folders.next().ok_or(ProjectError::Invalid)?;
-    let mut extra: Vec<PathBuf> = Vec::new();
-    for folder in folders {
-        if folder != root && !extra.contains(&folder) {
-            extra.push(folder);
+    let given = winc_editor::given_path;
+    let project = read_project_file(file)?;
+    let entries = project.folders;
+    let Some(first_entry) = entries.first() else {
+        return Err(ProjectError::Invalid);
+    };
+    let root_name = first_entry.display_name().map(str::to_owned);
+    let root = given(&first_entry.path);
+    let mut extras: Vec<FolderItem> = Vec::new();
+    for entry in entries.iter().skip(1) {
+        let path = given(&entry.path);
+        if path != root && !extras.iter().any(|e| e.path == path) {
+            extras.push(FolderItem {
+                path,
+                name: entry.display_name().map(str::to_owned),
+            });
         }
     }
     Ok(ProjectFolders {
         native: winc_config::is_project_file(file) && !winc_backend::is_remote(file),
-        file: given(file.to_path_buf()),
+        file: given(file),
         root,
-        extra,
+        root_name,
+        extra: extras,
+        terminals: (project.terminals)
+            .into_iter()
+            .map(|terminal| winc_config::ProjectTerminal {
+                name: terminal.name,
+                path: given(&terminal.path),
+            })
+            .collect(),
     })
 }
 
@@ -224,19 +255,29 @@ impl App {
         let Some(workspace) = &mut self.editor.workspace else {
             return;
         };
+        let extras: Vec<PathBuf> = workspace.extra_folders().to_vec();
         let same = project.native
-            && workspace.extra_folders() == project.extra.as_slice()
+            && extras.len() == project.extra.len()
+            && extras.iter().zip(&project.extra).all(|(path, item)| {
+                path == &item.path && workspace.folder_label(path) == item.name.as_deref()
+            })
+            && workspace.folder_label(&workspace.root) == project.root_name.as_deref()
             && workspace.project() == Some(project.file.as_path());
         if same {
             return;
         }
+        workspace.set_root_label(project.root_name.as_deref());
         for extra in workspace.extra_folders().to_vec() {
             workspace.remove_folder(&extra);
         }
         let mut skipped = Vec::new();
         for folder in &project.extra {
-            if workspace.add_folder(folder).is_err() {
-                skipped.push(winc_editor::display_name(folder).into_owned());
+            let label = folder.name.as_deref();
+            if workspace
+                .add_folder_named(folder.path.as_path(), label)
+                .is_err()
+            {
+                skipped.push(winc_editor::display_name(folder.path.as_path()).into_owned());
             }
         }
         if project.native {
@@ -259,6 +300,7 @@ impl App {
     pub(in crate::app) fn apply_project(&mut self, project: &ProjectFolders) {
         self.load_project(project);
         self.folders_changed();
+        self.open_project_terminals();
     }
 
     /// 打开的目录 `root` 是基于目录的 IDEA 项目时，加入在它之外的模块目录（见
@@ -323,8 +365,14 @@ impl App {
         let Some(workspace) = &mut self.editor.workspace else {
             return;
         };
-        let folders: Vec<PathBuf> = workspace.folders().map(Path::to_path_buf).collect();
-        match write_project(&file, &folders) {
+        let folders: Vec<ProjectFolder> = workspace
+            .folders()
+            .map(|folder| ProjectFolder {
+                path: folder.to_path_buf(),
+                name: workspace.folder_label(folder).map(str::to_owned),
+            })
+            .collect();
+        match write_project_named(&file, &folders) {
             Ok(_) => {
                 let name = winc_editor::display_name(&file).into_owned();
                 workspace.set_project(Some(file));

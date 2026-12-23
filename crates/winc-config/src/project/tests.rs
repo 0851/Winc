@@ -58,6 +58,40 @@ fn writing_keeps_comments_names_and_other_keys() {
 }
 
 #[test]
+fn named_writing_sets_and_keeps_display_names() {
+    let dir = scratch("named");
+    let (app, docs) = (dir.join("app"), dir.join("docs"));
+    std::fs::create_dir_all(&app).unwrap();
+    std::fs::create_dir_all(&docs).unwrap();
+    let file = app.join("team.winc-project");
+    let folder = |path: &Path, name: Option<&str>| ProjectFolder {
+        path: path.to_path_buf(),
+        name: name.map(str::to_owned),
+    };
+
+    // 新文件写入给出的名字。
+    let named = [folder(&app, None), folder(&docs, Some("文档"))];
+    assert!(write_project_named(&file, &named).unwrap());
+    let text = std::fs::read_to_string(&file).unwrap();
+    assert!(
+        text.contains("{ \"path\": \"../docs\", \"name\": \"文档\" }"),
+        "{text}"
+    );
+    // 目录和名字都没有变化时不改写。
+    assert!(!write_project_named(&file, &named).unwrap());
+    // 没给名字时保留已有的名字。
+    assert!(!write_project(&file, &[app.clone(), docs.clone()]).unwrap());
+    let unnamed = [folder(&app, None), folder(&docs, None)];
+    assert!(!write_project_named(&file, &unnamed).unwrap());
+    // 给出新名字时改写。
+    let renamed = [folder(&app, None), folder(&docs, Some("团队文档"))];
+    assert!(write_project_named(&file, &renamed).unwrap());
+    let folders = read_project(&file).unwrap();
+    assert_eq!(folders[1].name.as_deref(), Some("团队文档"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn vs_code_folders_may_be_uris() {
     let text = r#"{
         "folders": [
@@ -120,6 +154,78 @@ fn folders_of_a_remote_project_stay_on_its_host() {
             PathBuf::from("/work/app"),
         ]
     );
+}
+
+#[test]
+fn terminals_in_a_winc_project_are_read_and_preserved() {
+    let dir = scratch("terminals");
+    let (app, docs) = (dir.join("app"), dir.join("docs"));
+    std::fs::create_dir_all(&app).unwrap();
+    std::fs::create_dir_all(&docs).unwrap();
+    let file = app.join("team.winc-project");
+    let text = r#"{
+        // 团队项目
+        "folders": [
+            { "path": ".", "name": "  主目录  " },
+            { "path": "../docs", "name": "文档" }
+        ],
+        "terminals": [
+            { "name": "前端", "folder": "主目录" },
+            { "name": "  文档  ", "folder": "../docs" },
+            { "path": "../docs" },
+            { "name": "忽略" }
+        ],
+        "settings": {}
+    }"#;
+    std::fs::write(&file, text).unwrap();
+    let config = read_project_file(&file).unwrap();
+    assert_eq!(config.folders.len(), 2);
+    assert_eq!(config.folders[0].name.as_deref(), Some("  主目录  "));
+    assert_eq!(config.folders[0].display_name(), Some("主目录"));
+    assert_eq!(
+        config.terminals,
+        [
+            ProjectTerminal {
+                name: Some("前端".to_owned()),
+                path: config.folders[0].path.clone(),
+            },
+            ProjectTerminal {
+                name: Some("文档".to_owned()),
+                path: config.folders[1].path.clone(),
+            },
+            ProjectTerminal {
+                name: None,
+                path: config.folders[1].path.clone(),
+            },
+            ProjectTerminal {
+                name: Some("忽略".to_owned()),
+                path: config.folders[0].path.clone(),
+            },
+        ]
+    );
+    // 改写目录时保留 `terminals` 和注释。
+    assert!(write_project(&file, std::slice::from_ref(&app)).unwrap());
+    let stored = std::fs::read_to_string(&file).unwrap();
+    assert!(stored.contains("// 团队项目"), "{stored}");
+    assert!(stored.contains("\"terminals\""), "{stored}");
+    assert_eq!(
+        parse_project_file(&stored, &app).unwrap().terminals.len(),
+        4
+    );
+
+    // 终端项引用的名字或路径不存在时也可以按路径写法展开；缺少目录项的跳过。
+    let text = r#"{
+        "folders": [{ "path": "." }],
+        "terminals": [
+            { "name": "a", "folder": "missing" },
+            { "name": "b", "path": "" },
+            "bad"
+        ]
+    }"#;
+    let parsed = parse_project_file(text, &app).unwrap();
+    assert_eq!(parsed.terminals.len(), 1);
+    assert_eq!(parsed.terminals[0].path, app.join("missing"));
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]

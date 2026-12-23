@@ -39,6 +39,37 @@ fn added_folders_come_back_when_the_last_folder_is_restored_at_launch() {
     let _ = std::fs::remove_dir_all(&other);
 }
 
+/// 仓库名按所在目录的项目配置名显示：根目录、附加目录本身和其中的子目录都适用。
+#[test]
+fn repositories_in_extra_folders_use_the_configured_folder_name() {
+    let main = winc_config::files::canonicalize(sample_folder("folders-name-main")).unwrap();
+    let docs = winc_config::files::canonicalize(sample_folder("folders-name-docs")).unwrap();
+    let plain = winc_config::files::canonicalize(sample_folder("folders-name-plain")).unwrap();
+    let file = main.join("team.winc-project");
+    let text = "{\n    \"folders\": [\n        { \"path\": \".\", \"name\": \"主仓库\" },\n        { \"path\": \"../folders-name-docs\", \"name\": \"文档\" },\n        { \"path\": \"../folders-name-plain\" }\n    ]\n}\n";
+    std::fs::write(&file, text).unwrap();
+    let mut app = blank_app(false);
+    app.open_from_outside(&file);
+    app.git.repositories = vec![
+        main.clone(),
+        main.join("inner"),
+        docs.clone(),
+        docs.join("app"),
+        plain.clone(),
+        plain.join("app"),
+    ];
+    assert_eq!(app.git_repository_name(0), "主仓库");
+    assert_eq!(app.git_repository_name(1), "inner");
+    assert_eq!(app.git_repository_name(2), "文档");
+    assert_eq!(app.git_repository_name(3), "文档/app");
+    assert_eq!(app.git_repository_name(4), "folders-name-plain");
+    assert_eq!(app.git_repository_name(5), "folders-name-plain/app");
+
+    for dir in [&main, &docs, &plain] {
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
 #[test]
 fn a_relative_folder_restores_its_session_only_when_opened_alone() {
     use crate::cli::{Args, Diff, Target};

@@ -44,6 +44,14 @@ impl FolderLinks {
     }
 }
 
+/// 规整后的目录显示名：去掉首尾空白，空白按未配置处理。
+fn normalized_label(label: Option<&str>) -> Option<String> {
+    label
+        .map(str::trim)
+        .filter(|label| !label.is_empty())
+        .map(str::to_owned)
+}
+
 /// 返回打开文件夹 `path` 时记录的路径，以及与之不同时的真实路径。
 ///
 /// 记录的写法见 [`crate::given_path`]；远端主机上的路径原样使用。
@@ -148,6 +156,15 @@ impl Workspace {
     /// 或与根目录不在同一个系统（本机、同一个连接）时返回 `InvalidInput`。远端目录在界面线程上
     /// 无法读取（`WouldBlock`），先加入，内容在后台读取。
     pub fn add_folder(&mut self, path: &Path) -> io::Result<PathBuf> {
+        self.add_folder_named(path, None)
+    }
+
+    /// 与 [`add_folder`] 相同，但记录一个用来显示的目录名；同名目录改按配置名显示。
+    ///
+    /// # Errors
+    ///
+    /// 同 [`add_folder`]：读取失败、与其他目录重叠或不在同一个系统时返回错误。
+    pub fn add_folder_named(&mut self, path: &Path, label: Option<&str>) -> io::Result<PathBuf> {
         let (path, real) = folder_path(path)?;
         if let Err(e) = list_dir(&path)
             && e.kind() != io::ErrorKind::WouldBlock
@@ -161,8 +178,39 @@ impl Workspace {
         self.expanded.insert(path.clone());
         self.extra.push(path.clone());
         self.links.0.extend(real.map(|real| (real, path.clone())));
+        if let Some(label) = normalized_label(label) {
+            self.labels.insert(path.clone(), label);
+        }
         self.rebuild();
         Ok(path)
+    }
+
+    /// 设置根目录的显示名（项目文件中第一项的 `name`）；`None` 或空白时按未配置处理。
+    pub fn set_root_label(&mut self, label: Option<&str>) {
+        match normalized_label(label) {
+            Some(label) => {
+                self.labels.insert(self.root.clone(), label);
+            }
+            None => {
+                self.labels.remove(&self.root);
+            }
+        }
+        self.rebuild();
+    }
+
+    /// 返回目录在项目配置里写的显示名（包括根目录）；未配置名字时返回 `None`。
+    pub fn folder_label(&self, folder: &Path) -> Option<&str> {
+        self.labels.get(folder).map(String::as_str)
+    }
+
+    /// 单个文件夹用来显示的名字：配置了名字的目录按配置名，其余为目录名。
+    ///
+    /// 最上一层与 [`folder_rows`] 一致；git 等界面用它区分同名的目录。
+    pub(super) fn display_name(&self, folder: &Path) -> String {
+        match self.labels.get(folder).map(String::as_str) {
+            Some(name) => name.to_owned(),
+            None => segment_name(folder).into_owned(),
+        }
     }
 
     /// 移除附加的文件夹 `path`，返回是否移除了；根目录不能移除。
@@ -173,6 +221,7 @@ impl Workspace {
             return false;
         };
         self.extra.remove(at);
+        self.labels.remove(path);
         self.links.0.retain(|(_, given)| given != path);
         self.expanded.retain(|dir| !dir.starts_with(path));
         self.children.retain(|dir, _| !dir.starts_with(path));
@@ -232,34 +281,53 @@ impl Workspace {
         self.project = file;
     }
 
-    /// 返回文件树最上一层的各个文件夹；没有附加的文件夹时返回 `None`。
+    /// 返回多目录工作区最上一层各个目录的路径和显示名（根目录在前，其后是附加目录）；没有附加的
+    /// 目录时为空。
+    ///
+    /// 配置了名字的目录按配置名显示（去掉首尾空白）；其余与别的目录同名时在名字后注明上级目录。
+    /// 显示规则与文件树最上一层一致。
+    pub fn folder_titles(&self) -> Vec<(PathBuf, String)> {
+        if self.extra.is_empty() {
+            return Vec::new();
+        }
+        let duplicates = |name: &str| {
+            self.folders()
+                .filter(|folder| self.display_name(folder) == name)
+                .count()
+                > 1
+        };
+        self.folders()
+            .map(|folder| {
+                let name = self.display_name(folder);
+                let needs_parent = self.folder_label(folder).is_none() && duplicates(&name);
+                let display = if needs_parent {
+                    match folder.parent().map(segment_name) {
+                        Some(parent) => format!("{name} ({parent})"),
+                        None => name,
+                    }
+                } else {
+                    name
+                };
+                (folder.to_path_buf(), display)
+            })
+            .collect()
+    }
+
+    /// 返回文件树最上一层的各个文件夹（根目录在前）；没有附加的文件夹时返回 `None`。
     pub(super) fn folder_rows(&self) -> Option<Rc<[DirEntry]>> {
         if self.extra.is_empty() {
             return None;
         }
-        // 同名的文件夹在名字后注明上级目录。
-        let same = |folder: &Path| {
-            let name = segment_name(folder);
-            self.folders()
-                .filter(|other| segment_name(other) == name)
-                .count()
-                > 1
-        };
-        let rows = self.folders().map(|folder| {
-            let name = segment_name(folder);
-            let parent = folder.parent().filter(|_| same(folder)).map(segment_name);
-            DirEntry {
-                path: folder.to_path_buf(),
-                name: match parent {
-                    Some(parent) => format!("{name} ({parent})"),
-                    None => name.into_owned(),
-                },
+        let rows = (self.folder_titles())
+            .into_iter()
+            .map(|(path, name)| DirEntry {
+                path,
+                name,
                 kind: EntryKind::Dir,
                 symlink: false,
                 modified: None,
                 size: None,
-            }
-        });
+            });
         Some(rows.collect())
     }
 }

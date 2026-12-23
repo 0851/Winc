@@ -656,7 +656,8 @@ impl App {
     }
 
     /// 换到新目录后的终端：按新目录的现场重开它的标签；新目录没有记下终端、面板开着时在
-    /// 新目录里开一个标签；面板开着而新目录上次是保存的，收起面板。
+    /// 新目录里开一个标签；项目配置了自动打开的终端时新建它们。面板开着而新目录上次是保存的，
+    /// 收起面板。
     pub(super) fn switch_terminal(&mut self, session: Option<&TerminalSession>) {
         if self.config.terminal_restore_session == Some(false) {
             if self.terminal.primary.open && self.terminal.tab_count() == 0 {
@@ -671,12 +672,17 @@ impl App {
                     self.set_terminal_open(false);
                 }
                 self.restore_terminal(session);
+                self.open_project_terminals();
             }
-            None if self.terminal.primary.open && self.terminal.tab_count() == 0 => {
-                self.terminal.want.push(Vec::new());
-                self.start_terminal();
+            None => {
+                if !self.open_project_terminals()
+                    && self.terminal.primary.open
+                    && self.terminal.tab_count() == 0
+                {
+                    self.terminal.want.push(Vec::new());
+                    self.start_terminal();
+                }
             }
-            None => {}
         }
     }
 

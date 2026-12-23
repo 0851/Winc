@@ -152,6 +152,9 @@ pub struct Workspace {
     project: Option<PathBuf>,
     /// 附加的文件夹（写法同 [`Self::root`]），按添加的顺序；见 [`Workspace::add_folder`]。
     extra: Vec<PathBuf>,
+    /// 各文件夹在项目文件中写的显示名（按路径，包括根目录）：显示时用来区分同名的目录
+    /// （见 [`crate::workspace::tree::folders::folder_rows`]）；没有配置名字的不在其中。
+    labels: HashMap<PathBuf, String>,
     /// 写法与真实路径不同的文件夹。
     links: FolderLinks,
     /// 选中行在 [`Self::rows`] 中的下标（从 0 起）。
@@ -277,6 +280,7 @@ impl Workspace {
             alias: None,
             project: None,
             extra: Vec::new(),
+            labels: HashMap::new(),
             links: FolderLinks(Vec::from_iter(real.map(|real| (real, root.clone())))),
             selected: None,
             marked: HashSet::new(),

@@ -515,17 +515,33 @@ impl App {
                 |name| name.to_string_lossy().into_owned(),
             )
         };
+        let workspace = self.editor.workspace.as_ref();
+        let label = |folder: &Path| {
+            workspace
+                .and_then(|ws| ws.folder_label(folder))
+                .map_or_else(
+                    || winc_editor::display_name(folder).into_owned(),
+                    str::to_owned,
+                )
+        };
         match relative {
             Some(path) if !path.as_os_str().is_empty() => path.display().to_string(),
-            Some(_) => own(),
+            // 仓库就是根目录：配置了名字时用配置的目录名。
+            Some(_) => workspace
+                .and_then(|ws| ws.folder_label(&ws.root))
+                .map_or_else(own, str::to_owned),
             // 附加的目录里的仓库：目录名加其中的相对路径。
             None => {
-                let folder = (self.editor.workspace.as_ref())
-                    .and_then(|ws| ws.folder_of(repo))
-                    .filter(|folder| *folder != repo.as_path());
+                let folder = workspace.and_then(|ws| ws.folder_of(repo));
                 match folder.and_then(|folder| Some((folder, repo.strip_prefix(folder).ok()?))) {
                     Some((folder, inner)) => {
-                        format!("{}/{}", winc_editor::display_name(folder), inner.display())
+                        // 项目配置里写的名字优先（同名目录靠它区分），没配置名字时用目录名。
+                        let name = label(folder);
+                        if inner.as_os_str().is_empty() {
+                            name
+                        } else {
+                            format!("{name}/{}", inner.display())
+                        }
                     }
                     None => own(),
                 }

@@ -847,7 +847,11 @@ pub(crate) fn launch_home(state: &State, args: &cli::Args) -> Option<PathBuf> {
     let folders = |home: &Path| -> Vec<PathBuf> {
         if is_project(home) {
             let project = project_folders(home).ok();
-            project.map_or_else(Vec::new, |p| [p.root].into_iter().chain(p.extra).collect())
+            project.map_or_else(Vec::new, |p| {
+                std::iter::once(p.root)
+                    .chain(p.extra.into_iter().map(|e| e.path))
+                    .collect()
+            })
         } else {
             let extra = state.session_for(home).map(|s| s.folders.clone());
             [home.to_path_buf()]

@@ -31,8 +31,9 @@ pub use config::{
 pub use font::{FontRequest, font_list, parse_font_features, resolve_font, resolve_font_list};
 pub use json::Json;
 pub use project::{
-    PROJECT_EXTENSION, PROJECT_EXTENSIONS, ProjectError, ProjectFolder, ProjectKind, idea_folders,
-    is_project_file, parse_project, project_kind, read_project, write_project,
+    PROJECT_EXTENSION, PROJECT_EXTENSIONS, ProjectError, ProjectFile, ProjectFolder, ProjectKind,
+    ProjectTerminal, idea_folders, is_project_file, parse_project, parse_project_file,
+    project_kind, read_project, read_project_file, write_project, write_project_named,
 };
 pub use run::{
     DebugConfig, DebugDraft, LoadedConfigs, RunConfig, add_debug_config, affects_detected_configs,

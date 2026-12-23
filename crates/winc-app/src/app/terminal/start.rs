@@ -42,6 +42,98 @@ impl App {
             .find(crate::app::remote::shell_pending)
     }
 
+    /// 按当前项目文件（`.winc-project`）中的 `terminals` 配置自动新建终端，返回是否新建了。
+    ///
+    /// 终端模块未启用、当前没有项目文件、项目没有配置终端，或配置的终端都已经开着（或等着
+    /// 建）时不新建：已有标签（恢复的现场或之前打开的）里没有的才补开，写明了名字的按名字
+    /// 判断，没写名字的按工作目录判断。还没有标签时面板收起的一并展开，但不抢走当前输入
+    /// 焦点。终端在各配置的目录中启动，名字写进标签。
+    pub(in crate::app) fn open_project_terminals(&mut self) -> bool {
+        if !self.terminal_enabled() || self.terminal.crashed {
+            return false;
+        }
+        let Some(file) = (self.editor.workspace.as_ref())
+            .and_then(|workspace| workspace.project().map(Path::to_path_buf))
+        else {
+            return false;
+        };
+        let Ok(project) = self.project_of(&file) else {
+            return false;
+        };
+        if project.terminals.is_empty() {
+            return false;
+        }
+        let t = &self.terminal;
+        let opened_names: Vec<&str> = (t.all_tabs().flat_map(TermTab::panes))
+            .map(|tab| tab.name.as_str())
+            .chain(t.want_names.iter().map(String::as_str))
+            .filter(|name| !name.is_empty())
+            .collect();
+        let opened_dirs: Vec<&[u8]> = (t.all_tabs().flat_map(TermTab::panes))
+            .filter(|tab| tab.name.is_empty())
+            .map(|tab| tab.cwd.as_slice())
+            .chain(
+                (t.want.iter().enumerate())
+                    .filter(|(i, _)| t.want_names.get(*i).is_none_or(|name| name.is_empty()))
+                    .map(|(_, dir)| dir.as_slice()),
+            )
+            .filter(|dir| !dir.is_empty())
+            .collect();
+        let missing: Vec<(Vec<u8>, String)> = (project.terminals.iter())
+            .filter_map(|terminal| {
+                let dir = os_bytes(terminal.path.as_os_str());
+                let opened = match terminal.name.as_deref() {
+                    Some(name) => opened_names.contains(&name),
+                    None => opened_dirs.contains(&dir.as_slice()),
+                };
+                (!opened).then(|| (dir, terminal.name.clone().unwrap_or_default()))
+            })
+            .collect();
+        if missing.is_empty() {
+            return false;
+        }
+        let fresh = self.terminal.tab_count() == 0 && self.terminal.want.is_empty();
+        let group = if fresh {
+            self.hide_aux_tab(Dock::Primary);
+            let group = self.ensure_terminal_panel_group();
+            self.blur_terminal_tab();
+            self.rotate_terminal_group(group);
+            self.reveal_terminal_dock(Dock::Primary);
+            self.set_terminal_open(true);
+            if self.terminal.height <= 0.0 {
+                self.terminal.height = DEFAULT_HEIGHT;
+            }
+            group
+        } else {
+            self.terminal.group_at
+        };
+        let count = missing.len();
+        let dirs: Vec<Vec<u8>> = missing.iter().map(|(dir, _)| dir.clone()).collect();
+        let names: Vec<String> = missing.into_iter().map(|(_, name)| name).collect();
+        let t = &mut self.terminal;
+        let base = t.want.len();
+        t.want_names.resize(base, String::new());
+        t.want_shells.resize(base, None);
+        t.want_groups.resize(base, t.group_at);
+        t.want_into.resize(base, None);
+        t.want_editor.resize(base, None);
+        t.want_outputs.resize(base, String::new());
+        t.want.extend(dirs);
+        t.want_names.extend(names);
+        t.want_shells.resize(base + count, None);
+        t.want_groups.resize(base + count, group);
+        t.want_into.resize(base + count, None);
+        t.want_editor.resize(base + count, None);
+        t.want_outputs.resize(base + count, String::new());
+        if fresh {
+            t.want_active = Some(0);
+        }
+        self.start_terminal();
+        self.relayout();
+        self.request_redraw();
+        true
+    }
+
     /// 是否开着终端，且都没有输入过内容、没有运行配置。
     pub(in crate::app) fn terminals_untouched(&self) -> bool {
         let t = &self.terminal;

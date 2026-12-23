@@ -302,6 +302,7 @@ impl App {
             self.terminal.primary.motion = None;
             self.terminal.other.motion = None;
         }
+        self.open_project_terminals();
     }
 }
 

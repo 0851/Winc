@@ -2,7 +2,9 @@
 //!
 //! 文件为 JSONC，`folders` 列出各目录：`path` 为相对项目文件所在目录的路径或绝对路径，`name`
 //! 为可选的显示名；远端目录另写 `host`（`ssh` 主机名），`path` 为远端绝对路径。第一项为打开的
-//! 目录，其余为附加目录。打开的标签等现场记在状态文件中（见 [`crate::Session`]），不写入项目
+//! 目录，其余为附加目录。`terminals` 列出打开项目时自动新建的终端：`name` 为可选的标签名，
+//! `folder` 引用 `folders` 中的显示名或路径写法，或 `path`/`host` 直接指定工作目录，都不写时
+//! 使用第一项目录。打开的标签等现场记在状态文件中（见 [`crate::Session`]），不写入项目
 //! 文件。改写时只替换 `folders` 的值，保留其余内容和注释。
 //!
 //! 其他编辑器的项目文件只读：VS Code 的 `.code-workspace`、Sublime Text 的 `.sublime-project`
@@ -30,6 +32,34 @@ pub struct ProjectFolder {
     pub path: PathBuf,
     /// 文件中写的显示名；没有写时为 `None`。
     pub name: Option<String>,
+}
+
+impl ProjectFolder {
+    /// 文件树使用的显示名，也是 `terminals.folder` 引用目录时使用的名字。
+    pub fn display_name(&self) -> Option<&str> {
+        self.name
+            .as_deref()
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+    }
+}
+
+/// 项目文件中配置的一个自动打开的终端。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProjectTerminal {
+    /// 终端标签上显示的名字；没有写时为 `None`。
+    pub name: Option<String>,
+    /// 终端的工作目录：已按项目文件位置或 `folder`/`host` 展开。
+    pub path: PathBuf,
+}
+
+/// 项目文件的全部配置：目录与打开项目时自动打开的终端。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProjectFile {
+    /// `folders` 列出的目录。
+    pub folders: Vec<ProjectFolder>,
+    /// `terminals` 列出的自动打开终端。
+    pub terminals: Vec<ProjectTerminal>,
 }
 
 /// 读取项目文件失败的原因。
@@ -87,14 +117,34 @@ pub fn is_project_file(path: &Path) -> bool {
 ///
 /// 读不了文件时返回 [`ProjectError::Io`]，内容无效或不是项目文件时返回 [`ProjectError::Invalid`]。
 pub fn read_project(path: &Path) -> Result<Vec<ProjectFolder>, ProjectError> {
+    read_project_file(path).map(|file| file.folders)
+}
+
+/// 读取项目文件 `path` 的全部配置：目录（见 [`read_project`]）和打开项目时自动打开的终端。
+///
+/// 自动打开的终端只在 Winc 的 `.winc-project` 中读取；其他编辑器的项目文件没有这一项。
+///
+/// # Errors
+///
+/// 同 [`read_project`]。
+pub fn read_project_file(path: &Path) -> Result<ProjectFile, ProjectError> {
     let kind = project_kind(path).ok_or(ProjectError::Invalid)?;
     let text = winc_backend::fs::read_to_string(path).map_err(ProjectError::Io)?;
     let dir = path.parent().unwrap_or(Path::new(""));
-    let folders = match kind {
-        ProjectKind::Idea => foreign::parse_ipr(&text, dir),
-        ProjectKind::Winc | ProjectKind::VsCode | ProjectKind::Sublime => parse_project(&text, dir),
+    let file = match kind {
+        ProjectKind::Idea => foreign::parse_ipr(&text, dir).map(|folders| ProjectFile {
+            folders,
+            terminals: Vec::new(),
+        }),
+        ProjectKind::Winc => parse_project_file(&text, dir),
+        ProjectKind::VsCode | ProjectKind::Sublime => {
+            parse_project(&text, dir).map(|folders| ProjectFile {
+                folders,
+                terminals: Vec::new(),
+            })
+        }
     };
-    folders.ok_or(ProjectError::Invalid)
+    file.ok_or(ProjectError::Invalid)
 }
 
 /// 解析项目文件的内容 `text`，相对路径按目录 `dir` 展开；无效或没有目录时返回 `None`。
@@ -103,32 +153,129 @@ pub fn read_project(path: &Path) -> Result<Vec<ProjectFolder>, ProjectError> {
 /// 或 SSH 远端的 `vscode-remote://ssh-remote+主机/路径`。`dir` 是远端的虚拟路径时，`path`
 /// 按 POSIX 的写法解析在同一主机上（见 [`winc_backend::resolve`]）。
 pub fn parse_project(text: &str, dir: &Path) -> Option<Vec<ProjectFolder>> {
+    parse_project_entries(text, dir).map(|(folders, _)| folders)
+}
+
+/// 解析 Winc 项目文件 `text` 的完整配置：目录和 `terminals` 中自动打开的终端。
+///
+/// 无效或没有目录时返回 `None`；终端项缺少可用目录时跳过该项。
+pub fn parse_project_file(text: &str, dir: &Path) -> Option<ProjectFile> {
+    let (folders, written) = parse_project_entries(text, dir)?;
+    let terminals = parse_terminals(text, dir, &folders, &written);
+    Some(ProjectFile { folders, terminals })
+}
+
+/// 解析目录列表；`written` 与目录一一对应，是文件中 `path` 的原样写法（写成 `uri` 时为 `None`）。
+fn parse_project_entries(
+    text: &str,
+    dir: &Path,
+) -> Option<(Vec<ProjectFolder>, Vec<Option<String>>)> {
     let (root, _) = Json::parse_jsonc(text)?;
     let entries = root.as_object()?.get("folders")?.as_array()?;
-    let folders: Vec<ProjectFolder> = entries
-        .iter()
-        .filter_map(|entry| {
-            let entry = entry.as_object()?;
-            let host = entry.get("host").and_then(Json::as_str);
-            let path = match (host, entry.get("path").and_then(Json::as_str)) {
-                (_, Some("")) => return None,
-                (Some(host), Some(path)) => {
-                    let target = winc_backend::Target::new(host)?;
-                    winc_backend::virtual_path(&target, path.as_bytes())
-                }
-                (None, Some(path)) => {
-                    winc_backend::resolve(dir, path).unwrap_or_else(|| dir.join(path))
-                }
-                (_, None) => foreign::folder_uri(entry.get("uri")?.as_str()?)?,
-            };
-            let name = entry.get("name").and_then(Json::as_str);
-            Some(ProjectFolder {
-                path,
-                name: name.filter(|n| !n.trim().is_empty()).map(str::to_owned),
+    let mut folders = Vec::new();
+    let mut written = Vec::new();
+    for entry in entries {
+        let Some(entry) = entry.as_object() else {
+            continue;
+        };
+        let host = entry.get("host").and_then(Json::as_str);
+        let raw = entry.get("path").and_then(Json::as_str);
+        let path = match (host, raw) {
+            (_, Some("")) => continue,
+            (Some(host), Some(path)) => entry_path(dir, Some(host), path),
+            (None, Some(path)) => entry_path(dir, None, path),
+            (_, None) => entry
+                .get("uri")
+                .and_then(Json::as_str)
+                .and_then(foreign::folder_uri),
+        };
+        let Some(path) = path else {
+            continue;
+        };
+        let name = entry.get("name").and_then(Json::as_str);
+        folders.push(ProjectFolder {
+            path,
+            name: name.filter(|n| !n.trim().is_empty()).map(str::to_owned),
+        });
+        written.push(raw.map(str::to_owned));
+    }
+    (!folders.is_empty()).then_some((folders, written))
+}
+
+/// 解析 `terminals` 中自动打开的终端：`name` 是标签名，`folder` 按目录的显示名或文件中写的
+/// 路径找目标目录，`path`/`host` 直接给出目录，都没有时是第一个目录。
+fn parse_terminals(
+    text: &str,
+    dir: &Path,
+    folders: &[ProjectFolder],
+    written: &[Option<String>],
+) -> Vec<ProjectTerminal> {
+    let Some((root, _)) = Json::parse_jsonc(text) else {
+        return Vec::new();
+    };
+    let list = root
+        .as_object()
+        .and_then(|root| root.get("terminals"))
+        .and_then(Json::as_array);
+    let mut terminals = Vec::new();
+    for entry in list.into_iter().flatten() {
+        let Some(entry) = entry.as_object() else {
+            continue;
+        };
+        let name = entry
+            .get("name")
+            .and_then(Json::as_str)
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .map(str::to_owned);
+        let host = entry.get("host").and_then(Json::as_str);
+        let target = if entry.contains_key("path") {
+            entry
+                .get("path")
+                .and_then(Json::as_str)
+                .and_then(|path| entry_path(dir, host, path))
+        } else if entry.contains_key("folder") {
+            let folder = entry
+                .get("folder")
+                .and_then(Json::as_str)
+                .map(str::trim)
+                .filter(|folder| !folder.is_empty());
+            folder.and_then(|folder| {
+                let by_name = folders
+                    .iter()
+                    .position(|item| item.display_name() == Some(folder));
+                let by_path = written
+                    .iter()
+                    .position(|path| path.as_deref() == Some(folder));
+                by_name
+                    .or(by_path)
+                    .map(|at| folders[at].path.clone())
+                    .or_else(|| entry_path(dir, host, folder))
             })
-        })
-        .collect();
-    (!folders.is_empty()).then_some(folders)
+        } else {
+            folders.first().map(|folder| folder.path.clone())
+        };
+        let Some(path) = target else {
+            continue;
+        };
+        terminals.push(ProjectTerminal { name, path });
+    }
+    terminals
+}
+
+/// 把项目文件中的路径写法 `path` 展开为目录：有 `host` 时是那台主机上的绝对路径，否则按项目
+/// 文件所在的目录 `dir` 解析相对路径。空路径或主机名无效时返回 `None`。
+fn entry_path(dir: &Path, host: Option<&str>, path: &str) -> Option<PathBuf> {
+    if path.is_empty() {
+        return None;
+    }
+    match host {
+        Some(host) => {
+            let target = winc_backend::Target::new(host)?;
+            Some(winc_backend::virtual_path(&target, path.as_bytes()))
+        }
+        None => Some(winc_backend::resolve(dir, path).unwrap_or_else(|| dir.join(path))),
+    }
 }
 
 /// 把目录 `folders` 写入项目文件 `path`，返回是否改写了文件。
@@ -140,6 +287,23 @@ pub fn parse_project(text: &str, dir: &Path) -> Option<Vec<ProjectFolder>> {
 ///
 /// 读写失败时返回对应的 `io::Error`；已有的文件不是有效的 JSON 时返回 `InvalidData`，不覆盖它。
 pub fn write_project(path: &Path, folders: &[PathBuf]) -> io::Result<bool> {
+    let folders: Vec<ProjectFolder> = folders
+        .iter()
+        .map(|path| ProjectFolder {
+            path: path.clone(),
+            name: None,
+        })
+        .collect();
+    write_project_named(path, &folders)
+}
+
+/// 与 [`write_project`] 相同，但可以给出各目录的显示名：`name` 为 `Some` 时写入给出的显示名，
+/// `None` 时保留文件中已有的显示名。
+///
+/// # Errors
+///
+/// 同 [`write_project`]。
+pub fn write_project_named(path: &Path, folders: &[ProjectFolder]) -> io::Result<bool> {
     let dir = path.parent().unwrap_or(Path::new(""));
     let old = match std::fs::read_to_string(path) {
         Ok(text) => Some(text),
@@ -147,26 +311,29 @@ pub fn write_project(path: &Path, folders: &[PathBuf]) -> io::Result<bool> {
         Err(e) => return Err(e),
     };
     let listed = old.as_deref().and_then(|text| parse_project(text, dir));
+    let name_of = |folder: &ProjectFolder| {
+        folder.name.clone().or_else(|| {
+            listed
+                .iter()
+                .flatten()
+                .filter(|f| same_dir(&f.path, &folder.path))
+                .find_map(|f| f.name.clone())
+        })
+    };
     if let Some(listed) = &listed
         && listed.len() == folders.len()
-        && listed
-            .iter()
-            .zip(folders)
-            .all(|(a, b)| same_dir(&a.path, b))
+        && listed.iter().zip(folders).all(|(listed, folder)| {
+            same_dir(&listed.path, &folder.path)
+                && name_of(folder).as_deref() == listed.name.as_deref()
+        })
     {
         return Ok(false);
     }
-    let name_of = |folder: &Path| {
-        let listed = listed.iter().flatten();
-        listed
-            .filter(|f| same_dir(&f.path, folder))
-            .find_map(|f| f.name.clone())
-    };
     let entries: Vec<Entry> = folders
         .iter()
         .map(|folder| {
             let name = name_of(folder);
-            match winc_backend::locate(folder) {
+            match winc_backend::locate(&folder.path) {
                 Some(at) => Entry {
                     host: Some(at.target.as_str().to_owned()),
                     path: String::from_utf8_lossy(&at.path).into_owned(),
@@ -174,7 +341,7 @@ pub fn write_project(path: &Path, folders: &[PathBuf]) -> io::Result<bool> {
                 },
                 None => Entry {
                     host: None,
-                    path: portable_path(&relative(dir, folder)),
+                    path: portable_path(&relative(dir, &folder.path)),
                     name,
                 },
             }

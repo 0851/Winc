@@ -240,6 +240,71 @@ fn labels(ws: &Workspace) -> Vec<(String, usize)> {
         .collect()
 }
 
+/// 附加目录：最上一层是根目录在前加各个附加目录；配置了名字的目录按配置名显示，同名的其余目录
+/// 在名字后注明上级目录，移除目录后名字不再保留。
+#[test]
+fn folder_rows_keep_the_root_and_show_configured_names() {
+    let base = crate::test_util::scratch("ws-folder-names");
+    let root = base.join("app");
+    let first = base.join("team/docs");
+    let second = base.join("shared/docs");
+    let named = base.join("notes");
+    for dir in [&root, &first, &second, &named] {
+        fs::create_dir_all(dir).unwrap();
+    }
+    fs::write(root.join("main.rs"), "").unwrap();
+    let mut ws = Workspace::open(&root).unwrap();
+    ws.set_compact(false);
+    let top = |ws: &Workspace| -> Vec<String> {
+        ws.rows()
+            .iter()
+            .filter(|e| e.depth == 0)
+            .map(|e| e.name.clone())
+            .collect()
+    };
+
+    // 有附加的目录时最上一层是根目录在前，其后是各附加目录。
+    ws.add_folder(&first).unwrap();
+    assert_eq!(top(&ws), ["app", "docs"]);
+    assert_eq!(ws.folder_label(&first), None);
+
+    // 同名的未配置目录在名字后注明上级目录。
+    ws.add_folder(&second).unwrap();
+    assert_eq!(top(&ws), ["app", "docs (team)", "docs (shared)"]);
+
+    // 根目录（项目文件第一项）配置的名字同样显示，并参与同名判断。
+    ws.set_root_label(Some("  主目录  "));
+    assert_eq!(ws.folder_label(&ws.root), Some("主目录"));
+    assert_eq!(top(&ws), ["主目录", "docs (team)", "docs (shared)"]);
+    ws.set_root_label(Some("docs"));
+    assert_eq!(top(&ws), ["docs", "docs (team)", "docs (shared)"]);
+    ws.set_root_label(Some("   "));
+    assert_eq!(ws.folder_label(&ws.root), None);
+    assert_eq!(top(&ws), ["app", "docs (team)", "docs (shared)"]);
+
+    // 配置了名字的目录按配置名显示（去掉首尾空白），不再按上级目录消歧。
+    ws.add_folder_named(&named, Some("  笔记  ")).unwrap();
+    assert_eq!(ws.folder_label(&named), Some("笔记"));
+    assert_eq!(ws.display_name(&named), "笔记");
+    assert_eq!(top(&ws), ["app", "docs (team)", "docs (shared)", "笔记"]);
+
+    // 配置名可以区分同名的目录：其余未配置同名目录不再需要上级目录。
+    assert!(ws.remove_folder(&first));
+    assert!(ws.remove_folder(&second));
+    ws.add_folder_named(&first, Some("团队文档")).unwrap();
+    ws.add_folder(&second).unwrap();
+    assert_eq!(top(&ws), ["app", "笔记", "团队文档", "docs"]);
+
+    // 移除目录时名字一并清除；空白名字按未配置处理。
+    assert!(ws.remove_folder(&named));
+    assert_eq!(ws.folder_label(&named), None);
+    ws.add_folder_named(&named, Some("   ")).unwrap();
+    assert_eq!(ws.folder_label(&named), None);
+    assert_eq!(top(&ws), ["app", "团队文档", "docs", "notes"]);
+
+    let _ = fs::remove_dir_all(&base);
+}
+
 #[cfg(unix)]
 #[test]
 fn a_symlink_cycle_does_not_expand_forever() {
