@@ -663,6 +663,8 @@ impl Hub {
     }
 
     /// 以窗口 `owner` 的文档 `id` 向服务器打开 `uri`，并把 `owner` 记为使用者。
+    ///
+    /// 若服务器在文档打开前已发布过该 URI 的诊断，返回这份缓存供调用方立即回填到文档。
     pub(super) fn open(
         &mut self,
         key: &ServerKey,
@@ -670,16 +672,14 @@ impl Hub {
         uri: String,
         language: String,
         text: ropey::Rope,
-    ) {
-        let Some(server) = self.servers.get_mut(key) else {
-            return;
-        };
-        let Some(client) = &server.client else {
-            return;
-        };
+    ) -> Option<Diagnostics> {
+        let server = self.servers.get_mut(key)?;
+        let client = server.client.as_ref()?;
+        let cached = server.diagnostics.get(&uri).cloned();
         client.did_open(uri.clone(), language, 1, text);
         server.owners.insert(uri, (owner, id));
         self.join(key, owner);
+        cached
     }
 
     /// 返回后台缓存诊断的版本号，供文件树惰性缓存判断失效。
