@@ -358,7 +358,12 @@ impl App {
     }
 
     /// 打开着主机 `target` 上的目录时选文件或项目打开：从 `dir` 开始浏览，选定后交给 `kind` 的流程。
-    pub(in crate::app) fn browse_remote_to_pick(&mut self, target: Target, dir: String, kind: Pick) {
+    pub(in crate::app) fn browse_remote_to_pick(
+        &mut self,
+        target: Target,
+        dir: String,
+        kind: Pick,
+    ) {
         let home = self
             .remote
             .visited
@@ -843,15 +848,14 @@ impl App {
             };
             rows.extend(folders.map(enter));
             if opening || picks_file {
-                let files = (matching(&entries.files, typed).into_iter()).filter(|name| {
-                    match purpose {
+                let files =
+                    (matching(&entries.files, typed).into_iter()).filter(|name| match purpose {
                         Purpose::Open => opens_on_host(Path::new(name)),
                         Purpose::Pick(Pick::OpenProject) => {
                             winc_config::project_kind(Path::new(name)).is_some()
                         }
                         _ => true,
-                    }
-                });
+                    });
                 for name in files.take(MAX_FILE_ROWS) {
                     // 写出完整名字的文件排在最前：输入或粘贴路径后按 `↩` 打开的就是它。
                     let exact = picks_file && name == typed;

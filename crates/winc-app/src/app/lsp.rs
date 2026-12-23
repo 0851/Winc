@@ -851,7 +851,11 @@ impl App {
                     // 不写入 `diagnostic_version`，确保 `didOpen` 后服务器重新推送的版本不会被拒。
                     if !doc.is_dirty()
                         && let Some(diagnostics) = cached
-                        && doc.set_lsp_diagnostics(sent.server, sent.revision, diagnostics.items.clone())
+                        && doc.set_lsp_diagnostics(
+                            sent.server,
+                            sent.revision,
+                            diagnostics.items.clone(),
+                        )
                     {
                         sent.counts = counts(&diagnostics.items);
                         hydrated = true;
