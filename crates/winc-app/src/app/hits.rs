@@ -58,7 +58,7 @@ pub(crate) struct DiagnosticCardHit {
     pub(crate) at: usize,
 }
 
-/// 「在文件中查找」预览区中代码的一帧几何，横向滚动用。
+/// 「在文件中查找」或位置浮窗的预览区中代码的一帧几何，横向滚动用。
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct SearchPreview {
     /// 代码所在的区域（不含行号）。
@@ -211,6 +211,8 @@ pub struct Hits {
     pub(crate) suggest_card: Option<Rect>,
     /// 上一帧绘制的「在文件中查找」预览区的代码，横向滚动按它限制范围；没有画出时为 `None`。
     pub(crate) search_preview: Option<SearchPreview>,
+    /// 上一帧绘制的位置浮窗预览区的代码，没有画出时为 `None`。
+    pub(crate) places_preview: Option<SearchPreview>,
     /// 上一帧绘制的链接地址补全列表的各行：位置和行号。
     pub(crate) suggest: Vec<(Rect, usize)>,
     /// 上一帧在补全列表旁绘制的候选说明卡片；没有画出时为 `None`。
@@ -315,6 +317,7 @@ impl Hits {
             markdown_numbers,
             suggest_card,
             search_preview,
+            places_preview,
             suggest,
             suggest_doc,
             selection_card,
@@ -343,6 +346,7 @@ impl Hits {
         start.clear();
         *suggest_card = None;
         *search_preview = None;
+        *places_preview = None;
         *suggest_doc = None;
         *selection_card = None;
         selection_tools.clear();

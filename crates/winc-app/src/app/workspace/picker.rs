@@ -6,6 +6,7 @@
 
 use winc_editor::goto::{self, TargetPos};
 
+use super::search_dialog::{PREVIEW_PAD, preview::Preview};
 use super::*;
 use crate::winc::WindowKey;
 use winc_layout::PickerParts;
@@ -26,6 +27,10 @@ pub const PICKER_MAX_ROWS: usize = 10;
 const PLACES_WIDTH: f32 = 720.0;
 /// 位置浮窗与名字所在行之间的间距（逻辑像素）。
 const PLACES_GAP: f32 = 4.0;
+/// 位置浮窗的代码预览最多、最少显示的行数（行），放不下最少的行数时不显示预览。
+const PREVIEW_LINES: (usize, usize) = (9, 3);
+/// 位置浮窗放不下全部条目和预览时，列表先保留的行数（行）。
+const PLACES_KEPT_ROWS: usize = 4;
 
 /// 位置浮窗关闭时的状态，淡出动画据此绘制（此时面板状态已清空）。
 pub struct PlacesGhost {
@@ -41,6 +46,8 @@ pub struct PlacesGhost {
     pub filter: String,
     /// 浮窗的位置。
     pub rect: Rect,
+    /// 选中处的代码预览和预览区的高度（逻辑像素）。
+    pub(crate) preview: (Preview, f32),
     /// 淡出的动画时钟。
     pub clock: Clock,
 }
@@ -320,6 +327,7 @@ impl App {
                 scroll: self.overlays.picker.scroll,
                 filter: self.overlays.picker.input.text().to_owned(),
                 rect: self.layout.picker,
+                preview: std::mem::take(&mut self.overlays.picker.preview),
                 clock,
             });
         }
@@ -401,11 +409,12 @@ impl App {
 
     /// 列出位置（定义、用法、书签）时，将面板改为位于名字旁边的浮窗：在名字所在行的下方，
     /// 左边缘比名字所在的列靠左 12 逻辑像素，使文件图标落在名字下方附近；下方放不下全部行、
-    /// 上方空间更多时放在上方。
+    /// 上方空间更多时放在上方。列表下面是选中处的代码预览，空间不足时先减少预览的行数。
     ///
     /// 左右不超出编辑区，名字不在屏幕上时贴着编辑区顶部居中。
     pub(in crate::app) fn place_places(&mut self) {
         self.overlays.picker.places_bottom = None;
+        self.overlays.picker.preview.1 = 0.0;
         let Some(places) = self
             .overlays
             .picker
@@ -419,8 +428,12 @@ impl App {
         let w = PLACES_WIDTH.min(editor.w - 24.0).max(0.0);
         let chrome = BAR_HEIGHT + 2.0 * PICKER_PAD + PLACES_FOOTER;
         let fit = |space: f32| ((space - chrome) / PICKER_ROW).floor().max(0.0) as usize;
-        let wanted = self.overlays.picker.hits.len().clamp(1, PICKER_MAX_ROWS);
+        let hits = self.overlays.picker.hits.len();
+        let wanted = hits.clamp(1, PICKER_MAX_ROWS);
         let line_h = self.fonts.line_height;
+        let (most, least) = PREVIEW_LINES;
+        let preview_h = |lines: usize| lines as f32 * line_h + 2.0 * PREVIEW_PAD;
+        let full = if hits > 0 { preview_h(most) } else { 0.0 };
 
         let (x, top) = self
             .anchor_point(places.anchor)
@@ -431,9 +444,17 @@ impl App {
             ));
         let below = editor.bottom() - 8.0 - (top + line_h + PLACES_GAP);
         let above = top - PLACES_GAP - (editor.y + 8.0);
-        let up = fit(below) < wanted && above > below;
-        let rows = wanted.min(fit(if up { above } else { below })).max(1);
-        let h = chrome + rows as f32 * PICKER_ROW;
+        let up = fit(below - full) < wanted && above > below;
+        let space = if up { above } else { below };
+        let kept = wanted.min(PLACES_KEPT_ROWS) as f32 * PICKER_ROW;
+        let lines = ((space - chrome - kept - 2.0 * PREVIEW_PAD) / line_h).max(0.0) as usize;
+        let preview = if hits > 0 && lines >= least {
+            preview_h(lines.min(most))
+        } else {
+            0.0
+        };
+        let rows = wanted.min(fit(space - preview)).max(1);
+        let h = chrome + rows as f32 * PICKER_ROW + preview;
         let right = editor.right() - SCROLLBAR_HIT - 8.0;
         let x = (x - 12.0).min(right - w).max(editor.x + 8.0).round();
         let y = if up {
@@ -443,6 +464,47 @@ impl App {
             top + line_h + PLACES_GAP
         };
         self.layout.picker = Rect::new(x, y.round(), w, h);
+        self.overlays.picker.preview.1 = preview;
+    }
+
+    /// 加载位置浮窗中选中处的预览，没有预览区时不加载。
+    pub(crate) fn load_places_preview(&mut self) {
+        let picker = &self.overlays.picker;
+        let height = picker.preview.1;
+        let place = (picker.places.as_ref())
+            .zip(picker.hits.get(picker.selected))
+            .and_then(|(places, &i)| places.items.get(i));
+        let Some(place) = place.filter(|_| height > 0.0) else {
+            return;
+        };
+        let (at, first) = ((place.path.clone(), place.line), picker.doc);
+        let count = ((height - 2.0 * PREVIEW_PAD) / self.fonts.line_height).round() as usize;
+        let mut preview = std::mem::take(&mut self.overlays.picker.preview.0);
+        self.load_preview(&mut preview, at, first, count);
+        self.overlays.picker.preview.0 = preview;
+    }
+
+    /// 横向滚动位置浮窗的预览 `dx`（逻辑像素，向右滚动为负）。(`x`, `y`) 不在预览的代码上、
+    /// 代码不能横向滚动时返回 `false`。
+    pub(in crate::app) fn scroll_places_preview(&mut self, (x, y): (f32, f32), dx: f32) -> bool {
+        let shown = self.hits.places_preview;
+        let Some(shown) = shown.filter(|p| p.max > 0.0 && p.area.contains(x, y)) else {
+            return false;
+        };
+        self.overlays.picker.preview.0.x = Some((shown.scroll - dx).clamp(0.0, shown.max));
+        true
+    }
+
+    /// 鼠标移到位置浮窗的一行上时选中这一行，预览和底栏随之更新。
+    pub(in crate::app) fn select_hovered_place(&mut self) {
+        let picker = &mut self.overlays.picker;
+        if let Hover::PickerRow(row) = self.pointer.hover
+            && picker.places.is_some()
+            && picker.selected != row
+        {
+            picker.selected = row;
+            self.request_redraw();
+        }
     }
 
     /// 面板是否为分支选择器或位置选择器。
@@ -1084,7 +1146,7 @@ pub(crate) fn picker_span(app: &App) -> f32 {
 /// 绘制、点击和滚动都用这里的几何。
 pub(crate) fn picker_parts(app: &App, card: Rect) -> PickerParts {
     if app.overlays.picker.places.is_some() {
-        PickerParts::places(card)
+        PickerParts::places(card, app.overlays.picker.preview.1)
     } else if app.picker_is_git() {
         use crate::app::git::branch::picker::GIT_PICKER_ACTIONS;
         let actions = if app.picker_has_actions() {
@@ -1140,6 +1202,8 @@ pub struct Picker {
     pub(crate) symbols: Option<crate::app::editor::symbols::SymbolList>,
     /// 转到定义找到多个位置时，卡片中列出的位置。
     pub(crate) places: Option<crate::app::editor::definition::Places>,
+    /// 位置浮窗中选中处的代码预览和预览区的高度（逻辑像素），高度为 0 时不显示。
+    pub(crate) preview: (Preview, f32),
     /// 日志多选筛选器中尚未应用的候选项与选择。
     pub(crate) log_choices: Option<crate::app::git::log::LogChoices>,
     /// 面板列出分支（分支选择器）时的各行。
@@ -1212,6 +1276,7 @@ impl Default for Picker {
             scroll: 0.0,
             symbols: None,
             places: None,
+            preview: Default::default(),
             log_choices: None,
             branch_rows: None,
             form_branch_folders: Default::default(),

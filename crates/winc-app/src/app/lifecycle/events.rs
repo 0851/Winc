@@ -707,7 +707,9 @@ impl App {
             UserEvent::PickFailed(kind, error) => self.pick_failed(kind, error.as_deref()),
             UserEvent::Searched => {
                 self.poll_global();
-                if self.search_dialog.preview.is_loading() {
+                if self.search_dialog.preview.is_loading()
+                    || self.overlays.picker.preview.0.is_loading()
+                {
                     self.request_redraw();
                 }
             }

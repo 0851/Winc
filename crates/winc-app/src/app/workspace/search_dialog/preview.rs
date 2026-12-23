@@ -14,7 +14,7 @@ type Loaded = (Vec<String>, Vec<Vec<Token>>, bool);
 #[derive(Default)]
 pub(crate) struct Preview {
     context: Option<Context>,
-    /// 代码的横向滚动量（逻辑像素）；`None` 时自动滚到露出匹配，换了选中处时恢复为 `None`。
+    /// 代码的横向滚动量（逻辑像素），`None` 时自动滚到露出匹配，换了选中处时恢复为 `None`。
     pub(crate) x: Option<f32>,
 }
 
@@ -33,7 +33,7 @@ pub(crate) struct PreviewLines<'a> {
 struct Context {
     /// 选中处的路径和行号。
     at: (PathBuf, usize),
-    /// 要取的行数；文件较短时多于 `lines` 的行数。
+    /// 要取的行数，文件较短时多于 `lines` 的行数。
     taken: usize,
     /// 首行的行号。
     first: usize,
@@ -46,7 +46,7 @@ struct Context {
 }
 
 impl Preview {
-    /// 返回已经读到的内容；还在后台读取、读取失败时返回 `None`。
+    /// 返回已经读到的内容，还在后台读取、读取失败时返回 `None`。
     pub(crate) fn lines(&self) -> Option<PreviewLines<'_>> {
         let c = self.context.as_ref().filter(|c| !c.lines.is_empty())?;
         Some(PreviewLines {
@@ -69,7 +69,7 @@ impl Preview {
 }
 
 impl App {
-    /// 让 `preview` 显示 `at`（路径和从 0 起的行号）周围的 `count` 行；内容没有变化时沿用缓存。
+    /// 让 `preview` 显示 `at`（路径和从 0 起的行号）周围的 `count` 行，内容没有变化时沿用缓存。
     ///
     /// 路径为空的位置在文档 `untitled` 中。远端的文件和较大的文件在后台读取，读好后重新绘制。
     pub(in crate::app) fn load_preview(
