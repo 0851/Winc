@@ -168,6 +168,9 @@ const SUMMARY_BATCH: usize = 32;
 struct ScannedRepositories {
     /// 查找的根目录。
     dir: PathBuf,
+    /// 查找代数与当时的现场；收下时拒绝过期结果。
+    serial: u64,
+    session: Option<PathBuf>,
     /// 找到的仓库列表。
     found: Vec<PathBuf>,
     /// 确认已不存在的已知仓库列表。
@@ -381,6 +384,8 @@ pub(crate) struct GitState {
     summaries_queue: Arc<Mutex<Option<VecDeque<PathBuf>>>>,
     /// 当前仓库的状态刷新后是否重读其他仓库：变化可能不只发生在当前仓库时为 `true`。
     pub(in crate::app) others_wanted: bool,
+    /// 最近一次开始的深层查找的代数，只采用这一次的结果。
+    scan_serial: u64,
     /// 后台深层查找（[`App::git_scan_repositories`]）的结果。
     scanned: Arc<Mutex<Option<ScannedRepositories>>>,
     /// 正在运行的深层查找；重新查找时取消。
@@ -543,6 +548,7 @@ impl Default for GitState {
             summaries_running: None,
             summaries_queue: Arc::default(),
             others_wanted: false,
+            scan_serial: 0,
             scanned: Arc::default(),
             scan_running: None,
             scan_again: None,
@@ -1354,3 +1360,6 @@ impl App {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

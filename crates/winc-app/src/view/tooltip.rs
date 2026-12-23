@@ -564,6 +564,7 @@ fn git_tip(app: &App) -> Option<(Rect, String)> {
             let label = match hit {
                 PanelHit::ToEditor => t!("git-panel-move-to-editor").to_owned(),
                 PanelHit::ToPanel => t!("git-panel-move-to-panel").to_owned(),
+                PanelHit::NewLog => t!("git-panel-new-log").to_owned(),
                 PanelHit::Maximize if app.git.panel.full => t!("terminal-restore-panel").to_owned(),
                 PanelHit::Maximize => t!("terminal-maximize-panel").to_owned(),
                 PanelHit::Hide => {

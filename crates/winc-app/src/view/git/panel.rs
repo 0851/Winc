@@ -96,6 +96,8 @@ fn draw_tabs(app: &App, frame: &mut Frame<'_>, area: Rect, hits: &mut Vec<(Rect,
     let p = &*app.palette;
     let size = app.fonts.ui_small;
     let y = area.y + (area.h - BUTTON) / 2.0;
+    // 有多个仓库时，标签后面是「+」：点它选择仓库，打开那个仓库的日志标签。
+    let plus = app.git.repositories.len() >= 2;
     if let [doc] = app.git.panel.docs.as_slice()
         && !doc.log.as_deref().is_some_and(|v| v.query.path.is_some())
     {
@@ -103,9 +105,20 @@ fn draw_tabs(app: &App, frame: &mut Frame<'_>, area: Rect, hits: &mut Vec<(Rect,
         let x = area.x + 12.0;
         let icon_center = (x + 5.0, area.y + area.h / 2.0);
         icons::branch_small(frame, icon_center, p.accent, area);
-        let avail = (area.right() - (x + TAB_ICON) - 8.0).max(0.0);
+        let reserved = if plus { BUTTON + GAP } else { 0.0 };
+        let avail = (area.right() - (x + TAB_ICON) - 8.0 - reserved).max(0.0);
         let text = ellipsize(frame, title, size, avail);
         ui_text_small(frame, app, x + TAB_ICON, area, &text, p.text, area);
+        if plus {
+            let rect = Rect::new(area.right() - 8.0 - BUTTON, y, BUTTON, BUTTON);
+            let on = app.pointer.hover == Hover::GitPanel(PanelHit::NewLog);
+            if on {
+                frame.rect_clipped(rect, RADIUS_ROW, p.hover, area);
+            }
+            let color = if on { p.text } else { p.text_muted };
+            icons::plus(frame, center(rect), 8.0, color, area);
+            hits.push((rect.intersect(area), PanelHit::NewLog));
+        }
         return;
     }
     let chrome = TAB_PAD + TAB_ICON + 2.0 * TAB_INNER + TAB_CLOSE;
@@ -119,7 +132,9 @@ fn draw_tabs(app: &App, frame: &mut Frame<'_>, area: Rect, hits: &mut Vec<(Rect,
         })
         .collect();
     let shown = app.git.panel.at;
-    let room = area.w - 8.0;
+    let reserved = if plus { BUTTON + GAP } else { 0.0 };
+    let room = (area.w - 8.0 - reserved).max(0.0);
+    let edge = area.x + 8.0 + room;
     let mut start = shown.min(labels.len().saturating_sub(1));
     let mut used = labels.get(start).map_or(0.0, |(_, w, _)| *w);
     while start > 0 && used + GAP + labels[start - 1].1 <= room {
@@ -128,7 +143,7 @@ fn draw_tabs(app: &App, frame: &mut Frame<'_>, area: Rect, hits: &mut Vec<(Rect,
     }
     let mut x = area.x + 8.0;
     for (i, (text, w, is_history)) in labels.iter().enumerate().skip(start) {
-        if x + w > area.right() && i != shown {
+        if x + w > edge && i != shown {
             break;
         }
         let tab = Rect::new(x, y, *w, BUTTON);
@@ -176,5 +191,15 @@ fn draw_tabs(app: &App, frame: &mut Frame<'_>, area: Rect, hits: &mut Vec<(Rect,
         }
         hits.push((tab.intersect(area), PanelHit::Tab(i)));
         x = tab.right() + GAP;
+    }
+    if plus {
+        let rect = Rect::new(x, y, BUTTON, BUTTON);
+        let on = app.pointer.hover == Hover::GitPanel(PanelHit::NewLog);
+        if on {
+            frame.rect_clipped(rect, RADIUS_ROW, p.hover, area);
+        }
+        let color = if on { p.text } else { p.text_muted };
+        icons::plus(frame, center(rect), 8.0, color, area);
+        hits.push((rect.intersect(area), PanelHit::NewLog));
     }
 }

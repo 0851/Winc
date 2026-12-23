@@ -130,6 +130,13 @@ impl App {
                     self.change_log_query(|q| q.since_days = (days > 0).then_some(days));
                 }
             }
+            MenuTarget::LogOpen => {
+                if let MenuCommand::LogOpen(i) = command
+                    && let Some(root) = self.git.repositories.get(i).cloned()
+                {
+                    self.git_show_log_for(root);
+                }
+            }
             MenuTarget::Editor(id) => self.run_editor_command(command, id),
             MenuTarget::Picture => {
                 if command == MenuCommand::CopyImage {

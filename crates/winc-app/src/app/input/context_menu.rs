@@ -654,6 +654,9 @@ pub enum MenuCommand {
     LogFirstParent,
     /// 日志的日期筛选：只看最近几天的提交，0 是全部日期。
     LogSince(u32),
+    /// 日志标签旁的「+」：打开仓库列表（`GitState::repositories`）里第 `i` 个仓库的 Git 日志标签，
+    /// 已打开时切过去。
+    LogOpen(usize),
     /// 日志里的提交：签出（有本地分支指着它就签出该分支，没有就签出提交本身，先确认）。
     LogCheckout,
     /// 日志里的提交：从这里新建分支（输入名字）。

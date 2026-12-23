@@ -334,6 +334,13 @@ impl App {
             MenuCommand::LogSince(days @ 1..) => {
                 MenuLabel::plain(&crate::app::git::log::since_label(days))
             }
+            MenuCommand::LogOpen(i) => MenuLabel::plain(
+                &self
+                    .git
+                    .repositories
+                    .get(i)
+                    .map_or_else(String::new, |root| self.git_repository_label(root)),
+            ),
             MenuCommand::GitBranch(..)
             | MenuCommand::GitFetch
             | MenuCommand::GitPush

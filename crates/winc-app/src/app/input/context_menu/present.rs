@@ -1233,6 +1233,7 @@ impl App {
             }
             MenuTarget::LogColumns => self.log_columns_menu(),
             MenuTarget::LogDate => Self::log_date_menu(),
+            MenuTarget::LogOpen => self.log_open_menu(),
             // 目录菜单不经过这里（`App::open_crumb_menu`）。
             MenuTarget::Folder => return,
             MenuTarget::Location(path, worktree) => self.location_row_menu(path, *worktree),

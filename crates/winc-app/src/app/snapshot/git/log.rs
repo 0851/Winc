@@ -120,7 +120,7 @@ fn shoot_git_log() {
 
         // 文件历史。
         app.focus = Focus::Editor;
-        app.git_file_history(&root.join("src/main.rs"));
+        app.open_log_history(&root.join("src/main.rs"), None);
         paint(&mut app);
         shoot(&mut app, &format!("log-history-{theme}"));
         let _ = std::fs::remove_dir_all(&root);
@@ -591,7 +591,7 @@ fn log_left_rail_locates_head_and_folds_branch_tree() {
     assert_ne!(head, older);
     app.select_log_row(older);
     assert_eq!(app.log_view().unwrap().selected, Some(older));
-    app.press_log(LogTarget::LocateHead);
+    app.press_log(crate::app::git::log::LogTarget::LocateHead);
     assert_eq!(app.log_view().unwrap().selected, Some(head));
 
     // 全部折叠后再全部展开，嵌套分支应随之收起和露出。
@@ -724,6 +724,102 @@ fn git_refresh_log_action_scoped_to_log_view_and_bound_in_presets() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// 打开的目录里有多个仓库时，Git 日志标签旁的「+」菜单列出全部仓库；选另一个仓库后为它打开
+/// 自己的日志标签（当前仓库也换过去），原来仓库的日志标签留在原处，切回去时仍在。
+#[test]
+fn log_plus_menu_opens_repository_logs() {
+    use crate::app::input::context_menu::{MenuCommand, MenuTarget};
+    let Some((mut app, a, b)) =
+        super::commit::two_repositories("git-log-switch-repositories", false)
+    else {
+        return;
+    };
+    history_wait(&mut app, |app| {
+        app.git.repositories.len() >= 2 && app.git.root.as_ref() == Some(&a)
+    });
+    app.run_action(Action::GitShowLog);
+    history_wait(&mut app, |app| {
+        app.log_view().is_some_and(|v| !v.commits.is_empty())
+    });
+    paint(&mut app);
+    assert_eq!(app.active_log_root(), Some(a.as_path()));
+    fn plain_logs(app: &App) -> Vec<&winc_editor::git::log::LogView> {
+        app.editor
+            .documents
+            .iter()
+            .filter_map(|d| d.log.as_deref())
+            .filter(|v| v.query.path.is_none())
+            .collect()
+    }
+    assert_eq!(plain_logs(&app).len(), 1);
+    // 「+」菜单列出全部仓库，日志标签已打开的仓库打勾，其他不勾。
+    let entries = app.log_open_menu();
+    assert_eq!(entries.len(), app.git.repositories.len());
+    let index_a = app.git.repositories.iter().position(|r| r == &a).unwrap();
+    let index_b = app.git.repositories.iter().position(|r| r == &b).unwrap();
+    assert_eq!(app.menu_check(MenuCommand::LogOpen(index_a)), Some(true));
+    assert_eq!(app.menu_check(MenuCommand::LogOpen(index_b)), Some(false));
+    assert_eq!(app.menu_label(MenuCommand::LogOpen(index_b)).title, "b");
+
+    // 选另一个仓库：为 b 打开日志标签，当前仓库也换到 b；a 的日志标签仍在。
+    app.open_context_menu(MenuTarget::LogOpen, (0.0, 0.0));
+    app.run_menu_command(MenuCommand::LogOpen(index_b));
+    history_wait(&mut app, |app| {
+        app.git.root.as_ref() == Some(&b)
+            && app.active_log_root() == Some(b.as_path())
+            && app.log_view().is_some_and(|v| !v.commits.is_empty())
+    });
+    assert_eq!(app.menu_check(MenuCommand::LogOpen(index_a)), Some(true));
+    assert_eq!(app.menu_check(MenuCommand::LogOpen(index_b)), Some(true));
+    assert_eq!(app.menu_label(MenuCommand::LogOpen(index_b)).title, "b");
+    let logs = plain_logs(&app);
+    assert_eq!(logs.len(), 2);
+    assert!(
+        logs.iter()
+            .any(|v| v.root.as_deref() == Some(a.as_path()) && !v.commits.is_empty())
+    );
+    assert!(
+        logs.iter()
+            .any(|v| v.root.as_deref() == Some(b.as_path()) && !v.commits.is_empty())
+    );
+
+    // 再选回 a：切到已有的 a 日志标签，不再多开，b 的日志标签仍在。
+    app.open_context_menu(MenuTarget::LogOpen, (0.0, 0.0));
+    app.run_menu_command(MenuCommand::LogOpen(index_a));
+    history_wait(&mut app, |app| {
+        app.git.root.as_ref() == Some(&a) && app.active_log_root() == Some(a.as_path())
+    });
+    let logs = plain_logs(&app);
+    assert_eq!(logs.len(), 2);
+    assert_eq!(app.active_log_root(), Some(a.as_path()));
+    assert!(
+        logs.iter()
+            .any(|v| v.root.as_deref() == Some(b.as_path()) && !v.commits.is_empty())
+    );
+
+    // 显示着当前仓库的文件历史日志标签时，再选这个仓库仍要切到它的仓库日志标签，文件历史
+    // 标签留在原处。
+    let file = a.join("src/main.rs");
+    app.open_log_history(&file, None);
+    assert_eq!(
+        app.log_view().and_then(|v| v.query.path.clone()),
+        Some(file)
+    );
+    app.open_context_menu(MenuTarget::LogOpen, (0.0, 0.0));
+    app.run_menu_command(MenuCommand::LogOpen(index_a));
+    assert!(
+        app.log_view()
+            .is_some_and(|v| v.query.path.is_none() && v.root.as_deref() == Some(a.as_path()))
+    );
+    assert_eq!(plain_logs(&app).len(), 2);
+    assert!(app.log_documents().any(|d| {
+        d.log
+            .as_deref()
+            .is_some_and(|v| v.root.as_deref() == Some(a.as_path()) && v.query.path.is_some())
+    }));
+    let _ = std::fs::remove_dir_all(a.parent().unwrap());
+}
+
 #[test]
 fn reloading_log_keeps_a_selected_commit_beyond_the_first_batch() {
     use std::fmt::Write as _;
@@ -847,5 +943,83 @@ fn log_image_diff_keeps_the_old_preview_when_the_new_image_is_corrupt() {
     ));
     assert_eq!(view.file_path(), Some(path.as_path()));
     assert!(view.editable_path(0).is_none() && view.editable_path(1).is_none());
+    let _ = fs::remove_dir_all(&root);
+}
+
+/// 在日志中按提交号定位：没有日志标签时先打开再定位；已在列表中时直接选中；被筛选掉后清除
+/// 筛选从头读取直到选中；「转到修订版」解析出提交号后同样选中。
+#[test]
+fn jumping_to_a_commit_selects_it_in_the_log_tab() {
+    let Some((mut app, root)) = git_app("git-log-jump-commit", false) else {
+        return;
+    };
+    let oid = app
+        .git
+        .status
+        .as_ref()
+        .and_then(|status| status.oid.clone())
+        .expect("仓库应有 HEAD 提交");
+
+    // 还没有日志标签：按提交号打开日志并选中它。
+    app.git_show_log_at(&oid);
+    history_wait(&mut app, |app| {
+        app.log_view().and_then(|v| v.selected_oid()) == Some(oid.as_str())
+    });
+
+    // 已在列表中：再按提交号定位时直接选中，不重新读取。
+    app.git_show_log_at(&oid);
+    history_wait(&mut app, |app| {
+        app.log_view().and_then(|v| v.selected_oid()) == Some(oid.as_str())
+    });
+
+    // 被筛选掉以后：清掉筛选从头读取，读到后选中。
+    app.change_log_query(|q| q.text = "no-such-subject".into());
+    app.git_show_log_at(&oid);
+    history_wait(&mut app, |app| {
+        app.log_view().and_then(|v| v.selected_oid()) == Some(oid.as_str())
+    });
+
+    // 转到修订版：解析出提交号后在日志里选中它。
+    app.go_to_log_revision("HEAD".to_owned());
+    history_wait(&mut app, |app| {
+        app.log_view().and_then(|v| v.selected_oid()) == Some(oid.as_str())
+    });
+
+    // 筛选后列表里看不到 HEAD：定位 HEAD 时重新解析并选中它。
+    app.change_log_query(|q| q.text = "no-such-subject".into());
+    assert!(app.log_view().and_then(|v| v.head_row()).is_none());
+    app.press_log(crate::app::git::log::LogTarget::LocateHead);
+    history_wait(&mut app, |app| {
+        app.log_view().and_then(|v| v.selected_oid()) == Some(oid.as_str())
+    });
+
+    let _ = fs::remove_dir_all(&root);
+}
+
+/// 没有仓库时显示日志、按提交号定位和打开「转到修订版」都不打开标签或表单；有仓库时打开。
+#[test]
+fn jumping_to_revisions_needs_a_repository() {
+    let Some((mut app, root)) = git_app("git-log-no-repository", false) else {
+        return;
+    };
+    let real = app.git.root.take();
+    assert!(real.is_some());
+
+    app.git_show_log();
+    assert!(app.log_doc().is_none());
+    app.git_show_log_at("0123456789abcdef0123456789abcdef01234567");
+    assert!(app.log_doc().is_none());
+    app.open_go_to_revision();
+    assert!(app.overlays.form_dialog.is_none());
+
+    app.git.root = real.clone();
+    // 没有日志标签时「转到修订版」直接返回，不排队读取。
+    app.go_to_log_revision("HEAD".to_owned());
+    app.open_go_to_revision();
+    assert!(matches!(
+        app.overlays.form_dialog.as_ref().map(|dialog| &dialog.kind),
+        Some(FormKind::GoToRevision)
+    ));
+
     let _ = fs::remove_dir_all(&root);
 }

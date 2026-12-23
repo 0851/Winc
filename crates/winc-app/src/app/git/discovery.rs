@@ -69,6 +69,8 @@ impl App {
             return;
         };
         let depth = self.repository_scan_depth();
+        self.git.scan_serial += 1;
+        let serial = self.git.scan_serial;
         let cancel = Cancel::default();
         self.git.scan_running = Some(cancel.clone());
         let slot = Arc::clone(&self.git.scanned);
@@ -85,6 +87,9 @@ impl App {
             }
         }
         let has_window = self.window.handle.is_some();
+        // 查找的代数与当时的现场随结果一起交回（见 `git_take_scan`）：重新查找或换了现场时，
+        // 之前查找的结果作废。
+        let session = self.session_key();
         self.spawn_blocking_then(UserEvent::GitStatus, move || {
             let presence = git::repository_presence(&known);
             let missing: Vec<_> = known
@@ -97,6 +102,8 @@ impl App {
                     *slot.lock().unwrap_or_else(PoisonError::into_inner) =
                         Some(ScannedRepositories {
                             dir,
+                            serial,
+                            session,
                             found: Vec::new(),
                             missing,
                         });
@@ -127,6 +134,8 @@ impl App {
             if !cancel.is_cancelled() {
                 *slot.lock().unwrap_or_else(PoisonError::into_inner) = Some(ScannedRepositories {
                     dir,
+                    serial,
+                    session,
                     found,
                     missing,
                 });
@@ -149,13 +158,23 @@ impl App {
             .take();
         let Some(ScannedRepositories {
             dir,
+            serial,
+            session,
             found,
             mut missing,
         }) = scanned
         else {
             return;
         };
-        if self.editor.root() != Some(dir.as_path()) || !self.git_enabled() {
+        // 重新查找过：这是之前那次查找的结果，丢弃；当前这次查找仍在进行，不清 `scan_running`。
+        if serial != self.git.scan_serial {
+            return;
+        }
+        // 窗口换了或根目录不在查找范围了：旧现场的结果作废，扫描也算结束了。
+        let keep = self.git_enabled() && self.editor.root() == Some(dir.as_path());
+        if !keep || (session.as_deref()).is_some_and(|s| self.session_key().as_deref() != Some(s)) {
+            self.git.scan_running = None;
+            self.request_redraw();
             return;
         }
         // 这个目录的查找结束了：一个仓库都没找到时提交视图从「正在读取」换成不是仓库的说明。
@@ -447,9 +466,8 @@ impl App {
             return;
         }
         self.git.followed = Some(doc.id);
-        // 文件历史跟随它所在的仓库。
-        let history = doc.log.as_deref().filter(|v| v.query.path.is_some());
-        let dir = match history {
+        // 日志（仓库日志和文件历史）跟随它所在的仓库。
+        let dir = match doc.log.as_deref() {
             Some(view) => view.root.as_deref(),
             None => doc.path.as_deref().and_then(Path::parent),
         };
@@ -608,7 +626,7 @@ impl App {
             self.git.generation += 1;
             self.carry_checks_in();
         }
-        self.retarget_logs();
+        self.follow_repository_log();
         // 不再位于仓库中时提交视图不可用，切换回文件树；焦点位于提交视图时同样移出，
         // 否则键入的文字会进入不可见的输入框。
         if self.git.root.is_none() {

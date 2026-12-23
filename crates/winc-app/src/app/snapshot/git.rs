@@ -55,6 +55,34 @@ pub(super) fn git_unusable(app: &App) -> bool {
     }
 }
 
+/// 轮询 Git 的后台结果并重绘，直到 `done` 成立；超过 10 秒时 panic。
+///
+/// 提交历史和日志的提交在绘制时发出读取（见 `App::track_history`、`App::load_log`）。
+fn history_wait(app: &mut App, done: impl Fn(&App) -> bool) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while !done(app) {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "等待 Git 的后台结果超时"
+        );
+        app.poll_git();
+        app.poll_commit();
+        app.poll_log();
+        if done(app) {
+            break;
+        }
+        paint(app);
+        app.poll_git();
+        app.poll_commit();
+        app.poll_branch_ops();
+        app.poll_log();
+        if done(app) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+}
+
 /// 在 `dir` 中创建只有一次提交的仓库，再修改 `src/main.rs` 并新增 `src/new.rs`。
 ///
 /// 机器上没有可用的 git 时返回 `false`。
@@ -376,6 +404,7 @@ fn git_wait(app: &mut App, done: impl Fn(&App) -> bool) {
         app.poll_git();
         app.poll_commit();
         app.poll_branch_ops();
+        app.poll_log();
         if done(app) {
             break;
         }

@@ -197,6 +197,7 @@ impl Hover {
                 | Hover::GitPanel(
                     git::panel::PanelHit::ToEditor
                         | git::panel::PanelHit::ToPanel
+                        | git::panel::PanelHit::NewLog
                         | git::panel::PanelHit::Maximize
                         | git::panel::PanelHit::Hide
                 )

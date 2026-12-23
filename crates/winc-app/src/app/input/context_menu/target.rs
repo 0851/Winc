@@ -218,6 +218,8 @@ pub enum MenuTarget {
     LogDate,
     /// 日志标题栏的「⋯」：显示哪几列。
     LogColumns,
+    /// 日志标签旁的「+」：选择仓库，打开它的 Git 日志标签。
+    LogOpen,
     /// 日志里的一个提交（完整的提交号）。
     LogCommit(String),
     /// 日志里选中的一段提交（完整的提交号，新的在前）。

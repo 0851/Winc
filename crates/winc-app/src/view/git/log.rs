@@ -149,14 +149,15 @@ pub(in crate::view) fn draw_log(app: &mut App, frame: &mut Frame<'_>, id: Docume
             return;
         };
         rail_max = draw_rail(app, frame, &parts, &mut hits);
-        draw_header(app, frame, view, &parts, (search, &pills), &mut hits);
-        let measured = (
-            &mut clipped,
-            &mut author_room,
-            &mut refs_room,
-            &mut truncated_badges,
-        );
-        draw_list(app, frame, view, &parts, scroll, &mut hits, measured);
+        draw_header(app, frame, id, view, &parts, (search, &pills), &mut hits);
+        let output = ListOutput {
+            hits: &mut hits,
+            clipped: &mut clipped,
+            author_room: &mut author_room,
+            refs_room: &mut refs_room,
+            truncated_badges: &mut truncated_badges,
+        };
+        draw_list(app, frame, id, view, &parts, scroll, output);
         // 分支面板放不下的名字可以伸到提交列表上面，后画。
         branches_max = draw_branches(app, frame, view, &parts, (&mut hits, &mut long_branches));
         // 切换到另一个提交时内容淡入（`App::note_log_details_shown`）。
@@ -329,6 +330,7 @@ fn draw_branch_search(app: &mut App, frame: &mut Frame<'_>, parts: &LogParts) ->
 fn draw_header(
     app: &App,
     frame: &mut Frame<'_>,
+    id: DocumentId,
     view: &LogView,
     parts: &LogParts,
     (search, pills): (Rect, &[StatusRow<LogPill>]),
@@ -418,7 +420,7 @@ fn draw_header(
         t!("git-log-loading-target", count = count)
     } else if view.stale && !quiet {
         t!("git-log-refreshing").to_owned()
-    } else if app.git.log.loading(view) && count == 0 {
+    } else if app.git.log.loading(id, view) && count == 0 {
         if quiet {
             String::new()
         } else {
@@ -779,20 +781,36 @@ fn row_radii(i: usize, selected: bool, is_selected: impl Fn(usize) -> bool) -> [
     [upper, upper, lower, lower]
 }
 
+/// 绘制提交列表时回填给调用方的命中区域与列宽测量结果。
+struct ListOutput<'a> {
+    /// 可点击区域。
+    hits: &'a mut Vec<(Rect, LogTarget)>,
+    /// 说明被截断的那一行。
+    clipped: &'a mut Option<usize>,
+    /// 作者一列可用的宽度。
+    author_room: &'a mut f32,
+    /// 分支一列可用的宽度。
+    refs_room: &'a mut f32,
+    /// 被截断的徽章及其行号。
+    truncated_badges: &'a mut Vec<(usize, usize)>,
+}
+
 fn draw_list(
     app: &App,
     frame: &mut Frame<'_>,
+    id: DocumentId,
     view: &LogView,
     parts: &LogParts,
     scroll: f64,
-    hits: &mut Vec<(Rect, LogTarget)>,
-    (clipped, author_room, refs_room, truncated_badges): (
-        &mut Option<usize>,
-        &mut f32,
-        &mut f32,
-        &mut Vec<(usize, usize)>,
-    ),
+    output: ListOutput<'_>,
 ) {
+    let ListOutput {
+        hits,
+        clipped,
+        author_room,
+        refs_room,
+        truncated_badges,
+    } = output;
     let p = &*app.palette;
     let list = parts.list;
     let lh = app.fonts.line_height;
@@ -801,8 +819,8 @@ fn draw_list(
         let (title, detail) = match &view.error {
             Some(e) => (t!("git-log-error"), Some(e.as_str())),
             // 开始读取时保持空白，超过 `LOADING_DELAY`（300 ms）仍未返回才显示提示。
-            None if app.git.log.loading(view) && app.log_list_quiet() => return,
-            None if app.git.log.loading(view) => (t!("git-log-loading-commits"), None),
+            None if app.git.log.loading(id, view) && app.log_list_quiet() => return,
+            None if app.git.log.loading(id, view) => (t!("git-log-loading-commits"), None),
             None if view.query.filtered() => (
                 t!("git-log-no-matches"),
                 Some(t!("git-log-no-matches-detail")),

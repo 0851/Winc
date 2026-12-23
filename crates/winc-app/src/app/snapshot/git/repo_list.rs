@@ -371,3 +371,31 @@ fn multi_repo_push_only_pushes_checked_repositories() {
 
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+/// 附加目录中的仓库加入列表：加入一个带有仓库的目录以后，它被查找进列表；打开时看的是原来
+/// 的仓库，根不换成附加目录中的仓库（加入目录不该串换当前仓库）。
+#[test]
+fn repositories_of_an_added_folder_join_the_list_and_keep_the_current_root() {
+    let root_dir = search_folder("git-repo-list-extra-roots");
+    let other_dir = search_folder("git-repo-list-extra-folders");
+    let Some(primary) = repo_at(&root_dir) else {
+        return;
+    };
+    let Some(other) = repo_at(&other_dir) else {
+        return;
+    };
+    let Some(mut app) = open_shallow(&primary) else {
+        return;
+    };
+    // 原来的目录还在时根不变，列表里先有这一个。
+    assert_eq!(app.git.root.as_ref(), Some(&primary));
+    app.add_folder(&other_dir);
+    // 加入目录后重新发现：附加目录中的仓库也要被查找并收下。
+    settle(&mut app, |app| app.git.repositories.contains(&other));
+    assert_eq!(app.git.repositories, [primary.clone(), other.clone()]);
+    // 收下了附加目录的仓库后当前仓库仍是原来的，不会串到另一个上。
+    assert_eq!(app.git.root.as_ref(), Some(&primary));
+
+    std::fs::remove_dir_all(&root_dir).unwrap();
+    std::fs::remove_dir_all(&other_dir).unwrap();
+}

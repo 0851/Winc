@@ -85,6 +85,14 @@ impl App {
                 None => doc.is_some_and(|d| self.git.blame.is_on(d.id)),
             });
         }
+        if let MenuCommand::LogOpen(i) = command {
+            return Some(
+                self.git
+                    .repositories
+                    .get(i)
+                    .is_some_and(|root| self.repository_log_open(root)),
+            );
+        }
         if let MenuCommand::LogColumn(column) = command {
             return Some(self.log_column_shown(column));
         }

@@ -69,6 +69,13 @@ pub(crate) fn since_label(days: u32) -> String {
 }
 
 impl App {
+    /// 日志标签栏「+」打开工作区中某一个仓库的独立日志标签。
+    pub(in crate::app) fn log_open_menu(&self) -> Vec<MenuEntry> {
+        (0..self.git.repositories.len())
+            .map(|i| MenuEntry::Item(MenuCommand::LogOpen(i), true))
+            .collect()
+    }
+
     /// 当前打开的筛选项，用于面板定位和标题栏的按下样式。
     pub(crate) fn active_log_filter(&self) -> Option<LogPill> {
         if let Some(list) = &self.overlays.picker.log_choices {
@@ -106,7 +113,7 @@ impl App {
     /// 打开文件 `path` 的历史：一个只看改过这个文件的提交的日志标签（跟着改名往前找）；已经
     /// 开着就切过去。
     pub(in crate::app) fn git_file_history(&mut self, path: &Path) {
-        self.open_history(path, None);
+        self.open_log_history(path, None);
     }
 
     /// 当前文件中选中的几行（没有选区时是光标所在的一行）的历史（命令「Git：显示所选代码的
@@ -133,11 +140,12 @@ impl App {
         };
         let hunks = self.git.changes.hunks(doc.id);
         let range = (head_line(hunks, first) + 1, head_line(hunks, last) + 1);
-        self.open_history(&path, Some(range));
+        self.open_log_history(&path, Some(range));
     }
 
-    /// 打开文件 `path` 的历史标签；`lines` 是只看的行范围（见 [`LogQuery::lines`]）。
-    fn open_history(&mut self, path: &Path, lines: Option<(usize, usize)>) {
+    /// 打开文件 `path` 的历史日志标签（提交历史一组标题上的「在日志中显示」）：一个只看改过
+    /// 这个文件的提交的日志标签；`lines` 是只看的行范围（见 [`LogQuery::lines`]）。
+    pub(in crate::app) fn open_log_history(&mut self, path: &Path, lines: Option<(usize, usize)>) {
         // 文件所在的仓库，不一定是当前仓库；切到历史标签时当前仓库跟过去（`git_follow_active`）。
         let Some((root, path)) = self.repo_of(path) else {
             self.flash(match self.git.root {
@@ -176,7 +184,7 @@ impl App {
         }
         self.sync_log_filter();
         self.set_focus(self.log_focus());
-        self.follow_panel_history();
+        self.follow_panel_log();
         self.relayout();
         self.leave_unshown_panel();
         self.request_redraw();

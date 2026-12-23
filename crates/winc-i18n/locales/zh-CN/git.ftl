@@ -687,11 +687,12 @@ git-log-reset-hard-confirm-button = 硬重置
 
 ## 日志标签和文件历史
 
-git-log-title = Git 日志
+git-log-title = Git 日志 · { $name }
 git-panel-move-to-editor = 将日志移到编辑区
 git-panel-move-to-panel = 将日志移到面板
 git-panel-show = 显示 Git 面板
 git-panel-hide = 隐藏 Git 面板
+git-panel-new-log = 打开仓库日志
 git-history-title = { $name } · 历史
 git-lines-history-title = { $name }:{ $start }–{ $end } · 历史
 git-log-target-not-loaded = 目标提交尚未加载，请向下滚动列表后重试

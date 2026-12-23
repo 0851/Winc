@@ -1,4 +1,5 @@
-//! 日志标签所在的仓库：日志跟着当前仓库换，文件历史留在打开时的仓库。
+//! 日志标签所在的仓库：每个仓库的 Git 日志是各自的标签，留在打开时的仓库；文件历史也留在
+//! 打开时的仓库。换当前仓库时，正在显示的仓库日志换到新仓库的日志标签。
 
 use super::*;
 
@@ -15,12 +16,9 @@ impl App {
         else {
             return;
         };
-        if roots.len() == 1 && self.git.root.as_ref() != Some(&root) {
-            let single = self.log_view().is_some_and(|v| v.repositories.is_empty());
-            self.git_set_root(Some(root.clone()));
-            if single {
-                return;
-            }
+        if roots.len() == 1 {
+            self.git_show_log_for(root);
+            return;
         }
         self.git.log.restarted(id);
         if let Some(doc) = self.log_document_mut(id) {
@@ -32,7 +30,7 @@ impl App {
             view.restart(Some(root), Vec::new());
             view.query = query;
             view.query.pin = None;
-            view.repositories = if roots.len() > 1 { roots } else { Vec::new() };
+            view.repositories = roots;
         }
         self.git.log.reset_navigation();
         self.load_log(id);
@@ -91,70 +89,71 @@ impl App {
         views.any(|v| v.roots().iter().any(|r| r == root))
     }
 
-    /// 切换仓库时仅重启跟随当前仓库的日志，保留文件历史和多仓库筛选。
-    pub(in crate::app) fn retarget_logs(&mut self) {
-        let root = self.git.root.clone();
-        let ids: Vec<DocumentId> = self
-            .log_documents()
-            .filter(|d| {
-                (d.log.as_deref()).is_some_and(|v| {
-                    v.query.path.is_none() && v.repositories.is_empty() && v.root != root
-                })
+    /// 仓库 `root` 的 Git 日志标签是否已打开（面板或编辑区中）。
+    pub(crate) fn repository_log_open(&self, root: &Path) -> bool {
+        self.log_documents().any(|d| {
+            d.log.as_deref().is_some_and(|v| {
+                v.query.path.is_none()
+                    && v.repositories.is_empty()
+                    && v.root.as_deref() == Some(root)
             })
-            .map(|d| d.id)
+        })
+    }
+
+    /// 当前仓库换了：各日志标签留在原来的仓库；正在显示的仓库日志换到新仓库的日志标签
+    /// （那个仓库的日志已打开时切过去，没有时打开新的）。文件历史留在打开时的仓库。
+    ///
+    /// 面板藏着时不换：面板里的标签看不见，不在后台替用户打开新标签。
+    pub(in crate::app) fn follow_repository_log(&mut self) {
+        if self.git.panel.docked && !(self.git.panel.open && !self.git.panel.docs.is_empty()) {
+            return;
+        }
+        let Some(root) = self.git.root.clone() else {
+            return;
+        };
+        let plain_log_shown = self.log_view().is_some_and(|v| {
+            v.query.path.is_none()
+                && v.repositories.is_empty()
+                && v.root.as_deref() != Some(root.as_path())
+        });
+        if !plain_log_shown {
+            return;
+        }
+        let wait = self.git.branches.is_empty();
+        self.open_repository_log_tab(&root, wait);
+        self.git.log.reset_navigation();
+        self.sync_log_filter();
+    }
+
+    /// 当前仓库的分支读到了（或读取出错）：等着的当前仓库的日志按当前分支开始读取。
+    /// 其他仓库的日志继续等各自的分支。
+    pub(in crate::app) fn start_waiting_logs(&mut self) {
+        let Some(root) = self.git.root.clone() else {
+            return;
+        };
+        let waiting: Vec<DocumentId> = self.git.log.waiting_branches.iter().copied().collect();
+        let ids: Vec<DocumentId> = waiting
+            .into_iter()
+            .filter(|id| {
+                self.log_document(*id)
+                    .and_then(|d| d.log.as_deref())
+                    .is_some_and(|v| v.root.as_deref() == Some(root.as_path()))
+            })
             .collect();
         if ids.is_empty() {
             return;
         }
-        let branches = self.default_log_branches();
-        let wait = root.is_some() && branches.is_empty() && self.git.status.is_none();
-        self.git.log.waiting_head = wait;
-        for &id in &ids {
-            self.git.log.restarted(id);
-            let Some(doc) = self.log_document_mut(id) else {
-                continue;
-            };
-            set_scroll_line(doc, 0.0);
-            let Some(view) = doc.log.as_deref_mut() else {
-                continue;
-            };
-            view.restart(root.clone(), branches.clone());
-            if root.is_none() {
-                view.complete = true;
-                view.error = Some(t!("git-not-a-repository").to_owned());
-            } else if !wait {
-                self.seek_log_head(id);
-                self.load_log(id);
-            }
-        }
-        self.git.log.reset_navigation();
-        self.git.log.list_waiting = Some(Instant::now() + LOADING_DELAY);
-        if self.log_doc().is_some_and(|d| ids.contains(&d.id)) {
-            self.git.log.filter.set_text("");
+        for id in ids {
+            self.wake_waiting_log(id);
         }
         self.request_redraw();
     }
 
-    /// 仓库状态返回后定位 HEAD。期间用户若已筛选，保留其查询和选择。
-    pub(in crate::app) fn start_waiting_logs(&mut self) {
-        if !self.git.log.waiting_head {
-            return;
-        }
-        let ids: Vec<_> = self
-            .log_documents()
-            .filter(|d| {
-                d.log
-                    .as_deref()
-                    .is_some_and(|v| self.git.log.waits_for_head(v))
-            })
-            .map(|d| d.id)
-            .collect();
-        self.git.log.waiting_head = false;
-        for id in ids {
-            self.seek_log_head(id);
-            self.load_log(id);
-        }
-        self.request_redraw();
+    /// 让等在分支上的日志 `id` 按默认分支重新读取：设上默认分支、定位到 `HEAD`。
+    pub(super) fn wake_waiting_log(&mut self, id: DocumentId) {
+        self.git.log.waiting_branches.remove(&id);
+        self.seek_log_head(id);
+        self.load_log(id);
     }
 
     /// 新打开的日志默认显示的分支：开启「日志默认显示全部分支」时为空（全部分支），否则只看当前分支。
@@ -216,16 +215,9 @@ impl App {
 }
 
 impl LogState {
-    fn waits_for_head(&self, view: &LogView) -> bool {
-        self.waiting_head
-            && view.query.path.is_none()
-            && view.repositories.is_empty()
-            && !view.query.filtered()
-    }
-
-    /// 正在读提交，或等待当前仓库的 HEAD。
-    pub(crate) fn loading(&self, view: &LogView) -> bool {
-        view.is_loading() || self.waits_for_head(view)
+    /// 正在读提交，或此日志标签在等所属仓库的 HEAD。
+    pub(crate) fn loading(&self, id: DocumentId, view: &LogView) -> bool {
+        view.is_loading() || self.waiting_branches.contains(&id)
     }
 
     fn reset_navigation(&mut self) {
@@ -240,6 +232,7 @@ impl LogState {
 
     /// 日志标签 `id` 换了仓库：结束它打开的 `git log`，不再在其中查找提交、查所在分支。
     pub(super) fn restarted(&mut self, id: DocumentId) {
+        self.waiting_branches.remove(&id);
         self.streams.remove(&id);
         if let Some(cancel) = self.reading.remove(&id) {
             cancel.cancel();

@@ -4,7 +4,7 @@ use super::*;
 use winc_editor::git::Change;
 
 /// 建一个放着两个仓库 `a`、`b` 的目录并打开，各有一个改过的文件和一个未跟踪的文件。
-pub(super) fn two_repositories(name: &str, dark: bool) -> Option<(App, PathBuf, PathBuf)> {
+pub(crate) fn two_repositories(name: &str, dark: bool) -> Option<(App, PathBuf, PathBuf)> {
     let dir = search_folder(name);
     for repo in ["a", "b"] {
         let repo = dir.join(repo);

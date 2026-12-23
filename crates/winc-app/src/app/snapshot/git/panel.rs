@@ -43,7 +43,7 @@ fn shoot_git_panel() {
             return;
         };
         app.open_path(&root.join("src/main.rs"));
-        app.git_file_history(&root.join("src/main.rs"));
+        app.open_log_history(&root.join("src/main.rs"), None);
         app.press_git_panel(PanelHit::Tab(0));
         app.change_log_query(|q| q.branches.clear());
         paint(&mut app);
@@ -85,5 +85,99 @@ fn the_wheel_over_the_status_branch_picker_scrolls_the_picker() {
     let (x, y) = (picker.x + picker.w / 2.0, picker.y + picker.h / 2.0);
     assert!(app.in_git_panel(x, y), "选择器应盖在 Git 面板上");
     assert_eq!(app.scroll_target_at(x, y), ScrollTarget::Picker);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// 面板模式下每个仓库的 Git 日志是面板标题行中各自的标签：换仓库时保留原来的标签，
+/// 点标签旁的「+」选择仓库为它打开日志标签，点标签切回来时当前仓库跟回去，日志也还在。
+#[test]
+fn panel_keeps_a_log_tab_for_each_repository() {
+    use crate::app::input::context_menu::MenuCommand;
+    let Some((mut app, a, b)) = super::commit::two_repositories("git-panel-repositories", false)
+    else {
+        return;
+    };
+    app.config.git_log_placement = Some(winc_config::LogPlacement::Panel);
+    app.git.panel.docked = true;
+    app.git_refresh();
+    history_wait(&mut app, |app| {
+        app.git.repositories.len() >= 2 && app.git.root.as_ref() == Some(&a)
+    });
+    app.run_action(Action::GitShowLog);
+    history_wait(&mut app, |app| {
+        app.log_view().is_some_and(|v| !v.commits.is_empty())
+    });
+    paint(&mut app);
+    assert_eq!(app.git.panel.docs.len(), 1);
+    assert_eq!(app.active_log_root(), Some(a.as_path()));
+
+    // 标题行的「+」菜单选 b：为 b 新建一个面板里的日志标签，a 的标签留在原处。
+    paint(&mut app);
+    assert!(
+        app.hits
+            .git_panel
+            .iter()
+            .any(|(_, hit)| *hit == PanelHit::NewLog)
+    );
+    let index_b = app.git.repositories.iter().position(|r| r == &b).unwrap();
+    app.press_git_panel(PanelHit::NewLog);
+    app.run_menu_command(MenuCommand::LogOpen(index_b));
+    history_wait(&mut app, |app| {
+        app.git.root.as_ref() == Some(&b)
+            && app.active_log_root() == Some(b.as_path())
+            && app.log_view().is_some_and(|v| !v.commits.is_empty())
+    });
+    paint(&mut app);
+    assert_eq!(app.git.panel.docs.len(), 2);
+    let title = |app: &App, root: &Path| {
+        app.git
+            .panel
+            .docs
+            .iter()
+            .find(|d| {
+                d.log
+                    .as_deref()
+                    .is_some_and(|v| v.root.as_deref() == Some(root))
+            })
+            .and_then(|d| d.title.clone())
+    };
+    let (title_a, title_b) = (title(&app, &a).unwrap(), title(&app, &b).unwrap());
+    assert!(title_a.ends_with('a'), "{title_a}");
+    assert!(title_b.ends_with('b'), "{title_b}");
+
+    // 点面板标题行中 a 的标签切回去：当前仓库跟回 a，b 的标签仍在。
+    let at_a = app
+        .git
+        .panel
+        .docs
+        .iter()
+        .position(|d| {
+            d.log
+                .as_ref()
+                .is_some_and(|v| v.root.as_deref() == Some(a.as_path()))
+        })
+        .unwrap();
+    app.select_panel_log(at_a);
+    history_wait(&mut app, |app| app.git.root.as_ref() == Some(&a));
+    assert_eq!(app.git.panel.docs.len(), 2);
+    assert_eq!(app.active_log_root(), Some(a.as_path()));
+    assert!(app.log_view().is_some_and(|v| !v.commits.is_empty()));
+    let _ = std::fs::remove_dir_all(a.parent().unwrap());
+}
+
+/// 只有一个仓库时，面板标题行的日志标签旁没有「+」。
+#[test]
+fn panel_plus_shows_only_with_multiple_repositories() {
+    let Some((mut app, root)) = panel_app("git-panel-single-repository", false) else {
+        return;
+    };
+    assert_eq!(app.git.repositories.len(), 1);
+    paint(&mut app);
+    assert!(
+        !app.hits
+            .git_panel
+            .iter()
+            .any(|(_, hit)| *hit == PanelHit::NewLog)
+    );
     let _ = std::fs::remove_dir_all(&root);
 }

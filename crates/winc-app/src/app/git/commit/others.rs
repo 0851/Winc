@@ -470,16 +470,17 @@ impl App {
 
     /// 当前仓库在列表中写的名字，与其他仓库的写法相同（相对打开的目录的路径）。
     pub(crate) fn git_current_repository_name(&self) -> String {
-        let root = self.git.root.as_deref();
-        let index = self
-            .git
-            .repositories
-            .iter()
-            .position(|r| Some(r.as_path()) == root);
-        match (index, root) {
-            (Some(i), _) => self.git_repository_name(i),
-            (None, Some(root)) => winc_editor::display_name(root).into_owned(),
-            (None, None) => String::new(),
+        match self.git.root.as_deref() {
+            Some(root) => self.git_repository_label(root),
+            None => String::new(),
+        }
+    }
+
+    /// 仓库 `root` 在列表中写的名字，与其他仓库的写法相同（相对打开的目录的路径）。
+    pub(crate) fn git_repository_label(&self, root: &Path) -> String {
+        match self.git.repositories.iter().position(|r| r == root) {
+            Some(i) => self.git_repository_name(i),
+            None => winc_editor::display_name(root).into_owned(),
         }
     }
 

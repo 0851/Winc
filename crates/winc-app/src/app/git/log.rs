@@ -39,7 +39,7 @@ pub(crate) use columns::{
     AUTHOR_PAD, AVATAR_W, LogColumn, SUBJECT_MIN, author_fit, log_author_width,
 };
 pub(crate) use details::{FileFolds, LogFileRow, RowName, dirs_open, path_tree_rows};
-pub(crate) use filter::{LogPill, since_label};
+pub(crate) use filter::{LogPill, head_line, since_label};
 pub(crate) use parts::{
     DETAILS_FOOTER, LOG_FILE_ROW, LOG_FILTER_GAP, LOG_LIST_PAD, LogParts, details_top, log_parts,
 };
@@ -70,9 +70,9 @@ use crate::app::input::context_menu::{MenuCommand, MenuTarget};
 use crate::app::{App, Focus, UserEvent};
 use crate::field::TextField;
 
-/// 返回日志标签的标题。
-pub(crate) fn log_title() -> &'static str {
-    t!("git-log-title")
+/// 返回仓库 `name` 的日志标签的标题：带上仓库的名字，几个仓库的日志标签能分辨开。
+pub(crate) fn repository_log_title(name: &str) -> String {
+    t!("git-log-title", name = name)
 }
 /// 继续读取下一批提交时，可见区域底部与已读取的最后一个提交之间的剩余行数（行）。
 ///
@@ -626,8 +626,9 @@ pub(crate) struct LogState {
     /// 条件变了而后台仍在读取作废的一批时取消，不必等它读完这一批（按说明筛选时可能要走完整段
     /// 历史）才按新的条件读取。
     reading: HashMap<DocumentId, Cancel>,
-    /// 全部分支日志首次加载时等待仓库状态，以便定位 HEAD。
-    waiting_head: bool,
+    /// 等当前仓库的分支才能读取的日志标签：打开时分支还没读到，读到以后按默认分支重新读取
+    /// （见 [`App::start_waiting_logs`]）。
+    waiting_branches: HashSet<DocumentId>,
     /// 详情栏中已折行的提交说明，绘制时填入（见 [`Wrapped`]）。
     pub(crate) wrapped: std::cell::RefCell<Option<std::rc::Rc<Wrapped>>>,
     /// 选中提交在已读取的提交中的子提交，绘制详情时填入（见 [`Children`]）。
@@ -733,7 +734,7 @@ impl Default for LogState {
             branches_due: None,
             streams: HashMap::new(),
             reading: HashMap::new(),
-            waiting_head: false,
+            waiting_branches: HashSet::new(),
             wrapped: Default::default(),
             children: Default::default(),
         }

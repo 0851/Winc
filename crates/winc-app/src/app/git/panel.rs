@@ -3,13 +3,17 @@
 //!
 //! 日志文档只在一处：面板模式（默认）下全部在面板中，编辑区没有日志标签；编辑区模式下全部是编辑区
 //! 的标签。两种模式之间整体移动，同一时刻只绘制一个日志，日志视图的状态（`LogState`）因此共用一份。
+//! 每个仓库的 Git 日志是各自的标签（标题带仓库名），文件历史也各自一个标签。
 //! 日志的各个功能经 [`App::log_view`]、[`App::log_area`] 等取得所在的文档和区域，不区分模式。
+
+use std::path::Path;
 
 use cpui_render::Rect;
 use winc_config::LogPlacement;
 use winc_editor::git::log::LogView;
 use winc_editor::{Document, DocumentId, Editor};
 
+use crate::app::git::log::repository_log_title;
 use crate::app::scroll::set_scroll_line;
 use crate::app::{App, Clock, Focus};
 use winc_theme::{ISLAND_GAP, ISLAND_MARGIN};
@@ -32,6 +36,8 @@ pub enum PanelHit {
     Tab(usize),
     /// 标题行中一个日志上的关闭按钮。
     Close(usize),
+    /// 标题行中日志标签旁的「+」：选择仓库，打开它的日志标签（有多个仓库时才有）。
+    NewLog,
     /// 「移至编辑区」：全部日志改为编辑区的标签。
     ToEditor,
     /// 最大化或还原。
@@ -53,7 +59,7 @@ pub(crate) struct GitPanel {
     /// 日志经面板标题行或标签栏的按钮移到了与设置（`git.logPlacement`）不同的位置：日志都关闭
     /// 后回到设置的位置（见 [`App::settle_log_placement`]）。
     pub(crate) moved: bool,
-    /// 面板中的日志文档：日志和文件历史，按标题行中的顺序。
+    /// 面板中的日志文档：每个仓库一个的 Git 日志和文件历史，按标题行中的顺序。
     pub(crate) docs: Vec<Document>,
     /// 显示的是第几个日志（`docs` 的下标）。
     pub(crate) at: usize,
@@ -241,6 +247,42 @@ impl App {
         (id, true)
     }
 
+    /// 打开仓库 `root` 的日志文档：标题带仓库名，面板或编辑区中已有这个仓库的日志时换到它，
+    /// 没有时新建。其他仓库的日志标签留在原处。返回文档的编号和是否新建。
+    pub(in crate::app) fn open_repository_log(&mut self, root: &Path) -> (DocumentId, bool) {
+        let title = repository_log_title(&self.git_repository_label(root));
+        let matches = |d: &Document| {
+            d.log.as_deref().is_some_and(|v| {
+                v.query.path.is_none()
+                    && v.repositories.is_empty()
+                    && v.root.as_deref() == Some(root)
+            })
+        };
+        if !self.git.panel.docked {
+            if let Some(index) = self.editor.documents.iter().position(matches) {
+                let index = self.editor.bring(index);
+                self.editor.active = Some(index);
+                return (self.editor.documents[index].id, false);
+            }
+            let id = self.editor.allocate_id();
+            self.editor
+                .insert_document(Document::log(id, &title, LogView::new()));
+            return (id, true);
+        }
+        self.set_git_panel_open(true);
+        let panel = &mut self.git.panel;
+        if let Some(i) = panel.docs.iter().position(matches) {
+            panel.at = i;
+            return (panel.docs[i].id, false);
+        }
+        let id = self.editor.allocate_id();
+        let doc = Document::log(id, &title, LogView::new());
+        let panel = &mut self.git.panel;
+        panel.docs.push(doc);
+        panel.at = panel.docs.len() - 1;
+        (id, true)
+    }
+
     /// 面板模式下的「Git：显示日志」：面板没有日志时打开日志；焦点已在面板上时隐藏面板，否则
     /// 显示面板并把焦点放进去。
     pub(in crate::app) fn toggle_git_panel(&mut self) {
@@ -253,6 +295,7 @@ impl App {
             return;
         }
         self.set_git_panel_open(true);
+        self.follow_repository_log();
         self.set_focus(Focus::GitPanel);
         self.relayout();
         self.leave_unshown_panel();
@@ -328,12 +371,10 @@ impl App {
         self.request_redraw();
     }
 
-    /// 面板中显示的是文件历史时，当前仓库跟随它所在的仓库，与编辑区中切换到文件历史的标签相同
+    /// 面板中显示的日志所在的仓库：当前仓库跟随它，与编辑区中切换到日志标签相同
     /// （见 [`App::git_follow_dir`]）。
-    pub(in crate::app) fn follow_panel_history(&mut self) {
-        let view = self
-            .log_view()
-            .filter(|v| self.git.panel.docked && v.query.path.is_some());
+    pub(in crate::app) fn follow_panel_log(&mut self) {
+        let view = self.log_view().filter(|_| self.git.panel.docked);
         if let Some(root) = view.and_then(|v| v.root.clone()) {
             self.git_follow_dir(&root);
         }
@@ -360,7 +401,7 @@ impl App {
             self.git.log.text_sel = None;
             self.git.log.refs_popover = None;
             self.sync_log_filter();
-            self.follow_panel_history();
+            self.follow_panel_log();
         }
         self.set_focus(Focus::GitPanel);
         self.request_redraw();
@@ -503,6 +544,19 @@ impl App {
         match hit {
             PanelHit::Tab(i) => self.select_panel_log(i),
             PanelHit::Close(i) => self.close_panel_log(i),
+            PanelHit::NewLog => {
+                let Some(rect) = self
+                    .hits
+                    .git_panel
+                    .iter()
+                    .find(|(_, h)| *h == hit)
+                    .map(|(r, _)| *r)
+                else {
+                    return;
+                };
+                let at = (rect.x, rect.bottom() + 4.0);
+                self.open_context_menu(crate::app::input::context_menu::MenuTarget::LogOpen, at);
+            }
             // 只移动已打开的日志，不改设置中的日志位置：日志都关掉后回到设置的位置。
             PanelHit::ToEditor => {
                 self.move_logs_to_editor();

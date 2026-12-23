@@ -6,27 +6,25 @@ impl App {
     /// 打开日志（命令「Git：显示日志」）：在 Git 面板或编辑区的标签中，见
     /// [`App::open_log_document`]；已打开时切换到它。
     pub(in crate::app) fn git_show_log(&mut self) {
-        if self.git.root.is_none() {
+        self.show_repository_log(false);
+    }
+
+    /// 从文件树打开指定仓库的日志。刚切换仓库或分支仍在读取时，等读到分支再按当前分支打开。
+    pub(in crate::app) fn git_show_log_for(&mut self, root: PathBuf) {
+        let changed = self.git.root.as_ref() != Some(&root);
+        self.git_set_root(Some(root));
+        self.show_repository_log(changed);
+    }
+
+    fn show_repository_log(&mut self, switched: bool) {
+        let Some(root) = self.git.root.clone() else {
             self.flash(t!("git-not-a-repository"));
             return;
-        }
-        let (id, new) = self.open_log_document(log_title());
-        if new {
-            // 默认显示全部分支并自动定位到当前分支 HEAD；关闭「日志默认显示全部分支」时只显示当前分支。
-            let (root, branches) = (self.git.root.clone(), self.default_log_branches());
-            let wait =
-                branches.is_empty() && self.git.status.is_none() && self.git.running.is_some();
-            self.git.log.waiting_head = wait;
-            if let Some(view) = self.log_document_mut(id).and_then(|d| d.log.as_deref_mut()) {
-                view.restart(root, branches);
-            }
-            if wait {
-                self.git.log.list_waiting = Some(Instant::now() + LOADING_DELAY);
-            } else {
-                self.seek_log_head(id);
-                self.load_log(id);
-            }
-        }
+        };
+        let wait_for_branches = self.git.branches.is_empty()
+            && self.git.running.is_some()
+            && (switched || self.git.status.is_none() || self.git.refs_wanted);
+        self.open_repository_log_tab(&root, wait_for_branches);
         self.sync_log_filter();
         self.set_focus(self.log_focus());
         self.relayout();
@@ -34,13 +32,33 @@ impl App {
         self.request_redraw();
     }
 
-    /// 从文件树打开指定仓库的日志。
-    pub(in crate::app) fn git_show_log_for(&mut self, root: PathBuf) {
-        self.git_set_root(Some(root.clone()));
-        self.git_show_log();
-        if self.log_view().is_some_and(|v| !v.repositories.is_empty()) {
-            self.set_log_repositories(vec![root]);
+    /// 打开（或切换到已有的）仓库 `root` 的日志标签；新建时按默认分支初始化并开始读取，
+    /// 需要等新仓库的分支时先记下（见 [`App::start_waiting_logs`]）。返回文档编号和是否新建。
+    pub(super) fn open_repository_log_tab(
+        &mut self,
+        root: &Path,
+        wait_for_branches: bool,
+    ) -> (DocumentId, bool) {
+        let wait_for_branches =
+            wait_for_branches && self.config.git_log_all_branches != Some(false);
+        let (id, new) = self.open_repository_log(root);
+        if new {
+            // 默认显示全部分支并自动定位到当前分支 HEAD；关闭「日志默认显示全部分支」时只显示当前分支。
+            let branches = self.default_log_branches();
+            if let Some(view) = self.log_document_mut(id).and_then(|d| d.log.as_deref_mut()) {
+                view.restart(Some(root.to_path_buf()), branches);
+            }
+            if wait_for_branches {
+                self.git.log.waiting_branches.insert(id);
+                self.git.log.list_waiting = Some(Instant::now() + LOADING_DELAY);
+            } else {
+                self.seek_log_head(id);
+                self.load_log(id);
+            }
+        } else if self.git.log.waiting_branches.contains(&id) && !wait_for_branches {
+            self.wake_waiting_log(id);
         }
+        (id, new)
     }
 
     /// 打开日志标签并选中提交 `oid`（由逐行追溯的点击触发）。
@@ -59,7 +77,7 @@ impl App {
     /// `pin` 为真时把该提交固定在列表最前面（见 `LogQuery::pin`），用于任何分支都走不到、
     /// 因而不在日志中的提交。
     pub(super) fn show_log_commit(&mut self, root: PathBuf, oid: &str, pin: bool) {
-        let (id, new) = self.open_log_document(log_title());
+        let (id, new) = self.open_repository_log(&root);
         self.set_focus(self.log_focus());
         self.clear_log_compare();
         let row = (self.log_document(id))
@@ -184,7 +202,7 @@ impl App {
         else {
             return;
         };
-        if view.complete || self.git.log.loading(view) {
+        if view.complete || self.git.log.loading(id, view) {
             return;
         }
         let Some(root) = view.root.clone() else {

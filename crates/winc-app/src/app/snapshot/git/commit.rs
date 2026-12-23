@@ -12,6 +12,8 @@ mod staging;
 mod stash;
 mod sync;
 
+pub(super) use others::two_repositories;
+
 #[test]
 fn focus_changes_opens_the_list_and_keeps_preview_navigation_there() {
     use winc_keymap::{Custom, KeyCode, Mods, Preset, Stroke, install};
