@@ -96,6 +96,7 @@ pub(super) fn draw_tooltip(app: &mut App, frame: &mut Frame<'_>) {
         .or_else(|| workspace::search_dialog::tooltip(app, frame))
         .or_else(|| git_tip(app))
         .or_else(|| button_tip(app))
+        .or_else(|| app.page_tip().map(|(rect, tip)| (rect, tip.to_string())))
         .or_else(|| link_tip(app))
         .or_else(|| log_tip(app))
         .or_else(|| app.hits.name_tip.clone())

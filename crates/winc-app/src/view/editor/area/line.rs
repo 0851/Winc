@@ -420,6 +420,8 @@ impl Screen<'_> {
                 merged_tokens,
             );
         }
+        let shown = (first_col, row.chars.len());
+        (self.app).plugin_highlight_line(self.doc, row.line, shown, tokens, merged_tokens);
     }
 
     /// 绘制缩进参考线和括号对引导线。

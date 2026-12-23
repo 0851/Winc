@@ -244,6 +244,8 @@ impl Setting {
                 return None;
             }
             S::PluginRun(..) | S::PluginLog(_) | S::PluginShown(..) => return None,
+            // 保存在状态文件中。
+            S::PluginFilePage(..) => return None,
             S::PluginShownNote => return None,
             S::PluginRememberedValue(..) | S::PluginEditInputs(_) => return None,
             S::PluginForgetInputs(_) | S::PluginUpdateAll => return None,
@@ -477,6 +479,7 @@ impl Setting {
             Setting::PluginRun(..) => t!("settings-plugin-run-stop"),
             Setting::PluginLog(_) => t!("settings-plugin-log"),
             Setting::PluginShown(..) | Setting::PluginShownNote => t!("settings-plugin-shown"),
+            Setting::PluginFilePage(..) => t!("settings-plugin-file-pages"),
             Setting::PluginRememberedEmpty(_) => t!("settings-plugin-remembered-empty"),
             Setting::PluginRememberedValue(..) => t!("settings-plugin-remembered-title"),
             Setting::PluginEditInputs(_) => t!("settings-plugin-remembered-edit"),

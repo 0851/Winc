@@ -215,7 +215,7 @@ impl App {
         &mut self,
         mut entry: NameInput,
         path: &Path,
-        renamed: std::io::Result<PathBuf>,
+        renamed: std::io::Result<winc_backend::fs::Destination>,
     ) {
         match renamed {
             Ok(target) => {
@@ -241,13 +241,18 @@ impl App {
     }
 
     /// 磁盘上的 `path` 已改名为 `target`：文件树和已打开的文档换成新路径。
-    pub(in crate::app) fn renamed_on_disk(&mut self, path: &Path, target: &Path) {
+    pub(in crate::app) fn renamed_on_disk(
+        &mut self,
+        path: &Path,
+        destination: &winc_backend::fs::Destination,
+    ) {
+        let target = destination.path.as_path();
         if target != path
             && let Some(ws) = &mut self.editor.workspace
         {
             ws.relocated(path, target);
         }
-        self.paths_moved(path, target);
+        self.paths_moved(path, destination);
     }
 
     /// 删除前先确认（[`App::show_confirm`]），确认后移到废纸篓。
@@ -399,6 +404,7 @@ impl App {
             .map(|d| d.id)
             .collect();
         self.close_documents(&ids);
+        self.close_deleted_pages(&deleted);
         // 有未保存修改的已打开文件未随删除关闭：立刻标记磁盘已删除，标签栏显示删除线。
         for doc in &mut self.editor.documents {
             if in_deleted(doc) {

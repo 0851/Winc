@@ -13,6 +13,63 @@ use std::path::Path;
 
 use crate::{locate, remote};
 
+/// 移动后的逻辑路径及同一连接核实的远端位置。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Destination {
+    /// 文件树中的路径。
+    pub path: std::path::PathBuf,
+    /// 远端目录移动前所在的父目录的真实路径。
+    pub source_parent: Option<std::path::PathBuf>,
+    /// 目标的真实路径及文件标识，移动成功但无法再次打开时为空。
+    pub resolved: Option<(std::path::PathBuf, super::Metadata)>,
+}
+
+impl Destination {
+    /// 路径未变时不访问磁盘。
+    pub fn unchanged(path: std::path::PathBuf) -> Self {
+        Self {
+            path,
+            source_parent: None,
+            resolved: None,
+        }
+    }
+
+    /// 仅在需要核对目标时通过改名所用的连接读取标识，不传输文件内容。
+    ///
+    /// # Errors
+    ///
+    /// 改名失败时返回文件系统或连接错误。
+    pub fn rename(from: &Path, path: std::path::PathBuf, resolve: bool) -> io::Result<Self> {
+        let Some((connection, source, target)) = remote::pair(from, &path)? else {
+            std::fs::rename(from, &path)?;
+            return Ok(Self::unchanged(path));
+        };
+        connection.rename(&source, &target)?;
+        if !resolve {
+            return Ok(Self::unchanged(path));
+        }
+        let resolved = connection
+            .open(&target, 0)
+            .ok()
+            .and_then(|(metadata, real, _)| {
+                Some((crate::virtual_path(&locate(&path)?.target, &real), metadata))
+            });
+        let source_parent = resolved.as_ref().and_then(|(_, metadata)| {
+            if !metadata.is_dir() {
+                return None;
+            }
+            let parent = locate(from.parent()?)?;
+            let (_, real, _) = connection.open(&parent.path, 0).ok()?;
+            Some(crate::virtual_path(&parent.target, &real))
+        });
+        Ok(Self {
+            path,
+            resolved,
+            source_parent,
+        })
+    }
+}
+
 /// 创建目录 `path`；上级目录必须已存在。
 ///
 /// # Errors

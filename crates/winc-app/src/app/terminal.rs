@@ -706,7 +706,7 @@ impl App {
         }
         let busy: Vec<&str> = (self.terminal.all_tabs().flat_map(TermTab::panes))
             .filter(|tab| match &request {
-                CloseRequest::Tabs(ids) => self
+                CloseRequest::Tabs(_, ids) => self
                     .terminal
                     .group_of(tab.id)
                     .and_then(|at| self.terminal.editor_at(at))
@@ -721,7 +721,7 @@ impl App {
             many => (None, many.len()),
         };
         let message = match (&request, name) {
-            (CloseRequest::Tabs(_), _) => t!("terminal-close-confirm", name = busy.join(", ")),
+            (CloseRequest::Tabs(..), _) => t!("terminal-close-confirm", name = busy.join(", ")),
             (CloseRequest::Quit, Some(name)) => t!("terminal-quit-confirm-one", name = name),
             (CloseRequest::Quit, None) => t!("terminal-quit-confirm-many", count = count),
             (CloseRequest::Switch(_), Some(name)) => {
@@ -749,7 +749,7 @@ impl App {
                 t!("terminal-close-folder-confirm-detail"),
                 t!("cmd-close-folder"),
             ),
-            CloseRequest::Tabs(_) => (t!("terminal-close-confirm-detail"), t!("common-close")),
+            CloseRequest::Tabs(..) => (t!("terminal-close-confirm-detail"), t!("common-close")),
             CloseRequest::CloseWindow => (
                 t!("terminal-close-window-confirm-detail"),
                 t!("cmd-close-window"),

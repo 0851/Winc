@@ -15,7 +15,8 @@ pub(crate) use winc_typeset::{DETAILS, Memo};
 use crate::app::{App, Focus};
 
 mod block;
-use block::{has_toggles, lay_block, live_raw, with_cx};
+pub(crate) use block::has_toggles;
+use block::{lay_block, live_raw, with_cx};
 
 /// 没有设置 `markdown.size` 时正文字号与编辑器字号之比：编辑器字号 13 逻辑像素时，正文为
 /// 16 逻辑像素。

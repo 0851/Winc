@@ -71,7 +71,7 @@ impl<'a> PlacesView<'a> {
     /// 打开中的浮窗。
     fn live(app: &'a App) -> Option<PlacesView<'a>> {
         Some(PlacesView {
-            places: app.overlays.picker.places.as_ref()?,
+            places: app.overlays.picker.places()?,
             hits: &app.overlays.picker.hits,
             selected: app.overlays.picker.selected,
             hovered: match app.pointer.hover {

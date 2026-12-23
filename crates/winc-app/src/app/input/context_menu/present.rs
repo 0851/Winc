@@ -9,23 +9,7 @@ use crate::app::preview::images::is_picture_file;
 use super::prepare::Prepared;
 use super::*;
 
-/// 子菜单 `items` 这一行用谁的图标：第一项打开整个目录组时用它的，其余子菜单没有图标。
-pub(super) fn submenu_lead(items: &[MenuEntry]) -> Option<MenuCommand> {
-    match items.first() {
-        Some(&MenuEntry::Item(command @ MenuCommand::OpenGroup(_), _)) => Some(command),
-        _ => None,
-    }
-}
-
 impl App {
-    pub(super) fn submenu_label(&self, title: &str, items: &[MenuEntry]) -> MenuLabel {
-        if let Some(MenuCommand::OpenGroup(index)) = submenu_lead(items) {
-            self.recent_label(index)
-        } else {
-            MenuLabel::plain(title)
-        }
-    }
-
     /// 处理右键点击（macOS 上也包括 `⌃` 单击）：点在标签上弹出标签菜单，点在文件树里弹出
     /// 文件树菜单，点在编辑区里弹出编辑区菜单。
     ///
@@ -113,6 +97,11 @@ impl App {
             .and_then(|(index, _)| self.editor.tabs().get(index));
         let target = if let Some(doc) = tab {
             MenuTarget::Tab(doc.id)
+        } else if self.plugins.is_some()
+            && let Some(doc) = self.page_at(x, y).or_else(|| self.docked_page_at(x, y))
+            && let Some(selection) = self.page_copy_target(doc)
+        {
+            selection
         } else if self.tabs.new_tab.contains(x, y) {
             MenuTarget::NewTabContext
         } else if self.panels.sidebar.visible
@@ -221,6 +210,7 @@ impl App {
     /// 目标文档已不存在时不弹出。
     pub(in crate::app) fn open_context_menu(&mut self, target: MenuTarget, at: (f32, f32)) {
         self.dismiss_tooltip();
+        let above = self.overlays.menu_above.take();
         // 提交菜单里的操作都在日志所在的仓库里做：先换到这个仓库，菜单按它的分支列出。
         if matches!(target, MenuTarget::LogCommit(_) | MenuTarget::LogCommits(_)) {
             self.follow_log_root();
@@ -231,6 +221,13 @@ impl App {
             return;
         }
         let entries = match &target {
+            MenuTarget::PageCopy(..) => vec![MenuEntry::Item(MenuCommand::Copy, true)],
+            MenuTarget::PreviewProviders(_, options, _) => (0..options.len())
+                .map(|i| MenuEntry::Item(MenuCommand::PageOption(i), true))
+                .collect(),
+            MenuTarget::PageSelect(_, _, options, _) => (0..options.len())
+                .map(|i| MenuEntry::Item(MenuCommand::PageOption(i), true))
+                .collect(),
             &MenuTarget::AddLanguage(task) => {
                 let listed = match task {
                     Task::Format => &self.settings.listed.format,
@@ -485,21 +482,7 @@ impl App {
                     .menu_part
                     .filter(|&p| p != 1 && self.merge_panes_for(*id).is_some())
                 {
-                    let mut menu = vec![MenuEntry::Item(
-                        MenuCommand::Copy,
-                        self.merge_side_has_selection(part / 2),
-                    )];
-                    let can_blame = self.merge_panes_for(*id).is_some_and(|panes| {
-                        panes.kind == crate::app::git::merge::PanesKind::Review
-                            || panes.sides[part / 2].blame.is_some()
-                    });
-                    if can_blame {
-                        menu.extend([
-                            MenuEntry::Separator,
-                            MenuEntry::Item(MenuCommand::MergeBlame(part), true),
-                        ]);
-                    }
-                    break 'editor menu;
+                    break 'editor self.merge_side_menu(*id, part);
                 }
                 let bookmarked = doc
                     .bookmarks()
@@ -819,7 +802,8 @@ impl App {
                 let movable = selected().all(crate::app::workspace::tab_windows::movable);
                 let savable = |doc: &winc_editor::Document| {
                     !doc.terminal
-                        && (self.reading_stdin(doc.id)
+                        && (self.editable_page(doc.id)
+                            || self.reading_stdin(doc.id)
                             || (doc.title.is_none() && doc.unwritable_reason().is_none()))
                 };
                 // 差异标签没有自己的路径，复制和定位的是它所比较的文件。
@@ -1287,6 +1271,7 @@ impl App {
             _ => entries,
         };
 
+        let providers = self.add_open_with_menu(&target, &mut entries);
         self.add_plugin_menu(&target, &mut entries);
 
         // 菜单上显示的快捷键按菜单弹出的位置取：文件树中取文件树的键位，编辑区中取编辑区的键位，
@@ -1300,6 +1285,7 @@ impl App {
                 Context::Markdown
             }
             MenuTarget::Editor(_)
+            | MenuTarget::PageCopy(..)
             | MenuTarget::Diff(..)
             | MenuTarget::DiffGutter(..)
             | MenuTarget::Markdown(_)
@@ -1413,6 +1399,11 @@ impl App {
             }
             _ => Default::default(),
         };
+        let tags = if matches!(target, MenuTarget::TagOps(_)) {
+            self.git.tags.clone()
+        } else {
+            Vec::new()
+        };
         let recent = if target == MenuTarget::Project {
             self.state
                 .recent
@@ -1432,11 +1423,13 @@ impl App {
         // 日期菜单和其余日志筛选面板一样在窗口内绘制。
         let in_window = matches!(target, MenuTarget::MarkdownBlock(..) | MenuTarget::LogDate);
         self.overlays.context_menu = Some(ContextMenu {
+            providers,
             log_root,
             target,
             entries: entries.clone(),
             branches,
             stashes,
+            tags,
             recent,
             popup: None,
         });
@@ -1451,6 +1444,7 @@ impl App {
             if let Some(menu) = &mut self.overlays.context_menu {
                 let mut popup = PopupMenu::new(rows, at, right_aligned);
                 popup.min_width = min_width;
+                popup.above = above;
                 menu.popup = Some(popup);
             }
             self.update_cursor_icon();
@@ -1479,6 +1473,7 @@ impl App {
                 at_checked,
                 right_aligned,
                 min_width: f64::from(min_width) * zoom,
+                above: above.map(|edge| f64::from(edge + MENU_TOP_PADDING) * zoom),
             };
             let id = self.overlays.begin_native_menu();
             let proxy = self.link.proxy.clone();
@@ -1492,87 +1487,5 @@ impl App {
                 self.end_pane_hold_after_press();
             }
         }
-    }
-
-    /// 文件树工具栏「⋯」的菜单：列出收起的各个工具，以及「已打开的编辑器」「大纲」等视图开关。
-    ///
-    /// 有收起的工具时把视图开关收进「视图」子菜单，避免顶层菜单把不可勾选的操作项与可勾选的视图
-    /// 开关混排在一起；工具全部展开时直接列出视图开关。
-    pub(super) fn tree_tools_menu(&self) -> Vec<MenuEntry> {
-        let mut entries: Vec<MenuEntry> = winc_layout::folded_tools(self.hits.tree_tools.len())
-            .iter()
-            .map(|&tool| {
-                let command = match tool {
-                    TreeTool::NewFile => MenuCommand::NewFile,
-                    TreeTool::NewFolder => MenuCommand::NewFolder,
-                    TreeTool::Refresh => MenuCommand::TreeRefresh,
-                    TreeTool::CollapseAll => MenuCommand::TreeCollapseAll,
-                    TreeTool::Locate => MenuCommand::TreeLocate,
-                };
-                MenuEntry::Item(command, true)
-            })
-            .collect();
-        let mut views = vec![MenuEntry::Item(MenuCommand::ToggleOpenEditors, true)];
-        if self.config.outline_position.unwrap_or_default() == winc_config::OutlinePosition::Sidebar
-        {
-            views.push(MenuEntry::Item(MenuCommand::ToggleOutlineSection, true));
-        }
-        if entries.is_empty() {
-            views
-        } else {
-            entries.push(MenuEntry::Separator);
-            entries.push(MenuEntry::Submenu(t!("menu-view").to_owned(), views));
-            entries
-        }
-    }
-
-    /// 处理对项目名的点击：在项目名下方弹出最近项目菜单。
-    pub(in crate::app) fn open_project_menu(&mut self) {
-        self.git_discover();
-        self.git_scan_repositories();
-        let hit = self.hits.project;
-        self.open_button_menu(MenuButton::Project, MenuTarget::Project, menu_below(hit));
-    }
-
-    /// 从按钮 `button` 上弹出 `target` 的菜单（在 `at` 处，见 [`App::open_context_menu`]）：系统
-    /// 菜单开着期间按钮画成按下的样子，菜单关掉以后还原。
-    pub(in crate::app) fn open_button_menu(
-        &mut self,
-        button: MenuButton,
-        target: MenuTarget,
-        at: (f32, f32),
-    ) {
-        self.overlays.menu_button = Some(button);
-        self.open_context_menu(target, at);
-        // 窗口内的菜单或 macOS 上延后弹出的系统菜单还开着，关掉时再放开按钮。
-        if self.popup().is_none() && !self.overlays.has_native_menu() {
-            self.overlays.menu_button = None;
-        }
-        self.request_redraw();
-    }
-
-    /// 返回预览/所见即所得 Markdown 菜单顶部的链接复制项与本地文件快捷项。
-    fn markdown_link_menu_for(&self, link: Option<&MarkdownMenuLink>) -> Vec<MenuEntry> {
-        let file_entries = link
-            .and_then(|l| l.path.as_deref())
-            .map(|path| self.local_file_link_menu(path))
-            .unwrap_or_default();
-        markdown_link_menu(link, file_entries)
-    }
-
-    /// 返回指向本地/工作区文件的链接右键菜单项。
-    fn local_file_link_menu(&self, path: &Path) -> Vec<MenuEntry> {
-        let remote = winc_backend::is_remote(path);
-        let exists = if remote {
-            self.known_folder(path).is_some()
-        } else {
-            winc_backend::fs::metadata(path).is_ok()
-        };
-        let in_workspace = self
-            .editor
-            .workspace
-            .as_ref()
-            .is_some_and(|ws| ws.folder_of(path).is_some());
-        local_file_link_entries(exists, remote, in_workspace)
     }
 }

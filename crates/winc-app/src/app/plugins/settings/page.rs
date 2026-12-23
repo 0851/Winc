@@ -247,7 +247,8 @@ impl App {
                 | Setting::PluginEditInputs(_)
                 | Setting::PluginForgetInputs(_)
                 | Setting::PluginRun(..)
-                | Setting::PluginLog(_) => items.push(setting),
+                | Setting::PluginLog(_)
+                | Setting::PluginFilePage(..) => items.push(setting),
                 Setting::PluginKey(..) if self.settings.listed.plugin_key_opens(setting) => {
                     items.push(setting);
                 }

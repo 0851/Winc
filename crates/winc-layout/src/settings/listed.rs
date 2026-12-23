@@ -38,6 +38,8 @@ pub struct Listed {
     pub plugin_shown: Vec<PluginShownLine>,
     /// 打开着的插件未开启时「按钮与命令」一组标题下方的说明。
     pub plugin_shown_note: Option<String>,
+    /// 打开着的插件设置页「打开文件」一组的各行。
+    pub plugin_file_pages: Vec<PluginFilePageLine>,
     /// 插件页当前搜索词（已转小写）。
     pub plugin_filter: String,
     /// 插件页当前主标签（已安装 / 市场）。

@@ -331,6 +331,9 @@ impl App {
             .plugin_in(path)
             .and_then(|plugin| self.plugin_git_update(plugin))
         {
+            if self.keep_editing_pages_anywhere(Some(&target.id)) {
+                return;
+            }
             self.update_plugin_group(vec![target]);
         }
     }

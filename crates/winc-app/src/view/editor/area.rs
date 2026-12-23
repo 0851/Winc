@@ -151,8 +151,12 @@ pub(super) fn draw_text_area(app: &mut App, frame: &mut Frame<'_>, index: usize)
     {
         let app = &*app;
         // 三栏合并中改动由连接带表示，不再标出与 `HEAD` 的差别。
+        // 插件给出行标记的文档绘制插件的标记。
+        let plugin_hunks = app.visible_line_hunks(&app.editor.documents[index], &segments);
         let hunks = if app.merge_panes_placed() {
             &[][..]
+        } else if let Some(hunks) = plugin_hunks.as_deref() {
+            hunks
         } else {
             app.git.changes.hunks(id)
         };

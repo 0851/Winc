@@ -141,7 +141,7 @@ impl App {
         let git_panel = self.git_panel_button();
         let debug = self.debug_enabled();
         let branch = self.git.status.as_ref().is_some_and(|s| s.head.is_some());
-        let preview = self.editor.active().is_some_and(|d| d.can_preview());
+        let preview = self.can_show_preview();
         let browser = self.browser_page().is_some();
         let run_file = self.may_run_active_file();
         let fx = &self.motion.module_fx;

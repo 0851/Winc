@@ -5,6 +5,7 @@ pub mod dap;
 mod json;
 mod position;
 mod protocol;
+mod rpc;
 mod server;
 mod transport;
 
@@ -13,9 +14,10 @@ pub use client::{
 };
 pub use position::{Change, Position, PositionEncoding, Range};
 pub use protocol::*;
+pub use rpc::{Body, Ended, ExitHandle, Incoming, Peer};
 pub use server::{
     RootFs, SERVERS, Server, TYPESCRIPT_NATIVE, TYPESCRIPT_SERVER, auto_servers, file_path,
     file_uri, language_id, path_uri, root_for, root_info, root_markers, server_with_command,
     servers_for, settings_section, uri_path,
 };
-pub use transport::{Control, Exit, Launch, Setup, Spawned};
+pub use transport::{Control, Exit, Launch, OutputReader, Setup, Spawned};

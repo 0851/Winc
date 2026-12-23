@@ -378,6 +378,7 @@ impl App {
             }
             RequiresFound::Refreshed => {
                 self.look_up_plugin_requires(true);
+                self.clear_missing_code_programs();
                 return false;
             }
         };

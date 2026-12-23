@@ -80,7 +80,7 @@ impl App {
                             && self.preview.pdf.area.h <= 0.0
                     })
             }
-            Focus::Picker => self.overlays.picker.places.is_none(),
+            Focus::Picker => self.overlays.picker.places().is_none(),
             Focus::Search
             | Focus::Replace
             | Focus::Prompt

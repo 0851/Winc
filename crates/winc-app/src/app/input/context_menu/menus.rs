@@ -74,7 +74,7 @@ pub fn block_menu(app: &mut App, element: Element) -> Vec<MenuEntry> {
 /// 返回插件设置页「添加插件」按钮的菜单项。
 pub(super) fn install_plugin_menu_entries() -> Vec<MenuEntry> {
     use MenuCommand::{
-        InstallPluginGit, NewPlugin, OpenPluginsFolder, PickDevelopmentPluginFolder,
+        InstallPluginGit, NewCodePlugin, NewPlugin, OpenPluginsFolder, PickDevelopmentPluginFolder,
         PickPluginArchive, PickPluginFolder,
     };
     use MenuEntry::{Item, Separator};
@@ -86,6 +86,7 @@ pub(super) fn install_plugin_menu_entries() -> Vec<MenuEntry> {
         Separator,
         Item(PickDevelopmentPluginFolder, true),
         Item(NewPlugin, true),
+        Item(NewCodePlugin, true),
         Separator,
         Item(OpenPluginsFolder, true),
     ]
@@ -1097,7 +1098,7 @@ pub(in crate::app) fn tool_setting(task: Task, id: &'static str) -> Setting {
 /// 系统菜单在第一项上方留出的空白（逻辑像素）。
 ///
 /// 弹出位置是第一项的左上角，因此菜单外框比内容高出此值。5 为 macOS 26 上的实测值。
-const MENU_TOP_PADDING: f32 = 5.0;
+pub(in crate::app) const MENU_TOP_PADDING: f32 = 5.0;
 
 /// 按钮下方弹出的菜单与按钮的间距（逻辑像素，取自调参），所有按钮菜单（包括「⋯」）共用。
 const MENU_GAP: f32 = 4.0;
@@ -1105,6 +1106,11 @@ const MENU_GAP: f32 = 4.0;
 /// 返回在按钮下方弹出菜单时传给系统的位置：菜单外框的上沿与按钮相距 [`MENU_GAP`]，左边与按钮对齐。
 pub(in crate::app) fn menu_below(button: Rect) -> (f32, f32) {
     (button.x, button.bottom() + MENU_GAP + MENU_TOP_PADDING)
+}
+
+/// 返回在按钮上方弹出菜单时菜单外框的下沿纵坐标：与按钮上沿相距 [`MENU_GAP`]，与下方弹出的间距相同。
+pub(in crate::app) fn menu_above(button: Rect) -> f32 {
+    button.y - MENU_GAP
 }
 
 /// 「导入主题」菜单：先是选择文件，再按扩展分组列出找到的可导入主题。

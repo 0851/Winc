@@ -69,7 +69,7 @@ pub(super) fn process(
             let process = Process::spawn(command.current_dir(&root)).inspect_err(|_| {
                 lock(&shared.state).failure = Some(Failure::Launch);
             })?;
-            process.piped().inspect_err(|_| {
+            transport::local(process).inspect_err(|_| {
                 lock(&shared.state).failure = Some(Failure::Transport);
             })?
         }
@@ -126,25 +126,10 @@ pub(super) fn process(
 }
 
 /// 阻塞读取服务器的标准错误，保留末尾不超过上限的字节，到达文件末尾后通知监控线程。
-fn read_stderr(mut stderr: impl Read, shared: &Shared) {
-    /// 每次读取标准错误的缓冲区大小（8 KiB）。
-    ///
-    /// 取标准库 `BufReader` 目前的默认容量。标准错误只用于保留日志，不需要更大的单次读取。
-    const CHUNK: usize = 8 << 10;
-    let mut buffer = [0; CHUNK];
-    loop {
-        match stderr.read(&mut buffer) {
-            Ok(0) => break,
-            Ok(n) => {
-                let mut log = lock(&shared.log);
-                let excess = (log.len() + n).saturating_sub(LOG_BYTES);
-                log.drain(..excess);
-                log.extend(&buffer[..n]);
-            }
-            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
-            Err(_) => break,
-        }
-    }
+fn read_stderr(stderr: impl Read, shared: &Shared) {
+    transport::read_chunks(stderr, |chunk| {
+        transport::retain_tail(&mut lock(&shared.log), chunk);
+    });
     lock(&shared.state).stderr_closed = true;
     shared.notify.notify_all();
 }
@@ -487,6 +472,7 @@ fn configuration(out: &mut String, shared: &Shared) {
 fn supports(caps: &Capabilities, request: &Request) -> bool {
     match request {
         Request::Interactive(request) => request.supported(&caps.interactive),
+        Request::Raw { .. } => true,
         Request::Hover(_) => caps.hover,
         Request::Definition(_) => caps.definition,
         Request::Navigate(kind, _) => kind.method().is_some() && kind.supported(caps),
@@ -640,6 +626,12 @@ fn encode_request(out: &mut String, id: RequestId, uri: &str, request: Request) 
     let (method, pos) = match &request {
         Request::Interactive(request) => {
             interactive::encode(out, id, uri, request);
+            return;
+        }
+        Request::Raw { method, params } => {
+            let _ = write!(out, r#"{{"jsonrpc":"2.0","id":{id},"method":"#);
+            json::string(out, method);
+            let _ = write!(out, r#","params":{params}}}"#);
             return;
         }
         Request::Hover(pos) => ("textDocument/hover", *pos),

@@ -76,6 +76,11 @@ impl TextSearch {
             .is_break()
     }
 
+    /// 依次访问匹配的字节范围，达到调用方的上限时停止。
+    pub fn visit(&self, text: &str, visitor: impl FnMut(usize, usize) -> ControlFlow<()>) {
+        let _ = self.0.find_all(text, visitor);
+    }
+
     /// 返回 `text` 里所有不重叠匹配的字节范围，从前到后。
     pub fn find_all(&self, text: &str) -> Vec<(usize, usize)> {
         let mut found = Vec::new();

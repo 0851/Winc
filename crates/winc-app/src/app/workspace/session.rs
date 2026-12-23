@@ -228,10 +228,16 @@ impl App {
             self.switch_folder(target);
             return;
         }
-        if self.terminals_untouched() {
-            self.close_all_terminal_tabs();
-        }
-        self.open_folder_now(target);
+        let target = target.to_path_buf();
+        self.after_page_messages(None, None, move |app| {
+            if app.editor.root().is_some() || app.keep_editing_pages(None) {
+                return;
+            }
+            if app.terminals_untouched() {
+                app.close_all_terminal_tabs();
+            }
+            app.open_folder_now(&target);
+        });
     }
 
     /// 询问是否把窗口里的未命名文档移入要打开的目录 `target`。
@@ -318,6 +324,7 @@ impl App {
             return;
         }
 
+        self.code_watch_host();
         self.apply_compact_folders();
         self.apply_tree_sort_order();
         self.apply_tree_details();
@@ -337,6 +344,7 @@ impl App {
             SidebarView::Files => Focus::Tree,
             SidebarView::Search => Focus::GlobalQuery,
             SidebarView::Commit => self.commit_view_focus(),
+            SidebarView::Plugin(_) => Focus::SidebarPage,
         };
         self.set_focus(focus);
 
@@ -426,7 +434,8 @@ impl App {
         };
         self.disk.restoring = None;
         // 恢复期间打开的文件排在恢复的标签之后，仍是当前标签（见 `restore_prepared`）。
-        let restored = restore_prepared(&mut self.editor, session.as_ref(), prepared);
+        let plugins = self.plugins_enabled();
+        let restored = restore_prepared(&mut self.editor, session.as_ref(), prepared, plugins);
         self.reveal_restored();
         self.adopt_restored(restored);
         self.restore_session_extras(session.as_ref());
@@ -502,6 +511,7 @@ impl App {
         }
         self.editor.workspace = None;
         self.prune_config_problems();
+        self.code_watch_host();
         self.disk.restoring = None;
         // 放开这个目录的备份锁（见 `release_folder_lock`）。留下的未命名文档之后备份到没有目录的
         // 窗口名下。
@@ -692,12 +702,14 @@ impl App {
             active: tabs.active,
             languages: tabs.languages,
             encodings: tabs.encodings,
+            page_tabs: tabs.pages,
             ..Session::default()
         })
     }
 
     /// 返回记入现场的标签（见 [`Self::session_tab`]）、当前标签在其中的位置、各文档对应的
-    /// 位置，以及标签上手动选过的语言和编码；`remote` 为假时不含远端主机上的文件。
+    /// 位置、标签上手动选过的语言和编码，以及其中的文件页面标签。`remote` 为假时不含远端主机上
+    /// 的文件。
     fn session_tabs(&self, remote: bool) -> SessionTabs {
         let mut out = SessionTabs::default();
         for (i, doc) in self.editor.documents.iter().enumerate() {
@@ -707,6 +719,10 @@ impl App {
             if let winc_config::Tab::File(path) = &tab {
                 if !remote && winc_backend::is_remote(path) {
                     continue;
+                }
+                if let Some((plugin, page)) = self.session_page(doc.id) {
+                    let tab = out.tabs.len();
+                    out.pages.push(winc_config::PageTab { tab, plugin, page });
                 }
                 // 未命名文档的语言记在备份中。
                 if let Some(language) = doc.chosen_language() {
@@ -761,6 +777,7 @@ impl App {
             slots,
             languages,
             encodings,
+            pages: page_tabs,
         } = self.session_tabs(true);
         let panes = self.session_panes(&slots);
 
@@ -787,7 +804,12 @@ impl App {
         let readonly_all = self.editor.all_locked();
         let pinned = (self.editor.documents.iter())
             .filter(|doc| doc.is_pinned())
-            .filter_map(|doc| doc.path.clone())
+            .filter_map(|doc| {
+                doc.path
+                    .as_deref()
+                    .or_else(|| self.plugin_page_file(doc.id))
+            })
+            .map(Path::to_path_buf)
             .collect();
         let marks = self.editor.all_bookmarks();
         let marked = |lines: fn(&winc_editor::Bookmarks) -> &[usize]| {
@@ -855,6 +877,7 @@ impl App {
                 panes,
                 repositories,
                 aux,
+                page_tabs,
                 lsp_origins,
                 recent_files,
             });
@@ -948,15 +971,14 @@ impl App {
     }
 
     /// 在后台重新读出状态文件：其他 winc 进程可能修改了最近列表。读不出来时保留内存中的状态。
-    pub(in crate::app) fn reload_state(&mut self) {
+    pub(crate) fn reload_state(&mut self) {
         let Some(path) = self.store.state_path.clone() else {
             return;
         };
         let ticket = self.link.shared.lsp_policy.ticket();
         let Some(proxy) = self.link.proxy.clone() else {
             if let Ok(Some(state)) = State::read(&path) {
-                self.observe_lsp_state(ticket, &state.lsp);
-                self.state = state;
+                self.state_stored(self.store.state_requests, state, Some(ticket));
             }
             return;
         };
@@ -969,6 +991,12 @@ impl App {
                 Some(ticket),
             ));
         });
+    }
+
+    /// 同步另一窗口的插件授权与视图开关，并作废先于本次同步发出的旧回读请求。
+    pub(crate) fn adopt_plugin_approvals(&mut self, source: &State) {
+        self.store.state_requests += 1;
+        self.state.adopt_plugin_approvals(source);
     }
 
     /// 后台读写完了状态文件：内存中的状态换成文件里的，其中有其他 winc 进程写入的内容。
@@ -1170,8 +1198,29 @@ pub(in crate::app) type PreparedTabs = Arc<Mutex<Vec<(PathBuf, Option<Session>, 
 struct SessionTabs {
     tabs: Vec<winc_config::Tab>,
     active: Option<usize>,
-    /// 各文档对应 `tabs` 中的位置。
+    /// 各个文档对应 `tabs` 中的位置。
     slots: Vec<(DocumentId, usize)>,
     languages: Vec<(PathBuf, String)>,
     encodings: Vec<(PathBuf, String)>,
+    pages: Vec<winc_config::PageTab>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn adopt_plugin_approvals_copies_file_pages_off_and_ignores_stale_reload() {
+        let mut app = App::for_test(winc_editor::Editor::default(), Config::default());
+        let stale = app.state.clone();
+        let stale_req = app.store.state_requests;
+
+        let mut source = app.state.clone();
+        source.set_file_page_on("acme.csv", "grid", false);
+        app.adopt_plugin_approvals(&source);
+        assert!(!app.state.file_page_on("acme.csv", "grid"));
+
+        app.state_stored(stale_req, stale, None);
+        assert!(!app.state.file_page_on("acme.csv", "grid"));
+    }
 }

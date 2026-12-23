@@ -33,6 +33,7 @@ impl Action {
             KeyboardShortcuts => "Keyboard Shortcuts",
             RecordKeys => "Record Keys",
             NewPlugin => "Plugins: New Plugin…",
+            NewCodePlugin => "Plugins: New Code Plugin…",
             EditSnippets => "Edit Snippets",
             EditProjectSnippets => "Edit Project Snippets",
             NewFile => "New File",
@@ -402,6 +403,9 @@ impl Action {
             ShowPreviewSource => "Show Source Only",
             ShowPreviewSplit => "Show Source and Preview",
             ShowPreviewOnly => "Show Preview Only",
+            PreviewWith => "Preview With…",
+            RevealInPreview => "Reveal in Preview",
+            GoToSource => "Go to Source",
             ToggleReadOnly => "Toggle Read-Only",
             ToggleReadOnlyAll => "Toggle Read-Only for All Files",
         }
