@@ -660,7 +660,7 @@ fn draw_side_pane(
         hits.push((icons::line_button_rect(c).intersect(clip), target));
     }
 
-    // 文字和行号之间的分隔线。
+    // 文字和行号之间的分隔线；开启追溯栏时同时勾勒追溯栏边缘，使分栏边界清晰。
     let rule_x = if side == 0 {
         text.right()
     } else {
@@ -668,6 +668,17 @@ fn draw_side_pane(
     };
     let rule = p.separator.alpha(p.separator.a * 0.7);
     frame.rect(Rect::new(rule_x, body.y, 1.0, body.h), rule);
+    if blamed {
+        let blame_edge = if side == 0 {
+            blame_col.x
+        } else {
+            blame_col.right()
+        };
+        frame.rect(
+            Rect::new(blame_edge, body.y, 1.0, body.h),
+            p.separator.alpha(p.separator.a * 0.5),
+        );
+    }
 
     // 横向滚动条：内容超出文字区宽度时在底部绘制细滑块，与编辑区一致。
     let thumb = (max_x > 0.0)

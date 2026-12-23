@@ -1126,8 +1126,8 @@ impl App {
                 });
         }
 
-        if self.merge_panes_placed() {
-            if let Some(found) = DIFF_HSCROLL
+        if self.merge_panes_placed()
+            && let Some(found) = DIFF_HSCROLL
                 .iter()
                 .enumerate()
                 .find_map(|(side, &(_, bar))| {
@@ -1136,9 +1136,8 @@ impl App {
                     (track.contains(x, y) && y >= track.bottom() - SCROLLBAR_HIT)
                         .then(|| (bar, grab(x, thumb.x, thumb.w)))
                 })
-            {
-                return Some(found);
-            }
+        {
+            return Some(found);
         }
 
         let track = self.text_hscroll_track();
