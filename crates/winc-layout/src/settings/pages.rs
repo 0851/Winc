@@ -35,7 +35,7 @@ pub enum SettingsPage {
     LanguageServices,
     /// 插件：已安装的插件及其权限。
     Plugins,
-    /// Git：Git 模块的选项，以及生成提交信息所用的模型服务；模块关闭时不列出。
+    /// Git：Git 模块的选项，以及生成提交信息所用的模型服务，模块关闭时不列出。
     Git,
     /// 终端：默认 shell、面板位置、字体、字号、字重和终端行为。
     Terminal,
@@ -481,7 +481,7 @@ impl SettingsPage {
                         ],
                     ),
                 ];
-                // 放在常用设置之后，避免已信任仓库较多时把「更改 / 差异 / 远程」等常用设置挤到下方。
+                // 放在常用设置之后，避免已信任仓库较多时把「更改」「差异」「远程」挤到下方。
                 if !listed.git_trusted_repos.is_empty() {
                     let mut rows: Vec<Setting> = (0..listed.git_trusted_repos.len())
                         .map(S::GitTrustedRepo)

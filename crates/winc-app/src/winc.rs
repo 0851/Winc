@@ -1427,8 +1427,7 @@ impl ApplicationHandler<Envelope> for Winc {
             UserEvent::PluginsLoaded(started, catalog) => self.apply_plugins(started, catalog),
             UserEvent::RefreshPlugins => self.refresh_plugin_watch(),
             UserEvent::ThemesLoaded(started, loaded) => {
-                let (themes, problems) = *loaded;
-                self.apply_theme_reload(started, themes, problems);
+                self.apply_theme_reload(started, loaded.0, loaded.1);
             }
             // 连接由各窗口共用，每个窗口都处理。
             UserEvent::RemoteShells => {
