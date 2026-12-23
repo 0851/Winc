@@ -911,7 +911,7 @@ impl App {
             self.plugin_updates_page_opened();
             self.look_up_github_token();
         }
-        if page == SettingsPage::Ai {
+        if page == SettingsPage::Git {
             self.look_up_ai_api_key();
         }
     }

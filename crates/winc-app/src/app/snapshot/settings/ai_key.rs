@@ -1,4 +1,4 @@
-//! AI 页中的「API 密钥」：保存到系统凭据存储，兼容配置文件中的 `ai.apiKey`。
+//! Git 页中的「API 密钥」：保存到系统凭据存储，兼容配置文件中的 `ai.apiKey`。
 
 use super::*;
 use crate::app::plugins::secrets::{AppSecret, AppSecretChange, DOTS, SecretsDone};
@@ -21,7 +21,7 @@ fn saving_the_api_key_moves_it_out_of_the_config_file() {
     let row = Setting::AiApiKey;
 
     app.open_settings();
-    app.settings_show_page(SettingsPage::Ai);
+    app.settings_show_page(SettingsPage::Git);
     assert_eq!(configured(&app).as_deref(), Some("sk-legacy-0123"));
     assert_eq!(app.ai_api_key_text(), Some(format!("{DOTS}0123")));
     assert!(app.settings.changed.contains(&row));
