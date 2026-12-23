@@ -36,8 +36,8 @@ fn staging_groups_partition_index_and_worktree_changes() {
     };
     app.git.root = Some(root);
     app.git.status = Some(status.clone());
-    app.settings_toggle(Setting::GitStagingArea);
 
+    // 默认按暂存区和工作区分组：暂存的更改与更改同时列出。
     let rows = app.commit_rows();
     assert_eq!(rows.group(Staged), [0, 2]);
     assert_eq!(rows.group(Changes), [1, 2, 3]);

@@ -7,6 +7,8 @@ fn committing_a_checked_file_saves_its_unsaved_edits_first() {
     let Some((mut app, root)) = git_app("git-commit-dirty", false) else {
         return;
     };
+    // 勾选式：关闭默认的暂存区布局。
+    app.settings_toggle(Setting::GitStagingArea);
     app.open_path(&root.join("src/main.rs"));
     app.run(winc_editor::Command::Insert("// 还没保存\n".into()));
     assert!(app.editor.active().unwrap().is_dirty());
@@ -36,6 +38,8 @@ fn commit_only_the_checked_lines() {
     if git_unusable(&app) {
         return;
     }
+    // 勾选式：关闭默认的暂存区布局。
+    app.settings_toggle(Setting::GitStagingArea);
     let root = app.git.root.clone().unwrap();
     let file = root.join("src/main.rs");
     let disk = std::fs::read_to_string(&file).unwrap();

@@ -226,10 +226,10 @@ fn push_other_level<'a>(
 }
 
 impl App {
-    /// 「显示全部仓库」是否开着：没有选过时勾选式开着，暂存区视图关着。
+    /// 「显示全部仓库」是否开着：默认开着（暂存区视图下也一样），打开的目录中有多个仓库时
+    /// 都列出来；可以在「⋯」→「显示全部仓库」关掉。
     pub(crate) fn commit_all_repositories(&self) -> bool {
-        let chosen = self.state.commit_all_repositories;
-        chosen.unwrap_or(!self.git.commit.staging())
+        self.state.commit_all_repositories.unwrap_or(true)
     }
 
     /// 是否在当前仓库的更改之后列出其他仓库：开着「显示全部仓库」，打开的目录中有多个仓库。
@@ -285,9 +285,10 @@ impl App {
         (self.git.status.as_ref()).is_some_and(|status| !status.entries.is_empty())
     }
 
-    /// 「没有更改的仓库」一组是否展开：没有选过时，只在所有仓库都没有更改时展开。
-    pub(crate) fn quiet_repositories_open(&self, any_changed: bool) -> bool {
-        self.git.commit.quiet_open.unwrap_or(!any_changed)
+    /// 「没有更改的仓库」一组是否展开：没选过时展开（即使其他仓库有更改），直接看到有哪几个
+    /// 仓库；点标题收起后保持收起。
+    pub(crate) fn quiet_repositories_open(&self) -> bool {
+        self.git.commit.quiet_open.unwrap_or(true)
     }
 
     /// 排出 [`App::commit_other_rows`] 的各行：先是有更改的仓库，之后是没有更改的仓库一组。
@@ -364,19 +365,17 @@ impl App {
         if !listed {
             rows.insert(0, OtherRow::Current);
         }
-        let others = rows.iter().any(|r| matches!(r, OtherRow::Repository(_)));
-        let any_changed = others || self.current_changed();
         if !quiet.is_empty() {
             rows.push(OtherRow::QuietGroup);
-            if self.quiet_repositories_open(any_changed) {
+            if self.quiet_repositories_open() {
                 rows.extend(quiet);
             }
         }
         rows
     }
 
-    /// 返回没有更改的仓库数，以及是否另有仓库有更改。
-    pub(crate) fn quiet_repositories(&self) -> (usize, bool) {
+    /// 返回没有更改的仓库数（个）。
+    pub(crate) fn quiet_repositories(&self) -> usize {
         let root = self.git.root.as_deref();
         let summaries = (self.git.summaries.lock()).unwrap_or_else(PoisonError::into_inner);
         let changed = |repo: &PathBuf| match Some(repo.as_path()) == root {
@@ -384,7 +383,7 @@ impl App {
             false => summaries.get(repo).is_some_and(|s| !s.entries.is_empty()),
         };
         let changed = self.git.repositories.iter().filter(|r| changed(r)).count();
-        (self.git.repositories.len() - changed, changed > 0)
+        self.git.repositories.len() - changed
     }
 
     /// 其他仓库中是否有仓库有更改。

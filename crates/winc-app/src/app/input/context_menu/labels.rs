@@ -341,6 +341,7 @@ impl App {
             | MenuCommand::GitPullRebase
             | MenuCommand::GitPullMerge
             | MenuCommand::GitContinue
+            | MenuCommand::GitSkip
             | MenuCommand::GitAbort => {
                 // 文件树和提交视图多仓库标题行上的同步菜单可能作用于子仓，不套用当前主仓的分支副标题。
                 if matches!(

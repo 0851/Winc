@@ -31,6 +31,8 @@ fn checked_files_of_other_repositories_are_committed_alongside() {
     let Some((mut app, a, b)) = two_repositories("git-commit-other-repositories", false) else {
         return;
     };
+    // 勾选式：关闭默认的暂存区布局。
+    app.settings_toggle(Setting::GitStagingArea);
     app.run_action(Action::ShowCommit);
     paint(&mut app);
     assert_eq!(app.other_group_state(1, None), None);

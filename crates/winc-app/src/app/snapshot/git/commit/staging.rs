@@ -219,7 +219,7 @@ fn rolling_back_changes_keeps_what_is_staged() {
     let Some((mut app, root)) = git_app("git-staging-group-rollback", false) else {
         return;
     };
-    app.settings_toggle(Setting::GitStagingArea);
+    // 默认即为暂存区视图（暂存的更改、更改两组）。
     app.trash = |path| std::fs::remove_file(path);
     let main = root.join("src/main.rs");
     let added = root.join("src/added.rs");

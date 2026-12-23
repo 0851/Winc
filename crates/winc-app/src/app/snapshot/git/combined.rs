@@ -236,6 +236,22 @@ fn image_diffs_compare_head_index_and_worktree() {
         assert!(diff.editable_path(0).is_none() && diff.editable_path(1).is_none());
     }
 
+    // 默认的暂存区布局：同一文件分成「暂存的更改」（HEAD 与暂存区）和「更改」（暂存区与工作区）
+    // 两段，各比较自己的两份内容。
+    assert!(app.run_action(Action::GitShowAllChanges));
+    let section = |kind| {
+        app.combined_tab()
+            .unwrap()
+            .sections
+            .iter()
+            .position(|s| s.path.ends_with("image.png") && s.kind == kind)
+            .expect("图片应出现在这一组")
+    };
+    assert_eq!(widths(view(&app, section(DiffKind::Staged))), [32, 48]);
+    assert_eq!(widths(view(&app, section(DiffKind::Unstaged))), [48, 64]);
+
+    // 勾选式：关闭默认的暂存区布局，合并视图按整份文件比较 HEAD 与工作区。
+    app.settings_toggle(Setting::GitStagingArea);
     assert!(app.run_action(Action::GitShowAllChanges));
     let i = section_of(&app, "image.png");
     assert_eq!(widths(view(&app, i)), [32, 64]);

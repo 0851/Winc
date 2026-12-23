@@ -446,10 +446,10 @@ fn draw_quiet_group(
     let p = &*app.palette;
     let target = CommitTarget::QuietRepositories;
     shade_hovered(app, frame, (list, band), target);
-    let (count, any_changed) = app.quiet_repositories();
+    let count = app.quiet_repositories();
     let cy = band.y + COMMIT_ROW / 2.0;
     let arrow = band.x + ARROW;
-    let open = app.quiet_repositories_open(any_changed);
+    let open = app.quiet_repositories_open();
     let turn = app.other_fold_turn(OtherRow::QuietGroup, open) * std::f32::consts::FRAC_PI_2;
     icons::chevron_turned(frame, (arrow, cy), 6.0, turn, p.text_dim, list);
     let title = t!("git-commit-group-quiet");

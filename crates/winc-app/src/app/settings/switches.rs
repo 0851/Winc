@@ -108,7 +108,7 @@ impl App {
                 self.config.git_generate_commit_message == Some(true)
             }
             Setting::GitTree => self.git_commit_tree_on(),
-            Setting::GitStagingArea => self.config.git_staging_area == Some(true),
+            Setting::GitStagingArea => self.config.git_staging_area != Some(false),
             Setting::GitConfirmCommitAll => self.config.git_confirm_commit_all != Some(false),
             Setting::GitCombinedDiff => self.config.git_combined_diff == Some(true),
             Setting::TerminalModule => self.terminal_enabled(),

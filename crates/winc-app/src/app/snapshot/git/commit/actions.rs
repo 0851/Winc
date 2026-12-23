@@ -24,6 +24,8 @@ fn discarding_the_checked_changes_keeps_the_unchecked_ones() {
     let Some((mut app, root)) = open_git_app(&dir, false) else {
         return;
     };
+    // 勾选式：关闭默认的暂存区布局。
+    app.settings_toggle(Setting::GitStagingArea);
     let file = root.join("src/main.rs");
     app.git_preview_changes(&file);
     paint(&mut app);

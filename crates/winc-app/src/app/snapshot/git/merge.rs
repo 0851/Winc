@@ -50,6 +50,49 @@ fn build_conflicted_repo(dir: &Path) -> bool {
 }
 
 #[test]
+fn cherry_pick_conflict_menu_explains_skipping_the_commit() {
+    use crate::app::input::context_menu::{MenuCommand, MenuEntry};
+    use winc_editor::git::Operation;
+
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path();
+    std::fs::create_dir(repo.join("src")).unwrap();
+    if !conflicted_repo(repo) {
+        return;
+    }
+    git_in(repo, &["merge", "--abort"]);
+    let cherry_pick = Command::new(git_program())
+        .arg("-C")
+        .arg(repo)
+        .args(["cherry-pick", "other"])
+        .output()
+        .unwrap();
+    assert!(!cherry_pick.status.success(), "cherry-pick should conflict");
+
+    let mut app = app_with(&repo.join("src/main.rs"), false);
+    app.settings_toggle(Setting::GitModule);
+    app.run_action(Action::ShowCommit);
+    paint(&mut app);
+    assert_eq!(
+        app.git.status.as_ref().unwrap().operation,
+        Some(Operation::CherryPick)
+    );
+
+    app.press_commit(CommitTarget::More);
+    let menu = app.overlays.context_menu.as_ref().unwrap();
+    assert!(
+        menu.entries
+            .contains(&MenuEntry::Item(MenuCommand::GitSkip, true))
+    );
+    let label = app.menu_label(MenuCommand::GitSkip);
+    assert_eq!(label.title, winc_i18n::t!("menu-git-skip"));
+    assert_eq!(
+        label.subtitle.as_deref(),
+        Some(winc_i18n::t!("menu-git-skip-desc"))
+    );
+}
+
+#[test]
 fn files_with_conflict_markers_are_not_committed() {
     let dir = search_folder("git-merge-guard");
     if !conflicted_repo(&dir) {

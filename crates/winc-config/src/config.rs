@@ -499,8 +499,8 @@ pub struct Config {
     pub git_forges: BTreeMap<String, String>,
     /// 提交视图的更改列表是否按目录树显示，默认为否（平铺显示）。
     pub git_commit_tree: Option<bool>,
-    /// 提交视图是否使用暂存区视图（按暂存区分组，提交暂存区的内容），默认为否，用勾选决定提交的
-    /// 内容。
+    /// 提交视图是否使用暂存区布局，默认开启；按暂存和未暂存分组，提交已暂存的内容。
+    /// 关闭时用勾选框选择提交的内容。
     pub git_staging_area: Option<bool>,
     /// 暂存区视图中没有暂存任何内容时，提交前是否询问暂存全部更改，默认为是。
     pub git_confirm_commit_all: Option<bool>,
