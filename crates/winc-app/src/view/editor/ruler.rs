@@ -335,7 +335,9 @@ impl Occurrences {
     ) -> Option<Occurrences> {
         let len = text.len_chars();
         let (from, to) = (from.min(len), to.min(len));
-        if from >= to || to - from > OCCURRENCE_MAX || text.char_to_line(from) != text.char_to_line(to)
+        if from >= to
+            || to - from > OCCURRENCE_MAX
+            || text.char_to_line(from) != text.char_to_line(to)
         {
             return None;
         }

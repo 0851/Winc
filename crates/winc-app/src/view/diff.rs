@@ -532,7 +532,10 @@ fn draw_body(
             .and_then(super::editor::Occurrences::of)
             .map(|occ| (edit_side, occ))
     } else if let Some(read) = view.read_selection.filter(|s| s.range.0 != s.range.1) {
-        let (a, b) = (read.range.0.min(read.range.1), read.range.0.max(read.range.1));
+        let (a, b) = (
+            read.range.0.min(read.range.1),
+            read.range.0.max(read.range.1),
+        );
         super::editor::Occurrences::from_rope_selection(&view.side(read.side).text, a, b)
             .map(|occ| (read.side, occ))
     } else {
