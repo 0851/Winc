@@ -1,5 +1,6 @@
-//! 搜索结果以树形显示：文件按所在目录排成树（同文件视图，只有一个子目录的几级合成一行），目录
-//! 可以折叠；以及列表、树形两种显示方式的切换。
+//! 搜索结果按目录排成树：文件按所在目录排成树（同文件视图，只有一个子目录的几级合成一行），目录
+//! 可以折叠；以及列表、树形两种显示方式的切换。多目录项目在两种显示方式下都先按项目目录分组，
+//! 根目录和各个附加目录各占最上面一行（名字与文件树一致）。
 //!
 //! 树按结果的版本排一次，记下全部展开时的顺序；折叠只是生成结果行时跳过收起的目录和文件，目录的
 //! 下标因此不随折叠变化，折叠的动画可以沿用旧的结果行。
@@ -15,7 +16,7 @@ use crate::app::git::log::LogFileRow;
 /// 结果的显示方式（见 [`GlobalSearch::layout`]）。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct ResultLayout {
-    /// 按目录排成树；`false` 时每个文件一行，后面淡色写所在目录。
+    /// 按目录排成树；`false` 时每个文件一行，后面淡色写所在目录（多目录项目仍按项目目录分组）。
     pub tree: bool,
     /// 树里只有一个子目录的几级合成一行（同文件视图的设置）。
     pub compact: bool,
@@ -37,7 +38,7 @@ pub(crate) struct ResultTree {
 pub(crate) struct ResultDir {
     /// 绝对路径：折叠和选中都按它记，结果陆续送达、重新排树以后仍然认得。
     pub(crate) path: PathBuf,
-    /// 显示的名字：合成一行的几级用路径分隔符连起来。
+    /// 显示的名字：多目录分组的项目目录名，或树里合成一行的几级用路径分隔符连起来。
     pub(crate) label: String,
     /// 缩进的层数。
     pub(crate) depth: usize,
@@ -57,65 +58,176 @@ enum TreeItem {
 }
 
 impl ResultTree {
-    /// 把结果 `results` 按相对路径排成树。
-    fn new(results: &[FileResult], compact: bool) -> ResultTree {
+    /// 把结果 `results` 排成树；多目录项目（`folders` 超过一个）先按项目目录分组，目录下再按
+    /// 相对该目录的路径排。
+    fn new(
+        results: &[FileResult],
+        layout: ResultLayout,
+        folders: &[(PathBuf, String)],
+    ) -> ResultTree {
+        if folders.len() > 1 {
+            return ResultTree::grouped(results, layout, folders);
+        }
         let items = (results.iter().enumerate())
             .map(|(f, file)| (f, Path::new(file.relative.as_str())))
             .collect();
-        let rows = crate::app::git::log::path_tree_rows(items, compact, &HashSet::new());
+        let rows = crate::app::git::log::path_tree_rows(items, layout.compact, &HashSet::new());
         let mut tree = ResultTree {
             depths: vec![0; results.len()],
             ..ResultTree::default()
         };
-        // 正在排的各级目录（`dirs` 的下标）：遇到更浅的一行时，比它深的目录都排完了。
-        let mut open: Vec<usize> = Vec::new();
-        for row in rows {
-            let depth = match &row {
-                LogFileRow::Dir { depth, .. } | LogFileRow::File { depth, .. } => *depth,
-            };
-            for d in open.drain(depth.min(open.len())..) {
+        let mut open = Vec::new();
+        tree.push_rows(results, rows, 0, None, &mut open);
+        for d in open {
+            tree.dirs[d].end = tree.order.len();
+        }
+        tree
+    }
+
+    /// 多目录项目：根目录和各个附加目录各占最上面一行（显示名与文件树一致），其下的文件按在该
+    /// 目录内的路径排：树形时排成各级目录，列表时直接列在目录行下面。
+    fn grouped(
+        results: &[FileResult],
+        layout: ResultLayout,
+        folders: &[(PathBuf, String)],
+    ) -> ResultTree {
+        let mut tree = ResultTree {
+            depths: vec![0; results.len()],
+            ..ResultTree::default()
+        };
+        let mut grouped = vec![false; results.len()];
+        for (folder, label) in folders {
+            let items: Vec<(usize, PathBuf)> = (results.iter().enumerate())
+                .filter_map(|(f, file)| {
+                    let rest = file.path.strip_prefix(folder).ok()?;
+                    (!rest.as_os_str().is_empty()).then(|| (f, rest.to_path_buf()))
+                })
+                .collect();
+            if items.is_empty() {
+                continue;
+            }
+            for &(f, _) in &items {
+                grouped[f] = true;
+            }
+            let d = tree.dirs.len();
+            tree.dirs.push(ResultDir {
+                path: folder.clone(),
+                label: label.clone(),
+                depth: 0,
+                files: Vec::new(),
+                matches: 0,
+                end: 0,
+            });
+            tree.order.push(TreeItem::Dir(d));
+            if layout.tree {
+                let rows = crate::app::git::log::path_tree_rows(
+                    items.iter().map(|(f, p)| (*f, p.as_path())).collect(),
+                    layout.compact,
+                    &HashSet::new(),
+                );
+                let mut open = vec![d];
+                tree.push_rows(results, rows, 1, Some(folder), &mut open);
+                for d in open {
+                    tree.dirs[d].end = tree.order.len();
+                }
+            } else {
+                for &(f, _) in &items {
+                    let dir = &mut tree.dirs[d];
+                    dir.files.push(f);
+                    dir.matches += results[f].matches.len();
+                    tree.depths[f] = 1;
+                    tree.order.push(TreeItem::File(f));
+                }
                 tree.dirs[d].end = tree.order.len();
             }
+        }
+        // 不在任何项目目录里的结果（例如未命名文档、工作区外打开的文件）排在最后，不归组。
+        let leftovers: Vec<(usize, &Path)> = (results.iter().enumerate())
+            .filter(|(f, _)| !grouped[*f])
+            .map(|(f, file)| (f, Path::new(file.relative.as_str())))
+            .collect();
+        if !leftovers.is_empty() {
+            if layout.tree {
+                let rows = crate::app::git::log::path_tree_rows(
+                    leftovers,
+                    layout.compact,
+                    &HashSet::new(),
+                );
+                let mut open = Vec::new();
+                tree.push_rows(results, rows, 0, None, &mut open);
+                for d in open {
+                    tree.dirs[d].end = tree.order.len();
+                }
+            } else {
+                for (f, _) in leftovers {
+                    tree.depths[f] = 0;
+                    tree.order.push(TreeItem::File(f));
+                }
+            }
+        }
+        tree
+    }
+
+    /// 按 `path_tree_rows` 排出的 `rows` 填进树：`base_depth` 是这些行的起始层数，`root` 是它们
+    /// 相对的目录的绝对路径（`None` 时目录的绝对路径按文件路径推算）。`open` 是已在排的上级目录，
+    /// 返回时其中还留着尚未结束的目录。
+    fn push_rows(
+        &mut self,
+        results: &[FileResult],
+        rows: Vec<LogFileRow>,
+        base_depth: usize,
+        root: Option<&Path>,
+        open: &mut Vec<usize>,
+    ) {
+        for row in rows {
+            let row_depth = match &row {
+                LogFileRow::Dir { depth, .. } | LogFileRow::File { depth, .. } => *depth,
+            };
+            let depth = row_depth + base_depth;
+            for d in open.drain(depth.min(open.len())..) {
+                self.dirs[d].end = self.order.len();
+            }
             match row {
-                LogFileRow::Dir {
-                    dir, label, depth, ..
-                } => {
-                    let d = tree.dirs.len();
-                    tree.dirs.push(ResultDir {
-                        // 目录的绝对路径在排进第一个文件时按它的路径推出来（见下）。
-                        path: PathBuf::from(dir),
+                LogFileRow::Dir { dir, label, .. } => {
+                    let d = self.dirs.len();
+                    self.dirs.push(ResultDir {
+                        path: match root {
+                            Some(root) => root.join(Path::new(&dir)),
+                            None => PathBuf::from(dir),
+                        },
                         label,
                         depth,
                         files: Vec::new(),
                         matches: 0,
                         end: 0,
                     });
-                    tree.order.push(TreeItem::Dir(d));
+                    self.order.push(TreeItem::Dir(d));
                     open.push(d);
                 }
-                LogFileRow::File { index: f, depth } => {
+                LogFileRow::File { index: f, .. } => {
                     let file = &results[f];
-                    let parts = Path::new(&file.relative).components().count();
-                    for &d in &open {
-                        let dir = &mut tree.dirs[d];
-                        if dir.files.is_empty() {
-                            // 目录是文件相对路径的前几级：从文件的绝对路径往上退相差的级数。
-                            let up = parts.saturating_sub(dir.path.components().count());
-                            let at = file.path.ancestors().nth(up);
-                            dir.path = at.map_or_else(|| dir.path.clone(), Path::to_path_buf);
+                    if root.is_none() {
+                        // 目录是文件相对路径的前几级：从文件的绝对路径往上退相差的级数。
+                        let parts = Path::new(&file.relative).components().count();
+                        for &d in open.iter() {
+                            let dir = &mut self.dirs[d];
+                            if dir.files.is_empty() {
+                                let up = parts.saturating_sub(dir.path.components().count());
+                                let at = file.path.ancestors().nth(up);
+                                dir.path = at.map_or_else(|| dir.path.clone(), Path::to_path_buf);
+                            }
                         }
+                    }
+                    for &d in open.iter() {
+                        let dir = &mut self.dirs[d];
                         dir.files.push(f);
                         dir.matches += file.matches.len();
                     }
-                    tree.depths[f] = depth;
-                    tree.order.push(TreeItem::File(f));
+                    self.depths[f] = depth;
+                    self.order.push(TreeItem::File(f));
                 }
             }
         }
-        for d in open {
-            tree.dirs[d].end = tree.order.len();
-        }
-        tree
     }
 
     /// 第 `f` 个文件在树里的层数。
@@ -152,21 +264,41 @@ impl GlobalSearch {
         }
     }
 
-    /// 按现在的显示方式和结果准备好树：以列表显示时不要树。
+    /// 按现在的显示方式、目录分组和结果准备好树：以列表显示且没有多目录分组时不要树。
     pub(super) fn sync_tree(&mut self) {
-        if !self.layout.tree {
+        if !self.layout.tree && self.folders.len() < 2 {
             self.tree = None;
             return;
         }
-        self.tree = Some(ResultTree::new(&self.engine.results, self.layout.compact));
+        self.tree = Some(ResultTree::new(
+            &self.engine.results,
+            self.layout,
+            &self.folders,
+        ));
     }
 
-    /// 第 `d` 个目录（以树形显示时）。
+    /// 第 `f` 个结果所属的项目目录序号（多目录分组时）；没有分组或结果不在项目目录中时返回
+    /// `None`。第一个目录是根目录，其后是附加目录。
+    pub(crate) fn result_folder(&self, f: usize) -> Option<usize> {
+        let file = self.engine.results.get(f)?;
+        (self.folders.iter()).position(|(folder, _)| file.path.starts_with(folder))
+    }
+
+    /// 第 `d` 个目录行是否是项目目录分组（多目录项目最上面的一行）：列表显示时也保留。
+    pub(crate) fn is_folder_group(&self, d: usize) -> bool {
+        self.folders.len() > 1
+            && self
+                .dir(d)
+                .is_some_and(|dir| (self.folders.iter()).any(|(folder, _)| folder == &dir.path))
+    }
+
+    /// 第 `d` 个目录（以树形显示时；多目录分组的项目目录在列表显示时也有）。
     pub(crate) fn dir(&self, d: usize) -> Option<&ResultDir> {
         self.tree.as_ref()?.dirs.get(d)
     }
 
-    /// 结果行 `row` 缩进的层数：列表里文件为 0；匹配比所在的文件深一层。
+    /// 结果行 `row` 缩进的层数：列表里单目录的文件为 0，多目录分组时分组内的文件在项目目录
+    /// 行下、深一层；匹配比所在的文件深一层。
     pub(crate) fn row_depth(&self, row: ResultRow) -> usize {
         let file = |f| self.tree.as_ref().map_or(0, |t| t.depth(f));
         match row {
@@ -203,7 +335,7 @@ impl GlobalSearch {
             .find(|&i| self.row_depth(self.rows[i]) < depth)
     }
 
-    /// 以树形显示时第 `d` 个目录里的各级目录和文件的路径（不含它自己）：按住 ⌥ 一起折叠、展开。
+    /// 第 `d` 个目录里的各级目录和文件的路径（不含它自己）：按住 ⌥ 一起折叠、展开。
     fn inner_paths(&self, d: usize) -> Vec<PathBuf> {
         let Some(tree) = &self.tree else {
             return Vec::new();
@@ -236,10 +368,26 @@ impl App {
         }
     }
 
-    /// 绘制前让结果行跟上结果、显示方式和设置的变化。
+    /// 绘制前让结果行跟上结果、显示方式、设置和项目目录分组的变化。
     pub(crate) fn sync_result_rows(&mut self) {
+        self.sync_result_folders();
         self.panels.global.layout = self.result_layout();
         self.panels.global.sync_rows();
+    }
+
+    /// 让结果的分组跟上工作区的项目目录：只有根目录时为空；有多目录时根目录在前、附加目录
+    /// 在后，显示名与文件树最上一层一致。
+    pub(super) fn sync_result_folders(&mut self) {
+        let folders = self
+            .editor
+            .workspace
+            .as_ref()
+            .map_or_else(Vec::new, |ws| ws.folder_titles());
+        let g = &mut self.panels.global;
+        if g.folders != folders {
+            g.folders = folders;
+            g.folders_version += 1;
+        }
     }
 
     /// 在树形和列表之间切换结果（标题行的按钮），记进状态文件；选中的行仍然选中、露出来。
@@ -248,10 +396,11 @@ impl App {
         self.update_state(move |state| state.search_tree = tree);
         let g = &mut self.panels.global;
         g.overflow = None;
-        // 目录是树形时才有的：切到列表以后选中它所在的第一个文件。
+        // 目录是树形时才有的：切到列表以后选中它所在的第一个文件（项目目录分组行在列表里也有）。
         if !tree
             && let Some(row) = g.selected_row().map(|i| g.rows()[i])
             && let ResultRow::Dir(d) = row
+            && !g.is_folder_group(d)
         {
             let first = g.dir(d).and_then(|d| d.files.first().copied());
             g.selected = first.map(|f| (g.engine.results[f].path.clone(), None));
@@ -310,7 +459,8 @@ impl App {
         self.clamp_results_scroll();
     }
 
-    /// 标题行的「全部折叠」：所有文件（以树形显示时还有目录）一起折叠，都已折叠时全部展开。
+    /// 标题行的「全部折叠」：所有文件和目录行（以树形显示时的目录，或多目录分组的项目目录）
+    /// 一起折叠，都已折叠时全部展开。
     ///
     /// 折叠时选中的行改为它最上一级的那一行：其余的都折进去了，看不见。
     pub(in crate::app) fn toggle_all_results(&mut self) {

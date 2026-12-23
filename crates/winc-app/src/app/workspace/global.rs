@@ -37,7 +37,8 @@ pub const SEARCH_DELAY: Duration = Duration::from_millis(300);
 /// 用方向键浏览结果时打开匹配的防抖间隔。
 pub const BROWSE_DELAY: Duration = Duration::from_millis(75);
 
-/// 结果列表中的一行：目录（以树形显示时），文件，或文件中的一处匹配。
+/// 结果列表中的一行：目录（以树形显示时；多目录分组的项目目录在列表显示时也有），文件，或
+/// 文件中的一处匹配。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ResultRow {
     /// 目录行，参数为目录在树中的序号（见 [`ResultTree::dirs`]）。
@@ -107,7 +108,12 @@ pub struct GlobalSearch {
     pub collapsed: HashSet<PathBuf>,
     /// 结果的显示方式：列表或树形，每帧绘制前按状态文件和设置更新（`App::sync_result_rows`）。
     pub(crate) layout: ResultLayout,
-    /// 以树形显示时结果排成的树；以列表显示时为 `None`。
+    /// 多目录项目的目录分组（根目录在前，其后是附加目录）：按目录分类显示结果；没有附加目录时
+    /// 为空。
+    pub(crate) folders: Vec<(PathBuf, String)>,
+    /// 目录分组每次变化时加 1，用来判断是否需要重新排结果行。
+    folders_version: u64,
+    /// 结果排成的树；以列表显示且不是多目录分组时为 `None`。
     pub(crate) tree: Option<ResultTree>,
     /// 结果列表的纵向滚动位置（逻辑像素）。
     pub scroll: f32,
@@ -125,8 +131,8 @@ pub struct GlobalSearch {
     row_replacing: Vec<RowReplace>,
     /// 展开后的结果行；结果、显示方式或折叠状态变化时重新生成。
     rows: Vec<ResultRow>,
-    /// 生成 `rows` 时结果的版本号和显示方式。
-    rows_key: Option<(u64, ResultLayout)>,
+    /// 生成 `rows` 时结果的版本号、显示方式和目录分组版本。
+    rows_key: Option<(u64, ResultLayout, u64)>,
     /// 替换预览用的正则，按搜索条件和替换文字缓存。
     preview: Option<(Query, String, ReplacePreview)>,
     /// 鼠标停着的文件行名字放不下时，这一行写全名（每帧绘制前计算）。
@@ -181,6 +187,8 @@ impl Default for GlobalSearch {
             motion: None,
             collapsed: HashSet::new(),
             layout: ResultLayout::default(),
+            folders: Vec::new(),
+            folders_version: 0,
             tree: None,
             scroll: 0.0,
             selected: None,
@@ -261,9 +269,10 @@ impl GlobalSearch {
         &self.rows
     }
 
-    /// 结果（后台新增文件、替换、移除）或显示方式变化时重新生成结果行。
+    /// 结果（后台新增文件、替换、移除）、显示方式或目录分组变化时重新生成结果行。
     pub fn sync_rows(&mut self) {
-        if self.rows_key != Some((self.engine.version(), self.layout)) {
+        let key = (self.engine.version(), self.layout, self.folders_version);
+        if self.rows_key != Some(key) {
             self.rebuild_rows();
         }
     }
@@ -289,8 +298,8 @@ impl GlobalSearch {
     /// 进行中的折叠动画按旧的结果行绘制，因此重新生成结果行时同时取消该动画。
     pub fn rebuild_rows(&mut self) {
         self.motion = None;
-        let key = (self.engine.version(), self.layout);
-        // 树只在结果或显示方式变了时重排：折叠时目录的序号不变，动画沿用旧的结果行。
+        let key = (self.engine.version(), self.layout, self.folders_version);
+        // 树只在结果、显示方式或目录分组变了时重排：折叠时目录的序号不变，动画沿用旧的结果行。
         if self.rows_key != Some(key) {
             self.sync_tree();
         }
@@ -343,13 +352,13 @@ impl GlobalSearch {
         });
     }
 
-    /// 能折叠的各行的路径：文件，以树形显示时还有目录。
+    /// 能折叠的各行的路径：文件，以及目录（以树形显示时的目录，或多目录分组的项目目录）。
     fn foldable_paths(&self) -> impl Iterator<Item = &PathBuf> {
         let dirs = self.tree.as_ref().map_or(&[][..], |t| &t.dirs[..]);
         (self.engine.results.iter().map(|f| &f.path)).chain(dirs.iter().map(|d| &d.path))
     }
 
-    /// 是否所有文件（以树形显示时还有目录）都已折叠；没有结果时为 `false`。
+    /// 是否所有能折叠的行（文件，以及树里或多目录分组里的目录）都已折叠；没有结果时为 `false`。
     pub fn all_collapsed(&self) -> bool {
         !self.engine.results.is_empty() && self.foldable_paths().all(|p| self.collapsed.contains(p))
     }
@@ -560,6 +569,7 @@ impl App {
     /// 按输入框中的条件从头搜索整个目录，或只搜打开的文件（见 [`Self::searches_open_only`]）。
     pub(in crate::app) fn run_global_search(&mut self) {
         self.panels.global.due = None;
+        self.sync_result_folders();
 
         let root = self.editor.root().map(Path::to_path_buf);
         let query = self.panels.global.current_query();

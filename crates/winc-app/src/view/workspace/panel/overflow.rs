@@ -18,16 +18,15 @@ pub(super) struct FileText<'a> {
 
 /// 返回第 `f` 个文件的结果行显示的文字；以树形显示时目录在上面几行，不再写。
 pub(super) fn file_text(app: &App, f: usize) -> Option<FileText<'_>> {
-    let file = app.panels.global.engine.results.get(f)?;
-    let (dir, name) = file
-        .relative
-        .rsplit_once('/')
-        .unwrap_or(("", file.relative.as_str()));
-    let dir = if app.panels.global.tree.is_some() {
-        ""
-    } else {
-        dir
+    let g = &app.panels.global;
+    let file = g.engine.results.get(f)?;
+    // 多目录分组时，附加目录中的文件只写在该目录内的路径：目录行已经写着目录名，不再重复前缀。
+    let relative = match g.result_folder(f) {
+        Some(folder) if folder > 0 => file.relative.split_once('/').map_or("", |(_, inner)| inner),
+        _ => file.relative.as_str(),
     };
+    let (dir, name) = relative.rsplit_once('/').unwrap_or(("", relative));
+    let dir = if g.layout.tree { "" } else { dir };
     let (note, color) = if file.lossy {
         (t!("workspace-search-not-utf8"), app.palette.error)
     } else {

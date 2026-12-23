@@ -504,7 +504,7 @@ fn draw_summary(app: &App, frame: &mut Frame<'_>, parts: &PanelParts) {
 }
 
 /// 绘制结果列表：每个文件一行（箭头、图标、文件名、所在目录、匹配数），其下每处匹配一行；以树形
-/// 显示时文件排在各级目录下面，不写所在目录。
+/// 显示时文件排在各级目录下面，不写所在目录。多目录项目最上面按项目目录分组，两种显示方式都如此。
 fn draw_results(app: &mut App, frame: &mut Frame<'_>, parts: &PanelParts) {
     let area = parts.results;
     app.hits.search_open_folder = None;
@@ -661,7 +661,8 @@ fn draw_result_row(
         (Some(o), ResultRow::File(f)) => Some(moved_back(o.actions, actions_lag(app, frame, f))),
         _ => None,
     };
-    // 以树形显示时按所在的层缩进：箭头、图标和文字一起右移，右端的计数、按钮不动。
+    // 有树时按所在的层缩进（以树形显示，或多目录分组的列表显示）：箭头、图标和文字一起右移，
+    // 右端的计数、按钮不动。
     tree::draw_guides(app, frame, kind, row, area);
     let shift = tree::shift(app, kind);
     let content = Rect::new(row.x + shift, row.y, row.w - shift, row.h);

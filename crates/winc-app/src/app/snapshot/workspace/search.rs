@@ -96,6 +96,203 @@ fn search_results_editor_jumps_back_and_drops_links_after_edit() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// 多目录项目：搜索结果按项目目录分组显示（根目录在前、附加目录在后），组内的文件按在该目录
+/// 内的路径排列；列表和树形都分组，折叠目录行收起整组。
+#[test]
+fn global_search_groups_results_by_project_folder() {
+    let root = search_folder("global-folders-root");
+    let extra = search_folder("global-folders-extra");
+    std::fs::create_dir_all(extra.join("docs")).unwrap();
+    std::fs::write(extra.join("docs/guide.md"), "config guide config\n").unwrap();
+    let root_name = root.file_name().unwrap().to_string_lossy().into_owned();
+    let extra_name = extra.file_name().unwrap().to_string_lossy().into_owned();
+
+    let mut app = app_with(&root, false);
+    paint(&mut app);
+    app.add_folder(&extra);
+    app.open_global_search(false);
+    app.panels.global.query.set_text("config");
+    app.run_global_search();
+    finish_search(&mut app);
+
+    let folder_rows = |app: &App| -> Vec<(usize, String, bool)> {
+        let g = &app.panels.global;
+        g.rows()
+            .iter()
+            .enumerate()
+            .filter_map(|(i, &row)| match row {
+                ResultRow::Dir(d) => Some((i, g.dir(d)?.label.clone(), g.dir(d)?.depth == 0)),
+                _ => None,
+            })
+            .collect()
+    };
+    let files = |app: &App| -> Vec<(usize, PathBuf)> {
+        let g = &app.panels.global;
+        g.rows()
+            .iter()
+            .enumerate()
+            .filter_map(|(i, &row)| match row {
+                ResultRow::File(f) => Some((i, g.engine.results[f].path.clone())),
+                _ => None,
+            })
+            .collect()
+    };
+
+    // 列表显示时最上面的两组是根目录和附加目录，按工作区目录顺序排列。
+    let groups = folder_rows(&app);
+    assert_eq!(
+        groups
+            .iter()
+            .map(|(_, label, _)| label.as_str())
+            .collect::<Vec<_>>(),
+        [root_name.as_str(), extra_name.as_str()]
+    );
+    assert_eq!(groups[0].0, 0);
+    let extra_row = groups[1].0;
+
+    // 每个文件行都在自己目录的分组下面：根目录的文件排在附加目录行之前，附加目录的在后。
+    let shown = files(&app);
+    assert!(!shown.is_empty());
+    assert!(shown.iter().any(|(_, p)| p.starts_with(&root)));
+    assert!(shown.iter().any(|(_, p)| p.starts_with(&extra)));
+    assert!(shown.iter().all(|&(i, ref p)| {
+        (i < extra_row && p.starts_with(&root)) || (i > extra_row && p.starts_with(&extra))
+    }));
+    // 目录行右端的计数是其中的匹配总数。
+    let result_matches = |app: &App, prefix: &Path| -> usize {
+        (app.panels.global.engine.results.iter())
+            .filter(|f| f.path.starts_with(prefix))
+            .map(|f| f.matches.len())
+            .sum()
+    };
+    assert_eq!(
+        app.panels.global.dir(0).unwrap().matches,
+        result_matches(&app, &root)
+    );
+    let extra_dir = app
+        .panels
+        .global
+        .tree
+        .as_ref()
+        .unwrap()
+        .dirs
+        .iter()
+        .position(|d| d.label == extra_name)
+        .unwrap();
+    assert_eq!(
+        app.panels.global.dir(extra_dir).unwrap().matches,
+        result_matches(&app, &extra)
+    );
+
+    // 树形显示：组内按相对该目录的路径排，附加目录的前缀不再作为组内的目录出现。
+    app.toggle_search_tree();
+    paint(&mut app);
+    let g = &app.panels.global;
+    let dirs = &g.tree.as_ref().unwrap().dirs;
+    let extra_dirs: Vec<_> = dirs.iter().filter(|d| d.label == extra_name).collect();
+    assert_eq!(extra_dirs.len(), 1);
+    assert_eq!(extra_dirs[0].depth, 0);
+    assert_eq!(extra_dirs[0].path, extra);
+    let docs = dirs
+        .iter()
+        .find(|d| d.label == "docs")
+        .expect("附加目录中的子目录");
+    assert_eq!(docs.path, extra.join("docs"));
+    assert_eq!(docs.depth, 1);
+    assert!(
+        docs.files
+            .iter()
+            .all(|&f| g.engine.results[f].path.starts_with(&extra))
+    );
+
+    // 折叠附加目录的目录行收起该组全部文件及其匹配。
+    let extra_dir = g
+        .tree
+        .as_ref()
+        .unwrap()
+        .dirs
+        .iter()
+        .position(|d| d.label == extra_name)
+        .unwrap();
+    let extra_row = g
+        .rows()
+        .iter()
+        .position(|&r| r == ResultRow::Dir(extra_dir))
+        .unwrap();
+    app.fold_result_row(extra_row, true, false);
+    let g = &app.panels.global;
+    assert!(g.rows().iter().all(|&row| {
+        match row {
+            ResultRow::File(f) | ResultRow::Match(f, _) => {
+                !g.engine.results[f].path.starts_with(&extra)
+            }
+            ResultRow::Dir(d) => g
+                .dir(d)
+                .is_some_and(|d| d.path == extra || !d.path.starts_with(&extra)),
+        }
+    }));
+    assert_eq!(g.rows()[extra_row], ResultRow::Dir(extra_dir));
+
+    let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::remove_dir_all(&extra);
+}
+
+/// 项目文件给目录配置了显示名时，全局搜索的分组标题、文件树和新建终端菜单用同一份名字；
+/// 没有配置名字的目录回退到目录名。
+#[test]
+fn global_search_groups_use_the_configured_folder_names() {
+    let main = search_folder("global-named-main");
+    let extra = search_folder("global-named-extra");
+    let plain = search_folder("global-named-plain");
+    let file = main.join("team.winc-project");
+    let text = "{\n    \"folders\": [\n        { \"path\": \".\", \"name\": \"前端\" },\n        { \"path\": \"../global-named-extra\", \"name\": \"后端\" },\n        { \"path\": \"../global-named-plain\" }\n    ]\n}\n";
+    std::fs::write(&file, text).unwrap();
+
+    let mut app = blank_app(false);
+    app.open_from_outside(&file);
+    let names: Vec<String> = app
+        .editor
+        .workspace
+        .as_ref()
+        .unwrap()
+        .rows()
+        .iter()
+        .filter(|row| row.depth == 0)
+        .map(|row| row.name.clone())
+        .collect();
+    assert_eq!(names, ["前端", "后端", "global-named-plain"]);
+
+    app.open_global_search(false);
+    app.panels.global.query.set_text("config");
+    app.run_global_search();
+    finish_search(&mut app);
+
+    let labels: Vec<String> = app
+        .panels
+        .global
+        .rows()
+        .iter()
+        .filter_map(|row| match row {
+            ResultRow::Dir(d) => app.panels.global.dir(*d).map(|dir| dir.label.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(labels, ["前端", "后端", "global-named-plain"]);
+
+    // 新建终端菜单里的项目目录用同一份显示名。
+    app.config.terminal_enabled = Some(true);
+    let folders: Vec<String> = app
+        .terminal_folder_list()
+        .into_iter()
+        .map(|folder| folder.name)
+        .collect();
+    assert_eq!(folders, ["前端", "后端", "global-named-plain"]);
+
+    let _ = std::fs::remove_dir_all(&main);
+    let _ = std::fs::remove_dir_all(&extra);
+    let _ = std::fs::remove_dir_all(&plain);
+}
+
 #[test]
 fn global_regex_replace_all_uses_the_same_groups_as_the_preview() {
     let dir = search_folder("global-regex-replace");

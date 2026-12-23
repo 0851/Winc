@@ -593,6 +593,8 @@ impl App {
         }
         self.search_dialog.open_digest = None;
         let Some(mut root) = self.editor.root().map(std::path::Path::to_path_buf) else {
+            self.search_dialog.due = None;
+            self.search_dialog.rerun = false;
             return;
         };
         let mut extra = self.extra_folders();
@@ -1397,4 +1399,21 @@ fn clamp_dialog(rect: Rect, window: Rect) -> Rect {
         (window.bottom() - 8.0 - h).max(window.y + 8.0),
     );
     Rect::new(x.round(), y.round(), w.round(), h.round())
+}
+
+#[test]
+fn project_search_clears_a_pending_rerun_if_the_workspace_has_closed() {
+    let mut app = App::for_test(
+        winc_editor::Editor::default(),
+        winc_config::Config::default(),
+    );
+    app.open_search_dialog();
+    assert!(app.editor.root().is_none());
+    app.search_dialog.query.set_text("needle");
+    app.search_dialog.scope = SearchScope::Project;
+    app.search_dialog.due = Some(Instant::now());
+    app.search_dialog.rerun = true;
+    app.run_search_dialog();
+    assert_eq!(app.search_dialog.due, None);
+    assert!(!app.search_dialog.rerun);
 }
