@@ -161,6 +161,7 @@ pub(super) const SECTIONS: &[(&str, &[Field])] = &[
     ("keyboard", KEYBOARD),
     ("format", FORMAT),
     ("files", FILES),
+    ("navigation", NAVIGATION),
     ("lsp", LSP),
     ("debug", DEBUG),
     ("plugins", super::plugins::PLUGINS),
@@ -169,6 +170,7 @@ pub(super) const SECTIONS: &[(&str, &[Field])] = &[
 pub(super) const PROJECT_SECTIONS: &[(&str, &[Field])] = &[
     ("format", FORMAT),
     ("files", FILES),
+    ("navigation", NAVIGATION),
     ("plugins", super::plugins::PROJECT_PLUGINS),
     ("lsp", PROJECT_LSP),
     ("window", WINDOW),
@@ -1223,6 +1225,89 @@ pub(super) const FILES: &[Field] = &[
         },
     },
 ];
+
+/// `navigation` 一节，用户配置和项目配置共用：路径别名、额外模块根目录与扩展名补全表。
+pub(super) const NAVIGATION: &[Field] = &[
+    Field {
+        key: "aliases",
+        hint: Hint::Object,
+        read: |config, value, name, problems| {
+            let Some(entries) = value.as_object() else {
+                problems.push(t!("config-not-object", name = name));
+                return;
+            };
+            for (alias, target) in entries {
+                let problems = &mut problems.key(alias);
+                let entry = format!("{name}.{alias}");
+                let trimmed_alias = alias.trim();
+                if trimmed_alias.is_empty() {
+                    problems.push(t!("config-empty", name = entry));
+                    continue;
+                }
+                match target.as_str().map(str::trim) {
+                    Some(text) if !text.is_empty() => {
+                        config
+                            .navigation_aliases
+                            .insert(trimmed_alias.to_owned(), text.to_owned());
+                    }
+                    Some(_) => problems.push(t!("config-empty", name = entry)),
+                    None => problems.push(t!("config-not-string", name = entry)),
+                }
+            }
+        },
+        write: |config| {
+            let aliases = &config.navigation_aliases;
+            let pairs = aliases
+                .iter()
+                .map(|(k, v)| (k.as_str(), Json::String(v.clone())));
+            (!aliases.is_empty()).then(|| Json::object(pairs))
+        },
+    },
+    Field {
+        key: "roots",
+        hint: Hint::Array,
+        read: |config, value, name, problems| {
+            read_string_list(value, name, &mut config.navigation_roots, problems);
+        },
+        write: |config| string_list_json(&config.navigation_roots),
+    },
+    Field {
+        key: "extensions",
+        hint: Hint::Array,
+        read: |config, value, name, problems| {
+            read_string_list(value, name, &mut config.navigation_extensions, problems);
+        },
+        write: |config| string_list_json(&config.navigation_extensions),
+    },
+];
+
+/// 把非空字符串数组读入 `out`（去重且保序），类型不符的项记入 `problems`。
+fn read_string_list(value: &Json, name: &str, out: &mut Vec<String>, problems: &mut Problems) {
+    let Some(items) = value.as_array() else {
+        problems.push(t!("config-not-array", name = name));
+        return;
+    };
+    for (index, item) in items.iter().enumerate() {
+        let problems = &mut problems.index(index);
+        let Some(text) = item.as_str() else {
+            problems.push(t!("config-item-not-string", name = name));
+            continue;
+        };
+        let text = text.trim();
+        if text.is_empty() {
+            problems.push(t!("config-empty", name = name));
+            continue;
+        }
+        if !out.iter().any(|existing| existing == text) {
+            out.push(text.to_owned());
+        }
+    }
+}
+
+/// 把非空字符串列表序列化为 JSON 数组；为空时返回 `None`。
+fn string_list_json(items: &[String]) -> Option<Json> {
+    (!items.is_empty()).then(|| Json::Array(items.iter().cloned().map(Json::String).collect()))
+}
 
 /// `format` 一节，用户配置和项目配置共用。
 ///

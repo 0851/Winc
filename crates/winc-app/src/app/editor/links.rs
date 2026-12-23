@@ -4,7 +4,8 @@
 
 use super::*;
 use crate::app::preview::markdown::local_target;
-use winc_editor::links::{Link, Target as LinkTarget, link_at, quoted_at};
+use winc_editor::links::{Link, Target as LinkTarget, link_at, quoted_at, reference_at};
+use winc_editor::resolve::{ResolvedTarget, resolve_reference};
 use winc_i18n::t;
 use winc_preview::markdown::syntax::WIKI;
 use winc_syntax::TokenKind;
@@ -61,6 +62,8 @@ pub(crate) struct TextLink {
     /// 地址，写法同预览中链接的地址：维基链接以 [`WIKI`] 开头；为 `None` 时是名字，单击转到
     /// 定义。
     pub url: Option<String>,
+    /// 已由三层路径解析器命中的目标文件与可选行/列范围；为 `Some` 时直接跳转，避免重复解析。
+    pub resolved: Option<ResolvedTarget>,
     /// 差异视图中所在的一侧（`LEFT` / `RIGHT`）；普通编辑区中为 `None`。
     pub diff_side: Option<usize>,
 }
@@ -87,14 +90,17 @@ impl App {
         }
         let start = pos - col;
         let content = doc.text_range(start, start + len)?;
-        let markdown = doc.highlighter.language().id == "markdown";
-        let link = link_at(&content, col, markdown).or_else(|| {
-            if preview {
-                quoted_at(&content, col)
-            } else {
-                self.quoted_file_at(doc.path.as_deref()?, &content, col)
-            }
-        })?;
+        let language_id = doc.highlighter.language().id;
+        let markdown = language_id == "markdown";
+        let (link, resolved) = if let Some(link) = link_at(&content, col, markdown) {
+            (link, None)
+        } else if preview {
+            (quoted_at(&content, col)?, None)
+        } else {
+            let (link, target) =
+                self.code_reference_at(doc.path.as_deref()?, &content, col, language_id)?;
+            (link, Some(target))
+        };
         let url = match link.target {
             LinkTarget::Address(address) => address,
             LinkTarget::Wiki(name) => format!("{WIKI}{name}"),
@@ -105,6 +111,7 @@ impl App {
             from: start + link.cols.start,
             to: start + link.cols.end,
             url: Some(url),
+            resolved,
             diff_side: None,
         })
     }
@@ -125,20 +132,41 @@ impl App {
         crate::app::preview::images::is_picture_file(&path).then_some((link, path))
     }
 
-    /// 返回文档 `from` 中一行 `line` 第 `col` 列处引号内指向现有文件的路径，相对路径按文档
-    /// 所在目录解析。远端只认文件树和已打开的文档中已知的文件。
-    fn quoted_file_at(&self, from: &Path, line: &str, col: usize) -> Option<Link> {
-        let link = quoted_at(line, col)?;
+    /// 返回文档 `from` 中一行 `line` 第 `col` 列处的引号路径或非引号导入/包含引用及其解析结果。
+    ///
+    /// 优先通过内存文件表 [`FileIndex`] 与项目/用户规则零 `stat` 解析；兼容省略扩展名、目录入口、
+    /// 别名（`@/`、`tsconfig.json`、`go.mod`、`Cargo.toml`、`navigation.aliases`）与 `:行:列` 跳转。
+    fn code_reference_at(
+        &self,
+        from: &Path,
+        line: &str,
+        col: usize,
+        language_id: &str,
+    ) -> Option<(Link, ResolvedTarget)> {
+        let link = quoted_at(line, col).or_else(|| reference_at(line, col, language_id))?;
         let LinkTarget::Address(address) = &link.target else {
             return None;
         };
+        let rules = self.navigation_rules(Some(from));
+        let allow_fs = !winc_backend::is_remote(from);
+        if let Some(target) = resolve_reference(
+            address,
+            from,
+            language_id,
+            &rules,
+            &self.overlays.picker.index,
+            allow_fs,
+        ) {
+            return Some((link, target));
+        }
+        // 兜底：保留 `file://`、URL 转义及远端文件树中已记录的路径解析。
         let path = local_target(from, address)?;
         let exists = if winc_backend::is_remote(&path) {
             self.known_folder(&path) == Some(false)
         } else {
             winc_backend::fs::is_file(&path)
         };
-        exists.then_some(link)
+        exists.then_some((link, ResolvedTarget { path, pos: None }))
     }
 
     /// 返回代码中位置 `pos` 处可以转到定义的名字；关键字、注释、字符串和数字中的不算。
@@ -172,6 +200,7 @@ impl App {
             from: start + range.start,
             to: start + range.end,
             url: None,
+            resolved: None,
             diff_side: None,
         })
     }
@@ -207,6 +236,7 @@ impl App {
             from: line_start + range.start,
             to: line_start + range.end,
             url: None,
+            resolved: None,
             diff_side: Some(side),
         })
     }
@@ -219,11 +249,40 @@ impl App {
 
     /// 打开光标处的链接，返回光标是否在链接上。
     pub(in crate::app) fn open_link_at_caret(&mut self) -> bool {
-        let Some(url) = self.link_at_caret().and_then(|link| link.url) else {
+        self.open_link_at_caret_in(false)
+    }
+
+    /// 打开光标处的链接；`beside` 为真时在旁边窗格打开已解析的本地文件链接。
+    pub(in crate::app) fn open_link_at_caret_in(&mut self, beside: bool) -> bool {
+        let Some(link) = self.link_at_caret() else {
+            return false;
+        };
+        if let Some(target) = link.resolved {
+            self.open_resolved_target(target, beside);
+            return true;
+        }
+        let Some(url) = link.url else {
             return false;
         };
         self.open_link(&url);
         true
+    }
+
+    /// 打开三层路径解析器命中的目标文件；带有 `:行:列` / `#L行` 时打开后跳到对应位置。
+    fn open_resolved_target(&mut self, target: ResolvedTarget, beside: bool) {
+        let open = move |app: &mut App| {
+            let pos = target.pos;
+            app.open_path_then(&target.path, move |app| {
+                if let Some(pos) = pos {
+                    app.jump_to_target(pos);
+                }
+            });
+        };
+        if beside {
+            self.in_side_pane(open);
+        } else {
+            open(self);
+        }
     }
 
     /// 打开光标处的链接；光标不在链接上时提示。
@@ -270,6 +329,7 @@ impl App {
             from,
             to,
             url: None,
+            resolved: None,
             diff_side: None,
         })
     }

@@ -225,7 +225,10 @@ impl ConfigFile {
                 "shell" | "serverDir" => Hint::String.choices(),
                 _ => Hint::Object.choices(),
             },
-            ["remote", "hosts", _, "env", _] | ["terminal", "shells", _] => Hint::String.choices(),
+            ["remote", "hosts", _, "env", _]
+            | ["terminal", "shells", _]
+            | ["navigation", "aliases", _]
+            | ["navigation", "roots" | "extensions", "[]"] => Hint::String.choices(),
             ["remote", "hosts", _, "forwardPorts", "[]"] => &["{}", "\"\"", "0"],
             ["remote", "hosts", _, "forwardPorts", "[]", "local"] => Hint::Number.choices(),
             ["remote", "hosts", _, "forwardPorts", "[]", "remote"] => &["\"\"", "0"],

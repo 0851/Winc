@@ -51,7 +51,9 @@ pub use editing::search::{
 };
 pub use editing::{paste, scopes, snippet};
 pub use navigation::bookmarks::{BookmarkMap, Bookmarks};
-pub use navigation::{bookmarks, definition, goto, keypath, links, symbols, usages};
+pub use navigation::{
+    bookmarks, cache, ctags, definition, goto, keypath, links, resolve, symbols, usages,
+};
 pub use tools::{ai, format, host, http, latex, remote_env, shell, wsl};
 pub use winc_search::{DEFAULT_EXCLUDE, rules_for, set_exclude};
 pub use workspace::copying::Copying;

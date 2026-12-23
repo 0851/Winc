@@ -209,6 +209,7 @@ impl App {
                 Some(config) => known.insert(root.clone(), config),
                 None => known.remove(&root),
             };
+            self.invalidate_navigation_rules();
             changed |= self.apply_exclude(&root);
         }
         if changed {
@@ -228,11 +229,12 @@ impl App {
         }
     }
 
-    /// 保存了文档 `id` 之后：它是某个打开的目录的项目配置时重新登记规则。
+    /// 保存了文档 `id` 之后：它是某个打开的目录的项目配置时重新登记规则，并失效该文件相关的导航缓存。
     pub(in crate::app) fn exclude_file_saved(&mut self, id: DocumentId) {
         let Some(path) = self.editor.document(id).and_then(|doc| doc.path.clone()) else {
             return;
         };
+        self.invalidate_navigation(false, std::slice::from_ref(&path));
         self.project_config_changed(&path);
     }
 
@@ -241,6 +243,7 @@ impl App {
         let roots = self.editor.root().map(Path::to_path_buf).into_iter();
         let mut roots = roots.chain(self.extra_folders());
         if let Some(root) = roots.find(|root| project_config_path(root) == path) {
+            self.invalidate_navigation_rules();
             if !self.lsp_enabled() {
                 return self.refresh_exclude();
             } else if winc_backend::is_remote(&root) {

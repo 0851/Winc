@@ -51,6 +51,254 @@ pub fn quoted_at(line: &str, col: usize) -> Option<Link> {
     })
 }
 
+/// 返回 `line` 中第 `col` 列处的非引号模块/头文件引用（如 `#include <...>`、Rust `use`/`mod`、
+/// Python `from ... import`/`import ...`、Java/Kotlin `import ...`、PHP `use ...`、Shell `source ...`）。
+///
+/// 仅在明确的导入/包含语句位置触发，不干扰普通代码里的成员访问（`service.method()` 仍交给转到定义）。
+pub fn reference_at(line: &str, col: usize, language_id: &str) -> Option<Link> {
+    let chars: Vec<char> = line.chars().collect();
+    if col >= chars.len() {
+        return None;
+    }
+    if let Some(link) = angle_include_at(&chars, col) {
+        return Some(link);
+    }
+    match language_id {
+        "rust" => rust_reference_at(&chars, col),
+        "python" => python_reference_at(&chars, col),
+        "java" | "kotlin" | "scala" => jvm_import_at(&chars, col),
+        "php" => php_use_at(&chars, col),
+        "shell" | "bash" | "zsh" | "fish" => shell_source_at(&chars, col),
+        _ => None,
+    }
+}
+
+/// 返回 `#include <path>` 或 `#import <path>` 中尖括号里的路径。
+fn angle_include_at(chars: &[char], col: usize) -> Option<Link> {
+    let trimmed = skip_ws(chars, 0);
+    if chars.get(trimmed) != Some(&'#') {
+        return None;
+    }
+    let dir_start = skip_ws(chars, trimmed + 1);
+    let dir_end = take_while(chars, dir_start, |c| c.is_ascii_alphabetic());
+    let directive: String = chars[dir_start..dir_end].iter().collect();
+    if !matches!(directive.as_str(), "include" | "include_next" | "import") {
+        return None;
+    }
+    let open = skip_ws(chars, dir_end);
+    if chars.get(open) != Some(&'<') {
+        return None;
+    }
+    let close = find(chars, open + 1, &['>'])?;
+    if !(open + 1..close).contains(&col) {
+        return None;
+    }
+    let inner: String = chars[open + 1..close].iter().collect();
+    let trimmed_inner = inner.trim();
+    (!trimmed_inner.is_empty()).then(|| Link {
+        cols: open + 1..close,
+        target: Target::Address(trimmed_inner.to_owned()),
+    })
+}
+
+/// 返回 Rust 中 `use crate::a::b;`、`use super::a::{x, y};` 或 `mod helper;` 处的模块引用。
+fn rust_reference_at(chars: &[char], col: usize) -> Option<Link> {
+    let mut i = skip_ws(chars, 0);
+    // 跳过可选的 `pub` / `pub(...)`。
+    if starts_with_word(chars, i, "pub") {
+        i = skip_ws(chars, i + 3);
+        if chars.get(i) == Some(&'(') {
+            i = find(chars, i + 1, &[')'])? + 1;
+            i = skip_ws(chars, i);
+        }
+    }
+    if starts_with_word(chars, i, "mod") {
+        let name_start = skip_ws(chars, i + 3);
+        let name_end = take_while(chars, name_start, is_ident_char);
+        if (name_start..name_end).contains(&col) {
+            let name: String = chars[name_start..name_end].iter().collect();
+            return Some(Link {
+                cols: name_start..name_end,
+                target: Target::Address(format!("mod::{name}")),
+            });
+        }
+        return None;
+    }
+    if !starts_with_word(chars, i, "use") {
+        return None;
+    }
+    let path_start = skip_ws(chars, i + 3);
+    let path_end = take_while(chars, path_start, |c| is_ident_char(c) || c == ':');
+    let prefix: String = chars[path_start..path_end].iter().collect();
+    let clean_prefix = prefix.trim_end_matches(':');
+    if clean_prefix.is_empty() {
+        return None;
+    }
+    if (path_start..path_end).contains(&col) {
+        let end = path_start + clean_prefix.chars().count();
+        if (path_start..end).contains(&col) {
+            return Some(Link {
+                cols: path_start..end,
+                target: Target::Address(clean_prefix.to_owned()),
+            });
+        }
+    }
+    // `use crate::foo::{bar, baz as q};` 中点击花括号里的模块名 `bar`。
+    if chars.get(path_end) == Some(&'{')
+        && let Some(close) = find(chars, path_end + 1, &['}'])
+        && (path_end + 1..close).contains(&col)
+        && is_ident_char(chars[col])
+    {
+        let mut s = col;
+        while s > path_end + 1 && is_ident_char(chars[s - 1]) {
+            s -= 1;
+        }
+        let mut e = col + 1;
+        while e < close && is_ident_char(chars[e]) {
+            e += 1;
+        }
+        let item: String = chars[s..e].iter().collect();
+        if item != "self" && item != "as" {
+            return Some(Link {
+                cols: s..e,
+                target: Target::Address(format!("{clean_prefix}::{item}")),
+            });
+        }
+    }
+    None
+}
+
+/// 返回 Python 中 `from .pkg.sub import x` 或 `import pkg.sub` 处的模块引用。
+fn python_reference_at(chars: &[char], col: usize) -> Option<Link> {
+    let i = skip_ws(chars, 0);
+    if starts_with_word(chars, i, "from") {
+        let mod_start = skip_ws(chars, i + 4);
+        let mod_end = take_while(chars, mod_start, |c| is_ident_char(c) || c == '.');
+        if (mod_start..mod_end).contains(&col) {
+            let spec: String = chars[mod_start..mod_end].iter().collect();
+            return (!spec.is_empty()).then_some(Link {
+                cols: mod_start..mod_end,
+                target: Target::Address(spec),
+            });
+        }
+        return None;
+    }
+    if starts_with_word(chars, i, "import") {
+        let mod_start = skip_ws(chars, i + 6);
+        let mod_end = take_while(chars, mod_start, |c| is_ident_char(c) || c == '.');
+        if (mod_start..mod_end).contains(&col) {
+            let spec: String = chars[mod_start..mod_end].iter().collect();
+            return (!spec.is_empty()).then_some(Link {
+                cols: mod_start..mod_end,
+                target: Target::Address(spec),
+            });
+        }
+    }
+    None
+}
+
+/// 返回 Java/Kotlin/Scala 中 `import [static] com.example.Foo;` 的引用。
+fn jvm_import_at(chars: &[char], col: usize) -> Option<Link> {
+    let i = skip_ws(chars, 0);
+    if !starts_with_word(chars, i, "import") {
+        return None;
+    }
+    let mut start = skip_ws(chars, i + 6);
+    if starts_with_word(chars, start, "static") {
+        start = skip_ws(chars, start + 6);
+    }
+    let end = take_while(chars, start, |c| is_ident_char(c) || c == '.');
+    if (start..end).contains(&col) {
+        let spec: String = chars[start..end].iter().collect();
+        let trimmed = spec.trim_end_matches('.');
+        if !trimmed.is_empty() {
+            return Some(Link {
+                cols: start..start + trimmed.chars().count(),
+                target: Target::Address(trimmed.to_owned()),
+            });
+        }
+    }
+    None
+}
+
+/// 返回 PHP 中 `use App\Service\Auth;` 的引用。
+fn php_use_at(chars: &[char], col: usize) -> Option<Link> {
+    let i = skip_ws(chars, 0);
+    if !starts_with_word(chars, i, "use") {
+        return None;
+    }
+    let mut start = skip_ws(chars, i + 3);
+    for kw in ["function", "const"] {
+        if starts_with_word(chars, start, kw) {
+            start = skip_ws(chars, start + kw.len());
+            break;
+        }
+    }
+    let end = take_while(chars, start, |c| is_ident_char(c) || c == '\\');
+    if (start..end).contains(&col) {
+        let spec: String = chars[start..end].iter().collect();
+        let trimmed = spec.trim_matches('\\');
+        if !trimmed.is_empty() {
+            return Some(Link {
+                cols: start..end,
+                target: Target::Address(trimmed.to_owned()),
+            });
+        }
+    }
+    None
+}
+
+/// 返回 Shell 中 `source ./env.sh` 或 `. ./env.sh` 的非引号路径引用。
+fn shell_source_at(chars: &[char], col: usize) -> Option<Link> {
+    let i = skip_ws(chars, 0);
+    let after = if starts_with_word(chars, i, "source") {
+        skip_ws(chars, i + 6)
+    } else if chars.get(i) == Some(&'.') && chars.get(i + 1).is_some_and(|c| c.is_whitespace()) {
+        skip_ws(chars, i + 1)
+    } else {
+        return None;
+    };
+    if matches!(chars.get(after), Some('"' | '\'' | '`') | None) {
+        return None;
+    }
+    let end = take_while(chars, after, |c| !c.is_whitespace() && !";&|".contains(c));
+    if (after..end).contains(&col) {
+        let path: String = chars[after..end].iter().collect();
+        return (!path.is_empty()).then_some(Link {
+            cols: after..end,
+            target: Target::Address(path),
+        });
+    }
+    None
+}
+
+fn skip_ws(chars: &[char], mut i: usize) -> usize {
+    while chars.get(i).is_some_and(|c| c.is_whitespace()) {
+        i += 1;
+    }
+    i
+}
+
+fn take_while(chars: &[char], mut i: usize, pred: impl Fn(char) -> bool) -> usize {
+    while chars.get(i).is_some_and(|&c| pred(c)) {
+        i += 1;
+    }
+    i
+}
+
+fn is_ident_char(c: char) -> bool {
+    c.is_alphanumeric() || c == '_'
+}
+
+fn starts_with_word(chars: &[char], at: usize, word: &str) -> bool {
+    let len = word.chars().count();
+    let Some(slice) = chars.get(at..at + len) else {
+        return false;
+    };
+    slice.iter().copied().eq(word.chars())
+        && !chars.get(at + len).is_some_and(|&c| is_ident_char(c))
+}
+
 /// 返回 `chars` 中从 `from` 起第一处 `pattern` 的位置。
 fn find(chars: &[char], from: usize, pattern: &[char]) -> Option<usize> {
     let tail = chars.get(from..)?;
@@ -168,4 +416,53 @@ fn url_at(chars: &[char], col: usize) -> Option<Link> {
         }
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn recognizes_angle_includes_and_language_imports() {
+        let link = reference_at("#include <core/net.h>", 14, "cpp").unwrap();
+        assert_eq!(link.target, Target::Address("core/net.h".to_owned()));
+        assert_eq!(link.cols, 10..20);
+
+        let link = reference_at("pub(crate) mod resolver;", 18, "rust").unwrap();
+        assert_eq!(link.target, Target::Address("mod::resolver".to_owned()));
+        assert_eq!(link.cols, 15..23);
+
+        let link = reference_at("use crate::navigation::links;", 15, "rust").unwrap();
+        assert_eq!(
+            link.target,
+            Target::Address("crate::navigation::links".to_owned())
+        );
+
+        let link = reference_at("use crate::nav::{links, resolve};", 26, "rust").unwrap();
+        assert_eq!(
+            link.target,
+            Target::Address("crate::nav::resolve".to_owned())
+        );
+
+        let link = reference_at("from ..utils.fmt import render", 10, "python").unwrap();
+        assert_eq!(link.target, Target::Address("..utils.fmt".to_owned()));
+
+        let link = reference_at("import com.example.AuthService;", 12, "java").unwrap();
+        assert_eq!(
+            link.target,
+            Target::Address("com.example.AuthService".to_owned())
+        );
+
+        let link = reference_at(r"use App\Service\Auth as AuthSvc;", 12, "php").unwrap();
+        assert_eq!(link.target, Target::Address(r"App\Service\Auth".to_owned()));
+
+        let link = reference_at("source ./scripts/env.sh", 10, "shell").unwrap();
+        assert_eq!(link.target, Target::Address("./scripts/env.sh".to_owned()));
+
+        // 普通成员调用不应被当作非引号文件引用。
+        assert_eq!(
+            reference_at("service.loginVerify(token);", 10, "java"),
+            None
+        );
+    }
 }

@@ -11,9 +11,12 @@
 //! 各模块只处理调用方传入的文本，不访问磁盘，也不依赖界面。
 
 pub mod bookmarks;
+pub mod cache;
+pub mod ctags;
 pub mod definition;
 pub mod goto;
 pub mod keypath;
 pub mod links;
+pub mod resolve;
 pub mod symbols;
 pub mod usages;

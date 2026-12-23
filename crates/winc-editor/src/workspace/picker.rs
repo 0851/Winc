@@ -695,6 +695,178 @@ impl FileIndex {
             .or_else(|| relative_in(self.root.as_ref()?, path))
     }
 
+    /// 用给定的相对路径列表构造内存文件表（用于零磁盘 I/O 的单元测试或虚拟工作区）。
+    pub fn from_paths(root: PathBuf, paths: &[&str]) -> FileIndex {
+        let mut packed = Packed::default();
+        for path in paths {
+            let norm = path.replace('\\', "/");
+            let trimmed = norm.trim_start_matches('/');
+            if !trimmed.is_empty() {
+                packed.push(trimmed);
+            }
+        }
+        let files = Files::sorted(&packed, MAX_FILES);
+        FileIndex {
+            root: Some(root),
+            files: Arc::new(files),
+            ..FileIndex::default()
+        }
+    }
+
+    /// 返回绝对路径 `path` 相对工作区文件表的路径（以 `/` 分隔）；不在工作区中时返回 `None`。
+    pub fn relative_of(&self, path: &Path) -> Option<String> {
+        self.relative(path)
+    }
+
+    /// 相对路径 `relative`（`/` 分隔）是否在内存文件表中；耗时 `O(log N)`，不触发磁盘 `stat`。
+    pub fn has_relative(&self, relative: &str) -> bool {
+        self.files.position(relative).is_some()
+            || self
+                .opened
+                .binary_search_by(|p| p.as_str().cmp(relative))
+                .is_ok()
+    }
+
+    /// 若相对路径 `relative`（`/` 分隔）存在于内存文件表中，返回其完整路径；零磁盘 `stat`。
+    pub fn resolve_relative(&self, relative: &str) -> Option<PathBuf> {
+        let root = self.root.as_ref()?;
+        self.has_relative(relative)
+            .then(|| self.resolve(root, relative))
+    }
+
+    /// 在内存文件表中按路径末尾 `suffix`（`/` 分隔，必须在路径开头或 `/` 之后边界匹配）查找文件；
+    /// 有多处匹配时优先大小写精确匹配，其次与 `near_relative` 共享上级目录最深、路径最短的。
+    pub fn find_by_suffix(&self, suffix: &str, near_relative: Option<&str>) -> Option<PathBuf> {
+        self.find_by_suffixes(&[suffix], near_relative)
+    }
+
+    /// 在内存文件表中单遍扫描匹配多个候选尾部路径 `suffixes`（按切片顺序决定优先级，必须在路径开头或
+    /// `/` 之后边界匹配）；同优先级有多处匹配时优先大小写精确匹配，其次与 `near_relative` 共享上级
+    /// 目录最深、路径最短的。
+    pub fn find_by_suffixes(
+        &self,
+        suffixes: &[&str],
+        near_relative: Option<&str>,
+    ) -> Option<PathBuf> {
+        let root = self.root.as_ref()?;
+        let normalized: Vec<(usize, &str, u8)> = suffixes
+            .iter()
+            .enumerate()
+            .filter_map(|(prio, s)| {
+                let trimmed = s.trim_start_matches('/');
+                let last = trimmed.as_bytes().last()?.to_ascii_lowercase();
+                Some((prio, trimmed, last))
+            })
+            .collect();
+        if normalized.is_empty() {
+            return None;
+        }
+        let near_dir = near_relative.map(parent_rel).unwrap_or("");
+        let mut best: Option<(usize, bool, std::cmp::Reverse<usize>, usize, &str)> = None;
+        for i in 0..self.len() {
+            let Some(file) = self.file(i) else {
+                continue;
+            };
+            let path = file.path;
+            let Some(&path_last) = path.as_bytes().last() else {
+                continue;
+            };
+            let path_last_lower = path_last.to_ascii_lowercase();
+            let best_prio = best.map_or(usize::MAX, |b| b.0);
+            for &(prio, suffix, suffix_last) in &normalized {
+                if prio > best_prio {
+                    break;
+                }
+                if path_last_lower != suffix_last {
+                    continue;
+                }
+                let Some(at) = path.len().checked_sub(suffix.len()) else {
+                    continue;
+                };
+                if (at > 0 && path.as_bytes()[at - 1] != b'/') || !path.is_char_boundary(at) {
+                    continue;
+                }
+                let tail = &path[at..];
+                let exact = tail == suffix;
+                if !exact && !tail.eq_ignore_ascii_case(suffix) {
+                    continue;
+                }
+                let shared = shared_dir_depth(parent_rel(path), near_dir);
+                let key = (prio, !exact, std::cmp::Reverse(shared), path.len(), path);
+                if best.is_none_or(|current| key < current) {
+                    best = Some(key);
+                }
+                break;
+            }
+        }
+        best.map(|(_, _, _, _, path)| self.resolve(root, path))
+    }
+
+    /// 返回文件名（不含扩展名）包含 `stem` 的工作区文件路径，至多 `limit` 个；
+    /// 文件名与 `stem` 完全相同的排在前面，其次按与 `near_relative` 共享父目录深度排序。
+    pub fn find_by_stem(
+        &self,
+        stem: &str,
+        near_relative: Option<&str>,
+        limit: usize,
+    ) -> Vec<PathBuf> {
+        let Some(root) = self.root.as_ref() else {
+            return Vec::new();
+        };
+        if stem.is_empty() || limit == 0 {
+            return Vec::new();
+        }
+        let near_dir = near_relative.map(parent_rel).unwrap_or("");
+        let mut hits: Vec<(bool, std::cmp::Reverse<usize>, usize, &str)> = Vec::new();
+        for i in 0..self.len() {
+            let Some(file) = self.file(i) else {
+                continue;
+            };
+            let file_stem = file.name.rsplit_once('.').map_or(file.name, |(s, _)| s);
+            if !file_stem.contains(stem) {
+                continue;
+            }
+            let exact = file_stem == stem;
+            let shared = shared_dir_depth(parent_rel(file.path), near_dir);
+            hits.push((
+                !exact,
+                std::cmp::Reverse(shared),
+                file.path.len(),
+                file.path,
+            ));
+        }
+        hits.sort_unstable();
+        hits.truncate(limit);
+        hits.into_iter()
+            .map(|(_, _, _, path)| self.resolve(root, path))
+            .collect()
+    }
+
+    /// 返回位于目录 `dir_relative`（相对路径，根目录为 `""`）直接子级的文件完整路径，至多 `limit` 个；
+    /// 直接查询内存文件表，不访问磁盘或远端。
+    pub fn files_in_dir(&self, dir_relative: &str, limit: usize) -> Vec<PathBuf> {
+        let Some(root) = self.root.as_ref() else {
+            return Vec::new();
+        };
+        if limit == 0 {
+            return Vec::new();
+        }
+        let dir = dir_relative.trim_matches('/');
+        let mut out = Vec::new();
+        for i in 0..self.len() {
+            if out.len() >= limit {
+                break;
+            }
+            let Some(file) = self.file(i) else {
+                continue;
+            };
+            if parent_rel(file.path) == dir {
+                out.push(self.resolve(root, file.path));
+            }
+        }
+        out
+    }
+
     /// 绝对路径 `path` 是否在后台文件表中：不在工作区里时为 `None`，在工作区里而未收录（被忽略、
     /// 刚删除）时为 `Some(false)`。
     pub fn indexed(&self, path: &Path) -> Option<bool> {
@@ -816,6 +988,22 @@ fn absolute_in(dir: &Path, relative: &str) -> PathBuf {
 fn extra_labels(root: &Path, extra: &[PathBuf]) -> Arc<[(String, PathBuf)]> {
     let labels = folder_prefixes(root, extra);
     labels.into_iter().zip(extra.iter().cloned()).collect()
+}
+
+/// 返回 `/` 分隔相对路径的上级目录；无 `/` 时返回空串（根目录）。
+fn parent_rel(path: &str) -> &str {
+    path.rsplit_once('/').map_or("", |(dir, _)| dir)
+}
+
+/// 计算两个 `/` 分隔目录路径共享的前缀目录段数。
+fn shared_dir_depth(a: &str, b: &str) -> usize {
+    if a.is_empty() || b.is_empty() {
+        return 0;
+    }
+    a.split('/')
+        .zip(b.split('/'))
+        .take_while(|(x, y)| x == y)
+        .count()
 }
 
 #[cfg(test)]

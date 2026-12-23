@@ -542,6 +542,7 @@ impl App {
         self.overlays.picker.index.cancel();
         self.overlays.picker.index = FileIndex::default();
         self.jumps.definitions = None;
+        self.jumps.resolver.clear_all();
         if self.overlays.picker.open {
             self.close_picker();
         }

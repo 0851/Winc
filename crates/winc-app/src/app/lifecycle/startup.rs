@@ -189,6 +189,7 @@ impl App {
                 name_hint: None,
                 navigation: Default::default(),
                 definitions: None,
+                resolver: Default::default(),
             },
             overlays: crate::app::input::Overlays {
                 form_dialog: None,

@@ -273,6 +273,7 @@ impl App {
             self.settings_show_page(SettingsPage::Modules);
         }
         self.reload_run_configs();
+        self.invalidate_navigation_rules();
         if title_bar {
             self.sync_title_bar();
         }

@@ -103,6 +103,7 @@ const RELATED: &[&[&str]] = &[
     &[
         "javascript",
         "typescript",
+        "tsx",
         "arkts",
         "html",
         "vue",

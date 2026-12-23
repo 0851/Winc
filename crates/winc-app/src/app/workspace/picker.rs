@@ -788,11 +788,15 @@ impl App {
             .get(self.overlays.picker.selected)
             .and_then(|&i| self.overlays.picker.index.absolute(i));
 
+        let was_empty = self.overlays.picker.index.is_empty();
         let changed = self.overlays.picker.index.poll();
         let missing = self.overlays.picker.index.take_missing();
         self.forget_recent(&missing);
         if !changed {
             return;
+        }
+        if was_empty && !self.overlays.picker.index.is_empty() {
+            self.jumps.resolver.clear_rules();
         }
         self.reveal_filtered();
 

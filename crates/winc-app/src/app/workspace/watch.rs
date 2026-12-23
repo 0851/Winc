@@ -343,6 +343,7 @@ impl App {
                     .root()
                     .is_some_and(|root| root.starts_with(dir) || dir.starts_with(root))
             });
+        self.invalidate_navigation(root_changed || root_rescan, &changes.paths);
         let git_hosts = changes.git && self.plugin_tracks_git_hosts();
         self.plugin_root_changed(
             root_changed || root_rescan || changes.repository || git_hosts,

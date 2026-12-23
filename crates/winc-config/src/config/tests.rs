@@ -87,7 +87,7 @@ fn project_configs_accept_format_and_file_settings_and_reject_editor_settings() 
     assert_eq!(config.editor_size, None, "项目改不了编辑器的字号");
     let expected = [
         "files.exclude 中的项应为字符串，已忽略。实际值为 3",
-        "项目设置仅支持 format、files、plugins.active、lsp.servers、lsp.select 和 window.color，已忽略 editor",
+        "项目设置仅支持 format、files、navigation、plugins.active、lsp.servers、lsp.select 和 window.color，已忽略 editor",
     ];
     assert_eq!(
         problems
@@ -117,6 +117,52 @@ fn project_configs_accept_format_and_file_settings_and_reject_editor_settings() 
         (Some(false), 0)
     );
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn navigation_settings_parse_roundtrip_and_work_in_project_config() {
+    let raw = r#"{
+        "navigation": {
+            "aliases": { "@/": "src/", "@components/*": "src/components/*" },
+            "roots": ["src", "include", "src"],
+            "extensions": [".ts", ".vue"]
+        }
+    }"#;
+    let (config, problems) = Config::parse(raw);
+    assert!(problems.is_empty(), "{problems:?}");
+    assert_eq!(
+        config.navigation_aliases,
+        BTreeMap::from([
+            ("@/".to_owned(), "src/".to_owned()),
+            ("@components/*".to_owned(), "src/components/*".to_owned()),
+        ])
+    );
+    assert_eq!(config.navigation_roots, vec!["src", "include"]);
+    assert_eq!(config.navigation_extensions, vec![".ts", ".vue"]);
+    assert_eq!(Config::parse(&config.to_json()).0, config);
+
+    // 项目配置同样支持 navigation 一节。
+    let (project, project_problems) = Config::parse_at(Path::new(".winc/config.json"), raw, true);
+    assert!(project_problems.is_empty(), "{project_problems:?}");
+    assert_eq!(
+        project.unwrap().navigation_aliases,
+        config.navigation_aliases
+    );
+
+    // 非法类型与空值报告问题并忽略无效项。
+    let (invalid, invalid_problems) = Config::parse(
+        r#"{
+            "navigation": {
+                "aliases": { "": "src", "@/": 42, "~/": "  " },
+                "roots": ["lib", 9, ""],
+                "extensions": "not-an-array"
+            }
+        }"#,
+    );
+    assert!(invalid.navigation_aliases.is_empty());
+    assert_eq!(invalid.navigation_roots, vec!["lib"]);
+    assert!(invalid.navigation_extensions.is_empty());
+    assert_eq!(invalid_problems.len(), 6, "{invalid_problems:?}");
 }
 
 #[test]

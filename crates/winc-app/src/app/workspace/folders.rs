@@ -231,6 +231,7 @@ impl App {
     pub(in crate::app) fn folders_changed(&mut self) {
         self.prune_config_problems();
         self.refresh_exclude();
+        self.jumps.resolver.clear_all();
         self.watch_extra_folders();
         self.reload_run_configs();
         self.write_back_project();

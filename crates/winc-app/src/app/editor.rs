@@ -23,6 +23,7 @@ pub(crate) mod http;
 pub(crate) mod links;
 pub(super) mod navigation;
 pub(super) mod paste;
+pub(crate) mod resolver;
 pub(super) mod scrollbar;
 pub(super) mod snippet;
 pub(super) mod sticky;
@@ -115,7 +116,7 @@ impl PromptKind {
     }
 }
 
-/// 跳转：位置历史、后台的定义查找和名字旁的提示。
+/// 跳转：位置历史、后台的定义查找、导航缓存和名字旁的提示。
 pub(crate) struct Jumps {
     /// 光标所在名字旁边的提示气泡（例如没有找到定义）；没有时为 `None`。
     pub(crate) name_hint: Option<NameHint>,
@@ -123,4 +124,6 @@ pub(crate) struct Jumps {
     pub(in crate::app) navigation: editor::navigation::Navigation,
     /// 正在后台进行的项目内定义查找。
     pub(in crate::app) definitions: Option<editor::definition::DefinitionSearch>,
+    /// 路径解析规则、热定义 LRU 缓存与 `tags` 懒加载状态。
+    pub(in crate::app) resolver: editor::resolver::NavigationResolver,
 }

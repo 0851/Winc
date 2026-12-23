@@ -9,7 +9,7 @@ config-lsp-server-suggest = { $message }。是否应为「{ $suggestion }」？
 config-lsp-server-unknown-key = 无法识别 { $key }，已忽略。服务器自己的选项应写在 { $settings } 中
 config-lsp-server-unknown-key-section = 无法识别 { $key }，已忽略。服务器自己的选项应写在 settings 中，请写在 { $path } 中
 config-project-read-failed = 无法读取（{ $error }），已忽略
-config-project-unsupported-key = 项目设置仅支持 format、files、plugins.active、lsp.servers、lsp.select 和 window.color，已忽略 { $key }
+config-project-unsupported-key = 项目设置仅支持 format、files、navigation、plugins.active、lsp.servers、lsp.select 和 window.color，已忽略 { $key }
 
 ## 用户主题（themes/*.json）。
 

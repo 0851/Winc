@@ -360,3 +360,59 @@ fn extra_folder_changes_patch_incrementally_and_rescan_defers_when_idle() {
     let _ = std::fs::remove_dir_all(&root);
     let _ = std::fs::remove_dir_all(&extra);
 }
+
+#[test]
+fn memory_path_index_lookups_rank_by_shared_directory_and_exact_stem() {
+    let root = PathBuf::from("/virtual/workspace");
+    let index = FileIndex::from_paths(
+        root.clone(),
+        &[
+            "src/features/auth/utils.ts",
+            "src/features/billing/utils.ts",
+            "src/shared/utils.ts",
+            "src/services/LoginService.java",
+            "src/services/LoginServiceImpl.java",
+            "pkg/server/handler.go",
+            "pkg/server/router.go",
+            "pkg/server/sub/deep.go",
+        ],
+    );
+
+    assert!(index.has_relative("src/shared/utils.ts"));
+    assert!(!index.has_relative("src/shared/missing.ts"));
+    assert_eq!(
+        index.resolve_relative("src/shared/utils.ts"),
+        Some(root.join("src/shared/utils.ts"))
+    );
+
+    // 后缀匹配优先选择与发起文件共享父目录最深的候选。
+    assert_eq!(
+        index.find_by_suffix("utils.ts", Some("src/features/auth/login.ts")),
+        Some(root.join("src/features/auth/utils.ts"))
+    );
+    assert_eq!(
+        index.find_by_suffix("utils.ts", Some("src/features/billing/pay.ts")),
+        Some(root.join("src/features/billing/utils.ts"))
+    );
+    // 路径边界校验：`tils.ts` 不应匹配 `utils.ts`。
+    assert_eq!(index.find_by_suffix("tils.ts", None), None);
+
+    // stem 匹配：精确同名排在包含该名字的实现类之前。
+    assert_eq!(
+        index.find_by_stem("LoginService", Some("src/services/Controller.java"), 8),
+        vec![
+            root.join("src/services/LoginService.java"),
+            root.join("src/services/LoginServiceImpl.java"),
+        ]
+    );
+
+    // 同目录查询只返回直接子文件，不含更深子目录。
+    let dir_files = index.files_in_dir("pkg/server", 16);
+    assert_eq!(
+        dir_files,
+        vec![
+            root.join("pkg/server/handler.go"),
+            root.join("pkg/server/router.go"),
+        ]
+    );
+}

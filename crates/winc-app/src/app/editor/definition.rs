@@ -12,7 +12,9 @@ use std::time::{Duration, Instant};
 
 use ropey::Rope;
 use winc_core::movement;
+use winc_editor::cache::{CacheKey, CachedLocation};
 use winc_editor::definition::{self, Finder, Kind};
+use winc_editor::resolve::{self, ImportTarget};
 use winc_editor::usages::{self, Filter};
 use winc_editor::{FileResult, MAX_SEARCH_THREADS, ProjectSearch, Query};
 use winc_i18n::t;
@@ -157,6 +159,14 @@ impl Places {
 /// 在依赖目录里找定义时，超过该时长还没找完才提示正在查找，与其他「正在读取」的提示相同。
 const DEPENDENCY_HINT_DELAY: Duration = Duration::from_millis(300);
 
+/// 按需分层定义检索（第 1、2 层）的结果。
+enum TieredOutcome {
+    /// 已通过导入定向、接收者同名、Go 同包、LRU 缓存或 `tags` 命中并完成跳转或展示。
+    Handled,
+    /// 前两层未命中，携带（可能已还原 `as` 别名的）符号名回退到第 3 层受控并行搜索。
+    Fallback(String),
+}
+
 /// 正在后台搜索整个项目的定义或用法。
 ///
 /// 分两个阶段：先全字或按定义写法搜索整个项目，再在后台线程中逐个文件做词法分析，剔除不算数的
@@ -186,6 +196,10 @@ pub struct DefinitionSearch {
     /// 搜索的根目录和条件（由 `start_place_search` 填入）；在项目里找不到定义时用它们再到依赖
     /// 目录里找一遍。
     scope: Option<(PathBuf, Query)>,
+    /// 发起查找文件的语言标识（用于写回热定义 LRU 缓存与语言族过滤）。
+    language_id: &'static str,
+    /// 本轮使用了语言族后缀过滤，若 0 命中则回退一次无扩展名限制的全仓搜索。
+    unfiltered_fallback: bool,
     /// 找到定义后是否在旁边窗格打开。
     beside: bool,
     /// 是否已经在依赖目录里找过（见 [`App::search_dependencies`]）。
@@ -413,7 +427,38 @@ impl App {
 
         let at_caret = !here.is_empty();
         let from = path.unwrap_or_default();
-        self.search_definition((name, filter), from, at_caret, receiver, beside);
+        let effective_name = if let Some(root) = root {
+            match self.try_tiered_definition(
+                &root,
+                &from,
+                language,
+                &name,
+                caret_line,
+                caret_col,
+                &filter,
+                receiver.as_ref(),
+                beside,
+            ) {
+                TieredOutcome::Handled => return,
+                TieredOutcome::Fallback(lookup_name) => lookup_name,
+            }
+        } else {
+            name.clone()
+        };
+        let search_filter = if effective_name != name {
+            Filter::new(&effective_name, language)
+                .map(|f| f.with_file_types(self.editor.file_associations()))
+                .unwrap_or(filter)
+        } else {
+            filter
+        };
+        self.search_definition(
+            (effective_name, search_filter, language),
+            from,
+            at_caret,
+            receiver,
+            beside,
+        );
     }
 
     /// 在项目中查找名字 `name` 的定义，不看当前文件（差异中只读的一侧没有对应的文档）；
@@ -423,7 +468,7 @@ impl App {
         let Some(filter) = Filter::new(&name, language).map(|f| f.with_file_types(types)) else {
             return;
         };
-        self.search_definition((name, filter), PathBuf::new(), false, None, false);
+        self.search_definition((name, filter, language), PathBuf::new(), false, None, false);
     }
 
     /// 在项目中后台查找名字 `name`（判断器 `filter`）的定义：`from` 是发起查找的
@@ -431,7 +476,7 @@ impl App {
     /// [`DefinitionSearch::receiver`]。没有打开目录时提示没有定义。
     fn search_definition(
         &mut self,
-        (name, filter): (String, Filter),
+        (name, filter, language): (String, Filter, &'static Language),
         from: PathBuf,
         at_caret: bool,
         receiver: Option<(String, Option<Place>)>,
@@ -440,7 +485,10 @@ impl App {
         let Some(root) = self.editor.root().map(Path::to_path_buf) else {
             return self.no_definition(&name, at_caret);
         };
-        let query = definition::query(&name, filter.ignore_case());
+        let mut query = definition::query(&name, filter.ignore_case());
+        let include = resolve::related_include_glob(language, self.editor.file_associations());
+        let unfiltered_fallback = !include.is_empty();
+        query.include = include;
         let search = DefinitionSearch {
             engine: ProjectSearch::default(),
             name,
@@ -452,12 +500,414 @@ impl App {
             receiver,
             origin: None,
             scope: None,
+            language_id: language.id,
+            unfiltered_fallback,
             beside,
             in_dependencies: false,
             hint_due: None,
             hinted: false,
         };
         self.start_place_search(search, &root, &query);
+    }
+
+    /// 按需分层直查（第 1、2 层）：在触发全仓并行搜索前，优先按导入线索、接收者同名文件、
+    /// Go 同包目录、热定义 LRU 缓存与本机 `tags` 二分索引直接定位，绝大多数场景耗时 `< 1 ms`。
+    #[allow(clippy::too_many_arguments)]
+    fn try_tiered_definition(
+        &mut self,
+        root: &Path,
+        from: &Path,
+        language: &'static Language,
+        name: &str,
+        caret_line: usize,
+        caret_col: usize,
+        filter: &Filter,
+        receiver: Option<&(String, Option<Place>)>,
+        beside: bool,
+    ) -> TieredOutcome {
+        let remote = winc_backend::is_remote(root);
+        let rules = self.navigation_rules(Some(from));
+        let (imports, recv_ident) = self
+            .editor
+            .active()
+            .and_then(|doc| doc.text().rope())
+            .map(|rope| {
+                (
+                    resolve::extract_imports(rope, language.id),
+                    resolve::receiver_ident(rope, caret_line, caret_col, name),
+                )
+            })
+            .unwrap_or_default();
+
+        // 若当前符号由 `as` 别名引入，记录还原后的原导出名（即便目标为 re-export 桶文件，后续层级也能搜原名）。
+        let aliased_original = imports
+            .iter()
+            .find(|b| !b.is_namespace && b.local_name.as_deref() == Some(name))
+            .and_then(|b| b.original_name.clone());
+        let effective_name = aliased_original.unwrap_or_else(|| name.to_owned());
+
+        // Tier 1A / 1B：导入感知定向直查（显式导入 + 命名空间导入优先，通配/`#include` 次之）。
+        if !from.as_os_str().is_empty() && !imports.is_empty() {
+            let targets = resolve::resolve_import_targets(
+                &imports,
+                name,
+                recv_ident.as_deref(),
+                from,
+                language.id,
+                &rules,
+                &self.overlays.picker.index,
+                !remote,
+            );
+            let explicit_targets: Vec<&ImportTarget> = targets
+                .iter()
+                .filter(|t| t.explicit && t.path != from)
+                .collect();
+            if !explicit_targets.is_empty() {
+                let hits = self.scan_import_targets(&explicit_targets, language, filter, remote);
+                if !hits.is_empty() {
+                    let display_name = explicit_targets[0].lookup_name.clone();
+                    self.dispatch_definition_places(display_name, hits, beside);
+                    return TieredOutcome::Handled;
+                }
+            }
+            let wildcard_targets: Vec<&ImportTarget> = targets
+                .iter()
+                .filter(|t| !t.explicit && t.path != from)
+                .collect();
+            if !wildcard_targets.is_empty() {
+                let hits = self.scan_import_targets(&wildcard_targets, language, filter, remote);
+                if !hits.is_empty() {
+                    self.dispatch_definition_places(effective_name, hits, beside);
+                    return TieredOutcome::Handled;
+                }
+            }
+        }
+
+        // Tier 1C：成员调用接收者同名文件直查（如 `loginService.loginVerify` → `LoginService.*`）。
+        if let Some((type_name, _)) = receiver
+            && !remote
+            && !self.overlays.picker.index.is_empty()
+        {
+            let from_rel = self.overlays.picker.index.relative_of(from);
+            let candidates: Vec<PathBuf> = self
+                .overlays
+                .picker
+                .index
+                .find_by_stem(type_name, from_rel.as_deref(), 24)
+                .into_iter()
+                .filter(|p| p != from && filter.is_related(p))
+                .collect();
+            if !candidates.is_empty() {
+                let targets: Vec<ImportTarget> = candidates
+                    .into_iter()
+                    .map(|path| ImportTarget {
+                        path,
+                        lookup_name: effective_name.clone(),
+                        explicit: true,
+                    })
+                    .collect();
+                let refs: Vec<&ImportTarget> = targets.iter().collect();
+                let mut hits = self.scan_import_targets(&refs, language, filter, false);
+                if !hits.is_empty() {
+                    let dir = from.parent().unwrap_or(Path::new("/"));
+                    hits.sort_by(|a, b| {
+                        let key = |p: &Place| {
+                            let named = definition::named_after(&p.path, type_name) != Some(true);
+                            (
+                                named,
+                                p.path != from,
+                                definition::rank(&p.path, filter, dir),
+                            )
+                        };
+                        key(a)
+                            .cmp(&key(b))
+                            .then_with(|| a.relative.cmp(&b.relative))
+                    });
+                    self.dispatch_definition_places(effective_name, hits, beside);
+                    return TieredOutcome::Handled;
+                }
+            }
+        }
+
+        // Tier 1D：Go 同包目录兄弟 `.go` 文件直查。
+        if language.id == "go"
+            && receiver.is_none()
+            && !remote
+            && let Some(from_rel) = self.overlays.picker.index.relative_of(from)
+        {
+            let dir_rel = from_rel.rsplit_once('/').map_or("", |(d, _)| d);
+            let siblings: Vec<ImportTarget> = self
+                .overlays
+                .picker
+                .index
+                .files_in_dir(dir_rel, 64)
+                .into_iter()
+                .filter(|p| p != from && p.extension().is_some_and(|e| e == "go"))
+                .map(|path| ImportTarget {
+                    path,
+                    lookup_name: effective_name.clone(),
+                    explicit: true,
+                })
+                .collect();
+            if !siblings.is_empty() {
+                let refs: Vec<&ImportTarget> = siblings.iter().collect();
+                let hits = self.scan_import_targets(&refs, language, filter, false);
+                if !hits.is_empty() {
+                    self.dispatch_definition_places(effective_name, hits, beside);
+                    return TieredOutcome::Handled;
+                }
+            }
+        }
+
+        let ignore_case = Filter::ignores_case(&effective_name, language);
+        let cache_key = CacheKey::new(
+            root.to_path_buf(),
+            language.id,
+            &effective_name,
+            ignore_case,
+        );
+
+        // Tier 2A：小容量热定义 LRU 缓存命中（0 ms）；若命中条目涉及未保存脏文档则失效重算。
+        if receiver.is_none()
+            && let Some(cached) = self.jumps.resolver.def_cache.get(&cache_key)
+        {
+            let dirty_paths: Vec<PathBuf> = cached
+                .iter()
+                .filter(|loc| {
+                    self.result_document(&loc.path)
+                        .is_some_and(|d| d.is_dirty())
+                })
+                .map(|loc| loc.path.clone())
+                .collect();
+            if dirty_paths.is_empty() {
+                let finder = Finder::new(&effective_name, false, ignore_case);
+                let hits: Vec<Place> = cached
+                    .into_iter()
+                    .filter(|loc| loc.path != from)
+                    .filter(|loc| {
+                        self.overlays.picker.index.indexed(&loc.path) == Some(true)
+                            || self.result_document(&loc.path).is_some()
+                            || (!remote && winc_backend::fs::is_file(&loc.path))
+                    })
+                    .map(|loc| {
+                        let marks = preview_marks(
+                            &loc.preview,
+                            &effective_name,
+                            finder.as_ref(),
+                            ignore_case,
+                        );
+                        Place {
+                            path: loc.path,
+                            relative: loc.relative,
+                            line: loc.line,
+                            col: loc.col,
+                            protocol_range: None,
+                            preview: loc.preview,
+                            marks,
+                        }
+                    })
+                    .collect();
+                if !hits.is_empty() {
+                    self.dispatch_definition_places(effective_name, hits, beside);
+                    return TieredOutcome::Handled;
+                }
+            } else {
+                self.jumps.resolver.def_cache.invalidate_paths(&dirty_paths);
+            }
+        }
+
+        // Tier 2B：本机工作区存在 ctags `tags` 文件时，用 O(log N) 二分查询直接定位。
+        if !remote {
+            let tag_hits =
+                self.resolve_tag_places(root, from, &effective_name, ignore_case, filter, receiver);
+            if !tag_hits.is_empty() {
+                if receiver.is_none() {
+                    self.cache_definition_places(cache_key, &tag_hits);
+                }
+                self.dispatch_definition_places(effective_name, tag_hits, beside);
+                return TieredOutcome::Handled;
+            }
+        }
+
+        TieredOutcome::Fallback(effective_name)
+    }
+
+    /// 在给定的候选目标文件中直接用 [`Finder`] 查找定义；远端工作区仅查内存已打开文档，不阻塞网络。
+    fn scan_import_targets(
+        &self,
+        targets: &[&ImportTarget],
+        origin_language: &'static Language,
+        filter: &Filter,
+        remote: bool,
+    ) -> Vec<Place> {
+        let mut out = Vec::new();
+        for target in targets {
+            let Some(rope) = self.read_rope_for_navigation(&target.path, remote) else {
+                continue;
+            };
+            let ignore_case = Filter::ignores_case(&target.lookup_name, origin_language);
+            let Some(finder) = Finder::new(&target.lookup_name, false, ignore_case) else {
+                continue;
+            };
+            let target_lang = filter.language_of(&target.path, &rope);
+            let relative = self.labelled_path_for(&target.path);
+            let name_len = target.lookup_name.chars().count();
+            for (line, def) in finder.in_text(&rope, target_lang) {
+                if out
+                    .iter()
+                    .any(|p: &Place| p.path == target.path && p.line == line)
+                {
+                    continue;
+                }
+                out.push(local_place(
+                    &target.path,
+                    &relative,
+                    &rope,
+                    line,
+                    def.col,
+                    name_len,
+                ));
+            }
+        }
+        out
+    }
+
+    /// 将 `tags` 文件中的二分查找结果校验并转换为 [`Place`] 列表。
+    fn resolve_tag_places(
+        &self,
+        root: &Path,
+        from: &Path,
+        name: &str,
+        ignore_case: bool,
+        filter: &Filter,
+        receiver: Option<&(String, Option<Place>)>,
+    ) -> Vec<Place> {
+        let entries = self.lookup_tags(root, name, ignore_case);
+        if entries.is_empty() {
+            return Vec::new();
+        }
+        let finder = Finder::new(name, false, ignore_case);
+        let name_len = name.chars().count();
+        let mut items = Vec::new();
+        for entry in entries {
+            let path = root.join(entry.file.replace('/', std::path::MAIN_SEPARATOR_STR));
+            if path == from || !filter.is_related(&path) {
+                continue;
+            }
+            let Some(rope) = self.read_rope_for_navigation(&path, false) else {
+                continue;
+            };
+            let line = entry.line.filter(|&l| l < rope.len_lines()).or_else(|| {
+                let pat = entry.pattern.as_deref()?;
+                (0..rope.len_lines()).find(|&i| {
+                    let s: String = rope
+                        .line(i)
+                        .chars()
+                        .filter(|&c| c != '\n' && c != '\r')
+                        .collect();
+                    s == pat || s.trim() == pat.trim()
+                })
+            });
+            let Some(line) = line else {
+                continue;
+            };
+            if items
+                .iter()
+                .any(|p: &Place| p.path == path && p.line == line)
+            {
+                continue;
+            }
+            let line_str: String = rope
+                .line(line)
+                .chars()
+                .filter(|&c| c != '\n' && c != '\r')
+                .collect();
+            let col = finder
+                .as_ref()
+                .and_then(|f| f.in_line(&line_str))
+                .or_else(|| find_char_offset(&line_str, name, ignore_case))
+                .unwrap_or(0);
+            let relative = self.labelled_path_for(&path);
+            items.push(local_place(&path, &relative, &rope, line, col, name_len));
+        }
+        if items.is_empty() {
+            return items;
+        }
+        let dir = from.parent().unwrap_or(Path::new("/"));
+        let type_name = receiver.map(|(t, _)| t.as_str());
+        if let Some(t) = type_name
+            && items
+                .iter()
+                .any(|p| definition::named_after(&p.path, t).is_some())
+        {
+            items.retain(|p| definition::named_after(&p.path, t).is_some());
+        } else if let Some((_, Some(local))) = receiver {
+            items.push(local.clone());
+        }
+        items.sort_by(|a, b| {
+            let key = |p: &Place| {
+                let named =
+                    type_name.and_then(|t| definition::named_after(&p.path, t)) != Some(true);
+                (
+                    named,
+                    p.path != from,
+                    definition::rank(&p.path, filter, dir),
+                )
+            };
+            key(a)
+                .cmp(&key(b))
+                .then_with(|| a.relative.cmp(&b.relative))
+        });
+        items
+    }
+
+    /// 读取导航目标文件的文本：已打开标签页直接取内存 `Rope`；未打开的本机文件从磁盘读取。
+    fn read_rope_for_navigation(&self, path: &Path, remote: bool) -> Option<Rope> {
+        if let Some(doc) = self.result_document(path)
+            && let Some(rope) = doc.text().rope()
+        {
+            return Some(rope.clone());
+        }
+        if remote || winc_backend::is_remote(path) {
+            return None;
+        }
+        let bytes = winc_backend::fs::read(path).ok()?;
+        Some(Rope::from_str(
+            &winc_editor::encoding::decode_unknown(&bytes).0,
+        ))
+    }
+
+    /// 返回 `path` 在当前工作区下的显示相对路径。
+    fn labelled_path_for(&self, path: &Path) -> String {
+        match self.editor.workspace.as_ref() {
+            Some(workspace) => workspace.labelled_path(path),
+            None => winc_editor::display_name(path).into_owned(),
+        }
+    }
+
+    /// 根据命中的定义列表直接跳转或弹出候选浮窗。
+    fn dispatch_definition_places(&mut self, name: String, items: Vec<Place>, beside: bool) {
+        match items.len() {
+            1 if beside => self.open_place_beside(&items[0], &name),
+            1 => self.open_place(&items[0], &name),
+            _ => self.show_places_in(PlacesKind::Definitions, name, items, beside),
+        }
+        self.request_redraw();
+    }
+
+    /// 把跨文件定义结果写入热定义 LRU 缓存。
+    fn cache_definition_places(&mut self, key: CacheKey, items: &[Place]) {
+        let locations: Vec<CachedLocation> = items
+            .iter()
+            .map(|p| CachedLocation {
+                path: p.path.clone(),
+                relative: p.relative.clone(),
+                line: p.line,
+                col: p.col,
+                preview: p.preview.clone(),
+            })
+            .collect();
+        self.jumps.resolver.def_cache.insert(key, locations);
     }
 
     /// 列出局部变量 `filter` 的名字在所在函数中的用法；`line` 是定义所在的行，结果中排除。
@@ -542,6 +992,8 @@ impl App {
             receiver: None,
             origin: None,
             scope: None,
+            language_id: doc.highlighter.language().id,
+            unfiltered_fallback: false,
             beside: false,
             in_dependencies: false,
             hint_due: None,
@@ -711,8 +1163,25 @@ impl App {
         if search.hinted {
             self.jumps.name_hint = None;
         }
+        if usages.is_none()
+            && !items.is_empty()
+            && search.receiver.is_none()
+            && !search.in_dependencies
+            && let Some((root, _)) = &search.scope
+        {
+            let key = CacheKey::new(
+                root.clone(),
+                search.language_id,
+                &search.name,
+                search.filter.ignore_case(),
+            );
+            self.cache_definition_places(key, &items);
+        }
         match (items.len(), usages) {
             (0, Some(_)) => self.hint_at_name(t!("editor-usages-not-found", name = name.as_str())),
+            (0, None) if search.unfiltered_fallback && !search.in_dependencies => {
+                return self.retry_unfiltered_definition(search);
+            }
             (0, None) if !search.in_dependencies && !search.at_caret => {
                 return self.search_dependencies(search);
             }
@@ -723,6 +1192,18 @@ impl App {
             (_, None) => self.show_places_in(PlacesKind::Definitions, name, items, search.beside),
         }
         self.request_redraw();
+    }
+
+    /// 语言族后缀过滤未命中时，去掉 `include` 限制再搜索一次（覆盖无扩展名脚本或跨语言引用）。
+    fn retry_unfiltered_definition(&mut self, mut search: DefinitionSearch) {
+        let Some((root, mut query)) = search.scope.take() else {
+            return self.no_definition(&search.name, search.at_caret);
+        };
+        query.include.clear();
+        search.unfiltered_fallback = false;
+        search.filtering = None;
+        search.engine.results.clear();
+        self.start_place_search(search, &root, &query);
     }
 
     /// 项目里没有找到定义：到依赖目录（`node_modules`、`.venv` 等，通常被 `.gitignore` 忽略）
@@ -1120,4 +1601,57 @@ fn name_in_preview(
     let start = highlight.start + hit.rfind(name)?;
     let from = preview[..start].chars().count();
     Some(from..from + name.chars().count())
+}
+
+/// 在预览行 `preview` 中按字符边界定位名字 `name` 的高亮范围；`ignore_case` 为真时兼容大小写差异。
+fn preview_marks(
+    preview: &str,
+    name: &str,
+    finder: Option<&Finder>,
+    ignore_case: bool,
+) -> Vec<std::ops::Range<usize>> {
+    let name_len = name.chars().count();
+    finder
+        .and_then(|f| f.in_line(preview))
+        .or_else(|| find_char_offset(preview, name, ignore_case))
+        .map(|from_char| from_char..from_char + name_len)
+        .into_iter()
+        .collect()
+}
+
+/// 返回 `needle` 在 `haystack` 中首次出现的字符下标；`ignore_case` 为真时按小写逐字符匹配。
+fn find_char_offset(haystack: &str, needle: &str, ignore_case: bool) -> Option<usize> {
+    if needle.is_empty() {
+        return None;
+    }
+    if !ignore_case {
+        return haystack
+            .find(needle)
+            .map(|byte| haystack[..byte].chars().count());
+    }
+    let target: Vec<char> = needle.chars().flat_map(char::to_lowercase).collect();
+    if target.is_empty() {
+        return None;
+    }
+    let chars: Vec<char> = haystack.chars().collect();
+    for start in 0..chars.len() {
+        let mut matched = 0usize;
+        for &ch in &chars[start..] {
+            let mut ok = true;
+            for lc in ch.to_lowercase() {
+                if target.get(matched) != Some(&lc) {
+                    ok = false;
+                    break;
+                }
+                matched += 1;
+            }
+            if !ok {
+                break;
+            }
+            if matched == target.len() {
+                return Some(start);
+            }
+        }
+    }
+    None
 }

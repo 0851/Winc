@@ -9,7 +9,7 @@ config-lsp-server-suggest = { $message }. Did you mean “{ $suggestion }”?
 config-lsp-server-unknown-key = Unknown server setting { $key }, ignored. The server’s own options belong in { $settings }
 config-lsp-server-unknown-key-section = Unknown server setting { $key }, ignored. The server’s own options belong in settings. Put it in { $path }
 config-project-read-failed = Couldn’t read ({ $error }); ignored
-config-project-unsupported-key = Project settings support only format, files, plugins.active, lsp.servers, lsp.select and window.color. Ignored { $key }
+config-project-unsupported-key = Project settings support only format, files, navigation, plugins.active, lsp.servers, lsp.select and window.color. Ignored { $key }
 
 ## 用户主题（themes/*.json）。
 

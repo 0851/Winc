@@ -612,6 +612,14 @@ pub struct Config {
     pub lsp_select: BTreeMap<String, String>,
     /// 各语言服务器的设置，键是服务器的程序名（不含扩展名，如 `rust-analyzer`）。
     pub lsp_servers: BTreeMap<String, LspServer>,
+    /// 引用路径跳转的别名映射（`navigation.aliases`）：前缀（如 `@/`、`@/*`、`~`）→ 相对项目根目录
+    /// 的目标路径（如 `src/`、`src/*`）。用户配置与项目配置均可设置，项目配置优先。
+    pub navigation_aliases: BTreeMap<String, String>,
+    /// 引用路径跳转与模块查找的额外根目录（`navigation.roots`）：相对项目根目录的目录列表
+    /// （如 `["src", "lib", "include"]`）。
+    pub navigation_roots: Vec<String>,
+    /// 引用路径省略扩展名时额外尝试的扩展名（`navigation.extensions`），如 `[".ts", ".vue"]`。
+    pub navigation_extensions: Vec<String>,
     /// 窗口的标识色（`window.color`，只在项目配置中读取），用 `0xRRGGBB` 保存。
     pub window_color: Option<u32>,
 }
