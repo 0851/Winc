@@ -491,31 +491,34 @@ impl SettingsPage {
                     }
                     groups.push(group(t!("settings-group-git-trusted"), rows));
                 }
-                // 模型只用于生成提交信息，相关设置列在最底部。
-                let headers = listed.ai_headers.iter().map(|&name| S::AiHeader(name));
-                groups.extend([
-                    group(
-                        t!("settings-group-ai-commit"),
-                        vec![S::GitGenerateCommitMessage, S::AiCommitPrompt],
-                    ),
-                    group(
-                        t!("settings-group-ai-api"),
-                        vec![
-                            S::AiBaseUrl,
-                            S::AiApiKey,
-                            S::AiProtocol,
-                            S::AiModel,
-                            S::AiReasoningEffort,
-                            S::AiTimeout,
-                            S::AiVerifyCertificate,
-                        ],
-                    ),
-                    // 与语言服务器页相同：没有请求头时只有「添加请求头…」。
-                    group(
-                        t!("settings-group-ai-headers"),
-                        headers.chain([S::AddAiHeader]).collect(),
-                    ),
-                ]);
+                // 模型只用于生成提交信息，开启后再展开下方相关设置。
+                let mut ai_rows = vec![S::GitGenerateCommitMessage];
+                if listed.ai_commit_enabled {
+                    ai_rows.push(S::AiCommitPrompt);
+                }
+                groups.push(group(t!("settings-group-ai-commit"), ai_rows));
+                if listed.ai_commit_enabled {
+                    let headers = listed.ai_headers.iter().map(|&name| S::AiHeader(name));
+                    groups.extend([
+                        group(
+                            t!("settings-group-ai-api"),
+                            vec![
+                                S::AiBaseUrl,
+                                S::AiApiKey,
+                                S::AiProtocol,
+                                S::AiModel,
+                                S::AiReasoningEffort,
+                                S::AiTimeout,
+                                S::AiVerifyCertificate,
+                            ],
+                        ),
+                        // 与语言服务器页相同：没有请求头时只有「添加请求头…」。
+                        group(
+                            t!("settings-group-ai-headers"),
+                            headers.chain([S::AddAiHeader]).collect(),
+                        ),
+                    ]);
+                }
                 groups
             }
             SettingsPage::Remote => {

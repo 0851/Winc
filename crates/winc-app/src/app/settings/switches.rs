@@ -304,7 +304,10 @@ impl App {
             Setting::GitLineCounts => self.config.git_line_counts = Some(on),
             Setting::GitAutoFetch => self.config.git_auto_fetch = Some(on),
             Setting::GitLogAllBranches => self.config.git_log_all_branches = Some(on),
-            Setting::GitGenerateCommitMessage => self.config.git_generate_commit_message = Some(on),
+            Setting::GitGenerateCommitMessage => {
+                self.config.git_generate_commit_message = Some(on);
+                self.sync_ai_commit_visibility();
+            }
             Setting::TerminalModule => {
                 self.config.terminal_enabled = Some(on);
                 // 调试在终端中运行程序，终端关闭时一并关闭。
