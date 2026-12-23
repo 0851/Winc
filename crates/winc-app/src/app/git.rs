@@ -1129,6 +1129,7 @@ impl App {
             }
             if refreshed {
                 self.refresh_git_diffs();
+                self.refresh_git_blame();
                 self.refresh_combined();
                 self.sync_index_texts();
                 self.prefill_merge_message();
