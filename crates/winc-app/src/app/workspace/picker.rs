@@ -159,7 +159,7 @@ impl App {
         self.open_name_list(|picker| picker.tab_windows = Some(TabWindows { ids, rows }));
     }
 
-    fn open_name_list(&mut self, init: impl FnOnce(&mut Picker)) {
+    pub(super) fn open_name_list(&mut self, init: impl FnOnce(&mut Picker)) {
         if self.overlays.picker.open {
             self.close_picker();
         }
@@ -253,6 +253,7 @@ impl App {
         self.overlays.picker.folders = false;
         self.overlays.picker.recent_files = recent;
         self.overlays.picker.languages = false;
+        self.overlays.picker.project_icons = false;
         self.overlays.picker.wsl_distros = false;
         self.overlays.picker.tab_windows = None;
         self.overlays.picker.snippets = false;
@@ -299,6 +300,7 @@ impl App {
         self.overlays.picker.folders = false;
         self.overlays.picker.recent_files = false;
         self.overlays.picker.languages = false;
+        self.overlays.picker.project_icons = false;
         self.overlays.picker.wsl_distros = false;
         self.overlays.picker.tab_windows = None;
         self.overlays.picker.snippets = false;
@@ -508,6 +510,7 @@ impl App {
             && !picker.folders
             && !picker.recent_files
             && !picker.languages
+            && !picker.project_icons
             && !picker.wsl_distros
             && picker.tab_windows.is_none()
             && !picker.snippets
@@ -561,6 +564,11 @@ impl App {
         if self.overlays.picker.languages {
             self.drop_symbols();
             self.language_picker_refresh();
+            return;
+        }
+        if self.overlays.picker.project_icons {
+            self.drop_symbols();
+            self.project_icon_picker_refresh();
             return;
         }
         if self.overlays.picker.wsl_distros || self.overlays.picker.tab_windows.is_some() {
@@ -800,6 +808,7 @@ impl App {
             && !self.picker_is_git()
             && !self.overlays.picker.folders
             && !self.overlays.picker.languages
+            && !self.overlays.picker.project_icons
             && !self.overlays.picker.wsl_distros
             && self.overlays.picker.tab_windows.is_none()
             && !self.overlays.picker.snippets
@@ -922,6 +931,10 @@ impl App {
         }
         if self.overlays.picker.languages {
             self.language_picker_accept();
+            return;
+        }
+        if self.overlays.picker.project_icons {
+            self.project_icon_picker_accept();
             return;
         }
         if self.overlays.picker.wsl_distros {
@@ -1156,6 +1169,8 @@ pub struct Picker {
     /// 面板是否列出语言（更改文件的语言）；为真时 `Picker::hits` 的含义见
     /// `status::language_picker::LanguageRow::of`。
     pub(crate) languages: bool,
+    /// 为真时列出内置项目图标与本地图片选择入口（`ChangeProjectIcon`）。
+    pub(crate) project_icons: bool,
     /// 面板是否列出 WSL 发行版（「打开 WSL 目录」）；为真时 `Picker::hits` 是
     /// [`crate::system::wsl_distributions`] 中的下标。
     pub(crate) wsl_distros: bool,
@@ -1219,6 +1234,7 @@ impl Default for Picker {
             folders: false,
             recent_files: false,
             languages: false,
+            project_icons: false,
             wsl_distros: false,
             tab_windows: None,
             snippets: false,

@@ -32,6 +32,58 @@ const ICON_FILES: &[&str] = &[
 pub(in crate::app) const ICON_EXTENSIONS: &[&str] =
     &["svg", "png", "webp", "jpg", "jpeg", "gif", "bmp", "ico"];
 
+/// 内置可选的项目图标（直接复用 `cpui-icons`，选定后按当前项目徽章底色生成 `.winc/icon.svg`）。
+pub(crate) const BUILTIN_PROJECT_ICONS: &[cpui_icons::IconName] = &[
+    cpui_icons::IconName::Rocket,
+    cpui_icons::IconName::Code,
+    cpui_icons::IconName::Terminal,
+    cpui_icons::IconName::Database,
+    cpui_icons::IconName::Server,
+    cpui_icons::IconName::Globe,
+    cpui_icons::IconName::Cloud,
+    cpui_icons::IconName::Cpu,
+    cpui_icons::IconName::Layers,
+    cpui_icons::IconName::Cube,
+    cpui_icons::IconName::Package,
+    cpui_icons::IconName::Containers,
+    cpui_icons::IconName::Bug,
+    cpui_icons::IconName::Flask,
+    cpui_icons::IconName::Wrench,
+    cpui_icons::IconName::Shield,
+    cpui_icons::IconName::Key,
+    cpui_icons::IconName::Sparkle,
+    cpui_icons::IconName::Flame,
+    cpui_icons::IconName::Zap,
+    cpui_icons::IconName::Star,
+    cpui_icons::IconName::Heart,
+    cpui_icons::IconName::Compass,
+    cpui_icons::IconName::Coffee,
+];
+
+/// 把 `cpui-icons` 图标与徽章前景/背景色合成为 `.winc/icon.svg` 原文。
+pub(crate) fn builtin_icon_svg(
+    icon: cpui_icons::IconName,
+    background: cpui_render::Color,
+    foreground: cpui_render::Color,
+) -> String {
+    let mut raw = String::new();
+    let _ = icon.write_svg(&mut raw);
+    let inner = raw
+        .find('>')
+        .and_then(|start| raw.strip_suffix("</svg>").map(|s| &s[start + 1..]))
+        .unwrap_or("");
+    let hex = |c: cpui_render::Color| {
+        let ch = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+        format!("#{:02x}{:02x}{:02x}", ch(c.r), ch(c.g), ch(c.b))
+    };
+    format!(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32"><rect width="32" height="32" fill="{}"/><g transform="translate(6 6) scale(0.833333)" fill="none" stroke="{}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">{}</g></svg>"#,
+        hex(background),
+        hex(foreground),
+        inner,
+    )
+}
+
 /// 项目图标文件的最大字节数（1 MiB）；超过时忽略，避免解析仓库中的超大文件。
 const ICON_MAX_BYTES: u64 = 1 << 20;
 
@@ -318,6 +370,86 @@ impl App {
         self.run_project_icon_task(move |root| write_project_icon(&root, &source));
     }
 
+    /// 返回当前项目的徽章配色（背景色、前景色），供内置图标预览与生成 `.winc/icon.svg` 复用。
+    pub(crate) fn project_badge_colors(&self) -> (cpui_render::Color, cpui_render::Color) {
+        let color = match self.git.main_worktree() {
+            Some(main) => self.state.badge_color(&main.path),
+            None => self
+                .editor
+                .root()
+                .map_or(0, |root| self.state.badge_color(root)),
+        };
+        let badge = self.palette.project_badge("", color);
+        (badge.background, badge.text)
+    }
+
+    /// 将选中的内置 `cpui-icons` 图标按当前项目徽章配色保存为 `.winc/icon.svg`。
+    pub(in crate::app) fn set_builtin_project_icon(&mut self, icon: cpui_icons::IconName) {
+        let (bg, fg) = self.project_badge_colors();
+        let svg = builtin_icon_svg(icon, bg, fg);
+        self.run_project_icon_task(move |root| {
+            let dir = root.join(".winc");
+            winc_backend::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
+            remove_project_icons(&root, Some("icon.svg"))?;
+            winc_backend::fs::write(dir.join("icon.svg"), svg.as_bytes())
+                .map_err(|error| error.to_string())
+        });
+    }
+
+    /// 打开项目图标选择面板：首项支持从本地选择图片，其后为内置 `cpui-icons` 常用图标。
+    pub(in crate::app) fn open_project_icon_picker(&mut self) {
+        if self.editor.root().is_none() {
+            return;
+        }
+        self.open_name_list(|picker| picker.project_icons = true);
+    }
+
+    /// 按输入框查询刷新项目图标列表（0 表示「从本地选择图片…」，1.. 表示内置图标）。
+    pub(super) fn project_icon_picker_refresh(&mut self) {
+        use crate::app::input::palette::{needle, rate};
+        let needle = needle(self.overlays.picker.input.text());
+        if needle.is_empty() {
+            self.overlays.picker.hits = (0..=BUILTIN_PROJECT_ICONS.len()).collect();
+            return;
+        }
+        let mut ranked = Vec::new();
+        if let Some(score) = rate(&needle, t!("workspace-project-icon-choose-file")) {
+            ranked.push((score, 0));
+        }
+        for (i, icon) in BUILTIN_PROJECT_ICONS.iter().enumerate() {
+            let best = rate(&needle, icon.name()).into_iter().chain(
+                icon.keywords()
+                    .iter()
+                    .filter_map(|kw| rate(&needle, kw).map(|s| s + 500)),
+            );
+            if let Some(score) = best.min() {
+                ranked.push((score, i + 1));
+            }
+        }
+        ranked.sort_unstable();
+        self.overlays.picker.hits = ranked.into_iter().map(|(_, hit)| hit).collect();
+    }
+
+    /// 确认项目图标选择面板中的当前选中项。
+    pub(super) fn project_icon_picker_accept(&mut self) {
+        let selected = self
+            .overlays
+            .picker
+            .hits
+            .get(self.overlays.picker.selected)
+            .copied();
+        self.close_picker();
+        match selected {
+            Some(0) => self.pick(Pick::ProjectIcon),
+            Some(i) => {
+                if let Some(&icon) = BUILTIN_PROJECT_ICONS.get(i - 1) {
+                    self.set_builtin_project_icon(icon);
+                }
+            }
+            None => {}
+        }
+    }
+
     /// 移除当前项目 `.winc/icon.*` 图标并恢复默认首字母徽章。
     pub(in crate::app) fn reset_project_icon(&mut self) {
         self.run_project_icon_task(|root| remove_project_icons(&root, None));
@@ -395,9 +527,13 @@ mod tests {
         std::fs::write(winc.join("icon.png"), [0u8; 8]).unwrap();
         assert!(load_icon(dir.path()).is_none());
 
-        let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><rect width="16" height="16" fill="#000"/></svg>"##;
-        std::fs::write(winc.join("icon.svg"), svg).unwrap();
-        let picture = load_icon(dir.path()).expect("valid SVG should be used");
+        let svg = builtin_icon_svg(
+            cpui_icons::IconName::Rocket,
+            cpui_render::Color::hex(0x1769FC),
+            cpui_render::Color::hex(0xFFFFFF),
+        );
+        std::fs::write(winc.join("icon.svg"), &svg).unwrap();
+        let picture = load_icon(dir.path()).expect("built-in cpui-icons SVG should decode");
         assert_eq!(picture.format, "SVG");
     }
 }

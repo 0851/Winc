@@ -426,6 +426,10 @@ workspace-picker-languages = { $count ->
         [one] { $count } language
        *[other] { $count } languages
     }
+workspace-picker-project-icons = { $count ->
+        [one] { $count } icon
+       *[other] { $count } icons
+    }
 workspace-picker-wsl = { $count ->
         [one] { $count } distribution
        *[other] { $count } distributions
@@ -484,6 +488,8 @@ workspace-picker-no-matching-symbols = No matching symbols
 workspace-picker-no-workspace-symbols = No running language server offers workspace symbols
 workspace-picker-folders-placeholder = Search by name or path…
 workspace-picker-languages-placeholder = Select a language…
+workspace-picker-project-icons-placeholder = Choose a project icon…
+workspace-project-icon-choose-file = Choose image file…
 workspace-picker-wsl-placeholder = Select a WSL distribution…
 workspace-picker-notices-placeholder = Filter notices…
 workspace-picker-folders-new-window = { $platform ->

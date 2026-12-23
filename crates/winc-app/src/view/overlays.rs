@@ -184,6 +184,9 @@ fn draw_picker_card(app: &mut App, frame: &mut Frame<'_>) {
         } else if app_mut.overlays.picker.languages {
             let count = app_mut.editor.languages().len();
             t!("workspace-picker-languages", count = count)
+        } else if app_mut.overlays.picker.project_icons {
+            let count = crate::app::workspace::project_icon::BUILTIN_PROJECT_ICONS.len();
+            t!("workspace-picker-project-icons", count = count)
         } else if app_mut.overlays.picker.wsl_distros {
             let count = crate::system::wsl_distributions().len();
             t!("workspace-picker-wsl", count = count)
@@ -236,6 +239,8 @@ fn draw_picker_card(app: &mut App, frame: &mut Frame<'_>) {
         t!("workspace-picker-snippets-placeholder")
     } else if app.overlays.picker.languages {
         t!("workspace-picker-languages-placeholder")
+    } else if app.overlays.picker.project_icons {
+        t!("workspace-picker-project-icons-placeholder")
     } else if app.overlays.picker.wsl_distros {
         t!("workspace-picker-wsl-placeholder")
     } else if app.overlays.picker.tab_windows.is_some() {
@@ -302,6 +307,10 @@ fn draw_picker_card(app: &mut App, frame: &mut Frame<'_>) {
     }
     if app.overlays.picker.languages {
         draw_language_rows(app, frame, &parts);
+        return;
+    }
+    if app.overlays.picker.project_icons {
+        draw_project_icon_rows(app, frame, &parts);
         return;
     }
     if app.overlays.picker.wsl_distros {
@@ -768,6 +777,69 @@ fn draw_language_rows(app: &App, frame: &mut Frame<'_>, parts: &PickerParts) {
 }
 
 /// 绘制 WSL 发行版列表：每行开头是目录图标，名字中命中查询的字标出。
+fn draw_project_icon_rows(app: &App, frame: &mut Frame<'_>, parts: &PickerParts) {
+    use crate::app::workspace::project_icon::BUILTIN_PROJECT_ICONS;
+    let p = &*app.palette;
+    let list = parts.list;
+    let scroll = drawn_scroll(app.overlays.picker.scroll);
+    let (bg, fg) = app.project_badge_colors();
+    for i in parts.visible(scroll, app.overlays.picker.hits.len()) {
+        let hit = app.overlays.picker.hits[i];
+        let row = parts.row(i, scroll);
+        let clip = row.intersect(list);
+        draw_pick_row(app, frame, row, i, clip);
+        let cy = icon_center_y(app, row, app.fonts.ui);
+        let cx = row.x + PICKER_ICON_X + icons::FILE_WIDTH / 2.0;
+        let (title, detail) = if hit == 0 {
+            icons::draw(
+                frame,
+                icons::Icon::Image,
+                (cx, cy),
+                14.0,
+                1.4,
+                p.text_dim,
+                clip,
+            );
+            (
+                t!("workspace-project-icon-choose-file").to_owned(),
+                String::new(),
+            )
+        } else if let Some(&icon) = BUILTIN_PROJECT_ICONS.get(hit - 1) {
+            let side = 18.0;
+            let badge = Rect::new(cx - side / 2.0, cy - side / 2.0, side, side);
+            frame.rect_clipped(badge, 5.0, bg, clip);
+            icons::draw(frame, icon, (cx, cy), 11.5, 1.3, fg, clip);
+            let detail = icon
+                .keywords()
+                .iter()
+                .take(3)
+                .copied()
+                .collect::<Vec<_>>()
+                .join(" · ");
+            (icon.name().to_owned(), detail)
+        } else {
+            continue;
+        };
+        let text_x = row.x + PICKER_TEXT_X;
+        let right = row.right() - 14.0;
+        let detail_w = if detail.is_empty() {
+            0.0
+        } else {
+            frame.measure(Font::ui(app.fonts.ui_small), &detail)
+        };
+        let title_clip = Rect::new(
+            clip.x,
+            clip.y,
+            (right - detail_w - 10.0 - clip.x).max(0.0),
+            clip.h,
+        );
+        ui_text(frame, app, text_x, row, &title, p.text, title_clip);
+        if !detail.is_empty() {
+            ui_text_small(frame, app, right - detail_w, row, &detail, p.text_dim, clip);
+        }
+    }
+}
+
 fn draw_wsl_rows(app: &App, frame: &mut Frame<'_>, parts: &PickerParts) {
     let p = &*app.palette;
     let list = parts.list;

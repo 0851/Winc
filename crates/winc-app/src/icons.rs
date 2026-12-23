@@ -343,7 +343,7 @@ fn shape(
 }
 
 /// 绘制图标 `icon`：外形约 `extent` 逻辑像素见方，中心在 `center`，笔宽 `width`。
-fn draw(
+pub(crate) fn draw(
     frame: &mut Frame<'_>,
     icon: Icon,
     center: (f32, f32),
