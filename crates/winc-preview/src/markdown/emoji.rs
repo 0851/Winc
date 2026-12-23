@@ -98,3 +98,6 @@ fn replace(text: &str, base: usize, out: &mut String, edits: &mut Vec<(Range<usi
     }
     out.push_str(rest);
 }
+
+#[cfg(test)]
+mod tests;

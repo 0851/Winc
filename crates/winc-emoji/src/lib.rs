@@ -243,3 +243,6 @@ pub fn units(text: &str) -> impl Iterator<Item = Unit<'_>> {
         })
     })
 }
+
+#[cfg(test)]
+mod tests;

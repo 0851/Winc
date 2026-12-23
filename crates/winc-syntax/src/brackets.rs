@@ -341,11 +341,11 @@ impl Brackets {
                     continue;
                 }
                 let partner = self.brackets[at + index].partner;
-                if before.ty != after.ty
-                    || before.open != after.open
-                    || partner == NONE
-                    || self.brackets[partner as usize].line as usize != line
-                {
+                let compatible = before.ty == after.ty
+                    && before.open == after.open
+                    && partner != NONE
+                    && self.brackets[partner as usize].line as usize == line;
+                if !compatible {
                     return false;
                 }
             }
@@ -575,14 +575,8 @@ impl Brackets {
         let mut best: Option<u32> = None;
         for open in self.opening_on(line) {
             let bracket = &self.brackets[open as usize];
-            if bracket.partner == NONE {
-                continue;
-            }
-            if self.contains(open, line, col) {
-                let deeper = best.is_none_or(|id| self.brackets[id as usize].level < bracket.level);
-                if deeper {
-                    best = Some(open);
-                }
+            if bracket.partner != NONE && self.contains(open, line, col) {
+                best = Some(open);
             }
         }
         if best.is_some() {
@@ -662,9 +656,6 @@ impl Brackets {
     /// 位置 (`line`, `col`) 是否在开括号 `open` 所属的括号对内。
     fn contains(&self, open: u32, line: usize, col: usize) -> bool {
         let bracket = &self.brackets[open as usize];
-        if bracket.partner == NONE {
-            return false;
-        }
         let close = &self.brackets[bracket.partner as usize];
         let at = (line, col);
         (bracket.line as usize, bracket.col as usize) <= at
@@ -821,7 +812,7 @@ impl Iterator for Enclosing<'_> {
         if self.next == NONE {
             return None;
         }
-        let bracket = self.brackets.get(self.next as usize)?;
+        let bracket = &self.brackets[self.next as usize];
         let index = self.next;
         self.next = bracket.parent;
         Some(index)
@@ -929,8 +920,8 @@ fn detect(line: &str, tokens: &[Token], tab_width: usize) -> (Box<[RawBracket]>,
 
 /// 类别为 `kind` 的 token 中的括号不参与配对。
 fn is_quoted(kind: TokenKind) -> bool {
-    matches!(
-        kind,
-        TokenKind::Comment | TokenKind::String | TokenKind::Escape
-    )
+    kind == TokenKind::Comment || kind == TokenKind::String || kind == TokenKind::Escape
 }
+
+#[cfg(test)]
+mod tests;

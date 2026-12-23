@@ -45,3 +45,170 @@ pub fn column_tokens(chars: &[char], separator: char, tokens: &mut Vec<Token>) {
         COLUMN_KINDS[field % COLUMN_KINDS.len()],
     );
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 把一行按 `separator` 分列，返回各段文本及其类别。
+    fn kinds(line: &str, separator: char) -> Vec<(String, TokenKind)> {
+        let chars: Vec<char> = line.chars().collect();
+        let mut tokens = Vec::new();
+        column_tokens(&chars, separator, &mut tokens);
+        tokens
+            .into_iter()
+            .map(|token| {
+                (
+                    chars[token.start..token.end].iter().collect::<String>(),
+                    token.kind,
+                )
+            })
+            .collect()
+    }
+
+    /// 生成 `(文本, 类别)` 的期望值，简写。
+    fn want(text: &str, kind: TokenKind) -> (String, TokenKind) {
+        (text.to_owned(), kind)
+    }
+
+    #[test]
+    fn fields_cycle_through_the_column_kinds() {
+        assert_eq!(
+            kinds("a,b,c,d,e,f,g", ','),
+            [
+                want("a", TokenKind::Text),
+                want(",", TokenKind::Separator),
+                want("b", TokenKind::Keyword),
+                want(",", TokenKind::Separator),
+                want("c", TokenKind::String),
+                want(",", TokenKind::Separator),
+                want("d", TokenKind::Function),
+                want(",", TokenKind::Separator),
+                want("e", TokenKind::Number),
+                want(",", TokenKind::Separator),
+                want("f", TokenKind::Builtin),
+                want(",", TokenKind::Separator),
+                want("g", TokenKind::Text),
+            ]
+        );
+    }
+
+    #[test]
+    fn quoted_separators_stay_inside_the_field() {
+        assert_eq!(
+            kinds("\"a, b\",c", ','),
+            [
+                want("\"a, b\"", TokenKind::Text),
+                want(",", TokenKind::Separator),
+                want("c", TokenKind::Keyword),
+            ]
+        );
+        // 引号不跨行：未闭合的引号让整行成为一个字段。
+        assert_eq!(kinds("\"a,b", ','), [want("\"a,b", TokenKind::Text)]);
+    }
+
+    #[test]
+    fn empty_fields_and_trailing_separators_emit_no_empty_tokens() {
+        assert!(kinds("", ',').is_empty());
+        assert_eq!(kinds(",", ','), [want(",", TokenKind::Separator)]);
+        assert_eq!(
+            kinds("a,,b", ','),
+            [
+                want("a", TokenKind::Text),
+                want(",", TokenKind::Separator),
+                want(",", TokenKind::Separator),
+                want("b", TokenKind::String),
+            ]
+        );
+        assert_eq!(
+            kinds("a;b", ';'),
+            [
+                want("a", TokenKind::Text),
+                want(";", TokenKind::Separator),
+                want("b", TokenKind::Keyword),
+            ]
+        );
+    }
+
+    #[test]
+    fn doubled_quotes_and_mid_field_quotes_toggle_quoted_state() {
+        assert_eq!(
+            kinds("\"a\"\"b,c\",d", ','),
+            [
+                want("\"a\"\"b,c\"", TokenKind::Text),
+                want(",", TokenKind::Separator),
+                want("d", TokenKind::Keyword),
+            ]
+        );
+        // 字段中间的引号也会开启引号状态，直到行尾都没有再出现引号时不分列。
+        assert_eq!(kinds("a\"b,c", ','), [want("a\"b,c", TokenKind::Text)]);
+    }
+
+    #[test]
+    fn unicode_fields_keep_char_ranges() {
+        assert_eq!(
+            kinds("中文,🙂a,第三", ','),
+            [
+                want("中文", TokenKind::Text),
+                want(",", TokenKind::Separator),
+                want("🙂a", TokenKind::Keyword),
+                want(",", TokenKind::Separator),
+                want("第三", TokenKind::String),
+            ]
+        );
+        let chars: Vec<char> = "中文,🙂a".chars().collect();
+        let mut tokens = Vec::new();
+        column_tokens(&chars, ',', &mut tokens);
+        assert_eq!(
+            tokens,
+            [
+                Token {
+                    start: 0,
+                    end: 2,
+                    kind: TokenKind::Text,
+                },
+                Token {
+                    start: 2,
+                    end: 3,
+                    kind: TokenKind::Separator,
+                },
+                Token {
+                    start: 3,
+                    end: 5,
+                    kind: TokenKind::Keyword,
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn tokens_are_cleared_before_the_line_is_scanned() {
+        let chars: Vec<char> = "a,b".chars().collect();
+        let mut tokens = vec![Token {
+            start: 0,
+            end: 1,
+            kind: TokenKind::Comment,
+        }];
+        column_tokens(&chars, ',', &mut tokens);
+        assert_eq!(
+            tokens,
+            [
+                Token {
+                    start: 0,
+                    end: 1,
+                    kind: TokenKind::Text,
+                },
+                Token {
+                    start: 1,
+                    end: 2,
+                    kind: TokenKind::Separator,
+                },
+                Token {
+                    start: 2,
+                    end: 3,
+                    kind: TokenKind::Keyword,
+                },
+            ]
+        );
+    }
+}
