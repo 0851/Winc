@@ -691,6 +691,19 @@ fn default_settings(server: &str, python: impl FnOnce() -> Option<String>) -> Op
         "pyright-langserver" | "basedpyright-langserver" => python().map(|path| {
             Json::object([("python", Json::object([("pythonPath", Json::String(path))]))])
         }),
+        // ty 通过 `ty.configuration.environment.python` 使用选中的 Python 解释器。
+        "ty" => python().map(|path| {
+            Json::object([(
+                "ty",
+                Json::object([(
+                    "configuration",
+                    Json::object([(
+                        "environment",
+                        Json::object([("python", Json::String(path))]),
+                    )]),
+                )]),
+            )])
+        }),
         // pylsp 经 jedi 插件读取 `pylsp.plugins.jedi.environment` 使用项目解释器。
         "pylsp" => python().map(|path| {
             Json::object([(
@@ -707,7 +720,7 @@ fn default_settings(server: &str, python: impl FnOnce() -> Option<String>) -> Op
 
 /// 返回设置 `servers` 中给服务器 `key` 的 `settings`（JSON 原文）。
 ///
-/// 仅对内置 Python 语言服务器（Pyright 系列、pylsp）惰性调用 `python` 解析默认解释器
+/// 仅对内置 Python 语言服务器（Pyright 系列、ty、pylsp）惰性调用 `python` 解析默认解释器
 /// （主机路径），用户与项目显式配置优先。
 pub(super) fn settings_of(
     servers: &Servers,
@@ -1047,6 +1060,13 @@ mod tests {
         assert_eq!(
             settings_of(&servers, &pyright, || Some("/proj/.venv/bin/python".into())).as_deref(),
             Some(python_json("/proj/.venv/bin/python").as_str())
+        );
+        assert_eq!(
+            settings_of(&servers, &key("/bin/ty", None), || {
+                Some("/proj/.venv/bin/python".into())
+            })
+            .as_deref(),
+            Some(r#"{"ty":{"configuration":{"environment":{"python":"/proj/.venv/bin/python"}}}}"#)
         );
         assert_eq!(
             settings_of(&servers, &key("/bin/pylsp", None), || {
