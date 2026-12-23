@@ -638,8 +638,7 @@ impl Document {
         }
         // 无法打开的文件（二进制除外）在用户点「重试」后才读取；尚未读取的文档在切换到对应标签时才读取。
         // 二进制文件仍跟踪磁盘修改，以便外部解密/替换回文本或更新大小时自动切换视图。
-        if (self.unsupported.is_some()
-            && !matches!(self.unsupported, Some(Unsupported::Binary(_))))
+        if (self.unsupported.is_some() && !matches!(self.unsupported, Some(Unsupported::Binary(_))))
             || self.pending
         {
             return DiskSync::Done(DiskChange::Unchanged);
