@@ -898,7 +898,11 @@ impl App {
         if self.active_shows_text() && self.table_at(x, y) {
             return Target::Table;
         }
-        if l.editor.contains(x, y) && self.editor.active.is_some() {
+        if (l.editor.contains(x, y)
+            || (self.merge_panes_placed()
+                && self.git.merge.pane_rects.iter().any(|r| r.contains(x, y))))
+            && self.editor.active.is_some()
+        {
             return Target::Editor;
         }
         Target::None

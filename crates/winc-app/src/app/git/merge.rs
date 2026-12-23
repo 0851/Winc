@@ -26,6 +26,7 @@ use winc_i18n::t;
 
 use super::changes::replace_lines;
 use crate::app::NoticeKind;
+use crate::app::diff::SelectUnit;
 use crate::app::{App, UserEvent};
 
 /// 三栏合并的标题行高度（逻辑像素），等于差异视图的标题栏高度。
@@ -112,6 +113,8 @@ pub(crate) struct MergePanes {
     pub(in crate::app) aligning: Option<u64>,
     /// 左右两栏各自的横向滚动偏移（逻辑像素）。
     pub scroll_x: [f32; 2],
+    /// 左右只读栏中的选区（框选/双击选词/三击选行复制）。
+    pub selection: Option<winc_editor::diff_view::ReadSelection>,
     /// 左右两栏按 `tab_width` 缓存的最长行显示宽度（定点单元）。
     widest_units: [std::cell::Cell<Option<(usize, usize)>>; 2],
 }
@@ -392,6 +395,7 @@ impl App {
             folded: false,
             aligning: None,
             scroll_x: [0.0; 2],
+            selection: None,
             widest_units: [std::cell::Cell::new(None), std::cell::Cell::new(None)],
         });
     }
@@ -440,6 +444,7 @@ impl App {
             folded: false,
             aligning: None,
             scroll_x: [0.0; 2],
+            selection: None,
             widest_units: [std::cell::Cell::new(None), std::cell::Cell::new(None)],
         });
     }
@@ -637,6 +642,182 @@ impl App {
         if let Some(panes) = self.git.merge.panes.as_mut() {
             panes.scroll_x[side] = (panes.scroll_x[side] - dx).clamp(0.0, max_x);
         }
+    }
+
+    /// 返回三栏合并第 `side` 侧正文顶部的行号（可为小数），与绘制时的行号映射一致。
+    pub(crate) fn merge_side_top(&self, side: usize) -> Option<f64> {
+        let doc = self.editor.active()?;
+        let panes = self.git.merge.panes.as_ref()?;
+        let (_, aligned) = panes.aligned.as_ref()?;
+        let scroll = doc.scroll_line.max(0.0);
+        let top = scroll.floor() as usize;
+        let line = doc.line_of_row(top);
+        let next = doc.line_of_row(top + 1);
+        let fraction = scroll.fract();
+        let (start, end) = (aligned[side].side_line(line), aligned[side].side_line(next));
+        Some(start as f64 + fraction * (end as f64 - start as f64))
+    }
+
+    /// 鼠标是否位于三栏合并左右只读栏的文字区域内。
+    pub(in crate::app) fn over_merge_side_text(&self, x: f32, y: f32) -> bool {
+        if !self.merge_panes_placed() {
+            return false;
+        }
+        let Some(panes) = self.git.merge.panes.as_ref() else {
+            return false;
+        };
+        (0..2).any(|side| {
+            let total = panes.sides[side].text.len_lines();
+            let blamed = panes.blamed[MergePanes::part_of(side)];
+            self.merge_side_layout(side, total, blamed)
+                .text
+                .contains(x, y)
+        })
+    }
+
+    /// 返回窗口坐标 `(x, y)` 在三栏合并第 `side` 侧文本中的字符偏移。
+    fn merge_side_pos_at(&self, side: usize, x: f32, y: f32) -> Option<usize> {
+        let panes = self.git.merge.panes.as_ref()?;
+        let top = self.merge_side_top(side)?;
+        let text = &panes.sides[side].text;
+        let total = text.len_lines();
+        if total == 0 {
+            return Some(0);
+        }
+        let blamed = panes.blamed[MergePanes::part_of(side)];
+        let layout = self.merge_side_layout(side, total, blamed);
+        let lh = self.fonts.line_height;
+        let row = (top + f64::from((y - layout.body.y) / lh)).floor();
+        let line = if row < 0.0 {
+            0
+        } else {
+            (row as usize).min(total - 1)
+        };
+        let slice = text.line(line);
+        let content = slice.len_chars()
+            - slice
+                .chars_at(slice.len_chars())
+                .reversed()
+                .take_while(|c| matches!(c, '\n' | '\r'))
+                .count();
+        let units = self
+            .metrics
+            .text_x(layout.text.x + PANE_PAD - panes.scroll_x[side])
+            .units(x);
+        let rule = winc_core::text::CellRule::new(self.editor.active_tab_width(), false);
+        use winc_core::text::{CellLayout, Gaps, Units};
+        let col = Units {
+            rule,
+            gaps: Gaps::NONE,
+        }
+        .cell_to_col(slice, units);
+        let pos = text.line_to_char(line) + col.min(content);
+        Some(winc_core::movement::snap_to_grapheme(text, pos))
+    }
+
+    /// 处理三栏合并左右只读栏上的左键点击：落点、双击选词、三击或点行号选行并启动拖选。
+    pub(in crate::app) fn click_merge_side(&mut self, x: f32, y: f32) -> bool {
+        if !self.merge_panes_placed() {
+            return false;
+        }
+        let hit = {
+            let Some(panes) = self.git.merge.panes.as_ref() else {
+                return false;
+            };
+            (0..2).find_map(|side| {
+                let total = panes.sides[side].text.len_lines();
+                let blamed = panes.blamed[MergePanes::part_of(side)];
+                let layout = self.merge_side_layout(side, total, blamed);
+                if layout.text.contains(x, y) {
+                    Some((side, false))
+                } else if layout.gutter.contains(x, y) {
+                    Some((side, true))
+                } else {
+                    None
+                }
+            })
+        };
+        let Some((side, on_gutter)) = hit else {
+            return false;
+        };
+        let count = self.click_count(x, y);
+        let shift = self.pointer.modifiers.shift_key();
+        let unit = if on_gutter {
+            SelectUnit::Line
+        } else {
+            SelectUnit::of(count)
+        };
+        let Some(pos) = self.merge_side_pos_at(side, x, y) else {
+            return true;
+        };
+        self.set_focus(crate::app::Focus::Editor);
+        self.ime.preedit.clear();
+        if let Some(panes) = self.git.merge.panes.as_mut() {
+            let text = &panes.sides[side].text;
+            let held = panes.selection.filter(|s| s.side == side);
+            let origin = match held {
+                Some(held) if shift && unit == SelectUnit::Char => (held.range.0, held.range.0),
+                _ => unit.around(text, pos),
+            };
+            let range = unit.extend(text, origin, pos);
+            panes.selection = Some(winc_editor::diff_view::ReadSelection { side, range });
+            self.pointer.drag = crate::app::Drag::MergeSelectSide { side, unit, origin };
+        }
+        self.request_redraw();
+        true
+    }
+
+    /// 拖选三栏合并左右只读栏中的文本。
+    pub(in crate::app) fn drag_merge_side(
+        &mut self,
+        side: usize,
+        unit: SelectUnit,
+        origin: (usize, usize),
+        x: f32,
+        y: f32,
+    ) {
+        if let Some((track, _, _)) = self.merge_side_hscroll(side) {
+            if x < track.x {
+                self.scroll_merge_side_x(side, (track.x - x).min(24.0));
+            } else if x > track.right() {
+                self.scroll_merge_side_x(side, -(x - track.right()).min(24.0));
+            }
+        }
+        let Some(pos) = self.merge_side_pos_at(side, x, y) else {
+            return;
+        };
+        if let Some(panes) = self.git.merge.panes.as_mut() {
+            let range = unit.extend(&panes.sides[side].text, origin, pos);
+            panes.selection = Some(winc_editor::diff_view::ReadSelection { side, range });
+            self.request_redraw();
+        }
+    }
+
+    /// 清除三栏合并左右只读栏的选区（点击回到中间结果栏时调用）。
+    pub(in crate::app) fn clear_merge_side_selection(&mut self) {
+        if let Some(panes) = self.git.merge.panes.as_mut()
+            && panes.selection.take().is_some()
+        {
+            self.request_redraw();
+        }
+    }
+
+    /// 若三栏合并左右只读栏存在非空选区则复制并返回 `true`。
+    pub(in crate::app) fn copy_merge_side(&mut self) -> bool {
+        if !self.merge_panes_placed() {
+            return false;
+        }
+        let copied = self.git.merge.panes.as_ref().and_then(|panes| {
+            let sel = panes.selection?;
+            let (a, b) = (sel.range.0.min(sel.range.1), sel.range.0.max(sel.range.1));
+            (a < b).then(|| panes.sides[sel.side].text.slice(a..b).to_string())
+        });
+        let Some(text) = copied else {
+            return false;
+        };
+        self.set_clipboard(text, false);
+        self.flash(t!("editor-selection-copied"));
+        true
     }
 
     /// 在绘制前同步三栏合并：收起已解决的文件，将光标不在其中的冲突折叠为一行，按需重新计算对齐。

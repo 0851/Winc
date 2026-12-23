@@ -150,9 +150,10 @@ impl App {
         // 源代码、差异、Markdown 预览和日志详情仅在最上层的目标为文字时显示文本光标；拖选差异、
         // 预览和日志详情期间保持显示。
         let target = self.target_at(x, y);
-        let in_text = (self.active_shows_text() && self.layout.text.contains(x, y)
+        let in_text = ((self.active_shows_text() && self.layout.text.contains(x, y)
             || self.over_diff_text(x, y))
             && x < self.layout.editor.right() - SCROLLBAR_HIT
+            || self.over_merge_side_text(x, y))
             && matches!(target, Target::Editor | Target::InlineBlame(_));
         // 日志详情中可选择的文字上（不含可点击的提交号和文件）显示文本光标。
         let in_field = self.field_at(x, y).is_some()
@@ -162,6 +163,7 @@ impl App {
                     | Drag::MarkdownText
                     | Drag::DiffSelect { .. }
                     | Drag::DiffSelectRead { .. }
+                    | Drag::MergeSelectSide { .. }
                     | Drag::DiffColumns { .. }
             )
             || matches!(target, Target::MarkdownText(None))

@@ -399,11 +399,13 @@ pub(in crate::view) fn draw_side_panes(app: &mut App, frame: &mut Frame<'_>) {
             start as f64 + fraction * (end as f64 - start as f64)
         });
         let doc = doc.id;
+        let selection = panes.selection;
         for side in 0..2 {
             let part = MergePanes::part_of(side);
             let blamed = panes.blamed[part];
             let widest = panes.widest_units(side, app.editor.active_tab_width());
             let scroll_x = &mut panes.scroll_x[side];
+            let side_sel = selection.filter(|s| s.side == side).map(|s| s.range);
             draw_side_pane(
                 app,
                 frame,
@@ -414,6 +416,7 @@ pub(in crate::view) fn draw_side_panes(app: &mut App, frame: &mut Frame<'_>) {
                 &mut panes.sides[side],
                 widest,
                 scroll_x,
+                side_sel,
                 tops[side],
                 &spans[side],
                 &mut hits,
@@ -445,6 +448,7 @@ fn draw_side_pane(
     source: &mut winc_editor::diff_view::DiffSide,
     widest_units: usize,
     scroll_x: &mut f32,
+    selection: Option<(usize, usize)>,
     top: f64,
     spans: &[(&AlignSegment, (f32, f32))],
     hits: &mut Vec<(Rect, MergeTarget)>,
@@ -522,6 +526,21 @@ fn draw_side_pane(
     if first < end {
         app.caches.highlight_pending |= !source.highlighter.prepare(&source.text, end - 1);
     }
+    let sel_lines = selection.and_then(|(a, b)| {
+        let (a, b) = (a.min(b), a.max(b));
+        if a == b || total == 0 {
+            return None;
+        }
+        let a = a.min(source.text.len_chars());
+        let b = b.min(source.text.len_chars());
+        let l0 = source.text.char_to_line(a);
+        let l1 = source.text.char_to_line(b);
+        Some((
+            (l0, a - source.text.line_to_char(l0)),
+            (l1, b - source.text.line_to_char(l1)),
+        ))
+    });
+    let rule = winc_core::text::CellRule::new(tab_width, false);
     for line in first..end {
         let band = Rect::new(rect.x, row_y(line), rect.w, lh);
         let baseline = baseline_in(band, ascent, descent);
@@ -535,6 +554,21 @@ fn draw_side_pane(
             gutter,
         );
         crate::view::diff::line_chars(source, line, &mut chars);
+        if let Some(((l0, c0), (l1, c1))) = sel_lines
+            && line >= l0
+            && line <= l1
+        {
+            let from = if line == l0 { c0 } else { 0 };
+            let to = if line == l1 { c1 } else { chars.len() + 1 };
+            let row_x = winc_core::text::RowX::of(&chars, 0, rule, winc_core::text::Gaps::NONE);
+            let axis = app.metrics.text_x(text.x + PANE_PAD - scroll_x);
+            let x0 = axis.x(row_x.x_of(from.min(chars.len())));
+            let x1 = axis.x(row_x.x_of(to.min(chars.len())))
+                + if to > chars.len() { cell * 0.5 } else { 0.0 };
+            if x1 > x0 {
+                frame.rect_clipped(Rect::new(x0, band.y, x1 - x0, lh), 0.0, p.selection, text);
+            }
+        }
         source.highlighter.tokens(&source.text, line, &mut tokens);
         crate::view::editor::draw_glyphs(
             app,

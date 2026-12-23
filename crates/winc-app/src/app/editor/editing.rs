@@ -640,6 +640,10 @@ impl App {
 
     /// 复制选区（`cut` 为 `true` 时剪切）；没有选区时操作光标所在的整行。
     pub(in crate::app) fn copy(&mut self, cut: bool) {
+        // 三栏合并左右只读栏有选区时复制该选区（只读，剪切不修改）。
+        if !cut && self.copy_merge_side() {
+            return;
+        }
         // 十六进制视图：复制选中的字节，写成十六进制；只读，不能剪切。
         if self.hex_active() {
             if !cut {

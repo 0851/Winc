@@ -231,6 +231,9 @@ impl App {
             Drag::DiffSelectRead { side, unit, origin } => {
                 self.drag_diff_select_read(x, y, side, unit, origin);
             }
+            Drag::MergeSelectSide { side, unit, origin } => {
+                self.drag_merge_side(side, unit, origin, x, y);
+            }
             Drag::Splitter {
                 start_x,
                 start_width,
