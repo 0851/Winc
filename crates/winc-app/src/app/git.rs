@@ -151,7 +151,7 @@ struct Refs {
     /// 工作树列表；读取失败（`git` 版本过旧、超时）时为 `None`，保留此前的列表，
     /// 否则被占用的分支、窗口标题和新建工作树的存放位置都会出错。
     worktrees: Option<Vec<Worktree>>,
-    /// 仓库所在系统中用户的主目录（[`winc_editor::wsl::home_dir`]）。
+    /// 仓库所在系统中用户的主目录。
     home: Option<PathBuf>,
     /// 仓库所在系统中 `git` 的主、次版本号；读不出时为 `None`。
     version: Option<(u32, u32)>,
@@ -512,9 +512,8 @@ pub(crate) struct GitState {
     authors_for: Option<String>,
     /// 已经读过 `git` 版本的仓库：每个仓库每次运行只读一次，不随每次刷新多运行一条命令。
     version_read: HashSet<PathBuf>,
-    /// 开着的 Git 输出标签已经显示到记录的第几个字节（见 `winc_editor::git::output_snapshot`）；
-    /// 标签里是「暂无输出」的说明时为 0。
-    pub output_shown: u64,
+    /// 输出标签的文档标识和已显示的字节数。
+    output_shown: Option<(DocumentId, u64)>,
     /// 分支选择器里改变过默认展开状态的目录：（是否远程，目录路径）。
     pub branch_folders: HashSet<(bool, String)>,
 }
@@ -592,7 +591,7 @@ impl Default for GitState {
             branch: Default::default(),
             merge: Default::default(),
             location_all: false,
-            output_shown: 0,
+            output_shown: None,
             push_preview: Arc::default(),
             transfer_commits: Arc::default(),
             clone_check: Arc::default(),
@@ -1129,6 +1128,7 @@ impl App {
             }
             if refreshed {
                 self.refresh_git_diffs();
+                self.refresh_git_blame();
                 self.refresh_combined();
                 self.sync_index_texts();
                 self.prefill_merge_message();
@@ -1335,6 +1335,7 @@ impl App {
     /// 没有其他标签打开同一文件时，同时释放该文件在 `HEAD` 中的内容（基准）；日志都已关闭时，日志
     /// 的位置回到设置（见 [`App::settle_log_placement`]）。
     pub(super) fn forget_git_document(&mut self, id: DocumentId, path: Option<&Path>) {
+        self.git.output_shown = self.git.output_shown.filter(|&(doc, _)| doc != id);
         self.git.blame.forget(id);
         self.git.log.forget(id);
         self.settle_log_placement();

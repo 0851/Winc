@@ -578,8 +578,11 @@ impl App {
         } else {
             text
         };
-        self.editor.show_output(t!("git-output-title"), &shown);
-        self.git.output_shown = written;
+        let id = self.git.output_shown.map(|(id, _)| id);
+        let id = self
+            .editor
+            .show_output_at(id, t!("git-output-title"), &shown);
+        self.git.output_shown = Some((id, written));
         self.set_focus(Focus::Editor);
         self.relayout();
         self.ensure_caret_visible();
@@ -600,22 +603,29 @@ impl App {
     ///
     /// 标签没开着时不做事；不抢焦点、不切换标签，正在看的位置不动。
     pub(in crate::app) fn refresh_git_output(&mut self) {
+        let Some((id, previous)) = self.git.output_shown else {
+            return;
+        };
         let title = t!("git-output-title");
         // 标签里是「暂无输出」的说明，或者接不上（最早的内容已被丢弃）：整篇换掉。
-        let (more, text, written) = match winc_editor::git::output_since(self.git.output_shown) {
+        let (more, text, written) = match winc_editor::git::output_since(previous) {
             Some((more, written)) => (Some(more), String::new(), written),
             None => {
                 let (text, written) = winc_editor::git::output_snapshot();
                 (None, text, written)
             }
         };
-        if written == self.git.output_shown {
+        if written == previous {
             return;
         }
-        if !self.editor.refresh_output(title, more.as_deref(), &text) {
+        if !self
+            .editor
+            .refresh_output_at(id, title, more.as_deref(), &text)
+        {
+            self.git.output_shown = None;
             return;
         }
-        self.git.output_shown = written;
+        self.git.output_shown = Some((id, written));
         self.relayout();
         self.request_redraw();
     }

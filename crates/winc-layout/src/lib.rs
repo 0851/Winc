@@ -36,7 +36,7 @@ pub use plugin_input::*;
 pub use settings::*;
 pub use workspace::panel::*;
 pub use workspace::sidebar::*;
-pub use wrap::wrap_text;
+pub use wrap::{wrap_ranges, wrap_text};
 
 /// 窗口各主要区域的矩形，由 [`Layout::compute`] 生成。
 #[derive(Debug, Clone, Copy, Default)]
@@ -113,6 +113,10 @@ pub struct Layout {
     pub other_terminal: Rect,
     /// 编辑区和另一侧终端面板之间的间距，拖动时调整该面板尺寸。
     pub other_terminal_divider: Rect,
+    /// 窗口最右边的插件面板卡片，收起时尺寸为 0。由 `App::relayout` 计算。
+    pub plugin_panel: Rect,
+    /// 编辑区和插件面板之间的间距，拖动时调整面板宽度。
+    pub plugin_panel_divider: Rect,
     /// 编辑区一栏（顶栏那一行连同下面的编辑区），终端面板最大化时铺满这一栏；面板关闭时尺寸
     /// 为 0。
     pub column: Rect,
@@ -133,7 +137,7 @@ impl Layout {
     /// - `gutter_width`：行号栏的宽度。
     /// - `status_height`：窗口底部留给状态栏的高度。
     /// - `left_end`：顶栏左端的窗口按钮（红绿灯或应用绘制的窗口按钮）的右端，左端没有按钮时
-    ///   为 0。
+    ///   为 0，以及侧栏视图切换的段数。
     #[allow(clippy::too_many_arguments)]
     pub fn compute(
         width: f32,
@@ -143,7 +147,7 @@ impl Layout {
         search_rows: (f32, f32),
         gutter_width: f32,
         status_height: f32,
-        left_end: f32,
+        (left_end, views): (f32, usize),
     ) -> Layout {
         let window = Rect::new(0.0, 0.0, width, height);
         let status = Rect::new(0.0, height - status_height, width, status_height);
@@ -151,7 +155,7 @@ impl Layout {
 
         // 取整：拖动分隔条时宽度来自鼠标位置，可能是小数。`visible_w` 已取整；若 `full_w` 不取整，
         // 两者的小数差会计入侧栏起点，拖动时整个侧栏随鼠标左右抖动。
-        let min_w = min_panel_width(left_end);
+        let min_w = min_panel_width(left_end, views);
         let full_w = panel_width
             .max(min_w)
             .min((width - 320.0).max(min_w))
@@ -257,6 +261,8 @@ impl Layout {
             terminal_divider: Rect::default(),
             other_terminal: Rect::default(),
             other_terminal_divider: Rect::default(),
+            plugin_panel: Rect::default(),
+            plugin_panel_divider: Rect::default(),
             column: Rect::default(),
             git_panel: Rect::default(),
             git_divider: Rect::default(),
@@ -590,6 +596,8 @@ pub fn in_control_column(controls: &[Rect], gap: f32, x: f32) -> bool {
 /// 可以拖动的滚动条。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Scrollbar {
+    /// 页面或其容器的滚动条，按显示实例区分。
+    Page(u64),
     /// 编辑区的竖直滚动条。
     Editor,
     /// 编辑区的水平滚动条。

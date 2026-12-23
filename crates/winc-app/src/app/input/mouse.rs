@@ -13,6 +13,13 @@ mod text_drag;
 
 use target::*;
 
+/// 保留按下时的坐标和动作，页面按钮还要核对文档、标识和地址。
+pub(in crate::app) struct DeferredPress {
+    pub(in crate::app) at: (f32, f32),
+    target: Target,
+    page: Option<(cpui_render::Rect, crate::app::plugins::page_input::PageHit)>,
+}
+
 use std::time::Instant;
 
 use winit::event::{MouseButton, MouseScrollDelta, TouchPhase};
@@ -53,7 +60,13 @@ impl App {
             return;
         }
         if button == MouseButton::Left {
+            if let Drag::PageText { doc, code: None } = self.pointer.drag {
+                self.release_document(doc)
+            }
             self.release_button();
+            if let Drag::PageSlider { doc, rect, high } = self.pointer.drag {
+                self.drag_page_slider(doc, rect, high, true);
+            }
         }
         if button == MouseButton::Left && self.release_settings_plugin_button() {
             self.finish_press(button);
@@ -129,6 +142,7 @@ impl App {
             self.pointer.drag,
             Drag::Splitter { .. }
                 | Drag::TerminalDivider { .. }
+                | Drag::PluginPanelDivider { .. }
                 | Drag::GitPanelDivider { .. }
                 | Drag::SplitDivider { .. }
                 | Drag::PaneDivider { .. }
@@ -150,6 +164,9 @@ impl App {
         if matches!(self.pointer.drag, Drag::Splitter { .. }) {
             self.remember_panel_width();
         }
+        if matches!(self.pointer.drag, Drag::PluginPanelDivider { .. }) {
+            self.remember_plugin_panel_width();
+        }
         if persist_layout {
             self.remember_session();
         }
@@ -162,7 +179,7 @@ impl App {
         // 拖动文字时放下的位置按拖动状态计算，在结束拖动之前取得；文档在拖动期间改变时不放下。
         self.end_stale_text_drag();
         let (text_drag, dropped) = (self.pointer.drag, self.text_drop());
-        self.pointer.drag = Drag::None;
+        self.end_pointer_drag();
         if let Drag::MoveText { at, .. } = text_drag {
             self.release_text_drag(at, dropped);
         }
@@ -185,6 +202,8 @@ impl App {
     /// 面板。滚轮先交给它们（见 [`App::scroll_target_at`]）。
     fn covered_by_overlay(&self, x: f32, y: f32) -> bool {
         self.overlays.alert.is_some()
+            || self.overlays.project_icon_dialog.is_some()
+            || self.overlays.plugin_input.is_some()
             || self.popup().is_some()
             || self.overlays.form_dialog.is_some()
             || self.settings.open
@@ -195,6 +214,9 @@ impl App {
     ///
     /// 触控板的手势阶段 `phase` 用于区分两次手势：调整字号与滚动的方向都在手势开始时确定。
     pub(in crate::app) fn on_wheel_event(&mut self, delta: MouseScrollDelta, phase: TouchPhase) {
+        if self.plugins.is_some() {
+            self.page_interaction(None);
+        }
         let (continuous, fresh) = self.note_wheel_gesture(delta, phase);
         let (x, y) = self.pointer.mouse;
         // 可以滚动的语言提示卡片在鼠标下：滚动卡片，卡片保持显示。触控板的手势只在开始于卡片上时
@@ -342,6 +364,12 @@ impl App {
             let up = self.scroll.wheel.zoom > 0.0;
             self.scroll.wheel.zoom = 0.0;
             self.dismiss_hint();
+            if zoomed == Zoomed::Editor
+                && self.plugins.is_some()
+                && self.document_zoom(None, Some(if up { 0.25 } else { -0.2 }))
+            {
+                return true;
+            }
             self.zoom_target(zoomed, up);
         }
         true
@@ -362,6 +390,20 @@ impl App {
     /// 终端、Markdown 预览的字号。
     pub(in crate::app) fn pinch(&mut self, delta: f32) {
         if self.diagram_view_pinch(delta) {
+            return;
+        }
+        let (x, y) = self.pointer.mouse;
+        if let Some(pane) = self.background_pane_at(x, y) {
+            self.with_pane(pane, |app| app.pinch_in_pane(delta));
+            self.refresh_pointer_hover();
+            self.request_redraw();
+        } else {
+            self.pinch_in_pane(delta);
+        }
+    }
+
+    fn pinch_in_pane(&mut self, delta: f32) {
+        if self.plugins.is_some() && self.document_zoom(None, Some(delta)) {
             return;
         }
         self.pdf_pinch(delta);
@@ -408,6 +450,16 @@ impl App {
             self.set_active_scroll(top);
             self.clamp_scroll();
         }
+    }
+
+    /// 同时结束指针和页面上的滑钮拖动。
+    pub(in crate::app) fn end_pointer_drag(&mut self) {
+        if let Drag::PageSlider { doc, .. } = self.pointer.drag
+            && let Some(page) = self.plugin_page_mut(doc)
+        {
+            page.controls.drag = None;
+        }
+        self.pointer.drag = Drag::None;
     }
 }
 

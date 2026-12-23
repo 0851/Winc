@@ -314,6 +314,7 @@ impl Cx<'_, '_> {
                 color,
             });
             out.push(Item::Link {
+                occurrence: out.len(),
                 rect: pill,
                 url: format!("{}{id:x}", super::DETAILS).into(),
                 text: None,

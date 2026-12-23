@@ -42,6 +42,7 @@ use winc_preview::image::Source;
 use winc_syntax::TokenKind;
 
 use super::*;
+use crate::app::plugins::pages::PageState;
 use crate::app::{BraceKey, Focus, MARK_W, PlaceholderAction, fold_column, mark_x, ruler_rows};
 use crate::system;
 use winc_layout::{GIT_LANE, MARK_LANE, Ruler, editor_content_height};
@@ -198,7 +199,39 @@ fn draw_surface(app: &mut App, frame: &mut Frame<'_>) -> Option<usize> {
                 let area = app.layout.editor;
                 super::preview::markdown::draw(app, frame, area);
             }
+            winc_editor::Reading::Page => {
+                let id = app.editor.documents[index].id;
+                // 插件功能关闭后页面的记录随之去掉，标签只说明插件不可用。
+                match app.plugin_page(id).map(|page| &page.state) {
+                    Some(PageState::Failed(message)) => {
+                        let message = super::plugin_page::failure_label(
+                            app,
+                            frame,
+                            id,
+                            message.clone(),
+                            app.layout.editor.w - 48.0,
+                        );
+                        let actions = [
+                            (PlaceholderAction::RestartPlugin, t!("editor-page-restart")),
+                            (PlaceholderAction::ShowPluginLog, t!("editor-page-show-log")),
+                        ];
+                        draw_placeholder(app, frame, message, &actions);
+                    }
+                    Some(_) => super::plugin_page::draw(app, frame, index),
+                    None => draw_placeholder(app, frame, t!("editor-page-gone"), &[]),
+                }
+            }
         }
+        return None;
+    }
+    if let Some(tab) = app.preview_page()
+        && app.display_mode() == Some(winc_editor::PreviewMode::Preview)
+    {
+        let area = app.layout.editor;
+        frame.surface(area, app.palette.editor_bg);
+        frame.within(area, |frame| {
+            super::plugin_page::draw_panel(app, frame, tab, area)
+        });
         return None;
     }
     // PDF：逐页显示；打开失败时说明原因。

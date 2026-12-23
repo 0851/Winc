@@ -56,6 +56,7 @@ impl App {
             Focus::Picker => Some(&mut self.overlays.picker.input),
             Focus::SearchDialog => Some(&mut self.search_dialog.query),
             Focus::SearchMask => Some(&mut self.search_dialog.mask),
+            Focus::SearchExclude => Some(&mut self.search_dialog.exclude),
             Focus::Setting => self.settings.editing.as_mut().map(|(_, field)| field),
             Focus::KeySearch => Some(&mut self.settings.keys_query),
             Focus::PluginSearch => Some(&mut self.settings.plugin_query),
@@ -78,6 +79,7 @@ impl App {
             Focus::TerminalFind => self.terminal.find.as_mut().map(|f| &mut f.field),
             Focus::TerminalRename => self.terminal.rename.as_mut().map(|(_, field)| field),
             Focus::TabRename => self.tabs.rename.as_mut().map(|(_, field)| field),
+            Focus::PageField => self.focused_page_field().map(|input| &mut input.field),
             Focus::Editor
             | Focus::GitPanel
             | Focus::Tree
@@ -87,17 +89,20 @@ impl App {
             | Focus::CommitList
             | Focus::Outline
             | Focus::Terminal
+            | Focus::SidebarPage
+            | Focus::PanelPage
             | Focus::Debug => None,
         }
     }
 
     /// 修改当前输入框；`edit` 返回文字是否发生变化，变化时同步依赖该文字的状态。
-    pub(super) fn edit_field(&mut self, edit: impl FnOnce(&mut TextField) -> bool) {
+    pub(super) fn edit_field(&mut self, edit: impl Fn(&mut TextField) -> bool) {
         let Some(field) = self.focused_field() else {
             return;
         };
 
-        if edit(field) {
+        let (changed, deferred) = field.edit(&edit);
+        if changed {
             match self.focus {
                 Focus::Search => {
                     self.bars.search.query = self.bars.find.input.text().to_owned();
@@ -109,7 +114,9 @@ impl App {
                 Focus::GlobalQuery | Focus::GlobalInclude | Focus::GlobalExclude => {
                     self.global_changed(false);
                 }
-                Focus::SearchDialog | Focus::SearchMask => self.search_dialog_changed(false),
+                Focus::SearchDialog | Focus::SearchMask | Focus::SearchExclude => {
+                    self.search_dialog_changed(false)
+                }
                 Focus::Picker => self.picker_refresh(),
                 Focus::Prompt
                     if self.panels.name_input.is_none()
@@ -134,6 +141,7 @@ impl App {
                     self.refresh_clone_check();
                 }
                 Focus::PluginInput => self.plugin_input_field_changed(),
+                Focus::PageField => self.page_field_edited(),
                 // 筛选后列表变短，滚动位置回到顶部。
                 Focus::KeySearch => {
                     self.settings.scroll = 0.0;
@@ -142,6 +150,8 @@ impl App {
                 }
                 _ => {}
             }
+        } else if deferred {
+            self.deferred_field_edited();
         }
 
         self.reset_blink();

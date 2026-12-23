@@ -88,6 +88,7 @@ impl Install {
                 .iter()
                 .map(|path| ("PATH".to_owned(), path.clone()))
                 .collect(),
+            ..RunConfig::default()
         })
     }
 
@@ -166,16 +167,7 @@ impl App {
         let mut asked = self.link.shared.lsp_asked.borrow_mut();
         let record = match ToolPlace::of(&install.dir) {
             ToolPlace::Local => format!("install:{server}:local"),
-            ToolPlace::Remote(target) => format!("install:{server}:ssh:{}", target.as_str()),
-            ToolPlace::Wsl(distro) => {
-                let record = format!("install:{server}:wsl:{distro}");
-                if asked.contains(&record)
-                    || asked.iter().any(|old| old.eq_ignore_ascii_case(&record))
-                {
-                    return false;
-                }
-                record
-            }
+            ToolPlace::Remote(target) => format!("install:{server}:remote:{}", target.as_str()),
         };
         asked.insert(record)
     }
@@ -496,7 +488,10 @@ fn an_install_notice_does_not_follow_a_renamed_document() {
     app.post_lsp_install(NoticeKind::Info, "fixture".into(), Box::new(install));
     let notice = app.notices.top().unwrap().id;
     std::fs::rename(&path, &renamed).unwrap();
-    app.paths_moved(&path, &renamed);
+    app.paths_moved(
+        &path,
+        &winc_backend::fs::Destination::unchanged(renamed.clone()),
+    );
     assert_eq!(app.editor.active().unwrap().path.as_ref(), Some(&renamed));
     // 关闭终端后，有效的旧按钮只会再次提示开启终端，不会执行命令。
     app.config.terminal_enabled = Some(false);

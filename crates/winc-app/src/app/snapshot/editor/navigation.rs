@@ -59,7 +59,7 @@ fn a_member_call_goes_to_the_receiver_type_not_the_same_name_here() {
     let mut app = app_with(&dir, false);
     let open = |app: &mut App| app.open_path(&dir.join("LoginController.java"));
     let listed = |app: &App| -> Vec<(String, usize)> {
-        let places = app.overlays.picker.places.as_ref().unwrap();
+        let places = app.overlays.picker.places().unwrap();
         assert_eq!(places.kind, PlacesKind::Definitions);
         places
             .items

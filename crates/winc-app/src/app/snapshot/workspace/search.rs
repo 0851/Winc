@@ -160,7 +160,7 @@ fn global_search_finds_opens_and_replaces() {
     paint(&mut app);
 
     // 点击侧栏顶部的「搜索」：侧栏切换为搜索面板，焦点在查找输入框，文件树高度变为 0。
-    let (search_tab, _) = app.sidebar_tabs()[1];
+    let (search_tab, _) = app.sidebar_tabs().nth(1).unwrap();
     app.on_mouse_move(search_tab.x + 4.0, search_tab.y + 4.0);
     assert_eq!(app.pointer.hover, Hover::ViewTab(SidebarView::Search));
     app.on_mouse_down(MouseButton::Left);
@@ -284,7 +284,7 @@ fn global_search_finds_opens_and_replaces() {
     assert_eq!(left, ["Cargo.toml"]);
 
     // 点击「文件」回到文件树，焦点在文件树。
-    let (files_tab, _) = app.sidebar_tabs()[0];
+    let (files_tab, _) = app.sidebar_tabs().next().unwrap();
     app.on_mouse_move(files_tab.x + 4.0, files_tab.y + 4.0);
     app.on_mouse_down(MouseButton::Left);
     assert_eq!(app.panels.sidebar.view, SidebarView::Files);

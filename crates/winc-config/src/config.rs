@@ -239,6 +239,8 @@ pub struct Config {
     /// 编辑器的标签按文件名加宽、显示完整的文件名，默认为是，关闭后标签有最大宽度，过长的文件名
     /// 截短。
     pub full_tab_names: Option<bool>,
+    /// 在标签栏最左侧显示后退和前进按钮，默认为是。
+    pub tab_bar_navigation: Option<bool>,
     /// 双击编辑器的标签时关闭该标签，不再用于保留预览标签，默认为否。
     pub close_tab_on_double_click: Option<bool>,
     /// 单击当前标签时开始重命名其文件，默认为是，关闭后仍可在标签菜单中选择「重命名…」。
@@ -538,7 +540,8 @@ pub struct Config {
     pub ai_model: Option<String>,
     /// 随请求发送的推理强度，可用的值由模型决定；未设置时不发送。
     pub ai_reasoning_effort: Option<String>,
-    /// 接口的密钥；不需要认证的接口（如本地部署的模型）不设置。
+    /// 写在配置文件中的接口密钥。设置页把密钥保存在系统凭据存储中，那里没有时才使用本项；不需要
+    /// 认证的接口（如本地部署的模型）两处都不设置。
     pub ai_api_key: Option<String>,
     /// 等待模型响应的最长时间（秒），默认 [`Config::AI_TIMEOUT`]，可用范围见
     /// [`Config::AI_TIMEOUT_RANGE`]。

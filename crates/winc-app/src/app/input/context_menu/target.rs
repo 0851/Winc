@@ -5,6 +5,16 @@ use super::*;
 /// 菜单所作用的目标：右键点击的位置，或弹出菜单的按钮。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MenuTarget {
+    /// 菜单打开时的文档、预览提供者和选中项。
+    PreviewProviders(
+        DocumentId,
+        std::sync::Arc<[(Option<crate::app::plugins::file_pages::FilePage>, String)]>,
+        Option<usize>,
+    ),
+    /// 页面文字所在的标签和可选的输入框内容版本。
+    PageCopy(DocumentId, Option<u64>),
+    /// 插件页面下拉菜单的标签、标识、打开时的选项和选中项。
+    PageSelect(DocumentId, String, std::sync::Arc<[String]>, Option<u16>),
     /// 插件列表顶部的「添加插件」菜单。
     InstallPlugin,
     /// 已安装的插件目录。
@@ -69,7 +79,7 @@ pub enum MenuTarget {
     StartupView,
     /// 设置的 Git 页中的「拉取方式」。
     PullMode,
-    /// 设置的 AI 页中的「接口协议」。
+    /// 设置的 Git 页中的「接口协议」。
     AiProtocol,
     /// 设置页的「日志位置」。
     LogPlacement,
@@ -93,7 +103,7 @@ pub enum MenuTarget {
     Zoom,
     /// 设置的外观页中的「背景图片」。
     BackgroundImage,
-    /// 设置的 AI 页中的「提交信息提示词」。
+    /// 设置的 Git 页中的「提交信息提示词」。
     CommitPrompt,
     /// 设置的外观页中的「背景显示方式」。
     BackgroundFit,

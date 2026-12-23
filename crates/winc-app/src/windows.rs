@@ -54,9 +54,9 @@ use windows_sys::Win32::UI::Shell::{
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     FE_FONTSMOOTHINGCLEARTYPE, FE_FONTSMOOTHINGORIENTATIONBGR, FE_FONTSMOOTHINGORIENTATIONRGB,
-    FE_FONTSMOOTHINGSTANDARD, SPI_GETFONTSMOOTHING, SPI_GETFONTSMOOTHINGORIENTATION,
-    SPI_GETFONTSMOOTHINGTYPE, SPI_GETWHEELSCROLLCHARS, SPI_GETWHEELSCROLLLINES,
-    SystemParametersInfoW,
+    FE_FONTSMOOTHINGSTANDARD, GetSystemMetrics, SM_CXSMICON, SM_CYSMICON, SPI_GETFONTSMOOTHING,
+    SPI_GETFONTSMOOTHINGORIENTATION, SPI_GETFONTSMOOTHINGTYPE, SPI_GETWHEELSCROLLCHARS,
+    SPI_GETWHEELSCROLLLINES, SystemParametersInfoW,
 };
 use windows_sys::w;
 
@@ -73,6 +73,16 @@ pub fn set_app_user_model_id() {
     unsafe {
         let _ = SetCurrentProcessExplicitAppUserModelID(w!("DEEIX.Winc"));
     }
+}
+
+/// 返回系统小图标尺寸（`SM_CXSMICON × SM_CYSMICON`），供窗口图标与任务管理器使用。
+#[allow(unsafe_code)] // GetSystemMetrics
+pub(crate) fn small_icon_size() -> Option<winit::dpi::PhysicalSize<u32>> {
+    // SAFETY: `GetSystemMetrics` 仅读取系统指标常量，无内存安全前提。
+    let (w, h) = unsafe { (GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON)) };
+    let w = u32::try_from(w).ok().filter(|&v| v > 0)?;
+    let h = u32::try_from(h).ok().filter(|&v| v > 0)?;
+    Some(winit::dpi::PhysicalSize::new(w, h))
 }
 
 /// 读取 Windows 系统的字体平滑与 `ClearType` 子像素排列设置。
@@ -282,6 +292,34 @@ pub(crate) fn set_ime_composition_position(
         if !context.is_null() {
             ImmSetCompositionWindow(context, &form);
             ImmReleaseContext(hwnd, context);
+        }
+    }
+}
+
+/// 重新激活已持有键盘焦点窗口的输入法上下文。
+///
+/// winit 在 Windows 上通过 `ImmAssociateContextEx` 开关输入法；窗口已有焦点时重新绑定默认
+/// 上下文不会触发系统的 `WM_IME_SETCONTEXT`，部分 Windows 11 TSF 输入法（如豆包输入法）会因此
+/// 停留在英文直通状态且不响应中英文切换键。
+#[allow(unsafe_code)] // GetFocus、SendMessageW
+pub(crate) fn reactivate_ime_context(window: &winit::window::Window) {
+    use windows_sys::Win32::UI::Input::Ime::{ISC_SHOWUIALL, ISC_SHOWUICOMPOSITIONWINDOW};
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetFocus;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{SendMessageW, WM_IME_SETCONTEXT};
+    use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+
+    let Ok(handle) = window.window_handle() else {
+        return;
+    };
+    let RawWindowHandle::Win32(handle) = handle.as_raw() else {
+        return;
+    };
+    let hwnd = handle.hwnd.get() as _;
+    let show = (ISC_SHOWUIALL & !ISC_SHOWUICOMPOSITIONWINDOW) as isize;
+    // SAFETY: 句柄属于仍然存活的 `window`；仅在窗口持有焦点时通知其输入法上下文重新激活。
+    unsafe {
+        if GetFocus() == hwnd {
+            SendMessageW(hwnd, WM_IME_SETCONTEXT, 1, show);
         }
     }
 }

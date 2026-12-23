@@ -1,6 +1,7 @@
 //! 设置项的输入框：开始编辑、键入时的字体预览、提交与放弃；字体的检查和选择见 `fonts`。
 
 use super::*;
+use crate::credentials::AppSecret;
 
 impl App {
     /// 开始编辑文本设置，输入框中是当前的设置并全选，直接键入即替换。
@@ -19,7 +20,7 @@ impl App {
                 .and_then(|list| list.get(slot))
                 .map(|entry| entry.line.clone()),
             None if self.plugin_value_secret(setting).is_some() => None,
-            None if setting == Setting::GithubToken => None,
+            None if matches!(setting, Setting::GithubToken | Setting::AiApiKey) => None,
             None if matches!(setting, Setting::PluginValue(..)) => self.plugin_value_text(setting),
             None if setting == Setting::TerminalShell => self.config.terminal_shell.clone(),
             None if setting == Setting::Proxy => self.config.network_proxy.clone(),
@@ -126,6 +127,13 @@ impl App {
                 self.commit_plugin_field(setting)
             }
             None if setting == Setting::GithubToken => self.commit_github_token(),
+            // 留空提交不改变已保存的密钥。
+            None if setting == Setting::AiApiKey => {
+                self.settings_cancel_field();
+                if let Some(key) = value {
+                    self.save_app_secret(AppSecret::AiApiKey, key);
+                }
+            }
             None if let Setting::LspCommand(id, slot) = setting => {
                 self.settings_commit_lsp(id, slot, value)
             }
@@ -238,9 +246,9 @@ impl App {
     }
 }
 
-/// 返回照原样保存的一项文本设置在配置中的值：调用模型的接口地址、模型名、推理强度或密钥
+/// 返回照原样保存的一项文本设置在配置中的值：调用模型的接口地址、模型名或推理强度
 /// （见 [`Setting::is_ai_text`]），粘贴图片的目录、文件名（见 [`Setting::is_markdown_image`]），
-/// 或终端的启动目录。
+/// 终端的启动目录，或单词分隔符。
 fn plain_text(config: &mut Config, setting: Setting) -> &mut Option<String> {
     match setting {
         Setting::AiBaseUrl => &mut config.ai_base_url,
@@ -249,7 +257,6 @@ fn plain_text(config: &mut Config, setting: Setting) -> &mut Option<String> {
         Setting::MarkdownImageFolder => &mut config.markdown_image_folder,
         Setting::MarkdownImageName => &mut config.markdown_image_name,
         Setting::TerminalStartFolder => &mut config.terminal_start_folder,
-        Setting::WordSeparators => &mut config.word_separators,
-        _ => &mut config.ai_api_key,
+        _ => &mut config.word_separators,
     }
 }

@@ -1030,6 +1030,7 @@ impl App {
                     self.start_run(config);
                     return;
                 }
+                self.advance_compound_run(id, code);
                 // shell 正常退出（`exit`、⌃D）时关掉标签，不留一个等回车的空标签：POSIX shell
                 // 在无参 `exit` 或 ⌃D（EOF）时会沿用上一条命令（或启动脚本）的退出码，因此用户
                 // 已交互过的普通 shell 标签无论退出码如何都关闭；尚未输入就非零退出的（启动崩溃、

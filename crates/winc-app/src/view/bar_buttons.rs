@@ -3,9 +3,9 @@
 use winc_config::plugin::ButtonLocation;
 
 use super::*;
-use crate::app::BarButtonId;
 use crate::app::bar_buttons::{BuiltinButton, PLACED, STATUS};
 use crate::app::plugins::{ICON_EDGE, MORE_BUTTON, VisibleButton};
+use crate::app::{BarButtonId, StatusItem};
 
 pub(super) fn draw_placed_buttons(
     app: &App,
@@ -136,11 +136,14 @@ pub(super) fn draw_status_buttons(
     bar: Rect,
     right: &mut f32,
     gap: f32,
-) -> Vec<(Rect, usize)> {
+    min_x: f32,
+    hits: &mut Vec<(Rect, usize)>,
+) -> bool {
     let location = ButtonLocation::StatusBar;
-    let mut hits = Vec::new();
+    let mut changed = false;
+    let mut count = 0;
     for button in app.visible_plugin_buttons(location) {
-        if *right - button.width < bar.x + super::status::MIN_RIGHT_X {
+        if *right - button.width < min_x {
             break;
         }
         let rect = Rect::new(
@@ -151,9 +154,59 @@ pub(super) fn draw_status_buttons(
         );
         draw(app, frame, location, button, rect, bar);
         *right -= button.width + gap;
-        hits.push((rect.intersect(bar), button.index));
+        let hit = (rect.intersect(bar), button.index);
+        if let Some(old) = hits.get_mut(count) {
+            changed |= *old != hit;
+            *old = hit;
+        } else {
+            hits.push(hit);
+            changed = true;
+        }
+        count += 1;
     }
-    hits
+    changed |= hits.len() != count;
+    hits.truncate(count);
+    changed
+}
+
+/// 在 `right` 左边依次绘制代码插件的状态栏文字项，样式与只有文字的插件按钮相同，记录各项的
+/// 范围。`left` 为真时绘制排在右侧一组开头的项，否则绘制排在插件按钮旁边的项。
+#[allow(clippy::too_many_arguments)]
+pub(super) fn draw_status_texts(
+    app: &App,
+    frame: &mut Frame<'_>,
+    bar: Rect,
+    right: &mut f32,
+    gap: f32,
+    min_x: f32,
+    left: bool,
+    hits: &mut Vec<(Rect, StatusItem)>,
+) {
+    let p = &app.palette;
+    let size = app.fonts.ui_small;
+    for (serial, text) in app.code_status_items(left).rev() {
+        let width = (frame.measure(Font::ui(size), text) + TAB_GAP * 2.0).max(BUTTON);
+        if *right - width < min_x {
+            break;
+        }
+        let rect = Rect::new(*right - width, bar.y + 4.0, width, bar.h - 8.0);
+        let item = StatusItem::Plugin(serial);
+        let hovered = app.pointer.hover == Hover::Status(item);
+        draw_button(frame, p, rect, bar, hovered, false);
+        let color = if hovered { p.text } else { p.text_muted };
+        let clip = rect.intersect(bar);
+        label(
+            frame,
+            app,
+            size,
+            (rect.x + TAB_GAP, rect),
+            text,
+            color,
+            clip,
+        );
+        *right -= width + gap;
+        hits.push((clip, item));
+    }
 }
 
 fn draw(

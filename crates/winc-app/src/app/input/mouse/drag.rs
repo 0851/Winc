@@ -30,6 +30,7 @@ impl App {
         let prev_hover = self.pointer.hover;
         self.follow_pointer(x, y);
         if moved {
+            self.select_hovered_place();
             self.restart_blame_hover(prev_hover != self.pointer.hover);
         }
     }
@@ -103,6 +104,12 @@ impl App {
             return;
         }
         // 对话框和设置浮层覆盖整个窗口：下方的按钮和文件树不响应悬停，只判断浮层内的各部分。
+        if self.overlays.project_icon_dialog.is_some() {
+            self.set_hover(Hover::None);
+            self.update_cursor_icon();
+            self.request_redraw();
+            return;
+        }
         if self.overlays.plugin_input.is_some() {
             self.hover_plugin_input(x, y);
             if self.pointer.drag == Drag::Field
@@ -231,6 +238,9 @@ impl App {
             Drag::DiffSelectRead { side, unit, origin } => {
                 self.drag_diff_select_read(x, y, side, unit, origin);
             }
+            Drag::MergeSelectSide { side, unit, origin } => {
+                self.drag_merge_side(side, unit, origin, x, y);
+            }
             Drag::Splitter {
                 start_x,
                 start_width,
@@ -326,6 +336,7 @@ impl App {
                 self.relayout();
                 self.request_redraw();
             }
+            Drag::PluginPanelDivider { start, size } => self.drag_plugin_panel(size - (x - start)),
             Drag::PaneDivider { index } => self.drag_pane_divider(index, (x, y)),
             Drag::TerminalSplit { index } => self.drag_terminal_split(index, (x, y)),
             Drag::TerminalGroupSplit { index } => self.drag_terminal_group_split(index, (x, y)),
@@ -536,6 +547,10 @@ impl App {
                 grab,
             } => self.drag_terminal_scrollbar(y, grab),
             Drag::Scrollbar {
+                bar: bar @ Scrollbar::Page(_),
+                grab,
+            } => self.drag_page_bar(bar, y, grab),
+            Drag::Scrollbar {
                 bar: Scrollbar::Markdown,
                 grab,
             } => {
@@ -623,6 +638,12 @@ impl App {
                     && let Some(doc) = self.editor.active_mut()
                 {
                     doc.scroll_x = scroll_for_thumb(track.x, track.w, thumb.w, x, grab, bars.max);
+                } else if let Some((track, scroll_x, max_x)) = self.merge_side_hscroll(side)
+                    && let Some(thumb) = hscrollbar_thumb(track, scroll_x, track.w + max_x)
+                    && let Some(panes) = self.git.merge.panes.as_mut()
+                {
+                    panes.scroll_x[side] =
+                        scroll_for_thumb(track.x, track.w, thumb.w, x, grab, max_x);
                 }
                 self.request_redraw();
             }
@@ -637,6 +658,13 @@ impl App {
             Drag::MarkdownText => self.drag_markdown(x, y),
             Drag::MarkdownBlock => self.drag_markdown_block(x, y),
             Drag::ImageResize => self.drag_image_resize(x),
+            Drag::PageSlider { doc, rect, high } => self.drag_page_slider(doc, rect, high, false),
+            Drag::PageScrub { doc, rect } => self.scrub_page(doc, rect, x),
+            Drag::PageText { doc, code } => {
+                if (x, y) != (old_x, old_y) || self.pointer.drag_scrolled_at.is_some() {
+                    self.drag_page_text(doc, code);
+                }
+            }
             Drag::TableCells => self.drag_table(x, y),
             Drag::Field => {
                 if let Some(field) = self.focused_field() {
@@ -700,7 +728,7 @@ impl App {
         let scroll = scroll_for_thumb(list.y, list.h, thumb.h, y, grab, content - list.h);
         match bar {
             // 位置浮窗只显示完整的行（见 `step_places`）。
-            Scrollbar::Picker if self.overlays.picker.places.is_some() => {
+            Scrollbar::Picker if self.overlays.picker.places().is_some() => {
                 self.overlays.picker.scroll = (scroll / PICKER_ROW).round() * PICKER_ROW;
             }
             Scrollbar::Picker => self.overlays.picker.scroll = scroll,
@@ -880,6 +908,9 @@ impl App {
     /// 是否需要逐帧自动滚动：正在拖选、列选择或拖动文字，鼠标位于编辑区边缘之外，且该方向仍可
     /// 滚动；拖动预览中的块时见 [`App::markdown_drag_autoscrolling`]。
     pub(in crate::app) fn drag_autoscrolling(&self) -> bool {
+        if matches!(self.pointer.drag, Drag::PageText { .. }) {
+            return self.pointer.drag_scrolled_at.is_some();
+        }
         if self.pointer.drag == Drag::MarkdownBlock {
             return self.markdown_drag_autoscrolling();
         }

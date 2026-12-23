@@ -5,6 +5,7 @@
 //! 送回的按发出它的窗口（[`WindowKey`]），属于整个应用的事件交给当前窗口。每处理完一个事件，
 //! 本层统一办理跨窗口的事情：新建窗口、切到前台（[`Request`]）、同步设置、去掉关掉的窗口。
 
+mod launch;
 mod plugin_runs;
 mod plugin_watch;
 mod quit;
@@ -138,12 +139,16 @@ pub enum Request {
     Recent(Option<WindowKey>, crate::app::RecentChange),
     /// 通知其他窗口更新语言服务器项目的自动启动例外。
     LspProjectsExcluded(Option<WindowKey>, Vec<PathBuf>),
+    /// 窗口 `.0` 修改了插件权限批准或来源记录，立即同步到其他窗口。
+    PluginGrantsChanged(Option<WindowKey>),
+    /// 独立设置窗口请求所有编辑窗口重启指定代码插件。
+    RestartCodePlugin(String),
     /// 窗口 `.0` 中的安装命令在目录 `.1` 所在的主机上运行结束：其他窗口刷新查找程序所用的
     /// `PATH`，并重新查找插件页的程序。
     ProgramsInstalled(Option<WindowKey>, PathBuf),
     /// 文件或目录从 `.0` 移到了 `.1`（在一个窗口剪切、到另一个窗口粘贴）：各窗口里打开的
     /// 文件、最近的文件、文件树跟着更新。
-    Moved(PathBuf, PathBuf),
+    Moved(PathBuf, winc_backend::fs::Destination),
     /// 文件树中拖动的各项 `.1` 此刻经过窗口 `.0`，`.2` 为是否按着 `⌥` 复制：该窗口标出落点。
     /// `.0` 为 `None` 时不在任何其他窗口上，之前经过的窗口不再标出落点。
     DragOver(Option<WindowKey>, Vec<PathBuf>, bool),
@@ -239,6 +244,23 @@ impl RemoteCopy {
     }
 }
 
+type PluginFsOp = (
+    Option<WindowKey>,
+    String,
+    Box<dyn FnOnce() -> Result<crate::app::plugins::PluginOperation, String> + Send>,
+);
+
+#[derive(Default)]
+struct PendingPluginFs(RefCell<Vec<PluginFsOp>>);
+
+impl std::fmt::Debug for PendingPluginFs {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("PendingPluginFs")
+            .field(&self.0.borrow().len())
+            .finish()
+    }
+}
+
 /// 各窗口共用的一点状态：窗口通过它知道别的窗口开着什么、请本层做事、共用剪切的文件。
 ///
 /// 只在界面线程上用。配置、主题、最近列表不在这里：每个窗口各存一个副本，由 [`Winc`]
@@ -262,6 +284,11 @@ pub struct Shared {
     /// 各窗口已打开文档的路径（各窗口文档记录的写法，见 `Editor::document_path`）；每处理完
     /// 一个事件刷新一次。
     documents: RefCell<Vec<(WindowKey, PathBuf)>>,
+    /// 各窗口中尚未保存的插件文件页面所属插件；每处理完一个事件刷新一次。
+    dirty_plugin_pages: RefCell<Vec<(WindowKey, String)>>,
+    pending_plugin_fs: PendingPluginFs,
+    /// 正在执行目录替换/删除的插件及其引用计数，期间禁止重新启动进程。
+    fs_locked_plugins: RefCell<std::collections::HashMap<String, usize>>,
     /// 窗口的个数（含关着、等着从程序坞叫回来的窗口）。
     count: Cell<usize>,
     requests: RefCell<Vec<Request>>,
@@ -409,6 +436,31 @@ impl Shared {
     /// 是否还有别的窗口。
     pub fn others(&self) -> bool {
         self.count.get() > 1
+    }
+
+    /// 除 `except` 以外是否有窗口持有指定插件（`None` 表示任意插件）的未保存文件页面。
+    pub(crate) fn has_other_dirty_plugin_page(
+        &self,
+        except: Option<WindowKey>,
+        plugin: Option<&str>,
+    ) -> bool {
+        self.dirty_plugin_pages
+            .borrow()
+            .iter()
+            .any(|(key, id)| Some(*key) != except && plugin.is_none_or(|p| p == id))
+    }
+
+    /// 登记一个须先在所有窗口停止指定插件进程再执行的安装或移除操作。
+    pub(crate) fn queue_plugin_fs_op(
+        &self,
+        from: Option<WindowKey>,
+        plugin: String,
+        work: Box<dyn FnOnce() -> Result<crate::app::plugins::PluginOperation, String> + Send>,
+    ) {
+        self.pending_plugin_fs
+            .0
+            .borrow_mut()
+            .push((from, plugin, work));
     }
 
     /// 记录请求 `request`，由 [`Winc`] 在处理完当前事件后执行。
@@ -701,6 +753,18 @@ impl Winc {
                 }
                 false
             }
+            Request::PluginGrantsChanged(from) => {
+                self.sync_plugin_grants(*from);
+                false
+            }
+            Request::RestartCodePlugin(plugin) => {
+                for slot in &mut self.windows {
+                    if !slot.app.is_settings_window() {
+                        slot.app.code_restart(plugin);
+                    }
+                }
+                false
+            }
             Request::ProgramsInstalled(from, folder) => {
                 for slot in &mut self.windows {
                     if Some(slot.key) != *from {
@@ -738,6 +802,7 @@ impl Winc {
             _ => true,
         });
         requests.extend(dropped.map(|key| Request::Focus(key, None)));
+        self.flush_plugin_fs_ops();
         // 启动时恢复的窗口经请求建立：请求都做完后再记，不会只记下一部分窗口。
         if requests.is_empty() && !exit {
             self.record_windows();
@@ -887,8 +952,9 @@ impl Winc {
         // 逐项比较，没有变化时不分配内存；耗时与各窗口打开的文档数成正比。
         let documents = || {
             self.windows.iter().flat_map(|slot| {
-                let paths = slot.app.editor.documents.iter();
-                paths.filter_map(|doc| Some((slot.key, doc.path.as_deref()?)))
+                let text = (slot.app.editor.documents.iter()).filter_map(|doc| doc.path.as_deref());
+                let pages = slot.app.open_page_files();
+                text.chain(pages).map(move |path| (slot.key, path))
             })
         };
         let same = {
@@ -900,6 +966,17 @@ impl Winc {
         if !same {
             let fresh = documents().map(|(key, path)| (key, path.to_path_buf()));
             *self.shared.documents.borrow_mut() = fresh.collect();
+        }
+        let same = {
+            let known = self.shared.dirty_plugin_pages.borrow();
+            let mut cur = (self.windows.iter())
+                .flat_map(|s| s.app.dirty_plugin_pages().map(move |id| (s.key, id)));
+            known.iter().all(|(k, p)| cur.next() == Some((*k, p))) && cur.next().is_none()
+        };
+        if !same {
+            *self.shared.dirty_plugin_pages.borrow_mut() = (self.windows.iter())
+                .flat_map(|s| s.app.dirty_plugin_pages().map(move |id| (s.key, id.into())))
+                .collect();
         }
     }
 
@@ -943,7 +1020,13 @@ impl Winc {
                     }
                     Request::InEditor(request) => self.in_editor(event_loop, request),
                     Request::OpenOutside(file) => {
-                        self.open_targets(event_loop, &[Target::path(file)], (&[], &[]), None);
+                        self.open_targets(
+                            event_loop,
+                            &[Target::path(file)],
+                            (&[], &[]),
+                            None,
+                            None,
+                        );
                     }
                     Request::MoveToNewWindow(from, documents) => {
                         self.move_to_new_window(event_loop, from, documents);
@@ -965,6 +1048,8 @@ impl Winc {
                     // 已在 `settle` 里处理。
                     Request::Recent(..)
                     | Request::LspProjectsExcluded(..)
+                    | Request::PluginGrantsChanged(..)
+                    | Request::RestartCodePlugin(..)
                     | Request::ProgramsInstalled(..)
                     | Request::Moved(..)
                     | Request::DragOver(..)
@@ -972,150 +1057,6 @@ impl Winc {
                 }
             }
         }
-    }
-
-    /// 新启动的 `winc` 把 `targets` 交给了整个应用，按 [`Self::open_targets`] 打开。
-    ///
-    /// 正在退出时不收，新进程自己打开。
-    fn launched(
-        &mut self,
-        event_loop: &ActiveEventLoop,
-        launch: crate::instance::Launch,
-        answer: std::sync::mpsc::Sender<bool>,
-    ) {
-        // 答复发不出去：新进程等不及，已经自己打开了。
-        if self.quitting.is_some() || answer.send(true).is_err() {
-            let _ = answer.send(false);
-            return;
-        }
-        if !launch.folders.is_empty() {
-            self.add_folders(event_loop, &launch.folders, launch.token);
-            return;
-        }
-        // 不带目标再次启动：macOS 上切到当前窗口，与点击程序坞图标相同；其他系统上新建窗口。
-        let empty = launch.targets.is_empty() && launch.diffs.is_empty();
-        if empty && !cfg!(target_os = "macos") {
-            self.new_window(event_loop, None, launch.token, true);
-            if let Some(app) = self.active_key().and_then(|key| self.by_key(key)) {
-                app.raise();
-            }
-            return;
-        }
-        let crate::instance::Launch {
-            targets,
-            diffs,
-            merges,
-            token,
-            wait,
-            ..
-        } = launch;
-        let key = self.open_targets(event_loop, &targets, (&diffs, &merges), token);
-        // 对方在等这些标签关闭：通道交给打开它们的窗口，没有窗口时随即丢弃。
-        if let Some(app) = key.filter(|_| wait).and_then(|key| self.by_key(key)) {
-            app.wait_for_tabs(&targets, answer);
-        }
-    }
-
-    /// 把 `--add` 的目录 `folders` 加到当前窗口（最近使用的本机窗口，见 [`Self::local_window`]）。
-    ///
-    /// 当前窗口开着目录时都加为附加目录；没有开目录时用第一个目录打开项目、其余加入其中，当前
-    /// 窗口不是空白窗口时为此新建窗口。远端窗口不接收本机目录。
-    fn add_folders(
-        &mut self,
-        event_loop: &ActiveEventLoop,
-        folders: &[PathBuf],
-        mut token: Option<String>,
-    ) {
-        // 新进程已检查过，这里只防住不合规的消息。
-        let mut folders = folders.iter().filter(|path| {
-            path.is_absolute() && !winc_backend::is_remote(path) && winc_backend::fs::is_dir(path)
-        });
-        let current = self.local_window();
-        let app = |key| {
-            self.windows
-                .iter()
-                .find(|slot| slot.key == key)
-                .map(|slot| &slot.app)
-        };
-        let key = match current {
-            Some(key) if app(key).is_some_and(|app| app.editor.root().is_some()) => Some(key),
-            _ => {
-                let Some(root) = folders.next() else {
-                    return;
-                };
-                match current.filter(|&key| app(key).is_some_and(App::is_blank)) {
-                    Some(key) => {
-                        if let Some(app) = self.by_key(key) {
-                            app.open_folder_now(root);
-                        }
-                        Some(key)
-                    }
-                    None => self.new_window(event_loop, Some(root.clone()), token.take(), true),
-                }
-            }
-        };
-        let Some(key) = key else {
-            return;
-        };
-        self.activate(key);
-        if let Some(app) = self.by_key(key) {
-            app.set_activation(token);
-            for folder in folders {
-                app.add_folder(folder);
-            }
-            app.raise();
-        }
-    }
-
-    /// 系统交来了要打开的 `targets`（拖到程序坞的图标上、文件管理器里的「打开方式」、`winc://`
-    /// 链接），和之后启动的 `winc` 交来的一样按 [`Self::open_targets`] 打开。
-    ///
-    /// 正在退出时不理会。
-    fn opened(&mut self, event_loop: &ActiveEventLoop, targets: &[Target]) {
-        if self.quitting.is_some() {
-            return;
-        }
-        let targets = targets.iter().map(|target| Target {
-            path: crate::instance::absolute(&target.path),
-            ..target.clone()
-        });
-        self.open_targets(event_loop, &targets.collect::<Vec<_>>(), (&[], &[]), None);
-    }
-
-    /// 把 `targets` 和要比较的文件 `diffs` 开在合适的窗口里（窗口见 [`Self::window_for`]，要比较
-    /// 的文件按右侧的文件选窗口），开始三路合并 `merges`（结果文件已在 `targets` 中），并把该窗口
-    /// 切到前台。
-    ///
-    /// `token` 是新启动的 winc 交来的激活令牌（见 [`App::set_activation`]）。返回打开它们的窗口；
-    /// 打开远端项目时返回 `None`。
-    fn open_targets(
-        &mut self,
-        event_loop: &ActiveEventLoop,
-        targets: &[Target],
-        (diffs, merges): (&[crate::cli::Diff], &[crate::cli::Merge]),
-        mut token: Option<String>,
-    ) -> Option<WindowKey> {
-        if let Some(open) = crate::cli::remote_open(targets) {
-            self.open_remote(event_loop, open, token);
-            return None;
-        }
-        let rights = diffs.iter().map(|diff| Target::path(diff.right.clone()));
-        let chosen: Vec<Target> = targets.iter().cloned().chain(rights).collect();
-        let key = match self.window_for(&chosen) {
-            Ok(key) => key,
-            Err(folder) => {
-                self.new_window(event_loop, folder, token.take(), true);
-                self.active_key()?
-            }
-        };
-        self.activate(key);
-        if let Some(app) = self.by_key(key) {
-            app.set_activation(token);
-            app.open_files(targets);
-            app.open_diffs(diffs);
-            app.start_merges(merges);
-        }
-        Some(key)
     }
 
     /// 打开 `ssh://` 参数指定的远端项目 `open`：开着该目录的窗口、停在开始页上的空窗口或新建的
@@ -1424,11 +1365,18 @@ impl ApplicationHandler<Envelope> for Winc {
             UserEvent::PluginCommandFinished(done) => {
                 self.plugin_command_finished(event_loop, envelope.to, done);
             }
-            UserEvent::PluginsLoaded(started, catalog) => self.apply_plugins(started, catalog),
+            UserEvent::PluginsLoaded(started, seq, catalog) => {
+                self.apply_plugins(started, seq, catalog)
+            }
             UserEvent::RefreshPlugins => self.refresh_plugin_watch(),
+            UserEvent::PluginOperation(result) => {
+                self.deliver_plugin_operation(envelope.to, None, *result);
+            }
+            UserEvent::PluginFsOperation(plugin, result) => {
+                self.deliver_plugin_operation(envelope.to, Some(&plugin), *result);
+            }
             UserEvent::ThemesLoaded(started, loaded) => {
-                let (themes, problems) = *loaded;
-                self.apply_theme_reload(started, themes, problems);
+                self.apply_theme_reload(started, loaded.0, loaded.1);
             }
             // 连接由各窗口共用，每个窗口都处理。
             UserEvent::RemoteShells => {
@@ -1456,6 +1404,7 @@ impl ApplicationHandler<Envelope> for Winc {
                     crate::updates::check();
                 }
             }
+            UserEvent::PluginSecrets(done) => self.secrets_done(event_loop, envelope.to, done),
             event => {
                 // 发出事件的窗口已经关掉了：后台任务的结果没有窗口接收，直接丢弃。
                 if let Some(app) = self.recipient(envelope.to) {

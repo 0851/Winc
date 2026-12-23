@@ -43,7 +43,7 @@ impl App {
         }
 
         if command.runs_in_plugins() {
-            return self.run_plugin_menu_item(menu.target, command);
+            return self.run_plugin_menu_item(menu, command);
         }
         // 选择器里的菜单选了一项：操作开始，选择器不再需要；取消时选择器留着。
         if matches!(
@@ -54,6 +54,33 @@ impl App {
         }
 
         match menu.target {
+            MenuTarget::PageCopy(doc, field) => {
+                if command == MenuCommand::Copy
+                    && self.page_visible(doc)
+                    && self.page_copy_target(doc) == Some(MenuTarget::PageCopy(doc, field))
+                {
+                    if field.is_some() {
+                        self.copy_field(false);
+                    } else {
+                        self.page_text_action(doc, false);
+                    }
+                }
+            }
+            MenuTarget::PreviewProviders(doc, choices, _) => {
+                if self.editor.active().is_some_and(|d| d.id == doc)
+                    && let MenuCommand::PageOption(i) = command
+                    && let Some((choice, _)) = choices.get(i)
+                {
+                    self.choose_plugin_preview(
+                        choice.as_ref().map(|(p, id)| (p.as_str(), id.as_str())),
+                    );
+                }
+            }
+            MenuTarget::PageSelect(doc, id, options, _) => {
+                if let MenuCommand::PageOption(index) = command {
+                    self.choose_page_option(doc, &id, &options, index);
+                }
+            }
             MenuTarget::Tree(path) => self.run_tree_command(command, path),
             MenuTarget::Tab(id) => self.run_tab_command(command, id),
             MenuTarget::CommitFile(root, paths) => {
@@ -145,6 +172,15 @@ impl App {
                 MenuCommand::CopyLinkUrl => {
                     if let Some(url) = link.and_then(|link| link.url) {
                         self.set_clipboard(url, false);
+                    }
+                }
+                MenuCommand::CopyPath
+                | MenuCommand::CopyRelativePath
+                | MenuCommand::OpenWithDefaultApp
+                | MenuCommand::Reveal
+                | MenuCommand::RevealInTree => {
+                    if let Some(path) = link.and_then(|link| link.path) {
+                        self.run_link_file_command(command, &path);
                     }
                 }
                 MenuCommand::Cut => self.copy(true),
@@ -287,14 +323,14 @@ impl App {
                 MenuCommand::AddFolder => self.ask_add_folder(),
                 MenuCommand::RenameGroup => self.ask_rename_group(),
                 MenuCommand::SaveProjectAs | MenuCommand::SaveProject => self.ask_save_project(),
-                MenuCommand::ChangeProjectIcon => self.pick(Pick::ProjectIcon),
+                MenuCommand::ChangeProjectIcon => self.open_project_icon_picker(),
                 MenuCommand::ResetProjectIcon => self.reset_project_icon(),
                 MenuCommand::OpenProject => self.choose_remote_or_pick(Pick::OpenProject),
                 MenuCommand::OpenGroup(i) => self.open_group(i),
                 MenuCommand::GroupFolder(i, j) => self.open_group_folder(i, j),
                 MenuCommand::OpenWslFolder(i) => {
                     if let Some(distro) = crate::system::wsl_distributions().get(i) {
-                        self.pick(Pick::WslFolder(distro.clone()));
+                        self.browse_wsl_distro(distro.clone());
                     }
                 }
                 MenuCommand::RemoteConnect | MenuCommand::RemoteOther => self.open_remote_picker(),
@@ -677,8 +713,10 @@ impl App {
                 }
             }
             MenuTarget::TagOps(_) => {
-                if let MenuCommand::PickerTag(op, i) = command {
-                    self.run_picker_tag(op, i);
+                if let MenuCommand::PickerTag(op, i) = command
+                    && let Some(name) = menu.tags.get(i).cloned()
+                {
+                    self.run_picker_tag_named(op, name);
                 }
             }
             MenuTarget::Location(path, worktree) => match command {
@@ -1019,6 +1057,19 @@ impl App {
             MenuCommand::GoToDefinitionBeside => self.go_to_definition_beside(),
             MenuCommand::LspNavigate(kind) => self.go_to_lsp_symbol(kind),
             MenuCommand::OpenLink => self.open_caret_link(),
+            MenuCommand::CopyPath
+            | MenuCommand::CopyRelativePath
+            | MenuCommand::OpenWithDefaultApp
+            | MenuCommand::Reveal
+            | MenuCommand::RevealInTree => {
+                if let Some(path) = self
+                    .link_at_caret()
+                    .and_then(|link| link.url)
+                    .and_then(|url| self.resolve_link_path(&url))
+                {
+                    self.run_link_file_command(command, &path);
+                }
+            }
             MenuCommand::FindReferences => self.find_references(),
             MenuCommand::FindInFiles => {
                 self.run_action(Action::FindInFiles);
@@ -1230,5 +1281,20 @@ impl App {
             ws.select_paths(&selection);
         }
         self.set_focus(Focus::Tree);
+    }
+
+    /// 执行指向本地/工作区文件的链接右键菜单命令。
+    fn run_link_file_command(&mut self, command: MenuCommand, path: &Path) {
+        match command {
+            MenuCommand::CopyPath => self.copy_path(path, false),
+            MenuCommand::CopyRelativePath => self.copy_path(path, true),
+            MenuCommand::OpenWithDefaultApp => self.open_with_default_app(path),
+            MenuCommand::Reveal => self.reveal_in_file_manager(path),
+            MenuCommand::RevealInTree => {
+                self.show_files();
+                self.reveal_path(path);
+            }
+            _ => {}
+        }
     }
 }

@@ -72,6 +72,7 @@ impl Setting {
             S::HighlightActiveBracketPair => "editor.highlightActiveBracketPair",
             S::StatusBar => "editor.statusBar",
             S::FullTabNames => "editor.fullTabNames",
+            S::TabBarNavigation => "editor.tabBarNavigation",
             S::CloseTabOnDoubleClick => "editor.closeTabOnDoubleClick",
             S::RenameOnTabClick => "editor.renameOnTabClick",
             S::NewFileOnDoubleClick => "editor.newFileOnDoubleClick",
@@ -243,6 +244,8 @@ impl Setting {
                 return None;
             }
             S::PluginRun(..) | S::PluginLog(_) | S::PluginShown(..) => return None,
+            // 保存在状态文件中。
+            S::PluginFilePage(..) => return None,
             S::PluginShownNote => return None,
             S::PluginRememberedValue(..) | S::PluginEditInputs(_) => return None,
             S::PluginForgetInputs(_) | S::PluginUpdateAll => return None,
@@ -332,6 +335,7 @@ impl Setting {
             Setting::WordSeparators => t!("settings-editor-word-separators"),
             Setting::StatusBar => t!("settings-status-bar"),
             Setting::FullTabNames => t!("settings-full-tab-names"),
+            Setting::TabBarNavigation => t!("settings-tab-bar-navigation"),
             Setting::CloseTabOnDoubleClick => t!("settings-close-tab-on-double-click"),
             Setting::RenameOnTabClick => t!("settings-rename-on-tab-click"),
             Setting::NewFileOnDoubleClick => t!("settings-new-file-on-double-click"),
@@ -475,6 +479,7 @@ impl Setting {
             Setting::PluginRun(..) => t!("settings-plugin-run-stop"),
             Setting::PluginLog(_) => t!("settings-plugin-log"),
             Setting::PluginShown(..) | Setting::PluginShownNote => t!("settings-plugin-shown"),
+            Setting::PluginFilePage(..) => t!("settings-plugin-file-pages"),
             Setting::PluginRememberedEmpty(_) => t!("settings-plugin-remembered-empty"),
             Setting::PluginRememberedValue(..) => t!("settings-plugin-remembered-title"),
             Setting::PluginEditInputs(_) => t!("settings-plugin-remembered-edit"),

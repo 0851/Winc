@@ -36,6 +36,7 @@ impl Action {
             KeyboardShortcuts => "kuaijiejian kjj",
             RecordKeys => "luzhianjian lzaj",
             NewPlugin => "chajianxinjianchajian cjxjcj xinjianchajian xjcj",
+            NewCodePlugin => "chajianxinjiandaimachajian cjxjdmcj xinjiandaimachajian xjdmcj",
             EditSnippets => "bianjidaimapianduan bjdmpd",
             EditProjectSnippets => "bianjixiangmudaimapianduan bjxmdmpd",
             NewFile => "xinjianwenjian xjwj",
@@ -493,6 +494,9 @@ impl Action {
             ShowPreviewSource => "jinxianshiyuandaima jxsydm",
             ShowPreviewSplit => "fenlanxianshiyuandaimayuyulan flxsydmyyl",
             ShowPreviewOnly => "jinxianshiyulan jxsyl",
+            PreviewWith => "xuanzeyulanfangshi xzylfs",
+            RevealInPreview => "zaiyulanzhongxianshi zylzxs",
+            GoToSource => "zhuandaoyuandaima zdydm",
             ToggleReadOnly => "qiehuanzhidu qhzd",
             ToggleReadOnlyAll => "qiehuanquanbuzhidu qhqbzd",
         }

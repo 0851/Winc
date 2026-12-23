@@ -40,6 +40,12 @@ pub fn reveal_label() -> &'static str {
 pub fn open_with_default_app(path: &Path) -> io::Result<()> {
     // 交给本机的程序，只接受本机路径：远端主机上的文件无法由本机的程序打开。
     winc_backend::ensure_local(path)?;
+    let safe = if !path.is_absolute() && path.as_os_str().as_encoded_bytes().starts_with(b"-") {
+        std::borrow::Cow::Owned(std::path::PathBuf::from(".").join(path))
+    } else {
+        std::borrow::Cow::Borrowed(path)
+    };
+    let path = safe.as_ref();
     if cfg!(target_os = "macos") {
         spawn(Command::new("open").arg(path))
     } else if cfg!(windows) {
@@ -106,10 +112,84 @@ pub(crate) fn no_browser() -> io::Error {
 /// 应用。因此只放行网页和邮件，本地文件由调用方在编辑区中打开。
 const URL_SCHEMES: &[&str] = &["http", "https", "mailto"];
 
-/// 链接 `url` 的协议是否在 [`URL_SCHEMES`] 中（不区分大小写）。
+enum UrlError {
+    UnsupportedScheme,
+    Invalid,
+}
+
+fn check_openable_url(url: &str) -> Result<(), UrlError> {
+    if url.is_empty() {
+        return Err(UrlError::Invalid);
+    }
+    let Some((scheme, rest)) = url.split_once(':') else {
+        return Err(UrlError::Invalid);
+    };
+    if !URL_SCHEMES.iter().any(|s| s.eq_ignore_ascii_case(scheme)) {
+        return Err(UrlError::UnsupportedScheme);
+    }
+    if url
+        .chars()
+        .any(|c| c.is_control() || c.is_whitespace() || matches!(c, '"' | '\\'))
+    {
+        return Err(UrlError::Invalid);
+    }
+    if scheme.eq_ignore_ascii_case("mailto") {
+        if let Some((_, query)) = rest.split_once('?') {
+            for pair in query.split('&') {
+                let raw_key = pair.split_once('=').map_or(pair, |(k, _)| k);
+                let key = percent_decode_ascii(raw_key);
+                if key.eq_ignore_ascii_case("attach") || key.eq_ignore_ascii_case("attachment") {
+                    return Err(UrlError::Invalid);
+                }
+            }
+        }
+        return if rest.is_empty() {
+            Err(UrlError::Invalid)
+        } else {
+            Ok(())
+        };
+    }
+    if rest.strip_prefix("//").is_some_and(|after| {
+        let end = after.find(['/', '?', '#']).unwrap_or(after.len());
+        !after[..end].is_empty()
+    }) {
+        Ok(())
+    } else {
+        Err(UrlError::Invalid)
+    }
+}
+
+/// 链接 `url` 的协议是否在 [`URL_SCHEMES`] 中（不区分大小写）且格式合法。
 pub fn openable_url(url: &str) -> bool {
-    url.split_once(':')
-        .is_some_and(|(scheme, _)| URL_SCHEMES.iter().any(|s| s.eq_ignore_ascii_case(scheme)))
+    check_openable_url(url).is_ok()
+}
+
+fn percent_decode_ascii(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out = String::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%'
+            && i + 2 < bytes.len()
+            && let (Some(hi), Some(lo)) = (hex_nibble(bytes[i + 1]), hex_nibble(bytes[i + 2]))
+        {
+            out.push(((hi << 4) | lo) as char);
+            i += 3;
+        } else {
+            out.push(bytes[i] as char);
+            i += 1;
+        }
+    }
+    out
+}
+
+fn hex_nibble(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
 }
 
 /// 用系统的默认应用打开链接 `url`，只打开 [`URL_SCHEMES`] 中的协议。
@@ -119,13 +199,17 @@ pub fn openable_url(url: &str) -> bool {
 /// - 协议不在 [`URL_SCHEMES`] 中时返回 `io::ErrorKind::PermissionDenied`。
 /// - 无法启动系统的打开命令时返回 `io::Error`。
 pub fn open_url(url: &str) -> io::Result<()> {
-    if !openable_url(url) {
-        return Err(io::Error::new(
+    match check_openable_url(url) {
+        Ok(()) => open_with_default_app(Path::new(url)),
+        Err(UrlError::UnsupportedScheme) => Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
             winc_i18n::t!("common-link-scheme-not-allowed"),
-        ));
+        )),
+        Err(UrlError::Invalid) => Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            winc_i18n::t!("common-link-invalid"),
+        )),
     }
-    open_with_default_app(Path::new(url))
 }
 
 /// 已注册的 WSL 发行版名称，默认发行版在最前，其余按注册表中的顺序；未安装 WSL 时为空。
@@ -299,39 +383,11 @@ pub fn remove_many(paths: Vec<std::path::PathBuf>) -> Vec<(std::path::PathBuf, i
             })
             .collect();
     }
-    let mut outcomes: Vec<Option<io::Result<()>>> = (0..paths.len()).map(|_| None).collect();
-    // 每个发行版一组：（发行版名，[(原始下标, 发行版内路径)]）。
-    let mut wsl_groups: Vec<(String, Vec<(usize, String)>)> = Vec::new();
-    for (index, path) in paths.iter().enumerate() {
-        if !winc_backend::is_remote(path)
-            && let Some(place) = winc_editor::wsl::locate(path)
-        {
-            match wsl_groups
-                .iter_mut()
-                .find(|(distro, _)| distro.eq_ignore_ascii_case(&place.distro))
-            {
-                Some((_, group)) => group.push((index, place.path)),
-                None => wsl_groups.push((place.distro, vec![(index, place.path)])),
-            }
-        } else {
-            outcomes[index] = Some(winc_backend::fs::remove_all(path));
-        }
-    }
-    for (distro, group) in wsl_groups {
-        let linux_paths: Vec<String> = group.iter().map(|(_, p)| p.clone()).collect();
-        let batch = winc_editor::wsl::remove_entries(&distro, &linux_paths);
-        for ((index, _), result) in group.into_iter().zip(batch) {
-            outcomes[index] = Some(result);
-        }
-    }
     paths
         .into_iter()
-        .zip(outcomes)
-        .map(|(path, result)| {
-            (
-                path,
-                result.unwrap_or_else(|| Err(io::Error::other("missing remove result"))),
-            )
+        .map(|path| {
+            let result = winc_backend::fs::remove_all(&path);
+            (path, result)
         })
         .collect()
 }

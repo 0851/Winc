@@ -588,12 +588,16 @@ impl DiffView {
             }
             return;
         }
-        self.editing = old.editing;
+        self.editing = old.editing.filter(|&side| {
+            self.side(side).path == old.side(side).path
+                && self.editable_path(side) == old.editable_path(side)
+        });
         self.pinned.clone_from(&old.pinned);
-        // 选区所在一侧的文本未变（例如 `HEAD` 未变）时选区仍然有效。
-        self.read_selection = old
-            .read_selection
-            .filter(|s| self.side(s.side).text == old.side(s.side).text);
+        // 选区所在一侧的文件和文本都未变时，选区仍然有效。
+        self.read_selection = old.read_selection.filter(|s| {
+            self.side(s.side).path == old.side(s.side).path
+                && self.side(s.side).text == old.side(s.side).text
+        });
         if self.repo_path.is_none() {
             self.repo_path.clone_from(&old.repo_path);
         }

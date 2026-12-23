@@ -43,8 +43,8 @@ pub(crate) enum FormKind {
     Clone(super::clone::CloneForm),
     /// 从 Git 地址安装或更新插件。
     PluginGit(crate::app::plugins::PluginGitForm),
-    /// 新建插件：标识、名称、位置，见 [`crate::app::plugins`]。
-    NewPlugin,
+    /// 新建插件：标识、名称、位置，见 [`crate::app::plugins`]。`code` 为真时生成代码插件。
+    NewPlugin { code: bool },
     /// 新建标签：名称、说明（可不填）；`at` 是标签指向的提交（完整的提交号）。
     Tag { at: String },
     /// 添加远程仓库，或修改 `editing` 的地址。
@@ -160,7 +160,9 @@ impl FormKind {
             FormKind::Remote { editing } => Some(QuestionView::remote(editing.as_deref())),
             FormKind::Tag { at } => Some(QuestionView::new_tag(at)),
             FormKind::Connect => Some(QuestionView::connect()),
-            FormKind::ForwardPort(target) => Some(QuestionView::forward_port(target.as_str())),
+            FormKind::ForwardPort(target) => {
+                Some(QuestionView::forward_port(&target.display_name()))
+            }
             FormKind::GoToRevision => Some(QuestionView::go_to_revision()),
             FormKind::CompareRevision { commit } => Some(QuestionView::compare_revision(commit)),
             FormKind::AddRepository => Some(QuestionView::add_repository()),
@@ -169,7 +171,7 @@ impl FormKind {
             | FormKind::Branch { .. }
             | FormKind::Clone(_)
             | FormKind::PluginGit(_)
-            | FormKind::NewPlugin
+            | FormKind::NewPlugin { .. }
             | FormKind::Transfer(_)
             | FormKind::Rebase(_) => None,
         }
@@ -527,7 +529,7 @@ impl App {
         let window = self.layout.window;
         let dialog = self.overlays.form_dialog.as_ref();
         let mut layout = match dialog.map(|d| &d.kind) {
-            Some(FormKind::Clone(_) | FormKind::NewPlugin) => {
+            Some(FormKind::Clone(_) | FormKind::NewPlugin { .. }) => {
                 DialogLayout::clone_form(window, dialog.map_or(0.0, confirm_shown))
             }
             Some(FormKind::PluginGit(_)) => {
@@ -623,7 +625,7 @@ impl App {
             FormKind::Rebase(form) => self.rebase_plan(form, dialog.name.text()),
             FormKind::Clone(form) => self.clone_plan(form),
             FormKind::PluginGit(_) => self.plugin_git_plan(dialog),
-            FormKind::NewPlugin => self.new_plugin_plan(dialog),
+            FormKind::NewPlugin { .. } => self.new_plugin_plan(dialog),
             FormKind::Remote { editing } => {
                 self.remote_plan(editing.as_deref(), dialog.name.text(), dialog.second.text())
             }
@@ -788,7 +790,7 @@ impl App {
         // 所选目录与仓库不在同一系统中时不允许新建工作树：一侧的 `git` 无法使用另一侧的路径。
         let elsewhere = (dialog.folder.as_deref())
             .zip(self.git.root.as_deref())
-            .is_some_and(|(folder, root)| !winc_editor::wsl::same_system(root, folder));
+            .is_some_and(|(folder, root)| !winc_editor::host::same_host(root, folder));
         let creating = |plan: FormPlan| {
             if elsewhere {
                 FormPlan {
@@ -917,7 +919,7 @@ impl App {
             self.submit_plugin_git();
             return;
         }
-        if matches!(dialog.kind, FormKind::NewPlugin) {
+        if matches!(dialog.kind, FormKind::NewPlugin { .. }) {
             self.submit_new_plugin();
             return;
         }
@@ -974,7 +976,7 @@ impl App {
             FormKind::Question(..)
             | FormKind::Connect
             | FormKind::PluginGit(_)
-            | FormKind::NewPlugin
+            | FormKind::NewPlugin { .. }
             | FormKind::ForwardPort(_)
             | FormKind::GoToRevision
             | FormKind::CompareRevision { .. }

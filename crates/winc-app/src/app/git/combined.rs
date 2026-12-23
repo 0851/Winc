@@ -52,7 +52,7 @@ pub(crate) enum Body {
     Waiting,
     /// 这个文件的差异，排法见 [`arrange`]。
     Ready(Box<DiffView>),
-    /// 不显示内容的原因：二进制、过大、子模块、无法读取，或文字没有变化。
+    /// 不显示内容的原因：二进制、过大、无法读取，或文字没有变化。
     Skipped(String),
 }
 
@@ -787,7 +787,8 @@ impl App {
         };
         let (path, kind) = (section.path.clone(), section.kind);
         let sender = tab.results.0.clone();
-        let rename = self.diff_rename(&root, &path);
+        let entry = self.status_entry(&root, &path);
+        let submodule = entry.as_ref().is_some_and(|entry| entry.is_submodule);
         let snapshot = self.editor_snapshot(&path);
         let Some(tab) = self.git.combined.as_mut() else {
             return;
@@ -816,7 +817,8 @@ impl App {
                 Ok(git) => prepare(
                     git,
                     &root,
-                    (&path, rename.as_ref()),
+                    (&path, entry.as_ref()),
+                    submodule,
                     snapshot,
                     oid.as_deref(),
                     kind,
@@ -1128,7 +1130,13 @@ impl App {
         doc.diff = Some(view);
         doc.title = Some(title);
         set_scroll_line(doc, (offset - header).max(0.0));
-        let tab = super::diffs::DiffTab::new(section.path, tab.oid, section.kind);
+        let submodule = self
+            .git
+            .root
+            .as_deref()
+            .and_then(|root| self.status_entry(root, &section.path))
+            .is_some_and(|entry| entry.is_submodule);
+        let tab = super::diffs::DiffTab::new(section.path, tab.oid, section.kind, submodule);
         self.git.diff_tabs.insert(id, tab);
         self.git.commit.preview = Some(id);
         self.clamp_scroll();

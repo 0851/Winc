@@ -138,6 +138,16 @@ impl App {
     /// 打开 `targets` 里的文件（目录跳过：已经是本窗口的目录），`文件:行:列` 跳到该位置，再把
     /// 窗口切到前台。
     pub(crate) fn open_files(&mut self, targets: &[crate::cli::Target]) {
+        self.open_files_for_caller(targets, None);
+    }
+
+    /// 转交的 `--wait` 请求按实际打开的标签等待，同一文件可能同时有文本标签和插件页面。
+    pub(crate) fn open_files_for_caller(
+        &mut self,
+        targets: &[crate::cli::Target],
+        answer: Option<std::sync::mpsc::Sender<bool>>,
+    ) {
+        let mut ids = Vec::new();
         if self.window.hidden && !self.store.problems.is_empty() {
             self.refresh_config_notice(true);
         }
@@ -150,11 +160,15 @@ impl App {
                 self.open_folder(&target.path);
                 continue;
             }
-            self.open_path_or_new(&target.path);
-            self.note_opened_file(&target.path);
-            if let Some(pos) = target.pos {
-                self.jump_to_target(pos);
+            self.open_path_or_new(&target.path, target.pos);
+            if answer.is_some()
+                && let Some(doc) = self.editor.active()
+            {
+                ids.push(doc.id);
             }
+        }
+        if let Some(answer) = answer {
+            self.wait_for_tabs(ids, answer);
         }
         self.raise();
     }
@@ -437,6 +451,7 @@ impl App {
             return;
         }
         self.window.hidden = false;
+        self.code_subscriptions();
         #[cfg(target_os = "macos")]
         {
             self.window.hide_after_fullscreen = false;
@@ -573,6 +588,7 @@ impl App {
             super::damage::FrameDamage::Full,
         );
         self.frame.incremental.partial = self.begin_frame_damage(renderer, damage);
+        self.prepare_background_hover();
         let drawn = renderer.draw(|frame| view::draw(self, frame));
         self.end_frame_damage();
         self.end_scroll_frame(scrolled);
@@ -612,6 +628,12 @@ impl App {
             self.paint_now();
             then(self);
         }
+    }
+
+    /// 测量结束后退出：按已同意退出处理当前的修改，退出时不再询问保存。
+    fn finish_bench(&mut self) {
+        self.closing.approved = self.unsaved_on_quit();
+        self.closing.quit_requested = true;
     }
 
     /// 绘制一帧并提交。
@@ -706,7 +728,7 @@ impl App {
         match next {
             Next::Continue => {}
             // 应用层看到以后结束事件循环（测量时只有一个窗口）。
-            Next::Exit => self.closing.quit_requested = true,
+            Next::Exit => self.finish_bench(),
             // 当前显示 Markdown 预览时滚动预览，到达末尾后回到开头。
             Next::Scroll if self.preview.markdown.area.h > 0.0 => {
                 let before = self.preview.markdown.scroll();
@@ -790,11 +812,11 @@ impl App {
         let searching = self.bars.find.open || self.bars.find.pending_jump.is_some();
         let done = !self.caches.highlight_pending && (!searching || self.bars.search.is_complete());
         if self.frame.bench.on_progress(done) {
-            self.closing.quit_requested = true;
+            self.finish_bench();
         }
         let scroll = self.editor.active().map_or(0.0, |doc| doc.scroll_line);
         if self.frame.bench.on_wheel_frame(scroll) {
-            self.closing.quit_requested = true;
+            self.finish_bench();
         }
     }
 

@@ -486,9 +486,10 @@ fn the_tab_limit_closes_the_least_recently_used_tabs() {
     app.frame.dirty = false;
     app.enforce_tab_limit();
     app.close_tabs(Vec::new());
-    app.request_close(crate::app::lifecycle::closing::CloseRequest::Tabs(vec![
-        DocumentId(u64::MAX),
-    ]));
+    app.request_close(crate::app::lifecycle::closing::CloseRequest::Tabs(
+        app.editor.panes.focused,
+        vec![DocumentId(u64::MAX)],
+    ));
     assert!(!app.frame.dirty);
     assert_eq!(names(&app).len(), 2);
 

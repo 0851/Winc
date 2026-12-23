@@ -256,7 +256,6 @@ fn draw_nav_row(
         SettingsPage::Terminal => icons::console(frame, icon, p.text, layout.nav),
         SettingsPage::Debug => icons::bug_scaled(frame, icon, 1.0, p.text, layout.nav),
         SettingsPage::Remote => icons::remote(frame, icon, p.text, layout.nav),
-        SettingsPage::Ai => icons::sparkle(frame, icon, p.text, layout.nav),
         SettingsPage::Modules => icons::modules(frame, icon, p.text, layout.nav),
         SettingsPage::Keys => icons::keyboard(frame, icon, p.text, layout.nav),
         SettingsPage::About => icons::about(frame, icon, p.text, layout.nav),
@@ -1104,11 +1103,7 @@ fn draw_field(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect
             app.config.ai_reasoning_effort.clone(),
             t!("settings-ai-effort-unset"),
         ),
-        // 密钥不显示明文，只显示末尾几位，用于区分不同的密钥。
-        Setting::AiApiKey => (
-            app.config.ai_api_key.as_deref().map(masked),
-            t!("settings-ai-api-key-unset"),
-        ),
+        Setting::AiApiKey => (app.ai_api_key_text(), app.ai_api_key_placeholder()),
         _ => (app.config.editor_font.clone(), t!("settings-font-default")),
     };
     // 字体和路径输入框的文字不进入右端的按钮。
@@ -1150,8 +1145,8 @@ fn draw_field(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect
         let focused = app.focus == Focus::Setting;
         let (setting, mut field) = app.settings.editing.take().expect("刚刚判断过在编辑");
         let caret = if field.is_multiline() {
-            let wrap = super::fields::wrap_area_field(app, frame, area.w, &mut field, focused);
-            super::fields::draw_area_field(app, frame, area, &mut field, wrap, placeholder, focused)
+            let wrap = super::fields::wrap_ui_area(app, frame, area.w, &mut field, focused);
+            super::fields::draw_ui_area(app, frame, area, &mut field, wrap, placeholder, focused)
         } else {
             draw_bar_field(app, frame, area, &mut field, placeholder, focused)
         };
@@ -1311,12 +1306,4 @@ fn outline(frame: &mut Frame<'_>, color: Color, rect: Rect, radius: f32, clip: R
     let inner = rect.inset(0.5, 0.5);
     let shapes = Stroke::rounded_rect(Rect::new(inner.x, inner.y, inner.w, inner.h), radius - 0.5);
     frame.stroke(&shapes, 1.0, color, clip);
-}
-
-/// 返回密钥 `key` 的显示文本：8 个圆点加末尾 4 个字符；不超过 8 个字符时只显示圆点。
-fn masked(key: &str) -> String {
-    let count = key.chars().count();
-    let shown = if count > 8 { 4 } else { 0 };
-    let tail: String = key.chars().skip(count - shown).collect();
-    format!("{}{tail}", "•".repeat(8))
 }

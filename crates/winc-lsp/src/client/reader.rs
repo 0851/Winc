@@ -255,6 +255,7 @@ fn decode(value: Value<'_>, kind: ResponseKind, resolve: bool) -> Option<Respons
         ResponseKind::Interactive(kind) => {
             Response::Interactive(protocol::interactive_response(value, kind)?)
         }
+        ResponseKind::Raw => Response::Raw(value.0.into()),
         ResponseKind::Resolved => {
             Response::Resolved(Box::new(protocol::completion_item(value, None)?))
         }

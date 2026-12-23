@@ -28,6 +28,8 @@ pub enum Hover {
     PickerPart(PickerPart),
     ProjectName,
     SidebarButton,
+    /// 标签栏最左端的「后退」（`false`）或「前进」（`true`）按钮。
+    TabNav(bool),
     NewTab,
     /// 标签栏无法容纳全部标签时显示在最右端的「⌄」，用于列出全部标签。
     TabList,
@@ -75,6 +77,8 @@ pub enum Hover {
     Splitter,
     /// 编辑区和终端面板之间的间距（拖动可调整面板大小）。
     TerminalDivider(terminal::Dock),
+    /// 编辑区和插件面板之间的间距（拖动可调整面板宽度）。
+    PluginPanelDivider,
     /// Git 面板中可点击的位置：标题行的标签和按钮、上沿的间距。
     GitPanel(git::panel::PanelHit),
     /// 文件视图中大纲标题行的上沿（上下拖动可调整大纲的高度）。
@@ -104,6 +108,8 @@ pub enum Hover {
     /// 终端中命令块的色带与吸顶的命令行。
     TerminalBlock(terminal::BlockHit),
     Placeholder(PlaceholderAction),
+    /// 插件页面中的按钮，参数是按钮在本帧命中范围中的序号。
+    PluginPage(usize),
     /// 开始页上的一个可点击项。
     Start(StartAction),
     /// 文件树工具栏上的按钮。
@@ -181,7 +187,11 @@ impl Hover {
                         | terminal::HeaderHit::Run(_),
                 )
                 | Hover::Status(
-                    StatusItem::Position | StatusItem::Debug | StatusItem::Lsp
+                    StatusItem::Position
+                        | StatusItem::Debug
+                        | StatusItem::Lsp
+                        | StatusItem::PluginPanel(_)
+                        | StatusItem::Plugin(_)
                 )
                 | Hover::StatusMessage
                 | Hover::Start(StartAction::Recent(_) | StartAction::RecentFile(_))
@@ -200,6 +210,7 @@ impl Hover {
                 )
                 | Hover::Commit(CommitTarget::Generate)
                 | Hover::SidebarButton
+                | Hover::TabNav(_)
                 | Hover::Tab(..)
                 | Hover::TabList
                 | Hover::Preview(_)
@@ -244,6 +255,7 @@ impl Hover {
                 | Hover::SearchDialog(
                     workspace::search_dialog::DialogPart::Option(_)
                         | workspace::search_dialog::DialogPart::MaskToggle
+                        | workspace::search_dialog::DialogPart::Ignored
                         | workspace::search_dialog::DialogPart::Dock
                         | workspace::search_dialog::DialogPart::Stop
                         | workspace::search_dialog::DialogPart::CopyAll
@@ -292,7 +304,6 @@ impl Hover {
                         | PickerPart::StarRow(_)
                         | PickerPart::Push
                         | PickerPart::Fetch
-                        | PickerPart::DockPlaces
                         | PickerPart::ConfigureShortcut(_)
                 )
                 | Hover::Combined(

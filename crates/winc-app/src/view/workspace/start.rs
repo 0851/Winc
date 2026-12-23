@@ -353,7 +353,7 @@ pub(super) fn recent_tooltip(app: &App) -> Option<(Rect, String)> {
             let rect = app.hits.start.iter().find(|(_, hit)| *hit == action)?.0;
             Some((rect, winc_editor::display_path(path, None)))
         }
-        Hover::PickerRow(row) if app.overlays.picker.folders => {
+        Hover::PickerRow(row) if app.overlays.picker.folders() => {
             let index = *app.overlays.picker.hits.get(row)?;
             let path = match app.recent_entry(index)? {
                 crate::app::Recent::Folder(path) | crate::app::Recent::File(path) => path,

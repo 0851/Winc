@@ -35,7 +35,7 @@ pub enum SettingsPage {
     LanguageServices,
     /// 插件：已安装的插件及其权限。
     Plugins,
-    /// Git：Git 模块的选项；模块关闭时不列出。
+    /// Git：Git 模块的选项，以及生成提交信息所用的模型服务，模块关闭时不列出。
     Git,
     /// 终端：默认 shell、面板位置、字体、字号、字重和终端行为。
     Terminal,
@@ -43,8 +43,6 @@ pub enum SettingsPage {
     Debug,
     /// 远程：SSH 远程的选项；模块关闭时不列出。
     Remote,
-    /// AI：模型服务的地址、密钥、接口协议、调用的模型和超时时间。
-    Ai,
     /// 模块：可选模块的开关。
     Modules,
     /// 快捷键：只列出键位，不含设置项，整页由 [`KeysLayout`] 单独布局。
@@ -72,7 +70,7 @@ pub struct Modules {
 
 impl SettingsPage {
     /// 全部分类，顺序与分类栏从上到下的顺序一致。
-    pub const ALL: [SettingsPage; 16] = [
+    pub const ALL: [SettingsPage; 15] = [
         SettingsPage::General,
         SettingsPage::Appearance,
         SettingsPage::Editor,
@@ -85,7 +83,6 @@ impl SettingsPage {
         SettingsPage::Debug,
         SettingsPage::Remote,
         SettingsPage::Plugins,
-        SettingsPage::Ai,
         SettingsPage::Modules,
         SettingsPage::Keys,
         SettingsPage::About,
@@ -119,7 +116,6 @@ impl SettingsPage {
             SettingsPage::Terminal => t!("settings-page-terminal"),
             SettingsPage::Debug => t!("settings-debug-module"),
             SettingsPage::Remote => t!("settings-page-remote"),
-            SettingsPage::Ai => t!("settings-page-ai"),
             SettingsPage::Modules => t!("settings-page-modules"),
             SettingsPage::Keys => t!("settings-page-keys"),
             SettingsPage::About => t!("settings-page-about"),
@@ -318,6 +314,7 @@ impl SettingsPage {
                         S::RenameOnTabClick,
                         S::NewFileOnDoubleClick,
                         S::FullTabNames,
+                        S::TabBarNavigation,
                         S::MaxTabs,
                         S::HttpResponseBeside,
                     ],
@@ -484,7 +481,7 @@ impl SettingsPage {
                         ],
                     ),
                 ];
-                // 放在 Git 设置页最底部，避免已信任仓库较多时把「更改 / 差异 / 远程」等常用设置挤到下方。
+                // 放在常用设置之后，避免已信任仓库较多时把「更改」「差异」「远程」挤到下方。
                 if !listed.git_trusted_repos.is_empty() {
                     let mut rows: Vec<Setting> = (0..listed.git_trusted_repos.len())
                         .map(S::GitTrustedRepo)
@@ -494,33 +491,35 @@ impl SettingsPage {
                     }
                     groups.push(group(t!("settings-group-git-trusted"), rows));
                 }
+                // 模型只用于生成提交信息，开启后再展开下方相关设置。
+                let mut ai_rows = vec![S::GitGenerateCommitMessage];
+                if listed.ai_commit_enabled {
+                    ai_rows.push(S::AiCommitPrompt);
+                }
+                groups.push(group(t!("settings-group-ai-commit"), ai_rows));
+                if listed.ai_commit_enabled {
+                    let headers = listed.ai_headers.iter().map(|&name| S::AiHeader(name));
+                    groups.extend([
+                        group(
+                            t!("settings-group-ai-api"),
+                            vec![
+                                S::AiBaseUrl,
+                                S::AiApiKey,
+                                S::AiProtocol,
+                                S::AiModel,
+                                S::AiReasoningEffort,
+                                S::AiTimeout,
+                                S::AiVerifyCertificate,
+                            ],
+                        ),
+                        // 与语言服务器页相同：没有请求头时只有「添加请求头…」。
+                        group(
+                            t!("settings-group-ai-headers"),
+                            headers.chain([S::AddAiHeader]).collect(),
+                        ),
+                    ]);
+                }
                 groups
-            }
-            SettingsPage::Ai => {
-                let headers = listed.ai_headers.iter().map(|&name| S::AiHeader(name));
-                vec![
-                    group(
-                        t!("settings-group-features"),
-                        vec![S::GitGenerateCommitMessage, S::AiCommitPrompt],
-                    ),
-                    group(
-                        t!("settings-group-api"),
-                        vec![
-                            S::AiBaseUrl,
-                            S::AiApiKey,
-                            S::AiProtocol,
-                            S::AiModel,
-                            S::AiReasoningEffort,
-                            S::AiTimeout,
-                            S::AiVerifyCertificate,
-                        ],
-                    ),
-                    // 与语言服务器页相同：没有请求头时只有「添加请求头…」。
-                    group(
-                        t!("settings-group-ai-headers"),
-                        headers.chain([S::AddAiHeader]).collect(),
-                    ),
-                ]
             }
             SettingsPage::Remote => {
                 let remote_env = listed.remote_env.iter().map(|&name| S::RemoteEnv(name));
@@ -712,6 +711,7 @@ impl Setting {
             S::WholeLines | S::CursorStyle | S::SmoothCaret => SettingsPage::Editor,
             S::CursorBlinking | S::DragAndDrop | S::AutoPair(_) => SettingsPage::Editor,
             S::FullTabNames
+            | S::TabBarNavigation
             | S::CloseTabOnDoubleClick
             | S::RenameOnTabClick
             | S::NewFileOnDoubleClick
@@ -818,7 +818,7 @@ impl Setting {
             | S::AiTimeout
             | S::AiVerifyCertificate
             | S::AiHeader(_)
-            | S::AddAiHeader => SettingsPage::Ai,
+            | S::AddAiHeader => SettingsPage::Git,
             S::ExplorerMenu | S::FileAssociations | S::DefaultApps => SettingsPage::General,
             S::OpenConfig | S::ExportSettings | S::ImportSettings => SettingsPage::General,
             S::InstallPlugin
@@ -841,6 +841,7 @@ impl Setting {
             | S::PluginRun(..)
             | S::PluginLog(_)
             | S::PluginShown(..)
+            | S::PluginFilePage(..)
             | S::PluginValue(..)
             | S::PluginRememberedEmpty(_)
             | S::PluginRememberedValue(..)

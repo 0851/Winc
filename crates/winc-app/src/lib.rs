@@ -27,6 +27,7 @@ mod instance;
 mod large_alloc;
 #[cfg(target_os = "macos")]
 mod macos;
+mod plugin_page;
 #[cfg(all(unix, not(target_os = "macos")))]
 mod portal;
 #[cfg(any(windows, target_os = "macos", test))]
@@ -279,7 +280,11 @@ pub fn run() {
             .spawn(move || cpui_render::FontPreload::new(&set))
     };
 
-    let opened = open_targets(&mut editor, &args);
+    let opened = open_launch_targets(
+        &mut editor,
+        &args,
+        config.plugins_enabled == Some(true) && !args.one_off(),
+    );
     for problem in &opened.problems {
         eprintln!("winc: {problem}");
     }
@@ -326,7 +331,12 @@ pub fn run() {
     let restored = if args.one_off() {
         Default::default()
     } else {
-        app::restore_at_launch(&mut editor, standalone.or(session), backup_root.as_deref())
+        app::restore_launch(
+            &mut editor,
+            standalone.or(session),
+            backup_root.as_deref(),
+            config.plugins_enabled == Some(true),
+        )
     };
     let silent = bench.silent();
     // 上次退出时其他窗口开着的目录：没有命令行目标时与恢复上次的现场一样全部打开，各占一个窗口。
@@ -474,6 +484,7 @@ pub fn run() {
         app.store.state_path = state_path;
         app.backup.root = backup_root;
         app.adopt_restored(restored);
+        app.wait_for_pages(opened.page_files.into_iter().map(|id| (id, None)));
         app.reveal_restored();
         if let Some(file) = opened.project.as_deref().or(last_project.as_deref())
             && app.editor.root().is_none()
@@ -559,8 +570,16 @@ pub(crate) struct Opened {
     pub jumps: Vec<(winc_editor::DocumentId, winc_editor::goto::TargetPos)>,
     /// 要打开的项目文件，在窗口建好后打开（见 [`App::open_folder_now`]）。
     pub project: Option<PathBuf>,
+    /// 不带位置的文件的标签，插件读好以后由插件页面打开的换成页面标签。
+    pub page_files: Vec<winc_editor::DocumentId>,
     /// 从命令行打开的文件（见 [`App::note_opened_file`]）。
     pub files: Vec<PathBuf>,
+}
+
+/// 在没有文件页面的测试窗口中打开命令行目标。
+#[cfg(test)]
+pub(crate) fn open_targets(editor: &mut Editor, args: &cli::Args) -> Opened {
+    open_launch_targets(editor, args, false)
 }
 
 /// 按命令行参数打开目录和文件。
@@ -569,11 +588,12 @@ pub(crate) struct Opened {
 /// 不存在的文件打开为新文件，保存时才写入磁盘（见 [`Editor::open_tab_or_new`]）。
 /// 大文件只开标签不读取，留给窗口在后台读取（见 [`App::load_at_launch`]）。临时打开（`--wait`、
 /// `-`）时不接受目录。远端的目标（`ssh://`）跳过：连接之后才能打开，见 [`cli::remote_open`]。
-pub(crate) fn open_targets(editor: &mut Editor, args: &cli::Args) -> Opened {
+fn open_launch_targets(editor: &mut Editor, args: &cli::Args, wait_for_pages: bool) -> Opened {
     let mut problems = Vec::new();
     let mut jumps = Vec::new();
     let mut first_file = None;
     let mut project = None;
+    let mut page_files = Vec::new();
     let mut files = Vec::new();
     let local = args.targets.iter();
     for target in local.filter(|t| !winc_backend::is_remote(&t.path)) {
@@ -603,6 +623,11 @@ pub(crate) fn open_targets(editor: &mut Editor, args: &cli::Args) -> Opened {
                 problems.push(winc_i18n::t!("cmd-cli-wait-folder", path = path));
                 continue;
             }
+            // Windows 上的 `\\wsl$` 目录留给 `App::open_folder_now` 升级为 `winc-server` 连接。
+            if winc_editor::wsl::locate_here(&target.path).is_some() {
+                project.get_or_insert_with(|| target.path.clone());
+                continue;
+            }
             if let Err(e) = editor.open_folder(&target.path) {
                 let (path, error) = (target.path.display().to_string(), e.to_string());
                 problems.push(winc_i18n::t!(
@@ -624,6 +649,9 @@ pub(crate) fn open_targets(editor: &mut Editor, args: &cli::Args) -> Opened {
             continue;
         }
         let index = editor.open_tab_or_new(&target.path);
+        if wait_for_pages && target.pos.is_none() {
+            page_files.push(editor.documents[index].id);
+        }
         if let Some(path) = editor.documents[index].path.clone()
             && !files.contains(&path)
         {
@@ -655,6 +683,7 @@ pub(crate) fn open_targets(editor: &mut Editor, args: &cli::Args) -> Opened {
         problems,
         jumps,
         project,
+        page_files,
         files,
     }
 }
@@ -875,5 +904,8 @@ pub(crate) fn launch_home(state: &State, args: &cli::Args) -> Option<PathBuf> {
 /// 目录已不存在时不做任何事，开始页的最近列表仍保留该条目。标签由 `app::restore_at_launch`
 /// 按现场恢复。
 pub(crate) fn open_session_folder(editor: &mut Editor, session: &Session) -> bool {
+    if winc_editor::wsl::locate_here(&session.folder).is_some() {
+        return false;
+    }
     winc_backend::fs::is_dir(&session.folder) && editor.open_folder(&session.folder).is_ok()
 }

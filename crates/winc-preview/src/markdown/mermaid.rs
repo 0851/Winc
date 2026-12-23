@@ -410,6 +410,12 @@ fn direction(s: &str) -> Dir {
 /// 依据 mermaid 的 `maxEdges` 默认值。`A & B --> C & D` 会生成两组节点数之积条连线，
 /// 数百个节点即可产生数万条，而排版在界面线程上进行。
 const MAX_EDGES: usize = 500;
+const MAX_NODES: usize = 500;
+const MAX_GROUPS: usize = 64;
+const MAX_NESTING: usize = 32;
+const MAX_GROUP_MEMBERS: usize = 4096;
+const MAX_ACTORS: usize = 64;
+const MAX_EVENTS: usize = 500;
 
 /// 解析流程图的正文，画不出时返回 `None`（见 [`FlowBuilder::finish`]）。
 fn flowchart(dir: Dir, lines: &[&str]) -> Option<Flow> {
@@ -423,9 +429,14 @@ fn flowchart(dir: Dir, lines: &[&str]) -> Option<Flow> {
         open: Vec::new(),
         ids: HashMap::new(),
         subgraphs: Vec::new(),
+        members: 0,
+        overflow: false,
     };
     for line in lines {
         for statement in split_statements(line) {
+            if b.overflow {
+                return None;
+            }
             b.statement(statement.trim());
         }
     }
@@ -501,6 +512,8 @@ struct FlowBuilder {
     ids: HashMap<String, usize>,
     /// `subgraph` 的名字。
     subgraphs: Vec<String>,
+    members: usize,
+    overflow: bool,
 }
 
 impl FlowBuilder {
@@ -508,7 +521,7 @@ impl FlowBuilder {
     /// 布局只能连到节点）时返回 `None`。
     fn finish(mut self) -> Option<Flow> {
         let named = |n: &Node| self.subgraphs.contains(&n.id);
-        if self.flow.edges.len() > MAX_EDGES || self.flow.nodes.iter().any(named) {
+        if self.overflow || self.flow.edges.len() > MAX_EDGES || self.flow.nodes.iter().any(named) {
             return None;
         }
         // 子图的成员也算进外面的子图。
@@ -526,6 +539,10 @@ impl FlowBuilder {
         let i = match self.ids.get(id) {
             Some(&i) => i,
             None => {
+                if self.flow.nodes.len() >= MAX_NODES {
+                    self.overflow = true;
+                    return 0;
+                }
                 self.flow.nodes.push(Node {
                     id: id.to_owned(),
                     label: id.to_owned(),
@@ -536,9 +553,14 @@ impl FlowBuilder {
                 i
             }
         };
+        if self.members.saturating_add(self.open.len()) > MAX_GROUP_MEMBERS {
+            self.overflow = true;
+            return i;
+        }
         for &g in &self.open {
             self.flow.groups[g].members.push(i);
         }
+        self.members += self.open.len();
         i
     }
 
@@ -549,6 +571,10 @@ impl FlowBuilder {
         let word = s.split_whitespace().next().unwrap_or("");
         match word {
             "subgraph" => {
+                if self.flow.groups.len() >= MAX_GROUPS || self.open.len() >= MAX_NESTING {
+                    self.overflow = true;
+                    return;
+                }
                 let rest = s["subgraph".len()..].trim();
                 // `subgraph id [标题]`、`subgraph id["标题"]`、`subgraph 标题`。
                 let (id, title) = match rest.find('[') {
@@ -601,6 +627,7 @@ impl FlowBuilder {
                 for &to in &next {
                     // 已经超过上限，整张图不画（见 [`FlowBuilder::finish`]），不必再生成。
                     if self.flow.edges.len() > MAX_EDGES {
+                        self.overflow = true;
                         return;
                     }
                     self.flow.edges.push(Edge {
@@ -862,6 +889,8 @@ fn state(lines: &[&str]) -> Option<Flow> {
         open: Vec::new(),
         ids: HashMap::new(),
         subgraphs: Vec::new(),
+        members: 0,
+        overflow: false,
     };
     // `[*]` 在每层框里各是一对开始、结束。
     let mut scope = String::new();
@@ -884,6 +913,9 @@ fn state(lines: &[&str]) -> Option<Flow> {
     };
     let mut scopes: Vec<String> = Vec::new();
     for line in lines {
+        if b.overflow || b.flow.edges.len() > MAX_EDGES {
+            return None;
+        }
         let line = line.trim();
         if let Some(dir) = line.strip_prefix("direction ") {
             if scopes.is_empty() {
@@ -907,6 +939,9 @@ fn state(lines: &[&str]) -> Option<Flow> {
             let rest = rest.trim();
             // `state "说明" as S`、`state S <<choice>>`、`state S {`。
             if let Some(name) = rest.strip_suffix('{') {
+                if b.flow.groups.len() >= MAX_GROUPS || b.open.len() >= MAX_NESTING {
+                    return None;
+                }
                 let name = name.trim();
                 let (title, id) = match name.split_once(" as ") {
                     Some((t, id)) => (label(t), id.trim().to_owned()),
@@ -997,6 +1032,9 @@ fn sequence(lines: &[&str]) -> Sequence {
         }
     }
     for line in lines {
+        if seq.actors.len() > MAX_ACTORS || seq.events.len() >= MAX_EVENTS {
+            break;
+        }
         let line = line.trim();
         let (word, rest) = line
             .split_once(char::is_whitespace)

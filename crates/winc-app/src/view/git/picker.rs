@@ -539,7 +539,7 @@ fn draw_location_rows(
     parts: &PickerParts,
     hits: &mut Vec<(Rect, PickerPart)>,
 ) {
-    let rows = app.overlays.picker.location_rows.as_deref();
+    let rows = app.overlays.picker.location_rows().map(Vec::as_slice);
     let rows = rows.unwrap_or_default();
     if rows.is_empty() {
         let none = if app.git.location_all {
@@ -636,8 +636,8 @@ fn draw_branch_rows(
         _ => app
             .overlays
             .picker
-            .branch_rows
-            .as_deref()
+            .branch_rows()
+            .map(Vec::as_slice)
             .unwrap_or_default(),
     };
     if rows.is_empty() {

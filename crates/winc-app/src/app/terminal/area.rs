@@ -457,7 +457,10 @@ impl App {
                     .flat_map(TermTab::panes)
                     .any(|tab| tab.busy().is_some())
         });
-        busy && self.confirm_terminal_quit(CloseRequest::Tabs(documents.to_vec()))
+        busy && self.confirm_terminal_quit(CloseRequest::Tabs(
+            self.editor.panes.focused,
+            documents.to_vec(),
+        ))
     }
 
     /// 面板终端拖入编辑器的目标，与文件标签使用相同的边缘拆分和标签插入位置。

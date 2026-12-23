@@ -168,7 +168,7 @@ fn draw_card(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
         | FormKind::AddRepository => {
             return draw_question(app, frame, layout);
         }
-        FormKind::Clone(_) | FormKind::PluginGit(_) | FormKind::NewPlugin => {
+        FormKind::Clone(_) | FormKind::PluginGit(_) | FormKind::NewPlugin { .. } => {
             return draw_clone(app, frame, layout);
         }
         FormKind::Rebase(form) if form.message_only() => {
@@ -760,9 +760,8 @@ fn draw_reword(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
     field_box(app, frame, rect, p.editor_bg, field_focused, false);
     let area = rect.inset(DIALOG_FIELD_INSET, 6.0);
     if let Some(mut dialog) = app.overlays.form_dialog.take() {
-        let wrap =
-            super::fields::wrap_area_field(app, frame, area.w, &mut dialog.name, field_focused);
-        let caret = super::fields::draw_area_field(
+        let wrap = super::fields::wrap_ui_area(app, frame, area.w, &mut dialog.name, field_focused);
+        let caret = super::fields::draw_ui_area(
             app,
             frame,
             area,
@@ -930,9 +929,9 @@ fn draw_rebase(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
     let area = rect.inset(DIALOG_FIELD_INSET, 6.0);
     if let Some(mut dialog) = app.overlays.form_dialog.take() {
         let focused = field_focused && rewording;
-        let wrap = super::fields::wrap_area_field(app, frame, area.w, &mut dialog.name, focused);
+        let wrap = super::fields::wrap_ui_area(app, frame, area.w, &mut dialog.name, focused);
         let placeholder = t!("git-rebase-message-placeholder");
-        let caret = super::fields::draw_area_field(
+        let caret = super::fields::draw_ui_area(
             app,
             frame,
             area,
@@ -1063,8 +1062,12 @@ fn draw_clone(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
             t!("settings-plugin-git-url-placeholder"),
             t!("git-clone-url"),
         ),
-        FormKind::NewPlugin => (
-            t!("settings-plugin-new-title"),
+        FormKind::NewPlugin { code } => (
+            if *code {
+                t!("settings-plugin-new-code-title")
+            } else {
+                t!("settings-plugin-new-title")
+            },
             t!("settings-plugin-new-id-placeholder"),
             t!("settings-plugin-new-id"),
         ),
@@ -1075,7 +1078,7 @@ fn draw_clone(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
         ),
     };
     let plugin_git = matches!(dialog.kind, FormKind::PluginGit(_));
-    let new_plugin = matches!(dialog.kind, FormKind::NewPlugin);
+    let new_plugin = matches!(dialog.kind, FormKind::NewPlugin { .. });
     let card = layout.card;
     frame.rounded(card, RADIUS_CARD, p.editor_bg);
     let header = layout.header;

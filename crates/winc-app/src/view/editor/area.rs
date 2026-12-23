@@ -151,8 +151,12 @@ pub(super) fn draw_text_area(app: &mut App, frame: &mut Frame<'_>, index: usize)
     {
         let app = &*app;
         // 三栏合并中改动由连接带表示，不再标出与 `HEAD` 的差别。
+        // 插件给出行标记的文档绘制插件的标记。
+        let plugin_hunks = app.visible_line_hunks(&app.editor.documents[index], &segments);
         let hunks = if app.merge_panes_placed() {
             &[][..]
+        } else if let Some(hunks) = plugin_hunks.as_deref() {
+            hunks
         } else {
             app.git.changes.hunks(id)
         };
@@ -690,14 +694,10 @@ impl Screen<'_> {
     ///
     /// 展开着的冲突由 [`Screen::draw_conflict_tints`] 按当前、对方分别上色。
     fn draw_merge_tints(&self, frame: &mut Frame<'_>) {
-        let Some((_, aligned)) = self
-            .app
-            .git
-            .merge
-            .panes
-            .as_ref()
-            .and_then(|p| p.aligned.as_ref())
-        else {
+        let Some(panes) = self.app.git.merge.panes.as_ref() else {
+            return;
+        };
+        let Some((_, aligned)) = panes.aligned.as_ref() else {
             return;
         };
         if !self.app.merge_panes_placed() {
@@ -708,33 +708,71 @@ impl Screen<'_> {
         let clip = Rect::new(editor.x, self.text_rect.y, editor.w, self.text_rect.h);
         // 冲突和审阅出来的冲突解决在两侧各有一段，底色半透明，只按第一侧绘制，避免叠加后
         // 颜色加深。
-        let segments = (aligned.iter().enumerate()).flat_map(|(side, align)| {
-            (align.segments().iter()).filter(move |segment| {
-                side == 0 || (segment.conflict.is_none() && !segment.resolved)
-            })
-        });
-        for segment in segments {
-            let shade = match segment.conflict {
-                Some(_) if !self.doc.folds().is_collapsed(segment.file.start) => continue,
-                Some(_) => git::merge::conflict_shade(p),
-                None if segment.resolved => git::merge::conflict_shade(p),
-                None => git::merge::merged_shade(p, segment),
-            };
-            let (color, edge) = (shade.line, shade.edge);
-            if segment.file.is_empty() {
-                let line = segment.file.start;
-                if self.visible.contains(&line) && self.shown(line) {
-                    let mark = Rect::new(editor.x, self.row_y(line) - 1.0, editor.w, 2.0);
-                    frame.rect_clipped(mark, 0.0, edge, clip);
+        let tab_width = self.doc.tab_width(self.app.editor.tab_width);
+        let wrapping = self.doc.is_wrapping();
+        let axis = self.app.metrics.text_x(self.origin_x);
+        let mut chars = Vec::new();
+        for (side, align) in aligned.iter().enumerate() {
+            for (seg_idx, segment) in align.segments().iter().enumerate() {
+                let shade = match segment.conflict {
+                    Some(_) if !self.doc.folds().is_collapsed(segment.file.start) => continue,
+                    Some(_) => git::merge::conflict_shade(p),
+                    None if segment.resolved => git::merge::conflict_shade(p),
+                    None => git::merge::merged_shade(p, segment),
+                };
+                let draw_line = side == 0 || (segment.conflict.is_none() && !segment.resolved);
+                if draw_line {
+                    let (color, edge) = (shade.line, shade.edge);
+                    if segment.file.is_empty() {
+                        let line = segment.file.start;
+                        if self.visible.contains(&line) && self.shown(line) {
+                            let mark = Rect::new(editor.x, self.row_y(line) - 1.0, editor.w, 2.0);
+                            frame.rect_clipped(mark, 0.0, edge, clip);
+                        }
+                        continue;
+                    }
+                    let start = segment.file.start.max(self.visible.start);
+                    for line in start..segment.file.end.min(self.visible.end) {
+                        if self.shown(line) {
+                            let h = self.doc.rows_of(line) as f32 * self.lh;
+                            let band = Rect::new(editor.x, self.row_y(line), editor.w, h);
+                            frame.rect_clipped(band, 0.0, color, clip);
+                        }
+                    }
                 }
-                continue;
-            }
-            let start = segment.file.start.max(self.visible.start);
-            for line in start..segment.file.end.min(self.visible.end) {
-                if self.shown(line) {
-                    let h = self.doc.rows_of(line) as f32 * self.lh;
-                    let band = Rect::new(editor.x, self.row_y(line), editor.w, h);
-                    frame.rect_clipped(band, 0.0, color, clip);
+                // 中间结果栏与左/右任一侧存在词级差异时绘制深色词级高亮。
+                if !wrapping
+                    && !segment.file.is_empty()
+                    && let Some(marks) = panes.inline[side].get(seg_idx).and_then(Option::as_ref)
+                {
+                    let start = segment.file.start.max(self.visible.start);
+                    for line in start..segment.file.end.min(self.visible.end) {
+                        if !self.shown(line) {
+                            continue;
+                        }
+                        let Some(line_marks) = marks.new.get(line - segment.file.start) else {
+                            continue;
+                        };
+                        if line_marks.is_empty() {
+                            continue;
+                        }
+                        chars.clear();
+                        let start_pos = self.doc.text().line_start(line);
+                        let len = self.doc.text().line_len(line);
+                        if let Some(slice) = self.doc.text_range(start_pos, start_pos + len) {
+                            chars.extend(slice.chars());
+                        }
+                        let y = self.row_y(line);
+                        for mark in line_marks {
+                            if let Some(span) = winc_editor::diff_view::mark_span(&chars, mark) {
+                                let x0 = axis.x(self.doc.col_to_x(line, span.start, tab_width));
+                                let x1 = axis.x(self.doc.col_to_x(line, span.end, tab_width));
+                                let rect =
+                                    Rect::new(x0, y + 2.0, (x1 - x0).max(2.0), self.lh - 4.0);
+                                frame.rect_clipped(rect, 3.0, shade.word, self.text_rect);
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -872,7 +910,10 @@ impl Screen<'_> {
         let selections = std::iter::once(&self.selection).chain(self.extra);
         // 按住修饰键时鼠标下的链接：下划线。
         let link = (self.app.pointer.link.as_ref())
-            .filter(|link| (link.doc, link.revision) == (self.doc.id, self.doc.revision))
+            .filter(|link| {
+                link.diff_side.is_none()
+                    && (link.doc, link.revision) == (self.doc.id, self.doc.revision)
+            })
             .map(|link| {
                 (
                     Selection::new(link.from, link.to),

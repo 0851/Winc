@@ -57,6 +57,7 @@ common-trash-unsupported = Moving to the Recycle Bin isn’t supported on this p
 
 ## Opening links (terminal, Markdown preview)
 common-link-scheme-not-allowed = Only http, https, and mailto links are supported
+common-link-invalid = This link couldn’t be opened because its address is invalid
 
 ## New Worktree and New Branch dialogs
 

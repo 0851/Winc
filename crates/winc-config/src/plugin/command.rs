@@ -401,6 +401,7 @@ fn run_fields(item: &Json, name: String) -> Result<RunConfig, Issue> {
         args,
         cwd,
         env: environment(item)?,
+        ..RunConfig::default()
     })
 }
 
@@ -520,7 +521,10 @@ fn absolute_first(path: &str, scope: &Scope<'_>) -> Result<(), Issue> {
         let absolute = match reference {
             Reference::Context(variable) => matches!(
                 variable,
-                ContextVariable::FilePath | ContextVariable::FileDir | ContextVariable::ProjectRoot
+                ContextVariable::FilePath
+                    | ContextVariable::FileDir
+                    | ContextVariable::ProjectRoot
+                    | ContextVariable::GitRepository
             ),
             Reference::Nearest(_) => true,
             Reference::Setting(key) => scope.setting(key).is_some_and(Setting::is_path),
@@ -528,11 +532,8 @@ fn absolute_first(path: &str, scope: &Scope<'_>) -> Result<(), Issue> {
             Reference::Unknown(_) => false,
         };
         if absolute && !first {
-            let written = path[before.len()..]
-                .split_inclusive('}')
-                .next()
-                .unwrap_or_default();
-            return Err(Issue::from(Reason::AbsoluteInside(written.to_owned())).marking(written));
+            let written = super::variables::written(reference);
+            return Err(Issue::from(Reason::AbsoluteInside(written.clone())).marking(&written));
         }
         first = false;
     }
@@ -581,4 +582,18 @@ fn valid_cwd(cwd: &str) -> bool {
     };
     let replaced = substitute(candidate, |_| Some("value".to_owned()));
     replaced.is_some_and(|path| path == "." || relative_path(&path).is_some())
+}
+
+#[cfg(test)]
+#[test]
+fn absolute_first_reports_variable_after_multibyte_prefix() {
+    let scope = Scope {
+        platforms: Platforms::ALL,
+        permissions: &[],
+        settings: &[],
+        inputs: &[],
+        problem_patterns: &[],
+    };
+    let err = absolute_first("中${file:stem}/${file:path}", &scope).unwrap_err();
+    assert!(matches!(err.reason, Reason::AbsoluteInside(ref v) if v == "${file:path}"));
 }

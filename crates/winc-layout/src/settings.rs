@@ -22,10 +22,10 @@ mod plugins;
 mod required;
 pub use plugins::{
     CommunityAction, CommunityPluginRow, CommunityView, DETAIL_PAD_X, DETAIL_PAD_Y,
-    PLUGIN_SETTING_INDENT, PROVIDES_GAP, PluginInputsListed, PluginKeyLine, PluginKeysListed,
-    PluginPageRow, PluginRunsListed, PluginShownLine, PluginValueRow, ProvidesLine, ProvidesValue,
-    plugin_check_rect, plugin_detail_lines, plugin_header_menu_rect, plugin_row_menu_rect,
-    plugin_search_rect, provides_layout, shown_lines,
+    PLUGIN_SETTING_INDENT, PROVIDES_GAP, PluginFilePageLine, PluginInputsListed, PluginKeyLine,
+    PluginKeysListed, PluginPageRow, PluginRunsListed, PluginShownLine, PluginValueRow,
+    ProvidesLine, ProvidesValue, plugin_check_rect, plugin_detail_lines, plugin_header_menu_rect,
+    plugin_row_menu_rect, plugin_search_rect, provides_layout, shown_lines,
 };
 pub use plugins::{InstalledDetailTab, MarketDetailTab, PluginSplit, PluginTab};
 
@@ -184,6 +184,8 @@ pub enum Setting {
     StatusBar,
     /// 编辑器的标签按文件名加宽，不截短文件名。
     FullTabNames,
+    /// 在标签栏最左侧显示后退和前进按钮（`editor.tabBarNavigation`）。
+    TabBarNavigation,
     /// 双击编辑器的标签时关闭该标签（`editor.closeTabOnDoubleClick`）。
     CloseTabOnDoubleClick,
     /// 单击当前标签时重命名其文件（`editor.renameOnTabClick`）。
@@ -441,7 +443,7 @@ pub enum Setting {
     GitGenerateCommitMessage,
     /// 模型服务的地址（`ai.baseUrl`）；未设置时使用协议的官方地址。
     AiBaseUrl,
-    /// 模型服务的密钥（`ai.apiKey`）。
+    /// 模型服务的密钥，保存在系统凭据存储中；没有保存时使用配置文件中的 `ai.apiKey`。
     AiApiKey,
     /// 模型服务的接口协议（`ai.protocol`）。
     AiProtocol,
@@ -509,6 +511,8 @@ pub enum Setting {
     PluginLog(usize),
     /// 插件设置页「按钮与命令」一组中的一行：插件与行的序号。
     PluginShown(usize, usize),
+    /// 插件设置页「打开文件」一组的一行：插件序号，行号。开关控制是否用这个页面打开匹配的文件。
+    PluginFilePage(usize, usize),
     /// 插件设置所在的插件、设置序号与类型。
     PluginValue(usize, usize, winc_config::plugin::SettingType),
     /// 插件记住的运行时输入为空时的提示行。

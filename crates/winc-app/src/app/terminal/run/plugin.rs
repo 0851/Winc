@@ -543,7 +543,10 @@ impl<'a> PluginCommandContext<'a> {
                 .is_some_and(|doc| !doc.selection.is_empty())
         };
         let document = || self.io_document.is_some();
-        let checks: [(Need, &dyn Fn() -> bool); 14] = [
+        let checks: [(Need, &dyn Fn() -> bool); 15] = [
+            (Need::Git, &|| {
+                (command.git_variables.iter()).all(|&variable| self.value(variable).is_some())
+            }),
             (Need::File, &|| !command.needs_file || self.file.is_some()),
             (Need::Targets, &|| {
                 !command.needs_targets
@@ -686,6 +689,17 @@ impl<'a> PluginCommandContext<'a> {
             ContextVariable::HostOs => Some(self.platform?.key().to_owned()),
             ContextVariable::HostArch => program_arch(self.folder).map(str::to_owned),
             ContextVariable::PluginDir => None,
+            ContextVariable::GitRepository => match self.target {
+                PluginTarget::Git(git) => native_path(&git.repository),
+                _ => None,
+            },
+            ContextVariable::GitCommit
+            | ContextVariable::GitBranch
+            | ContextVariable::GitTag
+            | ContextVariable::GitStash => match self.target {
+                PluginTarget::Git(git) => git.text(variable).map(str::to_owned),
+                _ => None,
+            },
         }
     }
 }
@@ -705,7 +719,7 @@ impl App {
             PluginTarget::File(path) => self.editor.documents.iter().find(|doc| {
                 doc.path.as_deref() == Some(path) || doc.opened_path.as_deref() == Some(path)
             }),
-            PluginTarget::Folder(_) | PluginTarget::Multiple(_) => None,
+            PluginTarget::Folder(_) | PluginTarget::Multiple(_) | PluginTarget::Git(_) => None,
         }?;
         (!doc.is_pending()).then_some(doc)
     }
@@ -745,13 +759,21 @@ impl App {
                     .and_then(|_| self.document_file_target(id)),
                 false,
             ),
+            PluginTarget::Git(git) => (git.file(), false),
         };
-        let place = if matches!(target, PluginTarget::Active) {
-            active.and_then(|doc| doc.path.as_deref())
-        } else {
-            path
+        // Git 菜单的命令以仓库所在的主机和目录为准。
+        let place = match target {
+            PluginTarget::Active => active.and_then(|doc| doc.path.as_deref()),
+            PluginTarget::Git(git) => Some(git.repository.as_path()),
+            _ => path,
         };
-        let parent = place.and_then(|path| if directory { Some(path) } else { path.parent() });
+        let parent = place.and_then(|path| {
+            if directory || matches!(target, PluginTarget::Git(_)) {
+                Some(path)
+            } else {
+                path.parent()
+            }
+        });
         let folder = if matches!(target, PluginTarget::Active) {
             root.or(parent)
         } else {
@@ -824,17 +846,13 @@ fn command_folder(folder: Option<&Path>) -> PathBuf {
         .unwrap_or_default()
 }
 
-/// 目录 `folder` 中的命令是否在本机运行，而不是在远程主机或 WSL 发行版中运行。
+/// 目录 `folder` 中的命令是否在本机运行，而不是在远端主机中运行。
 fn on_this_machine(folder: &Path) -> bool {
-    winc_backend::locate(folder).is_none() && winc_editor::wsl::locate_here(folder).is_none()
+    winc_backend::locate(folder).is_none()
 }
 
 fn same_host(path: &Path, folder: &Path) -> bool {
-    match (winc_backend::locate(path), winc_backend::locate(folder)) {
-        (Some(file), Some(folder)) => file.target == folder.target,
-        (None, None) => winc_editor::wsl::same_system(path, folder),
-        _ => false,
-    }
+    winc_editor::host::same_host(path, folder)
 }
 
 /// 把 `output.path` 展开后位于命令目录 `folder` 之内的绝对路径换成相对于该目录、以 `/` 分隔的
@@ -864,9 +882,6 @@ fn native_path(path: &Path) -> Option<String> {
             return winc_backend::host_path::windows_text(&at.path);
         }
         return String::from_utf8(at.path).ok();
-    }
-    if let Some(at) = winc_editor::wsl::locate_here(path) {
-        return Some(at.path);
     }
     path.to_str().map(str::to_owned)
 }

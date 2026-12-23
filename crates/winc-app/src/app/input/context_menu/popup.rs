@@ -156,6 +156,9 @@ pub(crate) struct PopupMenu {
     /// 时落在上边界，不遮挡该行，也不切过相邻一行字形的中部；两边都放不下时放在空间较大的一边，
     /// 菜单限在这一边的高度内滚动。见 [`App::align_popup`]；状态栏的菜单附在整个状态栏上。
     pub line: Option<(f32, f32)>,
+    /// 菜单外框下沿的纵坐标（逻辑像素）：设置时菜单放在这条线上方，上方放不下时按 `at` 和
+    /// `line` 的规则放置。
+    pub above: Option<f32>,
     /// 目录菜单：当前文件的路径，展开目录时据此给它的各级上层目录打勾；其他菜单为 `None`。
     pub current: Option<PathBuf>,
     /// 键入的筛选文字；没有筛选时为空。
@@ -186,6 +189,7 @@ impl PopupMenu {
             min_width: 0.0,
             text_x: None,
             line: None,
+            above: None,
             current: None,
             query: String::new(),
             fonts: FontSamples::default(),

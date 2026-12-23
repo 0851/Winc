@@ -10,6 +10,7 @@ use super::*;
 
 mod diagnostics;
 mod interactive;
+mod plugin;
 mod remote;
 mod rename;
 mod snippet;
