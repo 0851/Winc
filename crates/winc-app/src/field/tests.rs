@@ -83,3 +83,16 @@ fn stale_positions_land_on_a_character_boundary() {
     assert!(f.insert("x"));
     assert_eq!(f.text(), "中x文");
 }
+
+#[test]
+fn multiline_set_text_normalizes_crlf_and_cr() {
+    let mut f = TextField::multiline();
+    f.set_text("feat: title\r\n\r\nbody line\rnext");
+    assert_eq!(f.text(), "feat: title\n\nbody line\nnext");
+    assert!(!f.text().contains('\r'));
+
+    // 再次写入等价的 CRLF 文本不重复记录撤销步骤。
+    f.set_text("feat: title\r\n\r\nbody line\r\nnext");
+    assert!(f.undo());
+    assert_eq!(f.text(), "");
+}
