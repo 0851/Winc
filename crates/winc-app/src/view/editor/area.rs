@@ -872,7 +872,10 @@ impl Screen<'_> {
         let selections = std::iter::once(&self.selection).chain(self.extra);
         // 按住修饰键时鼠标下的链接：下划线。
         let link = (self.app.pointer.link.as_ref())
-            .filter(|link| (link.doc, link.revision) == (self.doc.id, self.doc.revision))
+            .filter(|link| {
+                link.diff_side.is_none()
+                    && (link.doc, link.revision) == (self.doc.id, self.doc.revision)
+            })
             .map(|link| {
                 (
                     Selection::new(link.from, link.to),

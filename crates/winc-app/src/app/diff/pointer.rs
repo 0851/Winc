@@ -535,6 +535,21 @@ impl App {
         }
     }
 
+    /// 鼠标位于差异文字上时，返回所在侧（`LEFT` 或 `RIGHT`）与该侧文本中的字符偏移。
+    pub(in crate::app) fn diff_side_and_pos_at(&self, x: f32, y: f32) -> Option<(usize, usize)> {
+        if !self.over_diff_text(x, y) {
+            return None;
+        }
+        let view = self.editor.active()?.diff.as_deref()?;
+        let side = match self.diff_unified_side_at(y) {
+            Some(side) => side,
+            None if self.diff_parts(view).panes[RIGHT].text.contains(x, y) => RIGHT,
+            None => LEFT,
+        };
+        let pos = self.diff_read_pos_at(side, x, y)?;
+        Some((side, pos))
+    }
+
     /// 鼠标是否位于差异两侧的文字上（只读一侧可以选中，可编辑一侧可以编辑）。
     pub(in crate::app) fn over_diff_text(&self, x: f32, y: f32) -> bool {
         let Some(view) = self.editor.active().and_then(|d| d.diff.as_deref()) else {
