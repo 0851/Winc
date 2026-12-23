@@ -32,7 +32,7 @@ const ICON_FILES: &[&str] = &[
 pub(in crate::app) const ICON_EXTENSIONS: &[&str] =
     &["svg", "png", "webp", "jpg", "jpeg", "gif", "bmp", "ico"];
 
-/// 内置可选的项目图标（直接复用 `cpui-icons`，选定后按当前项目徽章底色生成 `.winc/icon.svg`）。
+/// 内置可选的项目图标（直接复用 `cpui-icons`，8×6 共 48 个常用项目徽章图标）。
 pub(crate) const BUILTIN_PROJECT_ICONS: &[cpui_icons::IconName] = &[
     cpui_icons::IconName::Rocket,
     cpui_icons::IconName::Code,
@@ -46,17 +46,41 @@ pub(crate) const BUILTIN_PROJECT_ICONS: &[cpui_icons::IconName] = &[
     cpui_icons::IconName::Cube,
     cpui_icons::IconName::Package,
     cpui_icons::IconName::Containers,
+    cpui_icons::IconName::GitBranch,
+    cpui_icons::IconName::GitMerge,
+    cpui_icons::IconName::Plug,
+    cpui_icons::IconName::Modules,
     cpui_icons::IconName::Bug,
     cpui_icons::IconName::Flask,
     cpui_icons::IconName::Wrench,
+    cpui_icons::IconName::Hammer,
+    cpui_icons::IconName::Gear,
     cpui_icons::IconName::Shield,
+    cpui_icons::IconName::ShieldCheck,
     cpui_icons::IconName::Key,
-    cpui_icons::IconName::Sparkle,
+    cpui_icons::IconName::Laptop,
+    cpui_icons::IconName::Smartphone,
+    cpui_icons::IconName::Monitor,
+    cpui_icons::IconName::HardDrive,
+    cpui_icons::IconName::Wifi,
+    cpui_icons::IconName::Camera,
+    cpui_icons::IconName::Headphones,
+    cpui_icons::IconName::Music,
+    cpui_icons::IconName::Palette,
+    cpui_icons::IconName::Brush,
+    cpui_icons::IconName::PenTool,
+    cpui_icons::IconName::Building,
+    cpui_icons::IconName::Home,
+    cpui_icons::IconName::Map,
+    cpui_icons::IconName::Compass,
+    cpui_icons::IconName::Flag,
     cpui_icons::IconName::Flame,
     cpui_icons::IconName::Zap,
     cpui_icons::IconName::Star,
     cpui_icons::IconName::Heart,
-    cpui_icons::IconName::Compass,
+    cpui_icons::IconName::Sparkle,
+    cpui_icons::IconName::Lightbulb,
+    cpui_icons::IconName::Leaf,
     cpui_icons::IconName::Coffee,
 ];
 
@@ -391,35 +415,35 @@ pub(crate) struct ProjectIconLayout {
     pub(crate) apply: Rect,
 }
 
-const GRID_COLS: usize = 6;
-const GRID_ROWS: usize = 4;
+const GRID_COLS: usize = 8;
+const GRID_ROWS: usize = 6;
 
 impl ProjectIconLayout {
     pub(crate) fn compute(window: Rect) -> Self {
-        let pad = 20.0;
-        let grid_pad = 10.0;
-        let cell_w = 50.0;
-        let cell_h = 42.0;
-        let gap = 6.0;
+        let pad = 14.0;
+        let grid_pad = 6.0;
+        let cell_w = 34.0;
+        let cell_h = 30.0;
+        let gap = 4.0;
         let inner_grid_w = GRID_COLS as f32 * cell_w + (GRID_COLS - 1) as f32 * gap;
         let inner_grid_h = GRID_ROWS as f32 * cell_h + (GRID_ROWS - 1) as f32 * gap;
         let grid_box_w = inner_grid_w + grid_pad * 2.0;
         let grid_box_h = inner_grid_h + grid_pad * 2.0;
         let w = grid_box_w + pad * 2.0;
-        let header_h = 24.0;
-        let preview_h = 40.0;
-        let footer_h = 30.0;
-        let h = pad + header_h + 16.0 + preview_h + 14.0 + grid_box_h + 18.0 + footer_h + pad;
+        let header_h = 20.0;
+        let preview_h = 32.0;
+        let footer_h = 26.0;
+        let h = pad + header_h + 10.0 + preview_h + 10.0 + grid_box_h + 12.0 + footer_h + pad;
         let x = ((window.w - w) / 2.0).max(16.0).round();
         let y = ((window.h - h) / 2.0).max(24.0).round();
         let panel = Rect::new(x, y, w, h);
 
-        let close = Rect::new(panel.right() - pad - 24.0, y + pad, 24.0, 24.0);
-        let preview_y = y + pad + header_h + 16.0;
+        let close = Rect::new(panel.right() - pad - 20.0, y + pad, 20.0, 20.0);
+        let preview_y = y + pad + header_h + 10.0;
         let preview = Rect::new(x + pad, preview_y, preview_h, preview_h);
 
-        let swatch = 20.0;
-        let swatches_x = preview.right() + 18.0;
+        let swatch = 16.0;
+        let swatches_x = preview.right() + 14.0;
         let swatches_span = (panel.right() - pad - swatches_x - swatch).max(0.0);
         let swatch_step = if winc_config::BADGE_COLORS > 1 {
             swatches_span / (winc_config::BADGE_COLORS - 1) as f32
@@ -438,7 +462,7 @@ impl ProjectIconLayout {
 
         let grid_box = Rect::new(
             x + pad,
-            preview_y + preview_h + 14.0,
+            preview_y + preview_h + 10.0,
             grid_box_w,
             grid_box_h,
         );
@@ -454,11 +478,11 @@ impl ProjectIconLayout {
             ));
         }
 
-        let footer_y = grid_box.bottom() + 18.0;
-        let choose_file = Rect::new(x + pad, footer_y, 118.0, footer_h);
-        let btn_w = 68.0;
+        let footer_y = grid_box.bottom() + 12.0;
+        let choose_file = Rect::new(x + pad, footer_y, 104.0, footer_h);
+        let btn_w = 58.0;
         let apply = Rect::new(panel.right() - pad - btn_w, footer_y, btn_w, footer_h);
-        let cancel = Rect::new(apply.x - 8.0 - btn_w, footer_y, btn_w, footer_h);
+        let cancel = Rect::new(apply.x - 6.0 - btn_w, footer_y, btn_w, footer_h);
 
         Self {
             panel,
@@ -487,7 +511,7 @@ impl App {
         color % winc_config::BADGE_COLORS
     }
 
-    /// 打开项目图标选择对话框：支持选色 + 24 个内置 `cpui-icons` 网格，以及「选择图片…」。
+    /// 打开项目图标选择对话框：支持选色 + 48 个内置 `cpui-icons` 网格，以及「选择图片…」。
     pub(in crate::app) fn open_project_icon_picker(&mut self) {
         if self.editor.root().is_none() {
             return;
@@ -496,6 +520,7 @@ impl App {
             icon: 0,
             color: self.project_badge_color_index(),
         });
+        self.set_hover(Hover::None);
         self.request_redraw();
     }
 
