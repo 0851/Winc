@@ -18,7 +18,11 @@ impl Page {
     /// 拒绝外部资源和超出存储限制的页面。
     pub fn parse(result: &Json) -> Option<Self> {
         let xml = result.get("svg")?.as_str()?;
-        if xml.contains("<!DOCTYPE") || xml.contains("data:") || xml.contains("@import") {
+        if xml.contains("<!DOCTYPE")
+            || xml.contains("data:")
+            || xml.contains("@import")
+            || winc_preview::xml::nesting_exceeds(xml, winc_preview::xml::MAX_NESTING)
+        {
             return None;
         }
         let dom = roxmltree::Document::parse(xml).ok()?;
@@ -32,6 +36,12 @@ impl Page {
             for a in node.attributes() {
                 if a.name() == "href" && !a.value().starts_with('#')
                     || a.value().split("url(").skip(1).any(|s| !s.starts_with('#'))
+                    || a.name().eq_ignore_ascii_case("filter")
+                    || (a.name().eq_ignore_ascii_case("style")
+                        && a.value().split(';').any(|decl| {
+                            decl.split_once(':')
+                                .is_some_and(|(prop, _)| prop.trim().eq_ignore_ascii_case("filter"))
+                        }))
                 {
                     return None;
                 }
@@ -70,4 +80,24 @@ impl Pages {
     pub fn forget(&mut self, snapshot: u64) {
         self.0.retain(|(s, _, _)| *s != snapshot);
     }
+}
+
+#[cfg(test)]
+#[test]
+fn rejects_css_filter_attributes() {
+    for svg in [
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><g filter="blur(10px)"/></svg>"#,
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><g style="filter:blur(5px)"/></svg>"#,
+    ] {
+        let params = Json::object([("svg", Json::String(svg.into()))]);
+        assert!(Page::parse(&params).is_none(), "{svg}");
+    }
+    let allowed = r#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><g style="color-interpolation-filters:sRGB"/></svg>"#;
+    assert!(Page::parse(&Json::object([("svg", Json::String(allowed.into()))])).is_some());
+    let deep = format!(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10">{}{}</svg>"#,
+        "<g>".repeat(600),
+        "</g>".repeat(600)
+    );
+    assert!(Page::parse(&Json::object([("svg", Json::String(deep))])).is_none());
 }

@@ -195,6 +195,14 @@ impl State {
         self.file_page_defaults.truncate(MAX_DEFAULTS);
     }
 
+    /// 清除指定插件在默认打开方式与默认预览方式中的记录。
+    pub fn forget_plugin_defaults(&mut self, plugin: &str) {
+        self.file_page_defaults
+            .retain(|d| d.provider.as_ref().is_none_or(|(p, _)| p != plugin));
+        self.preview_defaults
+            .retain(|d| d.provider.as_ref().is_none_or(|(p, _)| p != plugin));
+    }
+
     /// 插件 `plugin` 的文件页面 `page` 是否用来打开文件，默认是。
     pub fn file_page_on(&self, plugin: &str, page: &str) -> bool {
         !self.file_pages_off.contains(&key(plugin, page))

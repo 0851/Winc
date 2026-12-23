@@ -1,7 +1,7 @@
 //! 代码框的折行和语法着色。折行随文字和尺寸更新，着色只在绘制时计算。
 
 use super::*;
-use crate::layout::{FieldLines, FieldPaint};
+use crate::plugin_page::{FieldLines, FieldPaint};
 use winc_syntax::TokenKind;
 
 use crate::app::plugins::pages::{MAX_HIGHLIGHT, MAX_LINES};
@@ -226,32 +226,91 @@ impl FieldPaint {
             .as_ref()
             .and_then(|(_, _, result)| result.get())
             .map_or(&[][..], Vec::as_slice);
+        let text = if focused {
+            app.ime.field_preedit.as_str()
+        } else {
+            ""
+        };
+        let composing = !text.is_empty();
         let colour = |at| {
             app.palette
                 .token(kinds.get(at).copied().unwrap_or(TokenKind::Text))
         };
-        let style: AreaStyle<'_> = (layout.font, "", (!kinds.is_empty()).then_some(&colour));
-        let mut caret = draw_area_field(app, frame, area, field, &layout.wrap, focused, style)?;
-        let text = &app.ime.field_preedit;
-        if !text.is_empty() {
-            let width = frame.measure(layout.font, text);
-            let x = caret.x.min((area.right() - width).max(area.x));
-            let row = Rect::new(x, caret.y - 2., width, AREA_LINE);
-            frame.rect_clipped(row, 0., app.palette.editor_bg, area);
-            let metrics = frame.metrics(layout.font);
-            let baseline = super::super::baseline_in(row, metrics.ascent, metrics.descent);
-            frame.text(layout.font, (x, baseline), text, app.palette.text, area);
-            frame.rect_clipped(
-                Rect::new(x, row.bottom() - 1., width, 1.),
-                0.,
-                app.palette.accent,
-                area,
-            );
-            let at = app.preedit_cursor(text).unwrap_or(text.len());
-            caret.x = x + frame.measure(layout.font, text.get(..at).unwrap_or(text));
-            frame.rect_clipped(caret, 0., app.palette.caret, area);
+        let plain = |_| app.palette.text;
+        let token_colour: Option<&dyn Fn(usize) -> Color> = if !kinds.is_empty() {
+            Some(&colour)
+        } else if composing {
+            Some(&plain)
+        } else {
+            None
+        };
+        let style: AreaStyle<'_> = (layout.font, "", token_colour);
+        if !composing {
+            return draw_area_field(app, frame, area, field, &layout.wrap, focused, style);
         }
-        Some(caret)
+        let (from, to) = field.selection();
+        field.with_selection_start(|field| {
+            let _ = draw_area_field(app, frame, area, field, &layout.wrap, from != to, style);
+        });
+        let (row, rel_x) = if layout.wrap.display.is_empty() {
+            (0, 0.0)
+        } else if from == to {
+            field.caret_place().unwrap_or_default()
+        } else {
+            field.view.row_and_x(from).unwrap_or_default()
+        };
+        let row_h = AREA_LINE.min(area.h.max(0.0));
+        let band_y = (field.view.top + row as f32 * AREA_LINE)
+            .clamp(area.y, (area.bottom() - row_h).max(area.y));
+        let anchor_x = (area.x + rel_x).clamp(area.x, area.right());
+        let full_width = frame.measure(layout.font, text);
+        let box_w = full_width.min(area.w.max(0.0));
+        let box_x = anchor_x.min((area.right() - box_w).max(area.x)).max(area.x);
+        let box_rect = Rect::new(box_x, band_y, box_w, row_h);
+        let clip = box_rect.intersect(area);
+        let cursor = app
+            .preedit_cursor(text)
+            .map(|at| frame.measure(layout.font, &text[..at]));
+        let caret_w = 1.5_f32.min(area.w.max(0.0));
+        let focus_offset = cursor.unwrap_or(full_width);
+        let scroll_x = if full_width > box_w {
+            (focus_offset - box_w + caret_w).clamp(0.0, full_width - box_w)
+        } else {
+            0.0
+        };
+        let text_x = box_x - scroll_x;
+        frame.rect_clipped(box_rect, 0., app.palette.editor_bg, area);
+        let metrics = frame.metrics(layout.font);
+        let baseline = super::super::baseline_in(box_rect, metrics.ascent, metrics.descent);
+        frame.text(
+            layout.font,
+            (text_x, baseline),
+            text,
+            app.palette.text,
+            clip,
+        );
+        frame.rect_clipped(
+            Rect::new(box_x, (box_rect.bottom() - 1.).max(area.y), box_w, 1.),
+            0.,
+            app.palette.accent,
+            area,
+        );
+        if let Some(offset) = cursor {
+            let caret_x = (text_x + offset).clamp(area.x, (area.right() - caret_w).max(area.x));
+            let caret_h = 16.0_f32.min(row_h);
+            let caret_rect = Rect::new(
+                caret_x,
+                box_rect.y + (row_h - caret_h) / 2.0,
+                caret_w,
+                caret_h,
+            );
+            frame.rect_clipped(caret_rect, 0., app.palette.caret, area);
+        }
+        let ime_w = 2.0_f32.min(area.w.max(0.0));
+        let ime_h = 16.0_f32.min(row_h);
+        let ime_x = (text_x + focus_offset).clamp(area.x, (area.right() - ime_w).max(area.x));
+        let ime_y = (box_rect.y + 2.0).clamp(area.y, (area.bottom() - ime_h).max(area.y));
+        Some(Rect::new(ime_x, ime_y, ime_w, ime_h))
     }
 }
 

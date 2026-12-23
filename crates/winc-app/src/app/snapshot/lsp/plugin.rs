@@ -7,17 +7,7 @@ use winc_config::Json;
 use super::interactive::attach;
 use super::*;
 use crate::app::plugins::PluginCatalog;
-
-/// 返回插件发给 Winc 的请求 `method` 的正文。
-fn call(id: f64, method: &str, params: Json) -> String {
-    Json::object([
-        ("jsonrpc", Json::String("2.0".into())),
-        ("id", Json::Number(id)),
-        ("method", Json::String(method.into())),
-        ("params", params),
-    ])
-    .compact()
-}
+use crate::app::plugins::code::messages;
 
 /// 轮询服务器事件，直到插件收到对请求 `id` 的应答。
 fn reply_to(app: &mut App, id: f64) -> Json {
@@ -59,8 +49,8 @@ fn plugin_requests_reach_the_attached_server_with_the_current_text() {
 
     app.code_message(
         "acme.a",
-        &call(
-            1.0,
+        &messages::request(
+            Json::Number(1.0),
             "winc/lspServers",
             Json::object([("document", document.clone())]),
         ),
@@ -81,7 +71,10 @@ fn plugin_requests_reach_the_attached_server_with_the_current_text() {
         ("method", Json::String("textDocument/hover".into())),
         ("params", params),
     ]);
-    app.code_message("acme.a", &call(2.0, "winc/lspRequest", body));
+    app.code_message(
+        "acme.a",
+        &messages::request(Json::Number(2.0), "winc/lspRequest", body),
+    );
     let reply = reply_to(&mut app, 2.0);
     let result = reply.get("result").unwrap();
     assert_eq!(result.get("server"), Some(&Json::String("fake-ls".into())));
@@ -207,4 +200,55 @@ fn plugin_completion_filters_the_servers_items_and_applies_its_own_edits() {
     app.relayout();
     assert_eq!(text(&app), before);
     finish_server_fixture(app, dir);
+}
+
+/// 工作区换掉之后插件取消尚未应答的 `winc/lspRequest`：原请求的凭据已失效，应答按会话丢失
+/// 报告，而不是按取消发出。
+#[test]
+fn cancelling_a_language_request_after_a_workspace_change_reports_the_lost_session() {
+    let (mut app, dir, key, _) = server_app("lsp-plugin-cancel", false);
+    let other = sample_folder("lsp-plugin-cancel-other");
+    app.config.plugins_enabled = Some(true);
+    app.receive_plugins(Some(Arc::new(PluginCatalog::load(
+        dir.join("plugins"),
+        &[],
+        || true,
+    ))));
+    let mut app = attach(app, key);
+    app.code_fake_documents("acme.a", &["rust"]);
+    app.code_fake_start("acme.a", "test");
+    app.code_tick(Instant::now());
+    let doc = app.editor.active().unwrap();
+    let body = Json::object([
+        ("document", Json::Number(doc.id.0 as f64)),
+        ("revision", Json::Number(doc.revision as f64)),
+        ("method", Json::String("textDocument/hover".into())),
+        (
+            "params",
+            Json::parse(r#"{"textDocument":{},"position":{"line":0,"character":4}}"#).unwrap(),
+        ),
+    ]);
+    app.code_message(
+        "acme.a",
+        &messages::request(Json::Number(7.0), "winc/lspRequest", body),
+    );
+
+    app.editor.workspace.as_mut().unwrap().root = other.clone();
+    app.code_watch_host();
+    let cancel =
+        messages::notification("$/cancelRequest", Json::object([("id", Json::Number(7.0))]));
+    app.code_message("acme.a", &cancel);
+    let reply = app
+        .code_fake_sent("acme.a")
+        .iter()
+        .filter_map(|body| Json::parse(body))
+        .find(|message| message.get("id") == Some(&Json::Number(7.0)))
+        .expect("the plugin must receive a reply");
+    let code = reply
+        .get("error")
+        .and_then(|error| error.get("code"))
+        .and_then(Json::as_number);
+    assert_eq!(code, Some(-32006.0), "{}", reply.compact());
+    finish_server_fixture(app, dir);
+    delete_for_test(&other).unwrap();
 }

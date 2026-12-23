@@ -4,42 +4,17 @@ use super::*;
 use crate::app::plugins::page_input::HitKind;
 use crate::app::plugins::pages::PageState;
 
-fn text(value: &str) -> Json {
-    Json::String(value.into())
-}
-
 fn page_app(name: &str) -> (App, std::path::PathBuf) {
     let dir = sample_folder(name);
-    let mut app = app_with(&dir, false);
-    app.config.plugins_enabled = Some(true);
-    app.receive_plugins(Some(Arc::new(PluginCatalog::load(
-        dir.join("plugins"),
-        &[],
-        || true,
-    ))));
+    let mut app = plugin_app(&dir, &dir.join("plugins"));
     app.open_plugin_page("acme.a", "main", "A").unwrap();
     app.code_fake_start("acme.a", "python3 main.py");
     (app, dir)
 }
 
-fn node(kind: &str, fields: &[(&str, Json)]) -> Json {
-    let mut map = vec![("type", text(kind))];
-    map.extend(fields.iter().map(|(key, value)| (*key, value.clone())));
-    Json::object(map)
-}
-
-fn notify(method: &str, params: Json) -> String {
-    let message = Json::object([
-        ("jsonrpc", text("2.0")),
-        ("method", text(method)),
-        ("params", params),
-    ]);
-    message.compact()
-}
-
 fn render_nodes(app: &mut App, nodes: Vec<Json>) {
     let params = Json::object([("page", text("main")), ("nodes", Json::Array(nodes))]);
-    app.code_message("acme.a", &notify("winc/render", params));
+    app.code_message("acme.a", &notification("winc/render", params));
 }
 
 fn update_node(app: &mut App, id: &str, replacement: Json) {
@@ -48,7 +23,14 @@ fn update_node(app: &mut App, id: &str, replacement: Json) {
         ("id", text(id)),
         ("node", replacement),
     ]);
-    app.code_message("acme.a", &notify("winc/update", params));
+    app.code_message("acme.a", &notification("winc/update", params));
+}
+
+fn sent_messages(app: &mut App) -> Vec<Json> {
+    app.code_fake_sent("acme.a")
+        .into_iter()
+        .filter_map(|s| Json::parse(&s))
+        .collect()
 }
 
 /// 超出输入框数或节点数的替换保留原树及尚未送出的文字。
@@ -113,11 +95,7 @@ fn page_close_delivers_pending_edits_once_in_order() {
     input.field.set_text("last");
     input.changed = true;
     app.forget_plugin_page(doc);
-    let messages: Vec<_> = app
-        .code_fake_sent("acme.a")
-        .iter()
-        .map(|s| Json::parse(s).unwrap())
-        .collect();
+    let messages = sent_messages(&mut app);
     let methods: Vec<_> = messages
         .iter()
         .map(|m| m.get("method").unwrap().as_str().unwrap())
@@ -179,97 +157,6 @@ fn replacement_inputs_cannot_take_a_siblings_edits() {
     delete_for_test(&dir).unwrap();
 }
 
-/// grow 容器取得兄弟节点之外的剩余高度，整页不再整体滚动，容器内容在自身内滚动。
-#[test]
-fn growing_box_fills_the_page_and_scrolls_inside() {
-    use crate::layout::RowKind;
-    let (mut app, dir) = page_app("plugin-page-grow");
-    let doc = app.editor.active().unwrap().id;
-    let lines = (0..80)
-        .map(|i| node("text", &[("text", text(&format!("line {i}")))]))
-        .collect::<Vec<_>>();
-    let page = |grow: bool| {
-        let thread = node(
-            "box",
-            &[
-                ("id", text("thread")),
-                ("grow", Json::Bool(grow)),
-                ("anchor", text("end")),
-                ("children", Json::Array(lines.clone())),
-            ],
-        );
-        vec![
-            node("heading", &[("text", text("Top"))]),
-            thread,
-            node("button", &[("id", text("send")), ("text", text("Send"))]),
-        ]
-    };
-    render_nodes(&mut app, page(true));
-    paint(&mut app);
-    let layout = app.preview.pages.current(doc).unwrap();
-    let room = layout.viewport.0 - 2.0 * layout.viewport.1;
-    assert_eq!(layout.max_scroll, 0.0);
-    assert!((layout.height - room).abs() < 0.01);
-    let [_, thread, send] = &layout.blocks[..] else {
-        panic!("three blocks")
-    };
-    assert!((send.y + send.laid.h - room).abs() < 0.01);
-    let RowKind::Container { content, .. } = &thread.laid.rows[0].kind else {
-        panic!("the growing box is a container")
-    };
-    assert!(thread.laid.h > 0.0 && content.h > thread.laid.h);
-
-    render_nodes(&mut app, page(false));
-    paint(&mut app);
-    assert!(app.preview.pages.current(doc).unwrap().max_scroll > 0.0);
-    delete_for_test(&dir).unwrap();
-}
-
-/// grow 容器内的 grow 子容器在外层容器的高度内排布，外层容器不因此滚动。
-#[test]
-fn growing_box_inside_a_growing_column_shares_its_height() {
-    use crate::layout::RowKind;
-    let (mut app, dir) = page_app("plugin-page-grow-nested");
-    let doc = app.editor.active().unwrap().id;
-    let lines = (0..80)
-        .map(|i| node("text", &[("text", text(&format!("line {i}")))]))
-        .collect::<Vec<_>>();
-    let thread = node(
-        "box",
-        &[("grow", Json::Bool(true)), ("children", Json::Array(lines))],
-    );
-    let panel = node(
-        "box",
-        &[
-            ("grow", Json::Bool(true)),
-            (
-                "children",
-                Json::Array(vec![
-                    node("heading", &[("text", text("Top"))]),
-                    thread,
-                    node("button", &[("id", text("send")), ("text", text("Send"))]),
-                ]),
-            ),
-        ],
-    );
-    render_nodes(&mut app, vec![panel]);
-    paint(&mut app);
-    let layout = app.preview.pages.current(doc).unwrap();
-    let room = layout.viewport.0 - 2.0 * layout.viewport.1;
-    assert_eq!(layout.max_scroll, 0.0);
-    let RowKind::Container { content, .. } = &layout.blocks[0].laid.rows[0].kind else {
-        panic!("the outer box is a container")
-    };
-    assert!((content.h - room).abs() < 0.01);
-    let bottom = content.rows.iter().map(|r| r.y + r.h).fold(0.0, f32::max);
-    assert!((bottom - room).abs() < 0.01);
-    let RowKind::Container { content: inner, .. } = &content.rows[1].kind else {
-        panic!("the inner box is a container")
-    };
-    assert!(content.rows[1].h > 0.0 && inner.h > content.rows[1].h);
-    delete_for_test(&dir).unwrap();
-}
-
 /// submit 为 enter 的多行输入框中回车提交、Shift+回车换行，输入法组字时回车不提交。
 #[test]
 fn enter_submits_a_multiline_input_unless_composing() {
@@ -313,97 +200,34 @@ fn enter_submits_a_multiline_input_unless_composing() {
         (0, String::new())
     );
     assert_eq!(press(&mut app, None, none, false), (0, "\n".into()));
-    assert_eq!(
-        press(&mut app, Some("modifier"), none, false),
-        (0, "\n".into())
-    );
-    delete_for_test(&dir).unwrap();
-}
-
-/// 可滚动容器的内容与兄弟节点同宽，滚动条不占用内容的宽度。
-#[test]
-fn scrolling_box_content_keeps_the_column_edges() {
-    use crate::layout::RowKind;
-    let (mut app, dir) = page_app("plugin-page-column-edges");
-    let doc = app.editor.active().unwrap().id;
-    let lines = (0..80)
-        .map(|i| node("text", &[("text", text(&format!("line {i}")))]))
-        .collect::<Vec<_>>();
-    let scrolling = |fields: &[(&str, Json)]| {
-        let mut all = vec![("children", Json::Array(lines.clone()))];
-        all.extend(fields.iter().map(|(k, v)| (*k, v.clone())));
-        node("box", &all)
-    };
-    render_nodes(
-        &mut app,
-        vec![
-            node("separator", &[]),
-            scrolling(&[("grow", Json::Bool(true))]),
-            scrolling(&[("maxHeight", Json::Number(120.0))]),
-        ],
-    );
-    paint(&mut app);
-    let layout = app.preview.pages.current(doc).unwrap();
-    let first = layout.blocks[0].laid.rows[0].w;
-    for block in &layout.blocks[1..] {
-        let row = &block.laid.rows[0];
-        let RowKind::Container { content, .. } = &row.kind else {
-            panic!("the scrolling box is a container")
-        };
-        assert_eq!((row.x, row.w), (content.rows[0].x, content.rows[0].w));
-        assert_eq!(row.w, first);
-    }
-    delete_for_test(&dir).unwrap();
-}
-
-/// 可点击的容器把标识发回插件，容器中的按钮仍发自己的标识，没有标识的容器不可点击。
-#[test]
-fn clickable_box_sends_its_id_unless_a_control_inside_takes_the_click() {
-    let (mut app, dir) = page_app("plugin-page-click-box");
-    let row = |id: Option<&str>| {
-        let mut fields = vec![
-            ("click", Json::Bool(true)),
-            (
-                "children",
-                Json::Array(vec![
-                    node("text", &[("text", text("Open"))]),
-                    node("button", &[("id", text("inner")), ("text", text("Go"))]),
-                ]),
-            ),
-        ];
-        fields.extend(id.map(|id| ("id", text(id))));
-        node("box", &fields)
-    };
-    render_nodes(&mut app, vec![row(Some("row")), row(None)]);
-    paint(&mut app);
-    let regions: Vec<_> = (app.hits.plugin_page.iter().enumerate())
-        .filter(|(_, (_, hit))| hit.kind == HitKind::Region)
-        .map(|(at, _)| at)
-        .collect();
-    assert_eq!(regions.len(), 1);
-    let button = app
-        .hits
-        .plugin_page
-        .iter()
-        .position(|(_, h)| h.kind == HitKind::Button)
-        .unwrap();
-    assert!(button < regions[0]);
-    let clicked = |app: &mut App, at: usize| {
+    for input in [
+        node("input", &[("id", text("msg"))]),
+        node(
+            "code",
+            &[
+                ("id", text("msg")),
+                ("editable", Json::Bool(true)),
+                ("text", text("")),
+            ],
+        ),
+    ] {
+        render_nodes(&mut app, vec![input]);
+        app.focus_page_field(doc, "msg".into());
         app.code_fake_sent("acme.a");
-        let (rect, _) = app.hits.plugin_page[at].clone();
-        app.pointer.mouse = (rect.x + 1.0, rect.y + 1.0);
-        app.click_page_button(at);
-        let sent = app.code_fake_sent("acme.a");
-        let click = sent.iter().find(|s| s.contains("winc/click")).unwrap();
-        Json::parse(click)
-            .unwrap()
-            .get("params")
-            .unwrap()
-            .get("id")
-            .cloned()
-    };
-    assert_eq!(clicked(&mut app, regions[0]), Some(text("row")));
-    assert_eq!(clicked(&mut app, button), Some(text("inner")));
+        let before = app.focused_page_field().unwrap().field.snapshot();
+        app.ime.field_preedit = "ni".into();
+        assert!(app.page_field_key(&enter, false));
+        assert_eq!(
+            app.focused_page_field().unwrap().field.text(),
+            before.as_str()
+        );
+        assert!(
+            !app.code_fake_sent("acme.a")
+                .iter()
+                .any(|s| s.contains("winc/submit"))
+        );
+        app.ime.field_preedit.clear();
+    }
     delete_for_test(&dir).unwrap();
 }
 
@@ -447,9 +271,8 @@ fn declared_input_keys_go_to_the_plugin() {
         assert!(
             app.page_field_key(&Key::Named(key), false) || composing || key == NamedKey::ArrowDown
         );
-        (app.code_fake_sent("acme.a"))
-            .iter()
-            .filter_map(|s| Json::parse(s))
+        sent_messages(app)
+            .into_iter()
             .inspect(|m| assert_ne!(m.get("method"), Some(&text("winc/submit"))))
             .filter(|m| m.get("method").and_then(Json::as_str) == Some("winc/key"))
             .filter_map(|m| m.get("params")?.get("key")?.as_str().map(str::to_owned))
@@ -462,40 +285,6 @@ fn declared_input_keys_go_to_the_plugin() {
     assert!(press(&mut app, NamedKey::ArrowDown, false, false).is_empty());
     assert!(press(&mut app, NamedKey::Enter, true, false).is_empty());
     assert_eq!(app.focused_page_field().unwrap().field.text(), "one\ntwo\n");
-    delete_for_test(&dir).unwrap();
-}
-
-/// 替换输入框节点以改变声明的按键时，文字、选区、焦点和组字都保持不变。
-#[test]
-fn replacing_an_input_keeps_its_text_selection_focus_and_composition() {
-    let (mut app, dir) = page_app("plugin-page-input-keys-update");
-    let doc = app.editor.active().unwrap().id;
-    let input = |keys: &[&str]| {
-        let keys = keys.iter().map(|k| text(k)).collect();
-        node(
-            "input",
-            &[
-                ("id", text("msg")),
-                ("value", text("initial")),
-                ("keys", Json::Array(keys)),
-            ],
-        )
-    };
-    render_nodes(&mut app, vec![input(&["up"])]);
-    paint(&mut app);
-    app.focus_page_field(doc, "msg".into());
-    let field = &mut app.focused_page_field().unwrap().field;
-    field.set_text("hello world");
-    field.set_caret(2, false);
-    field.set_caret(7, true);
-    app.ime.field_preedit = "ni".into();
-    update_node(&mut app, "msg", input(&["tab"]));
-    let page = app.plugin_page(doc).unwrap();
-    assert!(page.declares_key("tab") && !page.declares_key("up"));
-    assert_eq!(page.focus.as_deref(), Some("msg"));
-    let field = &page.inputs[0].field;
-    assert_eq!((field.text(), field.selection()), ("hello world", (2, 7)));
-    assert_eq!(app.ime.field_preedit, "ni");
     delete_for_test(&dir).unwrap();
 }
 
@@ -513,32 +302,111 @@ fn pasting_an_image_into_an_accepting_input_sends_it_to_the_plugin() {
                 &[("id", text("msg")), ("images", Json::Bool(true))],
             ),
             node("input", &[("id", text("plain"))]),
+            node("button", &[("id", text("send")), ("text", text("Send"))]),
         ],
     );
     paint(&mut app);
     let sent = |app: &mut App| {
-        (app.code_fake_sent("acme.a").iter())
-            .filter_map(|s| Json::parse(s))
-            .filter(|m| m.get("method") == Some(&text("winc/paste")))
-            .map(|m| m.get("params").unwrap().clone())
+        sent_messages(app)
+            .into_iter()
+            .filter(|m| {
+                matches!(
+                    m.get("method").and_then(Json::as_str),
+                    Some("winc/paste" | "winc/submit" | "winc/click")
+                )
+            })
             .collect::<Vec<_>>()
     };
     app.focus_page_field(doc, "msg".into());
     app.clipboard.copied = Some("ignored text".into());
     app.clipboard.copied_image = Some(vec![0x89, b'P', b'N', b'G']);
+    app.code_fake_sent("acme.a");
     app.paste();
-    let params = sent(&mut app).pop().unwrap();
+    app.insert_field_text("caption");
+    app.page_field_key(
+        &winit::keyboard::Key::Named(winit::keyboard::NamedKey::Enter),
+        false,
+    );
+    app.insert_field_text(" next");
+    app.code_tick(Instant::now());
+    app.wait_page_files("acme.a");
+    let events = sent(&mut app);
+    assert_eq!(events.len(), 2);
+    assert_eq!(events[0].get("method"), Some(&text("winc/paste")));
+    assert_eq!(events[1].get("method"), Some(&text("winc/submit")));
+    assert_eq!(
+        events[1].get("params").unwrap().get("value"),
+        Some(&text("caption"))
+    );
+    let params = events[0].get("params").unwrap();
     assert_eq!(params.get("id"), Some(&text("msg")));
     assert_eq!(params.get("mime"), Some(&text("image/png")));
     assert_eq!(params.get("data"), Some(&text("iVBORw==")));
-    assert_eq!(app.focused_page_field().unwrap().field.text(), "");
+    assert_eq!(
+        app.focused_page_field().unwrap().field.text(),
+        "caption next"
+    );
 
-    app.clipboard.copied_image = Some(vec![0; 3_000_001]);
     app.paste();
-    assert!(sent(&mut app).is_empty());
+    paint(&mut app);
+    let at = app
+        .hits
+        .plugin_page
+        .iter()
+        .position(|(_, hit)| &*hit.id == "send")
+        .unwrap();
+    let rect = app.hits.plugin_page[at].0;
+    app.pointer.mouse = (rect.x + 1.0, rect.y + 1.0);
+    app.click_page_button(at);
+    app.wait_page_files("acme.a");
+    let events = sent(&mut app);
+    assert_eq!(events.len(), 2);
+    assert_eq!(events[0].get("method"), Some(&text("winc/paste")));
+    assert_eq!(events[1].get("method"), Some(&text("winc/click")));
+    app.focus_page_field(doc, "msg".into());
+
+    let small = dir.join("small.png");
+    let large = dir.join("large.png");
+    let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
+    winc_backend::fs::write(&small, &png).unwrap();
+    png.resize(3_000_001, 0);
+    winc_backend::fs::write(&large, &png).unwrap();
+    app.clipboard.copied_files = vec![large, small];
+    app.paste();
+    app.wait_page_files("acme.a");
+    let events = sent(&mut app);
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].get("method"), Some(&text("winc/paste")));
+    assert_eq!(
+        app.notices.top().unwrap().text,
+        t!("plugin-page-image-too-large")
+    );
+
+    // 文件不含图片时，旧操作不能把文字插入后来获得焦点的输入框。
+    app.clipboard.copied = Some(" fallback".into());
+    app.clipboard.copied_files = vec![dir.join("short.rs")];
+    app.clipboard.copied_image = None;
+    app.paste();
+    app.focus_page_field(doc, "plain".into());
+    app.wait_page_files("acme.a");
     assert_eq!(app.focused_page_field().unwrap().field.text(), "");
+    app.focus_page_field(doc, "msg".into());
+    assert_eq!(
+        app.focused_page_field().unwrap().field.text(),
+        "caption next fallback"
+    );
+    app.clipboard.copied_files.clear();
+    app.clipboard.copied_image = Some(png);
+    app.paste();
+    app.wait_page_files("acme.a");
+    assert!(sent(&mut app).is_empty());
+    assert_eq!(
+        app.focused_page_field().unwrap().field.text(),
+        "caption next fallback"
+    );
 
     app.focus_page_field(doc, "plain".into());
+    app.clipboard.copied = Some("ignored text".into());
     app.clipboard.copied_image = Some(vec![0x89, b'P', b'N', b'G']);
     app.paste();
     assert!(sent(&mut app).is_empty());

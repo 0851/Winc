@@ -26,6 +26,15 @@ impl<T> Default for FileNames<T> {
 }
 
 impl<T> FileNames<T> {
+    /// 创建一个空的查询表（可用于 `static` 初始化）。
+    pub const fn empty() -> Self {
+        Self {
+            extensions: BTreeMap::new(),
+            compound: Vec::new(),
+            names: BTreeMap::new(),
+        }
+    }
+
     /// 表中是否没有任何条目。
     pub fn is_empty(&self) -> bool {
         self.extensions.is_empty() && self.compound.is_empty() && self.names.is_empty()

@@ -44,6 +44,11 @@ impl Unreachable {
     }
 }
 
+/// 返回路径 `path` 在说明中的写法。
+pub(in crate::app::plugins) fn shown(path: &Path) -> String {
+    winc_backend::display(path).unwrap_or_else(|| path.to_string_lossy().into_owned())
+}
+
 /// 返回位置 `path` 对应的 `path` 与 `remote` 两个字段的值，没有位置时都为 `null`。
 pub(super) fn file_fields(path: Option<&Path>) -> (Json, Json) {
     let Some(path) = path else {

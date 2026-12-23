@@ -11,7 +11,7 @@ use super::*;
 use crate::app::lsp::Shift;
 use crate::app::plugins::interface::builtin_icon;
 use crate::app::plugins::pages::Tone;
-use crate::icons::LineIcon;
+use crate::icons::Icon;
 
 const METHOD: &str = "winc/setDecorations";
 /// 一条消息中最多的标注数。
@@ -29,7 +29,7 @@ pub(crate) struct Note {
     /// 行尾的文字，空串表示没有。
     pub(crate) text: Box<str>,
     /// 行号栏的图标。
-    pub(crate) icon: Option<LineIcon>,
+    pub(crate) icon: Option<Icon>,
     /// 文字与图标的颜色，没有时用淡色。
     pub(crate) tone: Option<Tone>,
     /// 悬停提示，空串表示没有。

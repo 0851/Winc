@@ -21,7 +21,7 @@ use crate::app::plugins::pages::{
     MAX_NODES, MAX_PAGE_CELLS, MAX_PAGE_TEXT, NodeKind, PageNode, RichText, Span, SpanColor,
     SpanStyle, Tone,
 };
-use crate::theme::ANSI_KEYS;
+use winc_theme::ANSI_KEYS;
 
 /// 一条消息中最多检查的节点数，无效节点和嵌套的节点也计入。
 pub(super) const MAX_SCANNED: usize = 4 * MAX_NODES;
@@ -188,6 +188,12 @@ impl<'a> Reader<'a> {
             && (self.ids.contains(id?) || depth != 0 && spec.height.is_none())
         {
             return None;
+        }
+        if let NodeKind::Box { click, drop, .. } = &mut kind
+            && id.is_none_or(|id| self.ids.contains(id))
+        {
+            *click = false;
+            *drop = false;
         }
         if kind.is_container() && depth >= MAX_DEPTH {
             return None;

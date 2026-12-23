@@ -63,6 +63,11 @@ fn overview(name: &str) -> String {
          `main.py` sends, and a button on the tab bar opens it.\n\n\
          ## Requirements\n\n\
          - Python 3 on the `PATH`\n\n\
+         ## Packaging\n\n\
+         Use `${{plugin:dir}}/main.py` as the script path, even with interpreter options. \
+         List additional files in \
+         `main.files`, for example `\"files\": [\"helper.py\", \"data/labels.json\"]`. \
+         Directories are not packed recursively.\n\n\
          ## Platforms\n\n\
          macOS, Linux and Windows\n"
     )
@@ -74,6 +79,8 @@ fn manifest(id: &str) -> String {
     format!(
         r#"{{
   "$schema": "{SCHEMA_URL}",
+  "manifestVersion": 1,
+  "type": "code",
   "id": "{id}",
   "name": "%plugin.name%",
   "description": "%plugin.description%",
@@ -157,7 +164,7 @@ def render(page):
         {"type": "button", "id": "count", "text": "Count", "primary": True},
         {"type": "button", "id": "reset", "text": "Reset"},
         {"type": "code", "language": "python", "text": "send('winc/render', {'page': page, 'nodes': nodes})"},
-        {"type": "link", "text": "Plugin documentation", "url": "https://niox1337.github.io/winc-plugin-docs/"},
+        {"type": "link", "text": "Plugin documentation", "url": "https://github.com/DEEIX-AI/winc-plugins"},
         # Add more nodes here. Types: heading, text (optional "muted": true), code, link (with
         # "url" or "id"), list, progress, separator, button, input, markdown (with "source"),
         # math (with "latex"), table (with "head" and "body"), box (with "children") and tabs

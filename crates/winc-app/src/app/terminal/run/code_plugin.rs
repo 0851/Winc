@@ -74,6 +74,8 @@ impl App {
             args: words.collect(),
             cwd: None,
             env: Vec::new(),
+            depends_on: Vec::new(),
+            depends_order: Default::default(),
         };
         let launch = Launch {
             program: Some(config.command.clone().into_bytes()),
@@ -85,6 +87,7 @@ impl App {
                 .collect(),
             login: false,
             cwd: os_bytes(spec.cwd.as_os_str()),
+            remote: None,
         };
         let banner = banner(&config, launch_kind(&launch, cfg!(windows)));
         let id = self.terminal.reserve_id();
@@ -95,6 +98,7 @@ impl App {
             detected: false,
             install: None,
             plugin: None,
+            debug: false,
         };
         let start = RunStart {
             entry,
@@ -181,7 +185,7 @@ impl App {
     /// `shell` 的环境尚未取到时只含另外两部分。
     fn plugin_environment(&self, shell: &Shell, extra: Vec<(String, String)>) -> Env {
         let prompt = self.config.terminal_prompt != Some(false);
-        let mut env = environment(prompt, &TermPython::Found, false);
+        let mut env = environment(std::env::vars_os().collect(), prompt, &TermPython::Found, false);
         for (key, value) in shell.vars_now().iter().flat_map(|vars| vars.iter()) {
             set_env(&mut env, os_bytes(key), os_bytes(value));
         }

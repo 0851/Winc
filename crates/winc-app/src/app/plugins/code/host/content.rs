@@ -65,7 +65,7 @@ impl App {
         plugin: &str,
         id: Json,
         tab: DocumentId,
-        path: PathBuf,
+        (path, root): (PathBuf, Option<PathBuf>),
         disk: DiskVersion,
         bound: Receipt,
     ) {
@@ -104,7 +104,7 @@ impl App {
 
         let input = Input {
             path,
-            root: None,
+            root,
             deadline: Instant::now()
                 + FILE_TIMEOUT
                 + if bound.session.is_some() {
@@ -120,22 +120,30 @@ impl App {
         self.code_spawn(
             plugin,
             (id, method, Some(Box::new(state))),
-            None,
             false,
             bound,
             move |cancel, bound| {
                 let alive = input.alive.clone();
-                let lease = Lease::reserved(Some(input), room)
-                    .ok_or_else(|| (FAILED, t!("plugin-view-failed").to_owned()))?;
+                let lease =
+                    Lease::reserved(Some(input), room).map_err(|error| match error.kind() {
+                        io::ErrorKind::FileTooLarge => {
+                            (TOO_LARGE, t!("plugin-log-code-file-too-large").to_owned())
+                        }
+                        io::ErrorKind::PermissionDenied => denied(),
+                        io::ErrorKind::WouldBlock => {
+                            (BUSY, t!("plugin-log-code-busy", count = MAX_JOBS))
+                        }
+                        io::ErrorKind::AlreadyExists => write_conflict(),
+                        _ => (FAILED, t!("plugin-view-failed").to_owned()),
+                    })?;
                 if cancel.is_cancelled() || !bound.valid() || alive.strong_count() == 0 {
                     return Err(lost());
                 }
                 let handle = lease.json(token, true).ok_or_else(denied)?;
                 let mut version = disk.try_lock().map_err(|_| write_conflict())?;
-                if version.is_some() && *version != lease.version {
+                if !version.record_read(lease.version, false) {
                     return Err(write_conflict());
                 }
-                *version = lease.version;
                 *holder.lock().unwrap_or_else(PoisonError::into_inner) = Some(lease);
 
                 Ok(Payload::File(Json::object([("content", handle)])))

@@ -111,7 +111,7 @@ impl Editor {
             .or((self.panes.shown > 0).then_some(0));
     }
 
-    /// 让只在其他窗格里打开的第 `index` 个文档也成为前台窗格的标签（排在最后），返回它的标签
+    /// 让只在其他窗格里打开的第 `index` 个文档也成为前台窗格的标签（排在同组末尾），返回它的标签
     /// 序号；已是前台窗格的标签时直接返回 `index`。
     pub fn bring(&mut self, index: usize) -> usize {
         let from = (self.documents.get(index)).and_then(|doc| {
@@ -136,11 +136,7 @@ impl Editor {
         }
         let mut doc = self.documents.remove(index);
         doc.show_in(self.panes.focused, from);
-        self.documents.insert(shown, doc);
-        self.page_moved(index, shown);
-        self.plugin_indices_changed(shown);
-        self.panes.shown += 1;
-        shown
+        self.insert_visible_tab(doc, Some(index))
     }
 
     /// 前台窗格没有标签、又不是唯一的窗格时去掉它，前台换成它后面的窗格（没有时换成前面的）；
@@ -192,18 +188,13 @@ impl Editor {
         }
     }
 
-    /// 合并全部窗格：其他窗格的标签依次加到前台窗格的后面（已有的不重复）。
+    /// 合并全部窗格：其他窗格的标签依次加到前台窗格的同组末尾（已有的不重复）。
     pub fn unsplit(&mut self) {
         let others = std::mem::take(&mut self.panes.others);
         for pane in &others {
             for id in &pane.tabs {
                 if let Some(index) = self.index_of(*id).filter(|&i| i >= self.panes.shown) {
-                    let mut doc = self.documents.remove(index);
-                    doc.show_in(self.panes.focused, Some(pane.id));
-                    self.documents.insert(self.panes.shown, doc);
-                    self.page_moved(index, self.panes.shown);
-                    self.plugin_indices_changed(self.panes.shown);
-                    self.panes.shown += 1;
+                    self.bring_from(index, Some(pane.id));
                 }
             }
         }
@@ -219,12 +210,101 @@ impl Editor {
         self.panes.clear_expanded_if_single();
     }
 
+    /// 前台窗格里固定的标签数；它们排在最左边。
+    pub(crate) fn pinned_tabs(&self) -> usize {
+        self.tabs().iter().filter(|doc| doc.is_pinned()).count()
+    }
+
+    /// 固定或取消固定前台窗格的第 `index` 个标签：固定的移到固定标签的末尾，取消固定的移到
+    /// 固定标签之后。
+    pub fn pin_tab(&mut self, index: usize, pinned: bool) {
+        self.pin_tabs(&[index], pinned);
+    }
+
+    /// 一起固定或取消固定前台窗格的标签，保留组内顺序和当前文档。
+    pub fn pin_tabs(&mut self, indices: &[usize], pinned: bool) {
+        let active = self.active().map(|doc| doc.id);
+        let tabs = &mut self.documents[..self.panes.shown];
+        let mut changed = false;
+        for &index in indices {
+            if let Some(doc) = tabs.get_mut(index)
+                && doc.is_pinned() != pinned
+            {
+                doc.set_pinned(pinned);
+                changed = true;
+            }
+        }
+        if !changed {
+            return;
+        }
+        tabs.sort_by_key(|doc| !doc.is_pinned());
+        self.active = active.and_then(|id| tabs.iter().position(|doc| doc.id == id));
+        if !self.page_slots.is_empty() {
+            for (index, doc) in tabs.iter().enumerate() {
+                if let Some(slot) = self.page_slots.get_mut(&doc.id) {
+                    *slot = index;
+                }
+            }
+        }
+        self.plugin_indices_changed(0);
+        // 固定状态属于文档，同一文档在其他窗格中的位置也要随之调整。
+        self.order_pinned_tabs();
+    }
+
+    /// 把第 `from` 个标签移动到第 `to` 个的位置，活动标签仍然指向同一个文档。
+    ///
+    /// 固定的标签只能在固定的标签之间移动，其余的标签排在它们之后；`to` 越过界线时停在界线上。
+    /// `from` 或 `to` 越界，或二者相等时不做任何改动。
+    pub fn move_document(&mut self, from: usize, to: usize) {
+        let shown = self.panes.shown;
+        if from >= shown || to >= shown {
+            return;
+        }
+        let pins = self.pinned_tabs();
+        let to = if self.documents[from].is_pinned() {
+            to.min(pins.saturating_sub(1))
+        } else {
+            to.max(pins)
+        };
+        if from == to {
+            return;
+        }
+
+        let document = self.documents.remove(from);
+        self.documents.insert(to, document);
+        self.page_moved(from, to);
+        self.plugin_indices_changed(from.min(to));
+
+        self.active = self.active.map(|active| match active {
+            a if a == from => to,
+            a if from < a && a <= to => a - 1,
+            a if to <= a && a < from => a + 1,
+            a => a,
+        });
+    }
+
+    /// 后台窗格各自保留组内顺序，活动标签按文档编号记录，不受重排影响。
+    pub(crate) fn order_pinned_tabs(&mut self) {
+        if self.panes.others.is_empty() {
+            return;
+        }
+        let pinned: std::collections::HashSet<_> = self
+            .documents
+            .iter()
+            .filter(|doc| doc.is_pinned())
+            .map(|doc| doc.id)
+            .collect();
+        for pane in &mut self.panes.others {
+            pane.tabs.sort_by_key(|id| !pinned.contains(id));
+        }
+    }
+
     /// 按窗格树和各窗格的标签恢复拆分：`panes` 中每一项是（窗格编号，标签，当前标签）。
     ///
     /// 第一个窗格成为前台；标签中已关闭的文档略去，没有任何标签的窗格不恢复。
     pub fn restore_panes(&mut self, tree: Node, panes: Vec<PaneTabs>) {
         let ids = tree.panes();
-        let mut panes: Vec<PaneTabs> = (panes.into_iter())
+        let panes: Vec<PaneTabs> = (panes.into_iter())
             .filter(|p| ids.contains(&p.id))
             .map(|mut p| {
                 p.tabs.retain(|id| self.index_of(*id).is_some());
@@ -244,11 +324,12 @@ impl Editor {
         let Some(at) = panes.iter().position(|p| p.id == first) else {
             return;
         };
-        let entering = panes.remove(at);
+        self.panes.others = panes;
+        self.order_pinned_tabs();
+        let entering = self.panes.others.remove(at);
         self.panes.next = ids.iter().map(|p| p.0 + 1).max().unwrap_or(1);
         self.panes.tree = tree;
         self.panes.openers.clear();
-        self.panes.others = panes;
         self.panes.clear_expanded_if_single();
         // 恢复时各窗格的视图状态都从开头开始。
         self.enter(entering);

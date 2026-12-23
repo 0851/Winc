@@ -13,7 +13,8 @@ use super::shortcuts::Shortcuts;
 use super::snippets::{CatalogSnippets, SnippetIndex};
 use super::syntax::{CatalogSyntax, SyntaxPlan, WindowLanguages, collect_languages};
 use super::*;
-use crate::theme::ThemeEntry;
+use crate::app::debug::Adapter;
+use winc_theme::ThemeEntry;
 
 /// 各语言的插件工具：适用的系统、工具、来源插件的名称、插件指定的存放程序的目录，以及插件
 /// 需要的程序。
@@ -22,16 +23,35 @@ type ToolTable<T> = BTreeMap<&'static str, Vec<(Platforms, T, Arc<str>, Bins, Re
 /// 插件指定的存放程序的目录（`localBin`），没有指定时为 `None`。
 pub(in crate::app) type Bins = Option<Arc<[String]>>;
 
+/// 插件提供的已加载界面语言包。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct LoadedLocalization {
+    /// 规范化后的 BCP 47 语言标签（如 `pt-BR`）。
+    pub(crate) id: String,
+    /// 该语言的自称（如 `Português (Brasil)`）。
+    pub(crate) name: String,
+    /// 语言包内全部 `.ftl` 文件的文件名与源码，按文件名排序。
+    pub(crate) sources: Vec<(String, String)>,
+}
+
+/// 单个工具或调试适配器的归属记录（适用平台、值、插件名、本地目录、前置依赖）。
+type ToolEntry<T> = (Platforms, T, Arc<str>, Bins, Requires);
+/// 插件声明的调试适配器表，按调试器 `type` 归类。
+type DebuggerTable = BTreeMap<String, Vec<ToolEntry<Adapter>>>;
+
 /// 当前窗口允许使用的插件贡献。
 #[derive(Debug, Default, PartialEq)]
 pub(in crate::app) struct Contributions {
     themes: Vec<ThemeEntry>,
+    pub(crate) localizations: Vec<LoadedLocalization>,
     pub(super) files: FileAssociations,
     pub(super) file_icons: super::file_icons::FileIcons,
     /// 格式化命令及条目中的 `formatOnSave`。
     format: ToolTable<(String, Option<bool>)>,
     fix: ToolTable<String>,
     lsp: ToolTable<Vec<winc_config::LspCommand>>,
+    /// 插件声明的调试适配器，按调试器 `type` 归类，同一语言下允许多个不同类型的调试器共存。
+    debug: DebuggerTable,
     pub(super) shortcuts: Shortcuts,
     pub(super) interface: interface::Interface,
     pub(super) commands: Vec<PluginCommand>,
@@ -184,16 +204,14 @@ fn repeated(field: &str, target: &str) -> String {
     t!("settings-plugin-repeated", field = field, target = target)
 }
 
-/// 加入一种语言的工具。与已有条目的系统重叠时只在其余系统上加入并返回错误，错误值为重叠的
-/// 条目是否都来自同一来源。
-fn insert_tool<T>(
-    map: &mut ToolTable<T>,
-    id: &'static str,
+/// 按平台去重把一条工具记录加入 `entries`；与已有条目平台重叠时只在其余平台加入并返回错误，
+/// 错误值为重叠条目是否都来自同一来源。
+fn push_tool_entry<T>(
+    entries: &mut Vec<ToolEntry<T>>,
     (platforms, bins, needs): (Platforms, Bins, Requires),
     value: T,
     source: Arc<str>,
 ) -> Result<(), bool> {
-    let entries = map.entry(id).or_default();
     let mut available = platforms;
     let mut same = true;
     for (used, _, earlier, ..) in entries.iter() {
@@ -207,6 +225,51 @@ fn insert_tool<T>(
         entries.push((available, value, source, bins, needs));
     }
     if overlap { Err(same) } else { Ok(()) }
+}
+
+/// 加入一种语言的工具。与已有条目的系统重叠时只在其余系统上加入并返回错误，错误值为重叠的
+/// 条目是否都来自同一来源。
+fn insert_tool<T>(
+    map: &mut ToolTable<T>,
+    id: &'static str,
+    place: (Platforms, Bins, Requires),
+    value: T,
+    source: Arc<str>,
+) -> Result<(), bool> {
+    push_tool_entry(map.entry(id).or_default(), place, value, source)
+}
+
+/// 加入插件声明的调试适配器，按调试器类型 `name` 去重。
+///
+/// 同一插件在相同平台、相同命令下为同一种调试器补充其他语言时合并到同一适配器中；否则按平台重叠
+/// 报告重复或冲突。不同调试器类型即使对应同一语言也互不冲突。
+fn insert_debugger(
+    map: &mut DebuggerTable,
+    name: &str,
+    place: (Platforms, Bins, Requires),
+    value: Adapter,
+    source: Arc<str>,
+) -> Result<(), bool> {
+    let entries = map.entry(name.to_owned()).or_default();
+    for (used, existing, earlier, ..) in entries.iter_mut() {
+        if *used == place.0
+            && Arc::ptr_eq(earlier, &source)
+            && existing.commands == value.commands
+            && existing.port == value.port
+            && existing.defaults == value.defaults
+            && existing.runs_file == value.runs_file
+            && existing.bins == value.bins
+            && existing.env == value.env
+        {
+            for language in &value.languages {
+                if !existing.languages.contains(language) {
+                    existing.languages.push(language.clone());
+                }
+            }
+            return Ok(());
+        }
+    }
+    push_tool_entry(entries, place, value, source)
 }
 
 fn tool_on<'a, T>(
@@ -236,6 +299,7 @@ fn place_on<T>(
 /// 返回插件各工具 `localBin` 列出的目录的合集，没有工具列出时为 `None`。
 pub(super) fn plugin_bins(plugin: &Plugin) -> Bins {
     let tools = (plugin.language_servers.iter())
+        .chain(&plugin.debuggers)
         .chain(&plugin.formatters)
         .chain(&plugin.fixers);
     let mut bins: Vec<String> = Vec::new();
@@ -415,7 +479,7 @@ impl CommandFrom<'_> {
             needs_root: command_references(command)
                 .any(|reference| reference == Reference::Context(ContextVariable::ProjectRoot)),
             needs_line: command_references(command)
-                .any(|reference| reference == Reference::Context(ContextVariable::FileLine)),
+                .any(|reference| matches!(reference, Reference::Context(v) if v.is_position())),
             needs_selection: command_references(command)
                 .any(|reference| reference == Reference::Context(ContextVariable::SelectionText)),
             needs_host_os: command_references(command)
@@ -474,6 +538,12 @@ impl CatalogAssets {
                     plugin.problems.extend(warnings);
                     self.themes.push(theme);
                 }
+                Err(error) => plugin.problems.push(error),
+            }
+        }
+        for loc in &plugin.localizations {
+            match load_plugin_localization(folder, loc) {
+                Ok(loaded) => self.localizations.push(loaded),
                 Err(error) => plugin.problems.push(error),
             }
         }
@@ -685,6 +755,17 @@ impl Contributions {
                     out.themes.push(theme.clone());
                 }
             }
+            for loc in &installed.assets.localizations {
+                if out
+                    .localizations
+                    .iter()
+                    .any(|entry| entry.id.eq_ignore_ascii_case(&loc.id))
+                {
+                    problems.push(conflict("localizations", &loc.id));
+                } else {
+                    out.localizations.push(loc.clone());
+                }
+            }
             let own_types = definitions[index].iter().flat_map(|language| {
                 language
                     .extensions
@@ -744,6 +825,7 @@ impl Contributions {
             let settings = super::interface::setting_lookup(plugin, config);
             for (field, tools) in [
                 ("languageServers", &plugin.language_servers),
+                ("debuggers", &plugin.debuggers),
                 ("formatters", &plugin.formatters),
                 ("fixers", &plugin.fixers),
             ] {
@@ -756,6 +838,7 @@ impl Contributions {
                             .env
                             .iter()
                             .any(|(name, _)| plugin::changes_program_lookup(name)))
+                        || (field == "debuggers" && !grants.contains(&Permission::Process))
                         || !tool.platforms.iter().all(|platform| {
                             plugin::permits_tool(
                                 grants,
@@ -786,16 +869,37 @@ impl Contributions {
                         continue;
                     };
                     let mut inserted = Ok(());
+                    let mut conflict_target = language.id.to_owned();
                     for (platforms, command) in commands {
                         let source = Arc::clone(&source);
                         let bins = tool.local_bin.as_deref().map(Arc::from);
-                        let place = (platforms, bins, Arc::clone(&plugin_needs));
+                        let place = (platforms, bins.clone(), Arc::clone(&plugin_needs));
                         let id = language.id;
                         let added = match field {
                             "languageServers" => {
                                 let mut entry = winc_config::LspCommand::from(command);
                                 entry.env.clone_from(&tool.env);
                                 insert_tool(&mut out.lsp, id, place, vec![entry], source)
+                            }
+                            "debuggers" => {
+                                let Some(debugger) = &tool.debugger else {
+                                    continue;
+                                };
+                                conflict_target.clone_from(&debugger.name);
+                                let adapter = Adapter::from_plugin(
+                                    debugger,
+                                    id,
+                                    command,
+                                    bins,
+                                    tool.env.clone(),
+                                );
+                                insert_debugger(
+                                    &mut out.debug,
+                                    &debugger.name,
+                                    place,
+                                    adapter,
+                                    source,
+                                )
                             }
                             "formatters" => {
                                 let entry = (command, tool.format_on_save);
@@ -807,7 +911,7 @@ impl Contributions {
                     }
                     if let Err(same) = inserted {
                         let report = if same { repeated } else { conflict };
-                        problems.push(report(field, language.id));
+                        problems.push(report(field, &conflict_target));
                     }
                 }
             }
@@ -883,6 +987,14 @@ impl Contributions {
         path: Option<&Path>,
     ) -> Option<(&Vec<winc_config::LspCommand>, &str)> {
         tool_on(&self.lsp, id, program_platform(path))
+    }
+
+    /// 返回插件在目录 `folder` 所在主机上提供的调试适配器。
+    pub(in crate::app) fn debug_adapters(&self, folder: &Path) -> impl Iterator<Item = &Adapter> {
+        let platform = program_platform(Some(folder));
+        (self.debug.values().flatten())
+            .filter(move |(platforms, ..)| matches_platform(*platforms, platform))
+            .map(|(_, adapter, ..)| adapter)
     }
 }
 
@@ -1125,6 +1237,10 @@ impl App {
         let icons_changed = active.map_or(old.file_icons != Default::default(), |current| {
             current.file_icons != old.file_icons
         });
+        let localizations_changed = active
+            .map(|current| current.localizations.as_slice())
+            .unwrap_or_default()
+            != old.localizations;
         let files_changed = self.editor.set_file_associations(file_types);
         if files_changed {
             self.relayout();
@@ -1136,8 +1252,11 @@ impl App {
                 .plugins
                 .as_mut()
                 .and_then(|plugins| plugins.base_themes.take())
-                .unwrap_or_else(|| Arc::clone(&self.themes));
+                .unwrap_or_else(|| Arc::clone(&self.appearance.themes));
             self.apply_plugin_themes(base);
+        }
+        if localizations_changed {
+            self.sync_active_locale();
         }
         let current = self.contributions().map(|current| &current.lsp);
         let affected: Vec<_> = old
@@ -1168,9 +1287,8 @@ impl App {
         }
         self.cancel_chord();
         // 插件行的序号随贡献变化，正在修改或标出的插件行不再对应原来的目标。
-        let plugin_row = |row: Option<crate::keymap::RowId>| {
-            matches!(row, Some(crate::keymap::RowId::Plugin(_)))
-        };
+        let plugin_row =
+            |row: Option<winc_keymap::RowId>| matches!(row, Some(winc_keymap::RowId::Plugin(_)));
         if plugin_row(self.settings.key_edit.as_ref().map(|edit| edit.row)) {
             self.cancel_key_edit();
         }
@@ -1209,6 +1327,151 @@ pub(in crate::app) fn effective_lsp_commands<'a>(
         contributions?
             .lsp_tool(id, path)
             .map(|(commands, _)| commands)
+    })
+}
+
+/// 单个插件语言包允许加载的最大 `.ftl` 文件数与合计字节数。
+const MAX_LOCALIZATION_FILES: usize = 64;
+const MAX_LOCALIZATION_BYTES: u64 = 1024 * 1024;
+
+#[allow(clippy::disallowed_methods, reason = "插件目录只位于本机")]
+fn read_localization_file(path: &Path, remaining: &mut u64, label: &str) -> Result<String, String> {
+    let meta = std::fs::symlink_metadata(path)
+        .map_err(|e| format!("contributes.localizations ({label}): {e}"))?;
+    if meta.file_type().is_symlink() || !meta.is_file() {
+        return Err(format!(
+            "contributes.localizations ({label}): symlinks and special files are not allowed"
+        ));
+    }
+    if meta.len() > *remaining {
+        return Err(format!(
+            "contributes.localizations ({label}): localization exceeds size limit"
+        ));
+    }
+    let file = std::fs::File::open(path)
+        .map_err(|e| format!("contributes.localizations ({label}): {e}"))?;
+    let mut bytes = Vec::new();
+    std::io::Read::read_to_end(&mut std::io::Read::take(file, *remaining + 1), &mut bytes)
+        .map_err(|e| format!("contributes.localizations ({label}): {e}"))?;
+    if bytes.len() as u64 > *remaining {
+        return Err(format!(
+            "contributes.localizations ({label}): localization exceeds size limit"
+        ));
+    }
+    *remaining -= bytes.len() as u64;
+    String::from_utf8(bytes).map_err(|e| format!("contributes.localizations ({label}): {e}"))
+}
+
+/// 从插件目录加载一个声明式界面语言包（单个 `.ftl` 文件或包含 `.ftl` 文件的目录）。
+#[allow(clippy::disallowed_methods, reason = "插件目录只位于本机")]
+pub(super) fn load_plugin_localization(
+    folder: &Path,
+    loc: &plugin::PluginLocalization,
+) -> Result<LoadedLocalization, String> {
+    if winc_i18n::Locale::ALL
+        .iter()
+        .any(|builtin| builtin.tag().eq_ignore_ascii_case(&loc.id))
+    {
+        return Err(format!(
+            "contributes.localizations: built-in language '{}' cannot be overridden",
+            loc.id
+        ));
+    }
+    let mut target = folder.to_path_buf();
+    for component in loc.path.components() {
+        let std::path::Component::Normal(part) = component else {
+            return Err(format!(
+                "contributes.localizations ({}): invalid path",
+                loc.path.display()
+            ));
+        };
+        target.push(part);
+        let meta = std::fs::symlink_metadata(&target)
+            .map_err(|e| format!("contributes.localizations ({}): {e}", loc.path.display()))?;
+        if meta.file_type().is_symlink() {
+            return Err(format!(
+                "contributes.localizations ({}): symlinks are not allowed",
+                loc.path.display()
+            ));
+        }
+    }
+    let target_meta = std::fs::symlink_metadata(&target)
+        .map_err(|e| format!("contributes.localizations ({}): {e}", loc.path.display()))?;
+    let mut remaining = MAX_LOCALIZATION_BYTES;
+    let mut sources = Vec::new();
+    if target_meta.is_file() {
+        let name = target
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| loc.path.display().to_string());
+        let label = loc.path.display().to_string();
+        let text = read_localization_file(&target, &mut remaining, &label)?;
+        sources.push((name, text));
+    } else if target_meta.is_dir() {
+        let mut files = Vec::new();
+        let entries = std::fs::read_dir(&target)
+            .map_err(|e| format!("contributes.localizations ({}): {e}", loc.path.display()))?;
+        for entry in entries {
+            let entry = entry
+                .map_err(|e| format!("contributes.localizations ({}): {e}", loc.path.display()))?;
+            let path = entry.path();
+            if !path
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("ftl"))
+            {
+                continue;
+            }
+            let meta = std::fs::symlink_metadata(&path)
+                .map_err(|e| format!("contributes.localizations ({}): {e}", path.display()))?;
+            if meta.file_type().is_symlink() {
+                return Err(format!(
+                    "contributes.localizations ({}): symlinks are not allowed",
+                    path.display()
+                ));
+            }
+            if !meta.is_file() {
+                continue;
+            }
+            if files.len() >= MAX_LOCALIZATION_FILES {
+                return Err(format!(
+                    "contributes.localizations ({}): too many .ftl files",
+                    loc.path.display()
+                ));
+            }
+            files.push(path);
+        }
+        files.sort();
+        for file in files {
+            let name = file
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            let text = read_localization_file(&file, &mut remaining, &name)?;
+            sources.push((name, text));
+        }
+        if sources.is_empty() {
+            return Err(format!(
+                "contributes.localizations ({}): no .ftl files found",
+                loc.path.display()
+            ));
+        }
+    } else {
+        return Err(format!(
+            "contributes.localizations ({}): path not found",
+            loc.path.display()
+        ));
+    }
+    if let Err(errors) = winc_i18n::validate_external(&loc.id, &sources) {
+        return Err(format!(
+            "contributes.localizations ({}): {}",
+            loc.id,
+            errors.join("; ")
+        ));
+    }
+    Ok(LoadedLocalization {
+        id: loc.id.clone(),
+        name: loc.name.clone(),
+        sources,
     })
 }
 

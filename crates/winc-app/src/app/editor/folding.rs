@@ -9,7 +9,7 @@ use winc_i18n::t;
 use super::*;
 
 use crate::app::scroll::set_scroll_line;
-use crate::layout::hit;
+use winc_layout::hit;
 
 /// 返回行号栏中绘制折叠箭头的区域：行号右边、文字左边的空白，宽度为 `GUTTER_PADDING`。
 pub(crate) fn fold_column(gutter: Rect) -> Rect {
@@ -72,6 +72,11 @@ impl App {
     ///
     /// 屏幕最上方的行保持在原处；光标被折入块内时移到该块的首行。
     pub(in crate::app) fn run_fold(&mut self, command: FoldCommand) {
+        self.run_fold_at(command, None);
+    }
+
+    /// 应用折叠命令；Vim 可以指定光标所在行。
+    pub(in crate::app) fn run_fold_at(&mut self, command: FoldCommand, line: Option<usize>) {
         // 差异标签中折叠的是未改动的长段。
         if self.fold_diff(command) {
             return;
@@ -86,7 +91,8 @@ impl App {
             }
             return;
         }
-        self.keep_top_line(|doc| doc.run_fold(command, tab_width));
+        let line = line.unwrap_or_else(|| doc.text().line_of(doc.selection.head));
+        self.keep_top_line(|doc| doc.run_fold_at(command, tab_width, line));
     }
 
     /// 处理对行号栏中第 `line` 行（从 0 起）箭头的点击：切换该行的折叠状态。

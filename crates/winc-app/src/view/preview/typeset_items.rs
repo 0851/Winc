@@ -4,7 +4,7 @@
 use cpui_render::{Color, Frame, Rect, Stroke};
 use winc_typeset::Item;
 
-use crate::theme::Palette;
+use winc_theme::Palette;
 
 /// 以 `(left, top)`（窗口坐标）为块的左上角绘制 `items`，跳过与 `clip` 不相交的项。
 ///

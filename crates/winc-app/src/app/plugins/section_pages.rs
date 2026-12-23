@@ -11,7 +11,7 @@ use super::pages::PluginPage;
 use super::*;
 use crate::app::animation::{Clock, TREE_ANIMATION};
 use crate::app::workspace::outline::{OUTLINE_HEADER, OUTLINE_HEIGHT, OUTLINE_MIN};
-use crate::layout::SidebarView;
+use winc_layout::SidebarView;
 
 /// 一个收缩栏的展开状态。插件停用后仍保留，再次启用时沿用。
 #[derive(Debug)]

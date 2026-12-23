@@ -47,16 +47,17 @@ pub(super) fn for_machine(plugin: &Plugin) -> Result<Option<Binary>, String> {
     }
 }
 
-/// 下载 `binary` 并核对字节数和 SHA-256，`name` 是插件名称。
+/// 使用 `curl`（仅限 HTTPS，不回退到 `wget`）下载 `binary` 并核对字节数和 SHA-256，`name` 是插件名称。
 pub(super) fn download(name: &str, binary: &Binary) -> Result<Vec<u8>, String> {
-    let bytes =
-        crate::web::fetch(&binary.url, DOWNLOAD_TIMEOUT, Some(binary.size)).map_err(|failure| {
+    let bytes = crate::web::fetch_https(&binary.url, DOWNLOAD_TIMEOUT, Some(binary.size)).map_err(
+        |failure| {
             t!(
                 "settings-plugin-binary-failed",
                 name = name,
                 reason = failure.message()
             )
-        })?;
+        },
+    )?;
     verify(name, binary, &bytes)?;
     Ok(bytes)
 }
@@ -72,7 +73,7 @@ fn verify(name: &str, binary: &Binary, bytes: &[u8]) -> Result<(), String> {
 /// 返回下载地址的主机，不含用户信息。
 fn host(url: &str) -> &str {
     let rest = url.strip_prefix("https://").unwrap_or(url);
-    let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let end = rest.find(['/', '\\', '?', '#']).unwrap_or(rest.len());
     rest[..end].rsplit('@').next().unwrap_or_default()
 }
 

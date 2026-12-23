@@ -12,6 +12,8 @@ impl App {
         self.finish_name_input();
         let doc = self.editor.active().map(|doc| doc.id);
         let picker = &mut self.overlays.picker;
+        picker.log_choices = None;
+        picker.tab_windows = None;
         picker.mode = crate::app::workspace::picker::PickerMode::Snippets;
         picker.open = true;
         picker.doc = doc;

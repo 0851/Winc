@@ -104,7 +104,9 @@ fn problem(item: &Json) -> Option<Diagnostic> {
         severity: Some(severity),
         message,
         source: None,
-        code: code.filter(|code| !code.is_empty()),
+        code: code
+            .filter(|code| !code.is_empty())
+            .map(winc_lsp::DiagnosticCode::String),
         tags: DiagnosticTags {
             unnecessary: tag("unnecessary"),
             deprecated: tag("deprecated"),

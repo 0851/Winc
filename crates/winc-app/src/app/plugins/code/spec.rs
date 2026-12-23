@@ -17,6 +17,8 @@ pub(in crate::app) struct CodeLaunch {
     pub(in crate::app) folder: PathBuf,
     /// 命令行拆分后的各词，其中的 `${plugin:dir}` 尚未代入。
     pub(in crate::app) words: Vec<String>,
+    /// 安装指纹，同版本覆盖更新时触发进程重启。
+    pub(in crate::app) stamp: u64,
 }
 
 /// 插件声明的一个页面。
@@ -46,7 +48,7 @@ pub(in crate::app) struct CodePage {
 #[derive(Debug, Clone, PartialEq)]
 pub(in crate::app::plugins) enum PageIcon {
     /// Winc 内置的线条图标。
-    Line(crate::icons::LineIcon),
+    Line(crate::icons::Icon),
     /// 插件目录中的 SVG 图标。
     Svg(crate::app::plugins::interface::Icon),
 }
@@ -140,7 +142,7 @@ pub(in crate::app) fn resolve(
             permits_direct(grants, program, args, platform == Platform::Windows)
         })
     });
-    if !covered {
+    if !covered || !grants.contains(&main.activation_permission(&plugin.pages)) {
         return Err(Blocked::Permission);
     }
     let settings = (plugin.settings.iter())
@@ -152,6 +154,7 @@ pub(in crate::app) fn resolve(
         launch: CodeLaunch {
             folder: installed.folder.clone(),
             words,
+            stamp: installed.install_stamp,
         },
         pages: (plugin.pages.iter().enumerate())
             .map(|(row, page)| CodePage {

@@ -33,11 +33,37 @@ impl DragInk {
             return;
         }
         if self.moving || self.erase {
-            let [u, v, w, h] = self.mark.rect;
-            self.delta = (
-                (x - a).clamp(-u, (self.page.width - u - w).max(0.)),
-                (y - b).clamp(-v, (self.page.height - v - h).max(0.)),
-            );
+            let (min_x, max_x, min_y, max_y) = if self.mark.samples.is_empty() {
+                let [u, v, w, h] = self.mark.rect;
+                (u, u + w, v, v + h)
+            } else {
+                self.mark.samples.iter().fold(
+                    (
+                        f64::INFINITY,
+                        f64::NEG_INFINITY,
+                        f64::INFINITY,
+                        f64::NEG_INFINITY,
+                    ),
+                    |(ax, bx, ay, by), &(sx, sy, _)| {
+                        (ax.min(sx), bx.max(sx), ay.min(sy), by.max(sy))
+                    },
+                )
+            };
+            let mut dx = (x - a).clamp(-min_x, (self.page.width - max_x).max(0.));
+            let mut dy = (y - b).clamp(-min_y, (self.page.height - max_y).max(0.));
+            if min_x + dx < 0. {
+                dx = dx.next_up();
+            }
+            if max_x + dx > self.page.width {
+                dx = dx.next_down();
+            }
+            if min_y + dy < 0. {
+                dy = dy.next_up();
+            }
+            if max_y + dy > self.page.height {
+                dy = dy.next_down();
+            }
+            self.delta = (dx, dy);
             return;
         }
         let m = Arc::make_mut(&mut self.mark);
@@ -165,19 +191,22 @@ impl App {
         &mut self,
         affects: impl Fn(DocumentId) -> bool,
     ) -> bool {
-        let mut ids = [None; 32];
-        if let Some(v) = self.views() {
-            for (slot, m) in ids.iter_mut().zip(&v.mounts) {
-                if m.edit
-                    .as_ref()
-                    .is_some_and(|e| e.drag.is_some() || e.caption.is_some())
-                    && affects(m.doc)
-                {
-                    *slot = Some(m.doc)
-                }
-            }
-        }
-        for id in ids.into_iter().flatten() {
+        let ids: Vec<DocumentId> = self
+            .views()
+            .map(|v| {
+                v.mounts
+                    .iter()
+                    .filter(|m| {
+                        m.edit
+                            .as_ref()
+                            .is_some_and(|e| e.drag.is_some() || e.caption.is_some())
+                            && affects(m.doc)
+                    })
+                    .map(|m| m.doc)
+                    .collect()
+            })
+            .unwrap_or_default();
+        for id in ids {
             self.ink_move(id, true);
             if !self.finish_caption(id, false) {
                 return false;
@@ -203,6 +232,27 @@ impl App {
     pub(in crate::app::plugins) fn ink_typing(&self, doc: DocumentId) -> bool {
         self.caption_mount(doc).is_some()
             && self.plugin_page(doc).is_some_and(|p| p.focus.is_none())
+    }
+    pub(in crate::app::plugins) fn ink_input_ref(
+        &self,
+        doc: DocumentId,
+    ) -> Option<&pages::PageField> {
+        let view = self.caption_mount(doc)?;
+        Some(
+            &self
+                .views()?
+                .mounts
+                .iter()
+                .find(|m| m.view == view)?
+                .edit
+                .as_ref()?
+                .caption
+                .as_ref()?
+                .input,
+        )
+    }
+    pub(in crate::app::plugins) fn ink_input_identity(&self, doc: DocumentId) -> Option<u64> {
+        self.ink_input_ref(doc).map(|input| input.instance)
     }
     pub(in crate::app::plugins) fn ink_input(
         &mut self,
@@ -274,7 +324,7 @@ impl App {
         let Some(view) = self.caption_mount(doc) else {
             return true;
         };
-        if !cancel && self.composing_page() == Some(doc) {
+        if !cancel && !self.ime.field_preedit.is_empty() && self.composing_page() == Some(doc) {
             return false;
         }
         let ok = self.ink_mut(view).is_some_and(|e| e.finish_text(cancel));

@@ -60,7 +60,7 @@ fn output_refresh_preserves_a_dirty_page_with_the_same_title() {
     let index = editor.open_page(title);
     let page = editor.documents[index].id;
     editor.documents[index].history.mark_unsaved();
-    assert!(!editor.refresh_output(title, None, "first"));
+    assert!(!editor.refresh_output_at(page, title, None, "first"));
     let output = editor.show_output_at(Some(page), title, "second");
     assert_ne!(output, page);
     assert!(editor.refresh_output_at(output, "Git Output", Some("more"), ""));
@@ -141,7 +141,8 @@ fn terminal_tabs_are_not_replaced_by_same_named_tool_output() {
     let output = editor.show_output("build", "compiler output");
     assert_ne!(editor.documents[output].id, terminal);
     assert_ne!(editor.documents[output].id, other);
-    editor.refresh_output("build", Some("\nfinished"), "");
+    let output_id = editor.documents[output].id;
+    editor.refresh_output_at(output_id, "build", Some("\nfinished"), "");
     assert_eq!(
         editor.documents[output].text().rope().unwrap().to_string(),
         "compiler output\nfinished"
@@ -240,6 +241,47 @@ fn saving_as_forgets_the_spelling_a_file_was_opened_through() {
     editor.documents[index].save_as(copy.clone()).unwrap();
     assert_eq!(editor.documents[index].path.as_ref(), Some(&copy));
     assert_eq!(editor.documents[index].opened_path, None);
+
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn external_reload_switches_between_text_and_binary() {
+    let dir = crate::test_util::scratch("reload-text-binary");
+    let file = dir.join("secret.yaml");
+    std::fs::write(&file, "key: value\n").unwrap();
+
+    let mut doc = Document::open(DocumentId(1), file.clone()).unwrap();
+    assert_eq!(doc.unsupported, None);
+    assert!(!doc.readonly);
+
+    // 文本被外部替换为二进制内容：切到二进制占位视图。
+    std::fs::write(&file, [0u8, 1, 2, 3, 4]).unwrap();
+    assert_eq!(doc.sync_with_disk().unwrap(), DiskChange::Reloaded);
+    assert_eq!(doc.unsupported, Some(Unsupported::Binary(5)));
+    assert!(doc.readonly);
+    assert_eq!(winc_core::Lines::end_pos(doc.text()), 0);
+
+    // 二进制内容再次变化（大小改变）：更新占位视图大小。
+    std::fs::write(&file, [0u8, 1, 2, 3, 4, 5, 6, 7]).unwrap();
+    assert_eq!(doc.sync_with_disk().unwrap(), DiskChange::Reloaded);
+    assert_eq!(doc.unsupported, Some(Unsupported::Binary(8)));
+
+    // 外部解密还原回文本：恢复为可编辑文本视图。
+    std::fs::write(&file, "key: restored\n").unwrap();
+    assert_eq!(doc.sync_with_disk().unwrap(), DiskChange::Reloaded);
+    assert_eq!(doc.unsupported, None);
+    assert!(!doc.readonly);
+    assert_eq!(doc.text().rope().unwrap().to_string(), "key: restored\n");
+
+    // 显式以文本方式打开的二进制文件，在外部改写为新二进制后仍保持文本模式。
+    std::fs::write(&file, [0u8, 9, 8]).unwrap();
+    let mut as_text = Document::open_binary(DocumentId(2), file.clone()).unwrap();
+    assert_eq!(as_text.encoding, Encoding::Binary);
+    std::fs::write(&file, [0u8, 7, 6, 5, 4]).unwrap();
+    assert_eq!(as_text.sync_with_disk().unwrap(), DiskChange::Reloaded);
+    assert_eq!(as_text.unsupported, None);
+    assert_eq!(as_text.encoding, Encoding::Binary);
 
     std::fs::remove_dir_all(&dir).unwrap();
 }

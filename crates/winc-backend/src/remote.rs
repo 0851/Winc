@@ -8,15 +8,19 @@
 //! 命令，见 [`exec`]。
 
 mod deploy;
+mod docker;
 mod files;
 mod forward;
 mod host;
+mod registry;
 mod running;
 mod server;
 mod session;
+mod terminal;
 #[cfg(test)]
 mod tests;
 mod wire;
+mod wsl;
 
 use std::cell::Cell;
 use std::collections::HashMap;
@@ -30,16 +34,26 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 pub use deploy::{Abort, ConnectError, Deploy, Program, Stage, encode_powershell};
+pub use docker::{Container, list_containers};
 pub use forward::{
-    Origin, PortForward, forward_manual, forward_port, is_loopback, port_forwards,
+    Origin, PortForward, forward_manual, forward_port, is_loopback, open_port, port_forwards,
     stop_port_forward, stop_port_forwards,
 };
 pub use host::{Host, Shell, arch, host};
+pub(crate) use registry::connection;
+use registry::{CONNECTION_EPOCH, CONNECTIONS};
+pub use registry::{
+    connected, connection_epoch, connection_state, connection_to, disconnect, disconnect_all,
+    is_connected, is_stalled, register, requests,
+};
 pub use running::{Feed, Running, Stopper, spawn};
 #[cfg(feature = "test-support")]
 pub use server::{Builtin, register_builtin};
 pub use server::{answer_from_server, serve};
 pub use session::Session;
+#[cfg(unix)]
+pub use terminal::serve_terminal;
+pub use terminal::{TerminalInput, TerminalSize, open_terminal};
 pub(crate) use wire::MAX_READ;
 use wire::{Frame, Reader, Writer, kind};
 
@@ -72,7 +86,7 @@ struct Link {
     output: Mutex<Option<BufWriter<Box<dyn Write + Send>>>>,
     waiting: Mutex<Waiting>,
     queued: std::sync::OnceLock<mpsc::SyncSender<session::Pending>>,
-    search_path: std::sync::OnceLock<String>,
+    login_env: std::sync::OnceLock<Vec<(String, String)>>,
     /// 承载连接的子进程；连接建立在其他字节流上时（见 [`Connection::over`]）没有。
     child: Mutex<Option<Child>>,
     /// 本程序是否已开始断开（见 [`Connection::shutdown`]）：此后连接的结束不算意外中断。
@@ -201,8 +215,8 @@ impl Link {
                 self.set_stalled(false);
             }
             let mut waiting = self.waiting.lock().unwrap_or_else(PoisonError::into_inner);
-            // 输出的一段、输入请求之后还有后续的帧，保留接收端；其余类型是最后一帧。
-            let sender = if matches!(frame.kind, kind::CHUNK | kind::ASK) {
+            // 输出的一段、输入请求与上传流控额度之后还有后续的帧，保留接收端；其余类型是最后一帧。
+            let sender = if matches!(frame.kind, kind::CHUNK | kind::ASK | kind::CREDIT) {
                 waiting.replies.get(&frame.id).cloned()
             } else {
                 waiting.replies.remove(&frame.id)
@@ -416,7 +430,7 @@ impl Connection {
             output: Mutex::new(Some(BufWriter::new(Box::new(output)))),
             waiting: Mutex::default(),
             queued: Default::default(),
-            search_path: Default::default(),
+            login_env: Default::default(),
             child: Mutex::new(child),
             shutting: AtomicBool::new(false),
             sent: AtomicU64::new(0),
@@ -515,6 +529,19 @@ impl Connection {
     fn command(&self, kind: u8, payload: Vec<u8>) -> io::Result<()> {
         let reply = self.request(kind, &payload)?;
         Reader::new(&reply).finish()
+    }
+
+    /// 在这条连接的根目录执行准备命令。即使同一目标重新连接，命令也不会转到新连接。
+    ///
+    /// # Errors
+    ///
+    /// 同 [`exec`]。界面线程禁止等待远端时返回 [`io::ErrorKind::WouldBlock`]。
+    pub fn exec_at_root(&self, mut command: Exec, cancel: &dyn Fn() -> bool) -> io::Result<Output> {
+        if !may_block() {
+            return Err(io::ErrorKind::WouldBlock.into());
+        }
+        command.cwd = b"/".to_vec();
+        self.exec(&command, cancel, &|_| None)
     }
 
     /// 在远端运行 `exec` 描述的命令并等待它结束，返回退出码和全部输出。
@@ -880,7 +907,9 @@ pub const ASKPASS_SOCKET: &str = "WINC_ASKPASS_SOCKET";
 impl Exec {
     /// 在虚拟根运行内部命令时沿用服务进程的工作目录。
     fn set_directory(&mut self, host: Host, path: Vec<u8>) {
-        if !(host.is_windows() && path == b"/" && self.program == wire::SELF) {
+        if host.is_windows() && path == b"/" && self.program == wire::SELF {
+            self.cwd.clear();
+        } else {
             self.cwd = path;
         }
     }
@@ -1043,122 +1072,6 @@ pub(crate) fn unavailable(what: Unavailable) -> io::Error {
     };
     let message = describe.map_or_else(|| fallback.to_owned(), |describe| describe(what));
     io::Error::new(kind, message)
-}
-
-static CONNECTION_EPOCH: AtomicU64 = AtomicU64::new(0);
-
-/// 连接登记或状态变化的序号。
-pub fn connection_epoch() -> u64 {
-    CONNECTION_EPOCH.load(Ordering::Acquire)
-}
-
-/// 返回有效连接的序号及是否停滞。
-pub fn connection_state(target: &Target) -> Option<(u64, bool)> {
-    let all = CONNECTIONS.lock().unwrap_or_else(PoisonError::into_inner);
-    let link = &all.as_ref()?.get(target)?.link;
-    (!link.closed()).then(|| (link.serial, link.stalled.load(Ordering::Relaxed)))
-}
-
-/// 进程中已建立的连接，按连接目标登记。
-static CONNECTIONS: Mutex<Option<HashMap<Target, Arc<Connection>>>> = Mutex::new(None);
-
-/// 登记到 `target` 的连接，此后该目标的虚拟路径经它访问；已有的连接被替换并断开，经它的
-/// 端口转发随之停止。
-pub fn register(target: Target, connection: Connection) {
-    forward::stop_forwards(Some(&target));
-    let mut connections = CONNECTIONS.lock().unwrap_or_else(PoisonError::into_inner);
-    let replaced = connections
-        .get_or_insert_with(HashMap::new)
-        .insert(target, Arc::new(connection));
-    CONNECTION_EPOCH.fetch_add(1, Ordering::Release);
-    drop(connections);
-    if let Some(replaced) = replaced {
-        replaced.shutdown_in_background();
-    }
-}
-
-/// 断开到 `target` 的连接并停止它的端口转发；没有连接时没有效果。
-///
-/// 不等待断开完成。正在进行的请求随后以 [`io::ErrorKind::BrokenPipe`] 结束，远端仍在运行的
-/// 命令被强制结束。
-pub fn disconnect(target: &Target) {
-    forward::stop_forwards(Some(target));
-    let mut connections = CONNECTIONS.lock().unwrap_or_else(PoisonError::into_inner);
-    let removed = connections.as_mut().and_then(|all| all.remove(target));
-    CONNECTION_EPOCH.fetch_add(1, Ordering::Release);
-    drop(connections);
-    if let Some(removed) = removed {
-        removed.shutdown_in_background();
-    }
-}
-
-/// 断开全部连接；其余同 [`disconnect`]。
-pub fn disconnect_all() {
-    forward::stop_forwards(None);
-    let mut connections = CONNECTIONS.lock().unwrap_or_else(PoisonError::into_inner);
-    let removed = connections.take();
-    CONNECTION_EPOCH.fetch_add(1, Ordering::Release);
-    drop(connections);
-    for connection in removed.into_iter().flat_map(HashMap::into_values) {
-        connection.shutdown_in_background();
-    }
-}
-
-/// 是否有到 `target` 的可用连接：已登记，且没有中断。
-pub fn is_connected(target: &Target) -> bool {
-    let connections = CONNECTIONS.lock().unwrap_or_else(PoisonError::into_inner);
-    (connections.as_ref())
-        .and_then(|all| all.get(target))
-        .is_some_and(|connection| !connection.link.closed())
-}
-
-/// 是否到 `target` 的连接上有请求在等待，而对端已有 20 秒没有任何动静：网络多半已经
-/// 停滞，`ssh` 还没有判定连接中断。连接仍然保留，对端恢复应答后随即为假。
-pub fn is_stalled(target: &Target) -> bool {
-    let connections = CONNECTIONS.lock().unwrap_or_else(PoisonError::into_inner);
-    (connections.as_ref())
-        .and_then(|all| all.get(target))
-        .is_some_and(|connection| {
-            !connection.link.closed() && connection.link.stalled.load(Ordering::Relaxed)
-        })
-}
-
-/// 返回到 `target` 的连接至今发出的请求数；没有连接时为 0。
-///
-/// 每个请求要等一次网络往返，往返次数决定了延迟较高的连接上各项操作的快慢；用于测量和测试。
-pub fn requests(target: &Target) -> u64 {
-    let connections = CONNECTIONS.lock().unwrap_or_else(PoisonError::into_inner);
-    (connections.as_ref())
-        .and_then(|all| all.get(target))
-        .map_or(0, |connection| connection.link.sent.load(Ordering::Relaxed))
-}
-
-/// 返回有可用连接的各个目标，按名字排序。
-pub fn connected() -> Vec<Target> {
-    let connections = CONNECTIONS.lock().unwrap_or_else(PoisonError::into_inner);
-    let mut targets: Vec<Target> = (connections.iter().flatten())
-        .filter(|(_, connection)| !connection.link.closed())
-        .map(|(target, _)| target.clone())
-        .collect();
-    targets.sort_by(|a, b| a.as_str().cmp(b.as_str()));
-    targets
-}
-
-/// 返回到 `target` 的连接。
-///
-/// # Errors
-///
-/// 当前线程不允许等待（见 [`forbid_blocking`]）时返回 [`io::ErrorKind::WouldBlock`]；没有到
-/// 该目标的连接时返回 [`io::ErrorKind::NotConnected`]。
-pub(crate) fn connection(target: &Target) -> io::Result<Arc<Connection>> {
-    if BLOCKING_FORBIDDEN.get() {
-        return Err(io::ErrorKind::WouldBlock.into());
-    }
-    let connections = CONNECTIONS.lock().unwrap_or_else(PoisonError::into_inner);
-    (connections.as_ref())
-        .and_then(|all| all.get(target))
-        .cloned()
-        .ok_or_else(|| unavailable(Unavailable::NotConnected))
 }
 
 thread_local! {
@@ -1364,14 +1277,45 @@ fn output_within(command: &mut Command, timeout: Duration) -> Option<Vec<u8>> {
     status?.success().then_some(output)
 }
 
+/// 用户登录 shell 的环境中的 `SSH_AUTH_SOCK`，见 [`set_agent_socket`]。
+static AGENT_SOCKET: std::sync::RwLock<Option<OsString>> = std::sync::RwLock::new(None);
+
+/// 记下用户登录 shell 的环境中的 `SSH_AUTH_SOCK`（没有时为 `None`），此后启动的 `ssh` 使用它。
+///
+/// 从图形界面启动的应用继承的是系统给出的代理套接字，Bitwarden、1Password、Secretive 等的
+/// 套接字写在 shell 的启动文件里，只有登录 shell 的环境中才有。
+pub fn set_agent_socket(socket: Option<OsString>) {
+    *AGENT_SOCKET.write().unwrap_or_else(PoisonError::into_inner) =
+        socket.filter(|socket| !socket.is_empty());
+}
+
+/// 返回 [`set_agent_socket`] 记下的套接字；没有记下，或与本进程的 `SSH_AUTH_SOCK` 相同时返回
+/// `None`，此时 `ssh` 沿用本进程的环境。
+pub fn agent_socket() -> Option<OsString> {
+    let socket = AGENT_SOCKET
+        .read()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone()?;
+    (std::env::var_os("SSH_AUTH_SOCK").as_ref() != Some(&socket)).then_some(socket)
+}
+
+/// 返回不带参数的 `ssh` 命令：不弹出控制台窗口，并使用登录 shell 环境中的代理套接字。
+fn ssh_program() -> Command {
+    let mut command = Command::new("ssh");
+    hide_console(&mut command);
+    if let Some(socket) = agent_socket() {
+        command.env("SSH_AUTH_SOCK", socket);
+    }
+    command
+}
+
 impl Ssh {
     /// 返回为 `target` 补上用户没有设置的各项之后的行为，不向用户提问与否由调用方决定。
     ///
     /// 运行 `ssh -G` 读取对该主机生效的配置，不建立连接。无法运行时什么都不补：不能确定用户
     /// 没有设置时，不替用户添加。
     pub fn filling(target: &Target) -> Self {
-        let mut command = Command::new("ssh");
-        hide_console(&mut command);
+        let mut command = ssh_program();
         if let Some(port) = target.port() {
             command.arg("-p").arg(port.to_string());
         }
@@ -1445,8 +1389,7 @@ fn ssh(target: &Target, options: Ssh) -> Command {
 
 /// 返回连接 `target` 的 `ssh` 命令中主机之前的部分，见 [`ssh`]。
 fn ssh_options(target: &Target, options: Ssh) -> Command {
-    let mut command = Command::new("ssh");
-    hide_console(&mut command);
+    let mut command = ssh_program();
     command.args(["-T", "-o", "RemoteCommand=none"]);
     if options.batch {
         command.args(["-o", "BatchMode=yes"]);

@@ -72,8 +72,9 @@ pub struct Filter {
 impl Filter {
     /// 把「包含」「排除」两组 glob 编译为规则，模式相对于 `root`。
     ///
-    /// 各模式以逗号分隔：不含 `/` 的模式在任意一级目录生效（`src` 匹配所有名为 `src` 的目录和
-    /// 文件）；以 `./` 或 `/` 开头的模式只从根目录起算；模式指向目录时，目录内的所有文件都匹配。
+    /// 各模式以逗号分隔，花括号和方括号之内的逗号属于模式本身（`*.{js,ts}`）。不含 `/` 的模式在
+    /// 任意一级目录生效（`src` 匹配所有名为 `src` 的目录和文件），以 `./` 或 `/` 开头的模式只从
+    /// 根目录起算，模式指向目录时，目录内的所有文件都匹配。
     /// Windows 上 `\` 与 `/` 同样分隔路径（那里的 glob 不用 `\` 转义）。
     ///
     /// # Errors
@@ -122,7 +123,7 @@ impl Filter {
 ///
 /// 某个 glob 语法有误时返回 [`GlobError`]。
 fn globs(root: &Path, text: &str, exclude: bool) -> Result<Override, GlobError> {
-    compile(root, text.split(','), exclude)
+    compile(root, patterns(text), exclude)
 }
 
 /// 把 `patterns` 编译为规则，规则与 [`globs`] 相同，空白的模式略去。
@@ -152,6 +153,42 @@ fn compile<'a>(
         }
     }
     builder.build().map_err(error)
+}
+
+/// 按逗号把 `text` 分成各个模式，去掉两端的空白。
+///
+/// `{…}`、`[…]` 之内和转义的逗号不分隔。Windows 上 `\` 是路径分隔符，不转义。
+fn patterns(text: &str) -> impl Iterator<Item = &str> {
+    enum Class {
+        Start,
+        Negated,
+        Body,
+    }
+    let (mut braces, mut escaped) = (0_usize, false);
+    let mut class = None;
+    text.split(move |c: char| {
+        if std::mem::take(&mut escaped) {
+            return false;
+        }
+        if let Some(state) = class.take() {
+            // 只有紧跟 `[` 的一个 `!` 或 `^` 表示否定，首个内容字符可以是 `]`。
+            class = match (state, c) {
+                (Class::Start, '!' | '^') => Some(Class::Negated),
+                (Class::Body, ']') => None,
+                _ => Some(Class::Body),
+            };
+            return false;
+        }
+        match c {
+            '\\' if !cfg!(windows) => escaped = true,
+            '[' => class = Some(Class::Start),
+            '{' => braces += 1,
+            '}' => braces = braces.saturating_sub(1),
+            _ => return c == ',' && braces == 0,
+        }
+        false
+    })
+    .map(str::trim)
 }
 
 /// 把 Windows 上用 `\` 分隔的路径规则换成 `/` 分隔；其他系统上 `\` 是 glob 的转义符，原样返回。

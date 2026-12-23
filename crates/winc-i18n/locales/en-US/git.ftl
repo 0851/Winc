@@ -141,6 +141,11 @@ git-branch-unfavorite = Remove from Favorites
 git-branch-rename = Rename Branch…
 git-branch-copy-name = Copy Branch Name
 git-branch-copied = Copied branch name “{ $name }”
+git-tag-new-title = New Tag
+git-tag-new-message = Message
+git-tag-new-message-placeholder = Optional. Leave empty for a lightweight tag
+git-tag-new-invalid = Tag names contain no spaces and don’t start with “-”
+git-tag-new-exists = A tag with this name already exists
 git-tag-new-branch = New Branch from This Tag…
 git-tag-push = Push to Remote
 git-tag-copy-name = Copy Tag Name
@@ -280,6 +285,7 @@ git-op-remove-worktree = removing worktree “{ $name }”
 git-log-no-selection = Select a Commit
 git-log-no-selection-detail = Select a commit on the left to see its message and changed files
 git-log-details-commit = Commit
+git-log-details-committed = committed { $time }
 git-log-details-collapse = Show less
 git-log-details-expand = Show { $count } more lines
 git-log-details-parents = { $count ->
@@ -298,6 +304,8 @@ git-compare-branch-identical = “{ $name }” matches “{ $branch }”
 git-compare-branch-title = { $branch } ↔ { $name }
 git-patch-merge = Git doesn’t create patches for merge commits
 git-log-copied-patch = Copied the patch of commit { $commit }
+git-log-file-restored = Restored “{ $name }” from { $rev }
+git-log-file-restore-failed = Couldn’t restore the file: { $error }
 git-log-patch-failed = Couldn’t create the patch: { $error }
 git-log-details-branches = Branches
 git-log-details-branches-loading = Looking…
@@ -321,10 +329,7 @@ git-log-expand-branches = Expand All Branches
 git-log-collapse-branches = Collapse All Branches
 git-compare-title = Compare Two Versions
 git-compare-range-title = Changes of { $count } Selected Commits
-git-log-path-title = Filter by Path
-git-log-path-label = Path
-git-log-path-placeholder = Relative to the repository root, e.g. src/app or *.rs
-git-log-path-button = Filter
+git-log-path-placeholder = Search paths or enter a pattern, e.g. *.rs
 git-log-filter-date = Date
 git-log-filter-path = Path
 git-log-filter-branches = { $count } branches
@@ -474,6 +479,13 @@ git-force-push-confirm-detail = { $count ->
    *[other] { $count } upstream commits will be replaced with your rewritten local versions. If others have pushed new commits since, the push is rejected.
 }
 git-force-push-confirm-button = Force Push
+git-force-push-to-confirm = Force push to “{ $remote }/{ $target }”?
+git-force-push-to-confirm-detail =
+    Replacing the remote branch with “{ $source }” may discard remote-only commits.
+    Git will reject the push if the branch differs from the preview.
+git-force-push-create-detail =
+    Git will create the remote branch from “{ $source }”.
+    If the branch already exists, Git will reject the push.
 git-push-confirm-publish-button = Publish
 git-push-confirm-review = Review Commits
 git-push-confirm-more = { $count ->
@@ -486,12 +498,28 @@ git-push-confirm-sync-detail = Pulls { $behind } and pushes { $ahead } commits w
 git-push-confirm-sync-detail-to = Pulls { $behind } commits from { $target } and pushes { $ahead } to { $destination }.
 git-push-confirm-sync-button = Sync
 git-push-form-title = Push { $branch }
+git-push-multi-title = Push Commits
 git-push-form-title-upto = Push { $branch } up to { $commit }
 git-push-form-remote = Remote
 git-push-form-branch = Branch
 git-push-form-commits = Commits
+git-push-form-repo-commits = { $count ->
+    [one] 1 commit
+   *[other] { $count } commits
+}
+git-push-form-repo-publish = publish
+git-push-form-repo-up-to-date = up to date
+git-push-form-push-count = Push ({ $count })
+git-force-push-multi-confirm = Force push { $count ->
+    [one] 1 selected repository
+   *[other] { $count } selected repositories
+}?
+git-force-push-multi-confirm-detail = Each selected repository’s remote branch will be overwritten using --force-with-lease, failing safely if the remote has new commits.
+git-fetch-others-failed = Fetch failed in some repositories: { $failed }
 git-push-form-tags = Push tags
 git-push-form-tags-hint = All local tags
+git-push-form-force = Force push
+git-push-form-force-hint = --force-with-lease
 git-push-form-pushing = Pushing…
 git-push-form-nothing = No new commits
 git-push-form-branch-invalid = Invalid branch name
@@ -581,14 +609,18 @@ git-no-file-in-tab = The current tab has no file
 git-diff-title = { $name } · Diff
 git-diff-title-changes = { $name } · Changes
 git-diff-title-staged = { $name } · Staged Changes
-git-diff-submodule = “{ $name }” is a submodule; no diff is shown
 git-diff-head-unreadable = Couldn’t read the last committed version of “{ $name }”: { $error }
 git-diff-index-unreadable = Couldn’t read the staged version of “{ $name }”: { $error }
 git-diff-too-large = “{ $name }” is too large; no diff is shown
 git-diff-binary = “{ $name }” is a binary file; no diff is shown
+git-diff-directory = “{ $name }” is a folder; no diff is shown
+git-image-diff-missing = Not present in this version
+git-image-diff-read-failed = Can’t read image: { $error }
+git-image-diff-zoom = Switch between fit and original size
 git-diff-identical = “{ $name }” is the same as in the last commit; no changes
 git-diff-line-endings-only = “{ $name }” differs from the last commit only in line endings
 git-diff-side-worktree-deleted = Working Tree · Deleted
+git-diff-side-worktree-missing = Working Tree · Missing
 git-diff-side-head-missing = HEAD · File Doesn’t Exist
 git-diff-side-index = Staging Area
 git-diff-side-index-missing = Staging Area · File Doesn’t Exist
@@ -632,6 +664,7 @@ git-operation-abort = Abort
 git-commit-message-placeholder = Commit message ({ $key } to commit)
 git-commit-message-amend-placeholder = Amended commit message
 git-branch-picker-placeholder = Search or create a branch
+git-merge-branch-picker-placeholder = Merge a branch into “{ $branch }”
 git-branch-picker-new = New Branch
 git-branch-picker-new-worktree = New Worktree
 git-branch-picker-create-row = Create branch “{ $name }”
@@ -724,6 +757,10 @@ git-log-filter-remote = Remote
 git-log-filter-all = All
 git-log-filter-repo = Repository
 git-log-filter-branch = Branch
+git-log-select-hint = to toggle
+git-log-select-clear = Clear
+git-log-select-apply = Apply
+git-log-select-empty = No matches
 git-log-branch-picker-placeholder = Search branches by name
 git-log-filter-author = Author
 git-log-filter-file = File { $path }
@@ -939,6 +976,20 @@ git-change-popup-more-lines = { $count ->
 ## Commit view file list
 
 git-commit-group-changes = Changes
+git-changelist-active = Active
+git-changelist-new = New Changelist…
+git-changelist-rename = Rename Changelist…
+git-changelist-delete = Delete Changelist
+git-changelist-set-active = Set Active Changelist
+git-changelist-move-to = Move to Changelist
+git-changelist-new-title = New Changelist
+git-changelist-new-placeholder = Changelist name
+git-changelist-new-hint = Stored locally only
+git-changelist-rename-title = Rename Changelist
+git-changelist-rename-placeholder = New changelist name
+git-changelist-rename-hint = Enter to rename
+git-changelist-name-empty = Changelist name cannot be empty
+git-changelist-name-duplicate = A changelist with that name already exists
 git-commit-group-staged = Staged Changes
 git-commit-group-conflicts = Conflicts
 git-commit-group-untracked = Untracked Files
@@ -1002,17 +1053,21 @@ git-squash-title = Squash Commits
 git-squash-count = { $count } commits
 git-squash-button = Squash
 git-squash-pushed-warning = Some of these commits are already pushed; you’ll need to force push after squashing
-git-squash-not-consecutive = Only consecutive commits on the current branch can be squashed
+git-rewrite-not-on-branch = Selected commits must all be on the current branch’s linear history
 git-op-squash = squashing commits
 git-op-reword = editing the commit message
 git-op-drop-commit = dropping commit { $commit }
+git-op-drop-commits = dropping { $count } commits
 git-drop-commit-confirm = Drop “{ $subject }”?
+git-drop-commits-confirm = Drop { $count } Selected Commits?
 git-drop-commit-confirm-detail = Its changes will be removed from the current branch.
+git-drop-commits-confirm-detail = Their changes will be removed from the current branch.
 git-drop-commit-confirm-later = { $count ->
     [one] 1 later commit will be reapplied.
    *[other] { $count } later commits will be reapplied.
 }
 git-drop-commit-confirm-pushed = This commit is already pushed; you’ll need to force push afterward.
+git-drop-commits-confirm-pushed = Some commits are already pushed; you’ll need to force push afterward.
 git-drop-commit-confirm-button = Drop Commit
 git-merge-three-pane = Three-Way
 git-merge-panes-not-utf8 = Can’t show a three-way merge for “{ $name }”: the file isn’t UTF-8
@@ -1026,6 +1081,7 @@ git-merge-edit-conflict = Edit Manually
 git-combined-title = Uncommitted Changes
 git-combined-select-file = Select a file in the diff first
 git-combined-no-text-change = No text changes
+git-combined-no-image-change = No image changes
 git-combined-comparing = Comparing…
 git-combined-empty = No uncommitted changes
 git-combined-files = { $count ->
@@ -1039,3 +1095,6 @@ git-combined-next = Next Change
 git-combined-collapse-files = Collapse All Files
 git-combined-expand-files = Expand All Files
 git-generate-prompt-failed = Cannot access the commit message prompt: { $error }
+
+git-log-repositories-all = All repositories
+git-log-repositories-count = { $count } repositories

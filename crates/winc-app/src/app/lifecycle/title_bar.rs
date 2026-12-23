@@ -65,9 +65,6 @@ fn controls_width(count: usize) -> f32 {
     }
 }
 
-/// 窗口边缘可以拖动改变大小的宽度（逻辑像素）。
-pub(in crate::app) const RESIZE_EDGE: f32 = 4.0;
-
 /// 改变窗口大小的方向对应的鼠标指针。
 pub(crate) fn resize_cursor(direction: ResizeDirection) -> CursorIcon {
     match direction {
@@ -89,16 +86,12 @@ impl App {
             !cfg!(target_os = "macos") && self.config.ui_native_title_bar != Some(true);
         if let Some(window) = &self.window.handle {
             #[cfg(windows)]
-            if let Some(input) = &self.touch.window_input {
+            if let Some(input) = &self.input.touch.window_input {
                 input.set_custom_chrome(self.window.controls);
             }
             window.set_decorations(!self.window.controls);
             #[cfg(windows)]
-            crate::windows::keep_shadow(
-                window,
-                self.window.corners_supported,
-                self.window.controls,
-            );
+            crate::windows::keep_shadow(window, self.window.controls);
         }
         self.sync_window_corners();
     }
@@ -110,7 +103,7 @@ impl App {
     pub(in crate::app) fn place_window_controls(&mut self) {
         let window = self.layout.window;
         let top = if self.is_settings_window() {
-            window.y + (crate::theme::SETTINGS_HEADER - BUTTON) / 2.0
+            window.y + (winc_theme::SETTINGS_HEADER - BUTTON) / 2.0
         } else {
             ISLAND_MARGIN + (TOP_BAR - BUTTON) / 2.0
         };
@@ -157,13 +150,13 @@ impl App {
     /// 红绿灯尚未摆放时（窗口创建之前、测试中）取默认值 [`TRAFFIC_LIGHTS_END`]，窗口全屏时为
     /// 0。
     ///
-    /// [`TRAFFIC_LIGHTS_END`]: crate::theme::TRAFFIC_LIGHTS_END
+    /// [`TRAFFIC_LIGHTS_END`]: winc_theme::TRAFFIC_LIGHTS_END
     fn traffic_lights_end(&self) -> f32 {
         #[cfg(target_os = "macos")]
         if let Some(lights) = &self.link.traffic_lights {
             return lights.end();
         }
-        crate::theme::TRAFFIC_LIGHTS_END
+        winc_theme::TRAFFIC_LIGHTS_END
     }
 
     /// 顶栏左端的窗口按钮（红绿灯或应用绘制的窗口按钮）的右端距窗口左边缘的距离（逻辑像素），
@@ -173,9 +166,9 @@ impl App {
     }
 
     /// 本窗口侧栏的最小宽度：左端有窗口按钮时比 [`MIN_PANEL_WIDTH`] 宽，见
-    /// [`crate::layout::min_panel_width`]。
+    /// [`winc_layout::min_panel_width`]。
     pub(in crate::app) fn min_panel_width(&self) -> f32 {
-        crate::layout::min_panel_width(self.left_end(), self.sidebar_view_count())
+        winc_layout::min_panel_width(self.left_end(), self.sidebar_view_count())
     }
 
     /// 顶栏两端各一组窗口按钮及其位置：左端一组在前。不绘制标题栏、全屏或那一端没有按钮时，该组的
@@ -258,32 +251,23 @@ impl App {
             .map(|(_, control)| control)
     }
 
-    /// `(x, y)` 处可以拖动改变窗口大小的方向：只在应用绘制标题栏、窗口没有最大化或全屏时有。
-    pub(in crate::app) fn resize_edge_at(&self, x: f32, y: f32) -> Option<ResizeDirection> {
-        if !self.window.controls
-            || self.window.fullscreen
-            || self
-                .window
-                .handle
-                .as_ref()
-                .is_some_and(|w| w.is_maximized())
+    /// 自绘窗口的调整大小区域。设置浮层阻止操作主窗口，独立设置窗口保留四边和四角。
+    pub(in crate::app) fn resize_border(&self) -> f32 {
+        if self.window.controls
+            && !self.window.fullscreen
+            && (!self.settings.open || self.is_settings_window())
         {
-            return None;
+            4.0
+        } else {
+            0.0
         }
-        let w = self.layout.window;
-        let (left, right) = (x < RESIZE_EDGE, x >= w.right() - RESIZE_EDGE);
-        let (top, bottom) = (y < RESIZE_EDGE, y >= w.bottom() - RESIZE_EDGE);
-        Some(match (top, bottom, left, right) {
-            (true, _, true, _) => ResizeDirection::NorthWest,
-            (true, _, _, true) => ResizeDirection::NorthEast,
-            (_, true, true, _) => ResizeDirection::SouthWest,
-            (_, true, _, true) => ResizeDirection::SouthEast,
-            (true, ..) => ResizeDirection::North,
-            (_, true, ..) => ResizeDirection::South,
-            (_, _, true, _) => ResizeDirection::West,
-            (_, _, _, true) => ResizeDirection::East,
-            _ => return None,
-        })
+    }
+
+    /// 指针所在边缘的缩放方向。最大化时由系统统一禁用。
+    pub(in crate::app) fn resize_edge_at(&self, x: f32, y: f32) -> Option<ResizeDirection> {
+        let direction =
+            winc_layout::resize_direction(self.layout.window, self.resize_border(), x, y)?;
+        (!self.window_maximized()).then_some(direction)
     }
 
     /// 按下窗口边缘：交给系统拖动改变窗口大小。

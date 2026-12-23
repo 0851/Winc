@@ -34,32 +34,66 @@ impl App {
             .is_some_and(|p| p.running() && p.generation == generation)
     }
 
-    /// 有未保存的文件页面时暂停主动停止操作。
+    /// 列出本窗口中尚未保存、正在组字或仍有在途保存请求的文件页面所属插件。
+    pub(crate) fn dirty_plugin_pages(&self) -> impl Iterator<Item = &str> {
+        let composing = self.composing_page();
+        self.plugins
+            .iter()
+            .flat_map(|plugins| plugins.pages.iter())
+            .filter(|page| page.file.is_some() && !page.detached())
+            .filter(move |page| {
+                self.editor
+                    .page_index(page.doc)
+                    .is_some_and(|i| self.editor.documents[i].is_dirty())
+                    || composing == Some(page.doc)
+                    || self.page_request_pending(page.doc)
+            })
+            .map(|page| page.plugin.as_str())
+    }
+
+    /// 仅检查当前窗口是否有未保存的文件页面（用于打开目录、重启本窗口进程等本地操作）。
     pub(in crate::app) fn keep_editing_pages(&mut self, plugin: Option<&str>) -> bool {
-        let Some(plugins) = &self.plugins else {
-            return false;
-        };
+        self.keep_editing_pages_scoped(plugin, false)
+    }
+
+    /// 检查所有窗口是否有未保存的文件页面（用于停用/更新/卸载/撤权等全局变更）。
+    pub(in crate::app) fn keep_editing_pages_anywhere(&mut self, plugin: Option<&str>) -> bool {
+        self.keep_editing_pages_scoped(plugin, true)
+    }
+
+    fn keep_editing_pages_scoped(&mut self, plugin: Option<&str>, cross_window: bool) -> bool {
+        let other = cross_window
+            && self
+                .link
+                .shared
+                .has_other_dirty_plugin_page(self.link.key, plugin);
         let affected = |page: &super::super::pages::PluginPage| {
             page.file.is_some() && !page.detached() && plugin.is_none_or(|id| id == page.plugin)
         };
-        if !plugins.pages.iter().any(affected) {
-            return false;
-        }
-        self.flush_page_inputs();
-        let composing = self.composing_page();
-        let keep = self.plugins.as_ref().is_some_and(|plugins| {
-            plugins
-                .pages
-                .iter()
-                .filter(|page| affected(page))
-                .any(|page| {
-                    self.editor
-                        .page_index(page.doc)
-                        .is_some_and(|i| self.editor.documents[i].is_dirty())
-                        || composing == Some(page.doc)
-                        || self.page_request_pending(page.doc)
-                })
-        });
+        let local = if self
+            .plugins
+            .as_ref()
+            .is_some_and(|plugins| plugins.pages.iter().any(affected))
+        {
+            self.flush_page_inputs();
+            let composing = self.composing_page();
+            self.plugins.as_ref().is_some_and(|plugins| {
+                plugins
+                    .pages
+                    .iter()
+                    .filter(|page| affected(page))
+                    .any(|page| {
+                        self.editor
+                            .page_index(page.doc)
+                            .is_some_and(|i| self.editor.documents[i].is_dirty())
+                            || composing == Some(page.doc)
+                            || self.page_request_pending(page.doc)
+                    })
+            })
+        } else {
+            false
+        };
+        let keep = other || local;
         if keep {
             self.notify(NoticeKind::Error, t!("plugin-page-finish-editing"));
         }
@@ -112,13 +146,15 @@ impl App {
                     || plugins.code.saving.iter().any(|p| p.tab == page.doc)
             }) {
                 self.editor.documents[index].history.mark_unsaved();
-                page.editing = Editing::Detached;
-                if page.checkpoint.is_none() {
-                    page.checkpoint = plugins
+                page.editing = Editing::Detached(
+                    plugins
                         .code
                         .views
                         .as_ref()
-                        .and_then(|v| v.recovery(page.doc));
+                        .and_then(|v| v.recovery(page.doc)),
+                );
+                for input in page.active_inputs() {
+                    input.field.cancel_deferred_edits();
                 }
                 for state in page.view.anims.values_mut() {
                     state.playing = false;
@@ -163,6 +199,74 @@ impl App {
         }
     }
 
+    /// 在更新或移除插件目录前停止进程，并将干净的打开页面置为挂起等待恢复，返回等待回收句柄。
+    pub(crate) fn stop_code_plugin_for_fs(&mut self, plugin: &str) -> Option<winc_lsp::ExitHandle> {
+        let handle = self
+            .plugins
+            .as_ref()
+            .and_then(|p| p.code.running.get(plugin))
+            .and_then(|p| p.peer.as_ref())
+            .map(winc_lsp::Peer::exit_handle);
+        let has_pages = self
+            .plugins
+            .as_ref()
+            .is_some_and(|p| p.pages.any_of(plugin));
+        self.code_remove(plugin, false);
+        if has_pages {
+            if let Some(plugins) = self.plugins.as_mut()
+                && !plugins.code.suspended.iter().any(|id| id == plugin)
+            {
+                plugins.code.suspended.push(plugin.to_owned());
+            }
+            self.suspend_plugin_pages(plugin);
+            self.request_redraw();
+        }
+        handle
+    }
+
+    /// 工具安装或 `PATH` 刷新后清除缺失程序缓存，恢复文档自动激活。
+    pub(in crate::app::plugins) fn clear_missing_code_programs(&mut self) {
+        let had = self
+            .plugins
+            .as_mut()
+            .is_some_and(|p| !std::mem::take(&mut p.code.missing_programs).is_empty());
+        if had {
+            self.code_subscriptions();
+        }
+    }
+
+    /// 统一重置插件 `plugin` 的页面状态、释放预览布局与状态缓存，返回涉及的文档标识。
+    pub(super) fn reset_plugin_pages(
+        &mut self,
+        plugin: &str,
+        mut next: impl FnMut(&mut super::super::pages::PluginPage) -> PageState,
+    ) -> Vec<DocumentId> {
+        let Some(plugins) = self.plugins.as_mut() else {
+            return Vec::new();
+        };
+        let mut old = Vec::new();
+        let mut docs = Vec::new();
+        for page in plugins.pages.of_plugin_mut(plugin) {
+            plugins.timers.take_players(page.doc);
+            docs.push(page.doc);
+            let state = next(page);
+            old.push(std::mem::replace(&mut page.state, state));
+        }
+        for &doc in &docs {
+            self.preview.pages.retire(doc, |bytes, layout| {
+                plugins.pages.storage.release(bytes, layout);
+            });
+        }
+        if !old.is_empty() {
+            plugins.pages.release_states(plugin, old);
+        }
+        docs
+    }
+
+    fn suspend_plugin_pages(&mut self, plugin: &str) {
+        self.reset_plugin_pages(plugin, |_| PageState::Starting);
+    }
+
     /// 移除一次运行的全部状态，意外退出时记录插件标识与时刻。
     pub(super) fn code_remove(&mut self, plugin: &str, crashed: bool) {
         self.code_language_stop(Some(plugin));
@@ -174,8 +278,7 @@ impl App {
             return;
         };
         for pending in code.saving.iter_mut().filter(|p| p.plugin == plugin) {
-            pending.until = Instant::now();
-            pending.revoke_stage();
+            pending.cancel(Instant::now());
         }
         code.staged.retain(|_, s| s.plugin != plugin);
         process.stop();
@@ -262,6 +365,12 @@ impl App {
         let Some(plugins) = &mut self.plugins else {
             return;
         };
+        plugins.code.missing_programs.retain(|id| {
+            old.code
+                .get(id)
+                .zip(plugins.active.code.get(id))
+                .is_some_and(|(a, b)| a.launch == b.launch)
+        });
         let loading = plugins.project.as_ref().is_some_and(|p| !p.loaded);
         let mut removed = Vec::new();
         let now = Instant::now();
@@ -292,20 +401,15 @@ impl App {
         }
         for id in removed {
             self.code_remove(&id, false);
-            if loading && let Some(plugins) = self.plugins.as_mut() {
-                let mut old = Vec::new();
-                for page in plugins.pages.of_plugin_mut(&id) {
-                    self.preview.pages.forget(page.doc);
-                    old.push(std::mem::replace(&mut page.state, PageState::Starting));
-                }
-                plugins.pages.release_states(&id, old);
+            if loading {
+                self.suspend_plugin_pages(&id);
             }
         }
         self.code_subscriptions();
     }
 
     /// 即使设置生效后没有可用插件，也要结束页面的等待状态。
-    pub(in crate::app) fn code_settled(&mut self) {
+    pub(crate) fn code_settled(&mut self) {
         let Some(plugins) = &mut self.plugins else {
             return;
         };
@@ -316,16 +420,78 @@ impl App {
             .code
             .crashes
             .retain(|(id, _)| plugins.active.code.contains_key(id));
-        let suspended = std::mem::take(&mut plugins.code.suspended);
-        if !suspended.is_empty() {
+        let (ready, still_locked): (Vec<_>, Vec<_>) = std::mem::take(&mut plugins.code.suspended)
+            .into_iter()
+            .partition(|id| !self.link.shared.is_plugin_fs_locked(id));
+        plugins.code.suspended = still_locked;
+        if !ready.is_empty() {
             self.sidebar_pages_changed();
         }
-        for id in suspended {
+        for id in ready {
             if self.plugins.as_ref().is_some_and(|p| p.pages.any_of(&id))
                 && let Err(reason) = self.code_activate(&id, false)
             {
                 self.code_fail_pages(&id, &reason);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stop_code_plugin_for_fs_suspends_open_pages_and_waits_for_unlock() {
+        let mut app = App::for_test(winc_editor::Editor::default(), Config::default());
+        app.plugins = Some(Box::default());
+        app.plugins.as_mut().unwrap().catalog =
+            Some(Arc::new(PluginCatalog::load(PathBuf::new(), &[], || true)));
+        let doc = app.editor.allocate_id();
+        app.plugins
+            .as_mut()
+            .unwrap()
+            .pages
+            .register_tab(doc, "acme.fs", "main", None);
+        if let Some(page) = app.plugins.as_mut().unwrap().pages.get_mut(doc) {
+            page.state = PageState::Ready(Arc::new(PageTree::new(Vec::new())));
+        }
+        app.link.shared.lock_plugin_fs("acme.fs");
+        let _ = app.stop_code_plugin_for_fs("acme.fs");
+
+        let plugins = app.plugins.as_ref().unwrap();
+        assert!(plugins.code.suspended.iter().any(|id| id == "acme.fs"));
+        assert!(matches!(
+            plugins.pages.get(doc).unwrap().state,
+            PageState::Starting
+        ));
+        assert!(app.code_activate("acme.fs", false).is_err());
+
+        app.code_settled();
+        assert!(
+            app.plugins
+                .as_ref()
+                .unwrap()
+                .code
+                .suspended
+                .iter()
+                .any(|id| id == "acme.fs")
+        );
+
+        app.link.shared.unlock_plugin_fs("acme.fs");
+        app.code_settled();
+        assert!(
+            !app.plugins
+                .as_ref()
+                .unwrap()
+                .code
+                .suspended
+                .iter()
+                .any(|id| id == "acme.fs")
+        );
+        assert!(matches!(
+            app.plugins.as_ref().unwrap().pages.get(doc).unwrap().state,
+            PageState::Failed(_)
+        ));
     }
 }

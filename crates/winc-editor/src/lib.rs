@@ -38,8 +38,9 @@ pub use document::progress::ReadProgress;
 pub use document::swatches::{ColorFormat, SWATCH_CELLS, format_color};
 pub use document::{
     ByteEdit, COPY_LIMIT, DiskChange, Document, DocumentId, EDIT_LIMIT, LARGE_FILE,
-    LanguageDefaults, OpenError, PictureState, PreviewKind, PreviewMode, Reading, TableState,
-    TableView, Unsupported, line_highlight_tokens, looks_binary, opens_as_large, size_text,
+    LanguageDefaults, OpenError, PictureState, PreviewKind, PreviewMode, Reading, SaveFormat,
+    TableState, TableView, Unsupported, line_highlight_tokens, looks_binary, opens_as_large,
+    size_text,
 };
 pub use document::{editorconfig, encoding};
 pub use editing::command::Command;
@@ -74,10 +75,10 @@ pub use workspace::watch::{Changes, Watcher};
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 
-/// 编辑器状态：打开的文档（每个对应一个标签）和工作区。
+/// 编辑器状态：打开的文档和工作区。
 pub struct Editor {
     /// 已打开的文档：前一段是前台窗格的标签，按标签栏中的顺序排列（见 [`Self::tabs`]）；其后是
-    /// 只在其他窗格里打开的文档。
+    /// 只在其他窗格里打开的文档和仅供差异视图编辑的文档。
     pub documents: Vec<Document>,
     /// 活动标签在 `documents` 中的下标（从 0 起），在前台窗格的标签之内。
     pub active: Option<usize>,
@@ -257,6 +258,12 @@ impl Editor {
     /// [`Self::open_tab`]。`path` 与文档路径的写法不同时记入 [`Document::opened_path`]；
     /// 以文档路径本身打开已有标签时保留原有记录，见 [`Self::choose_spelling`]。
     pub fn open_pending(&mut self, path: &Path) -> usize {
+        let index = self.open_document_pending(path);
+        self.bring(index)
+    }
+
+    /// 返回已打开的文件文档，或创建尚未读取的文档，保留各窗格的标签。
+    pub fn open_document_pending(&mut self, path: &Path) -> usize {
         let canonical = self.document_path(path);
         let opened_path = (path != canonical).then(|| path.to_path_buf());
         self.pending_at(canonical, opened_path)
@@ -279,12 +286,19 @@ impl Editor {
             if opened_path.is_some() {
                 self.documents[index].opened_path = opened_path;
             }
-            return self.bring(index);
+            return index;
         }
         let id = self.allocate_id();
         let mut doc = Document::pending(id, canonical);
         doc.opened_path = opened_path;
-        self.insert_tab(doc)
+        self.configure_document(&mut doc);
+        self.documents.push(doc);
+        self.documents.len() - 1
+    }
+
+    /// 文档是否在任一窗格中有标签。
+    pub fn has_tab(&self, id: DocumentId) -> bool {
+        self.tabs().iter().any(|doc| doc.id == id) || self.panes.elsewhere(id)
     }
 
     /// 把 `path` 记为对应的已打开文档在文件树中的写法（[`Document::opened_path`]），用于用户在
@@ -429,15 +443,6 @@ impl Editor {
         self.open_output(self.output_named(title), title, text)
     }
 
-    /// 更新标题为 `title` 的输出标签，不切换标签：`more` 有值时接在末尾（光标和滚动位置不动），
-    /// 否则把内容换成 `text`。没有这个标签时不做事，返回是否有这个标签。
-    ///
-    /// 用于输出在标签开着的时候有了新内容：标签已经关闭时不再打开。
-    pub fn refresh_output(&mut self, title: &str, more: Option<&str>, text: &str) -> bool {
-        self.output_named(title)
-            .is_some_and(|id| self.refresh_output_at(id, title, more, text))
-    }
-
     fn output_named(&self, title: &str) -> Option<DocumentId> {
         self.documents
             .iter()
@@ -546,6 +551,7 @@ impl Editor {
         if slot.path.is_none() || slot.is_dirty() || slot.reading.is_some() {
             return false;
         }
+        stash_annotations(&mut self.bookmarks, &mut self.folds, slot);
         let fresh = Document::reading(slot.id, title, Reading::Page);
         replace_document(slot, fresh, self.file_associations.as_deref());
         // 页面从版本零开始接收编辑，与原文本的修订序号无关。
@@ -582,7 +588,8 @@ impl Editor {
         true
     }
 
-    /// 在标签 `slot` 中显示并排差异（替换原有内容）并切换到该标签，返回标签序号（从 0 起）。
+    /// 在标签 `slot` 中显示并排差异（替换原有内容）并切换到该标签，返回标签序号（从 0 起）；`slot`
+    /// 只在其他窗格时也成为前台窗格的标签。
     ///
     /// `slot` 不可用时按标题查找或新建。查找标签时跳过 `except`。
     pub fn show_diff_in(
@@ -606,6 +613,7 @@ impl Editor {
         let doc = &mut self.documents[index];
         let fresh = Document::diff(doc.id, title, view);
         replace_document(doc, fresh, self.file_associations.as_deref());
+        let index = self.bring(index);
         self.active = Some(index);
         index
     }
@@ -696,7 +704,7 @@ impl Editor {
         (index, true)
     }
 
-    /// 把已有的文档 `document`（例如从编辑区以外移回来的日志）作为前台窗格的最后一个标签并设为
+    /// 把已有的文档 `document`（例如从编辑区以外移回来的日志）放在前台窗格中同类标签的末尾并设为
     /// 当前标签，返回它的标签序号（从 0 起）。
     pub fn insert_document(&mut self, document: Document) -> usize {
         let index = self.insert_tab(document);
@@ -716,8 +724,13 @@ impl Editor {
         self.insert_document(document)
     }
 
-    /// 把新文档作为前台窗格的最后一个标签，沿用窗口的只读状态，返回它的标签序号（从 0 起）。
+    /// 把新文档放在固定或普通标签的末尾，沿用窗口的只读状态，返回它的标签序号（从 0 起）。
     fn insert_tab(&mut self, mut document: Document) -> usize {
+        self.configure_document(&mut document);
+        self.insert_visible_tab(document, None)
+    }
+
+    fn configure_document(&self, document: &mut Document) {
         if let Some(types) = &self.file_associations {
             document.update_language(Some(types));
         }
@@ -728,15 +741,25 @@ impl Editor {
         document.set_language_defaults(self.language_defaults.clone());
         document.set_indent_defaults(self.indent_defaults.0, self.indent_defaults.1);
         document.claim_view(self.panes.focused);
-        let index = self.panes.shown;
+    }
+
+    /// 新建、跨窗格或跨窗口移入的文档按固定状态进入各自的分组，保留原活动标签。
+    fn insert_visible_tab(&mut self, document: Document, from: Option<usize>) -> usize {
+        let index = if document.is_pinned() {
+            self.pinned_tabs()
+        } else {
+            self.panes.shown
+        };
         self.plugin_indices_changed(index);
-        if !self.page_slots.is_empty() {
+        if let Some(from) = from {
+            self.page_moved(from, index);
+        } else {
             for slot in self.page_slots.values_mut() {
                 *slot += usize::from(*slot >= index);
             }
-        }
-        if document.reading == Some(Reading::Page) {
-            self.page_slots.insert(document.id, index);
+            if document.reading == Some(Reading::Page) {
+                self.page_slots.insert(document.id, index);
+            }
         }
         self.documents.insert(index, document);
         self.panes.shown += 1;
@@ -752,6 +775,11 @@ impl Editor {
             return false;
         }
         self.file_associations = types.map(Box::new);
+        self.refresh_languages()
+    }
+
+    /// 按用户的扩展名设置和当前窗口的文件类型重新识别语言，返回是否有文档的语言发生变化。
+    pub fn refresh_languages(&mut self) -> bool {
         let mut changed = false;
         for doc in &mut self.documents {
             changed |= doc.update_language(self.file_associations.as_deref());
@@ -854,7 +882,8 @@ impl Editor {
     pub fn detect_language(&self, name: &str) -> &'static winc_syntax::Language {
         self.file_associations
             .as_deref()
-            .map_or_else(|| winc_syntax::detect(name), |types| types.detect(name, ""))
+            .unwrap_or(winc_syntax::FileAssociations::empty())
+            .detect(name, "")
     }
 
     /// 将当前文档改用指定的语言，并采用该窗口注册的词法规则。
@@ -869,7 +898,13 @@ impl Editor {
         let Some(doc) = self.active.and_then(|index| self.documents.get_mut(index)) else {
             return false;
         };
-        let Some(name) = doc.path.as_deref().and_then(file_name).map(Cow::into_owned) else {
+        let Some(name) = doc
+            .path
+            .as_deref()
+            .and_then(file_name)
+            .map(Cow::into_owned)
+            .or_else(|| doc.untitled_name.clone())
+        else {
             return false;
         };
         doc.reset_detected_language(&name, self.file_associations.as_deref())
@@ -999,17 +1034,7 @@ impl Editor {
             }
         }
         document.plugin_closed();
-        if let Some(path) = &document.path
-            && !document.bookmarks().is_empty()
-        {
-            self.bookmarks
-                .insert(path.clone(), document.bookmarks().clone());
-        }
-        if let Some(path) = &document.path
-            && !document.is_pending()
-        {
-            keep_folds(&mut self.folds, path, document.folded());
-        }
+        stash_annotations(&mut self.bookmarks, &mut self.folds, &document);
         document
     }
 
@@ -1025,58 +1050,6 @@ impl Editor {
                 .or(Some(index.min(shown - 1))),
             other => other,
         };
-    }
-
-    /// 前台窗格里固定的标签数；它们排在最左边。
-    pub fn pinned_tabs(&self) -> usize {
-        self.tabs().iter().filter(|doc| doc.is_pinned()).count()
-    }
-
-    /// 固定或取消固定前台窗格的第 `index` 个标签：固定的移到固定标签的末尾，取消固定的移到
-    /// 固定标签之后。
-    pub fn pin_tab(&mut self, index: usize, pinned: bool) {
-        let Some(doc) = self.documents[..self.panes.shown].get_mut(index) else {
-            return;
-        };
-        if doc.is_pinned() == pinned {
-            return;
-        }
-        doc.set_pinned(pinned);
-        // 移动到固定标签的末尾（取消固定时是最后一个固定标签之后）。
-        let to = self.pinned_tabs() - usize::from(pinned);
-        self.move_document(index, to);
-    }
-
-    /// 把第 `from` 个标签移动到第 `to` 个的位置，活动标签仍然指向同一个文档。
-    ///
-    /// 固定的标签只能在固定的标签之间移动，其余的标签排在它们之后；`to` 越过界线时停在界线上。
-    /// `from` 或 `to` 越界，或二者相等时不做任何改动。
-    pub fn move_document(&mut self, from: usize, to: usize) {
-        let shown = self.panes.shown;
-        if from >= shown || to >= shown {
-            return;
-        }
-        let pins = self.pinned_tabs();
-        let to = if self.documents[from].is_pinned() {
-            to.min(pins.saturating_sub(1))
-        } else {
-            to.max(pins)
-        };
-        if from == to {
-            return;
-        }
-
-        let document = self.documents.remove(from);
-        self.documents.insert(to, document);
-        self.page_moved(from, to);
-        self.plugin_indices_changed(from.min(to));
-
-        self.active = self.active.map(|active| match active {
-            a if a == from => to,
-            a if from < a && a <= to => a - 1,
-            a if to <= a && a < from => a + 1,
-            a => a,
-        });
     }
 
     /// 同步磁盘上 `from` 到 `to` 的改名（文件或目录）。
@@ -1238,6 +1211,19 @@ fn keep_folds(folds: &mut FoldMap, path: &Path, folded: Vec<(usize, usize)>) {
         folds.remove(path);
     } else {
         folds.insert(path.to_path_buf(), folded);
+    }
+}
+
+/// 文档关闭或原地转为页面前，把已移入文档的书签、断点和折叠块存回编辑器的未打开表。
+fn stash_annotations(bookmarks: &mut BookmarkMap, folds: &mut FoldMap, document: &Document) {
+    let Some(path) = &document.path else {
+        return;
+    };
+    if !document.bookmarks().is_empty() {
+        bookmarks.insert(path.clone(), document.bookmarks().clone());
+    }
+    if document.unsupported.is_none() && !document.is_pending() {
+        keep_folds(folds, path, document.folded());
     }
 }
 

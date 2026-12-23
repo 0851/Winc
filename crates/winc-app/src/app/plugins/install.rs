@@ -1,6 +1,9 @@
 //! 安装与移除本机插件。安装目录只在完整复制并校验后替换。
 
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, OnceLock, PoisonError};
+use std::time::Duration;
 
 use winc_config::plugin::Binary;
 use winc_config::{PluginSource, files::canonicalize, plugin::relative_path};
@@ -9,7 +12,45 @@ use winc_preview::zip::Archive;
 use super::binaries::{self, BIN_DIR, DIGEST_FILE};
 use super::sources::{self, Candidate, PluginFound};
 use super::*;
-use crate::layout::PluginDoc;
+use winc_layout::PluginDoc;
+
+static INSTALL_EPOCHS: OnceLock<Mutex<HashMap<PathBuf, u64>>> = OnceLock::new();
+
+fn bump_install_epoch(folder: &Path) {
+    let map = INSTALL_EPOCHS.get_or_init(Default::default);
+    let mut map = map.lock().unwrap_or_else(PoisonError::into_inner);
+    *map.entry(folder.to_path_buf()).or_insert(0) += 1;
+}
+
+pub(super) fn install_epoch(folder: &Path) -> u64 {
+    let Some(map) = INSTALL_EPOCHS.get() else {
+        return 0;
+    };
+    map.lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .get(folder)
+        .copied()
+        .unwrap_or(0)
+}
+
+fn rename_with_retry(from: &Path, to: &Path) -> io::Result<()> {
+    let mut attempt = 0;
+    loop {
+        match fs::rename(from, to) {
+            Ok(()) => return Ok(()),
+            Err(err)
+                if cfg!(windows)
+                    && attempt < 6
+                    && (err.kind() == io::ErrorKind::PermissionDenied
+                        || matches!(err.raw_os_error(), Some(5 | 32))) =>
+            {
+                attempt += 1;
+                std::thread::sleep(Duration::from_millis((50 * attempt).min(250)));
+            }
+            Err(err) => return Err(err),
+        }
+    }
+}
 
 /// 插件目录中临时目录名称的前缀：克隆的仓库和安装时的中间内容。
 pub(crate) const TEMP_PREFIX: &str = "~winc-plugin-";
@@ -69,13 +110,16 @@ pub struct InstallPlugin {
     pub(super) id: String,
     pub(super) name: String,
     pub(super) version: String,
+    pub(super) permissions: Vec<Permission>,
     pub(super) old: Option<(PathBuf, Option<String>)>,
-    git_source: Option<PluginSource>,
+    pub(super) git_source: Option<PluginSource>,
     /// 插件位于仓库子目录时该目录在克隆的提交中的树对象号。
     git_tree: Option<String>,
     temp: Option<Arc<TempDirGuard>>,
     /// 所选版本顶层 `CHANGELOG.md` 的文字，检查来源时读入内存：临时目录可能先于确认被删除。
     changelog: Option<Arc<str>>,
+    /// 由「更新」或「全部更新」发起：同源替换时直接安装，不再逐个弹出替换确认。
+    pub(super) updating: bool,
     /// 更新时新版本的版本号和目录内容都与已安装的相同：不替换目录，只记下新的来源。
     pub(super) unchanged: bool,
     /// 清单为本机声明的预编译程序，安装时下载并解压到 [`BIN_DIR`]。没有声明时为 `None`。
@@ -106,11 +150,14 @@ impl InstallPlugin {
 /// 插件目录操作的结果。
 #[derive(Debug)]
 pub enum PluginOperation {
-    /// 安装成功，附带插件标识、可选的 Git 来源与插件目录的树对象号。
+    /// 安装成功，附带插件目录、标识、版本、权限声明、可选的 Git 来源与树对象号。
     Installed {
         /// 本地目录或压缩包是否以不同的内容替换了已安装的插件：没有可核对的来源，须重新开启。
         replaced_locally: bool,
+        folder: PathBuf,
         id: String,
+        version: String,
+        permissions: Vec<Permission>,
         source: Option<PluginSource>,
         tree: Option<String>,
     },
@@ -294,13 +341,19 @@ fn settle_interrupted(root: &Path, stage: &Path) -> bool {
 
 /// 读出压缩包中目录前缀 `prefix` 下的清单，并按界面语言解析。
 fn inspect_zip(zip: &Archive<'_>, prefix: &str) -> Result<Plugin, String> {
-    let manifest = zip
-        .read_exact(&format!("{prefix}plugin.json"))
-        .ok_or_else(invalid)?
-        .map_err(|_| invalid())?;
-    if manifest.len() > super::MAX_MANIFEST_BYTES {
+    let manifest_name = format!("{prefix}plugin.json");
+    let index = zip
+        .names()
+        .position(|name| name == manifest_name)
+        .ok_or_else(invalid)?;
+    let size = zip.regular_size(index).ok_or_else(invalid)?;
+    if size > super::MAX_MANIFEST_BYTES {
         return Err(t!("settings-plugin-manifest-too-large").to_owned());
     }
+    let manifest = zip
+        .read_at(index)
+        .ok_or_else(invalid)?
+        .map_err(|_| invalid())?;
     let manifest = std::str::from_utf8(&manifest).map_err(|_| invalid())?;
     let mut plugin = Plugin::parse(manifest, winc_version::VERSION)?;
     let locales = locales::load_locales_from_zip(zip, prefix);
@@ -386,10 +439,12 @@ fn prepare_plugin_at(
         id: plugin.id,
         name: plugin.name,
         version: plugin.version,
+        permissions: plugin.permissions,
         git_source: None,
         git_tree: None,
         temp: None,
         changelog,
+        updating: false,
         unchanged: false,
         binary,
     })
@@ -421,7 +476,7 @@ fn folder_label(source: &Path, folder: &str) -> String {
 fn prepare_source(source: PathBuf, root: PathBuf, archive: bool) -> Result<PluginFound, String> {
     let source = canonicalize(&source).map_err(path_problem(&source))?;
     let items = if archive {
-        let bytes = fs::read(&source).map_err(path_problem(&source))?;
+        let bytes = read_bounded_zip(&source)?;
         let zip = Archive::open(&bytes).map_err(|_| invalid())?;
         sources::zip_plugins(&zip)?
             .into_iter()
@@ -449,8 +504,8 @@ fn prepare_source(source: PathBuf, root: PathBuf, archive: bool) -> Result<Plugi
     sources::found(source.display().to_string(), items)
 }
 
-/// 准备克隆的仓库中位于 `source` 的插件，`path` 是它在仓库中的子目录名，`trees` 是克隆的
-/// 提交中根目录下各子目录的名称与树对象号。
+/// 准备克隆的仓库中位于 `source` 的插件，`path` 是它相对仓库的路径，`trees` 是克隆的
+/// 提交中各插件目录的路径与树对象号。
 pub(super) fn prepare_from_git(
     source: PathBuf,
     root: &Path,
@@ -465,6 +520,7 @@ pub(super) fn prepare_from_git(
         .find(|(name, _)| path.as_ref() == Some(name))
         .map(|(_, tree)| tree.clone());
     prepared.git_source = Some(PluginSource {
+        registry: None,
         url: url.to_owned(),
         commit: commit.to_owned(),
         path,
@@ -560,17 +616,32 @@ fn same_content(from: &Path, installed: &Path, downloaded: bool) -> bool {
     true
 }
 
+/// 读取本地插件压缩包，先核对为普通文件且不超过大小上限。
+fn read_bounded_zip(source: &Path) -> Result<Vec<u8>, String> {
+    const MAX_ZIP_BYTES: u64 = 260 * 1024 * 1024;
+    let meta = fs::symlink_metadata(source).map_err(path_problem(source))?;
+    if !meta.is_file() || meta.len > MAX_ZIP_BYTES {
+        return Err(invalid());
+    }
+    fs::read(source).map_err(path_problem(source))
+}
+
 /// 把压缩包中目录前缀 `prefix` 之下的条目解压到 `into`，其他插件、来源中的其他文件和
 /// [`sources::zip_metadata`] 不解压。
 fn unpack(source: &Path, into: &Path, prefix: &str) -> Result<(), String> {
-    let bytes = fs::read(source).map_err(path_problem(source))?;
+    let bytes = read_bounded_zip(source)?;
     unpack_bytes(&bytes, into, prefix)
 }
 
 /// 同 [`unpack`]，压缩包的内容 `bytes` 已在内存中。
 fn unpack_bytes(bytes: &[u8], into: &Path, prefix: &str) -> Result<(), String> {
+    const MAX_ENTRIES: usize = 10_000;
+    const MAX_FILE_BYTES: usize = 256 * 1024 * 1024;
+    const MAX_TOTAL_BYTES: usize = 512 * 1024 * 1024;
+
     let zip = Archive::open(bytes).map_err(|_| invalid())?;
     let mut seen = std::collections::BTreeSet::new();
+    let mut total = 0usize;
     for (index, name) in zip.names().enumerate() {
         let Some(name) = name.strip_prefix(prefix).filter(|name| !name.is_empty()) else {
             continue;
@@ -582,11 +653,21 @@ fn unpack_bytes(bytes: &[u8], into: &Path, prefix: &str) -> Result<(), String> {
         let name = name.strip_suffix('/').unwrap_or(name);
         let path = relative_path(name)
             .ok_or_else(|| t!("settings-plugin-entry-name", path = shown_name(name)))?;
-        if !seen.insert(name.to_lowercase()) {
+        if seen.len() >= MAX_ENTRIES || !seen.insert(name.to_lowercase()) {
             return Err(invalid());
         }
         let dest = into.join(path);
         if file {
+            let Some(size) = zip.regular_size(index) else {
+                return Err(t!("settings-plugin-entry-link", path = shown_name(name)));
+            };
+            if size > MAX_FILE_BYTES
+                || total
+                    .checked_add(size)
+                    .is_none_or(|sum| sum > MAX_TOTAL_BYTES)
+            {
+                return Err(invalid());
+            }
             if let Some(parent) = dest.parent() {
                 fs::create_dir_all(parent).map_err(io_problem)?;
             }
@@ -594,6 +675,10 @@ fn unpack_bytes(bytes: &[u8], into: &Path, prefix: &str) -> Result<(), String> {
                 .read_at(index)
                 .ok_or_else(invalid)?
                 .map_err(|_| invalid())?;
+            if bytes.len() != size {
+                return Err(invalid());
+            }
+            total += size;
             fs::create_new(&dest, &bytes).map_err(io_problem)?;
             if zip.is_executable(index) {
                 make_executable(&dest).map_err(io_problem)?;
@@ -607,7 +692,7 @@ fn unpack_bytes(bytes: &[u8], into: &Path, prefix: &str) -> Result<(), String> {
 
 /// 给可以读取文件 `path` 的各类用户加上执行权限。Windows 上没有可执行位。
 #[allow(clippy::disallowed_methods, reason = "只修改本机插件目录")]
-fn make_executable(path: &Path) -> std::io::Result<()> {
+pub(super) fn make_executable(path: &Path) -> std::io::Result<()> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -718,17 +803,20 @@ fn install(prepared: InstallPlugin) -> Result<PluginOperation, String> {
         if let (Some(binary), Some(bytes)) = (&binary, &downloaded) {
             place_binary(&data, binary, bytes)?;
         }
-        let replaced_locally =
-            old.is_some() && git_source.is_none() && !same_content(&data, &dest, binary.is_some());
+        let unchanged = same_content(&data, &dest, binary.is_some())
+            && binary.as_ref().is_none_or(|binary| {
+                binaries::installed_digest(&dest).as_deref() == Some(binary.sha256.as_str())
+            });
+        let replaced_locally = old.is_some() && git_source.is_none() && !unchanged;
         if old.is_some() {
             let name = dest.file_name().and_then(std::ffi::OsStr::to_str);
             let marker = name.unwrap_or_default().as_bytes();
             fs::write(stage.join(KEEP_MARKER), marker).map_err(io_problem)?;
-            fs::rename(&dest, &backup).map_err(io_problem)?;
+            rename_with_retry(&dest, &backup).map_err(io_problem)?;
         }
-        if let Err(error) = fs::rename(&data, &dest) {
+        if let Err(error) = rename_with_retry(&data, &dest) {
             if old.is_some()
-                && let Err(restore) = fs::rename(&backup, &dest)
+                && let Err(restore) = rename_with_retry(&backup, &dest)
             {
                 retain_backup = true;
                 return Err(t!(
@@ -739,9 +827,13 @@ fn install(prepared: InstallPlugin) -> Result<PluginOperation, String> {
             }
             return Err(io_problem(error));
         }
+        bump_install_epoch(&dest);
         Ok(PluginOperation::Installed {
             replaced_locally,
+            folder: dest,
             id,
+            version: plugin.version,
+            permissions: plugin.permissions,
             source: git_source,
             tree: git_tree,
         })
@@ -808,12 +900,34 @@ impl App {
         }
     }
 
+    fn same_plugin_origin(&self, id: &str, next: &PluginSource) -> bool {
+        self.state
+            .plugin_source(id)
+            .is_some_and(|prior| prior.same_origin(next))
+    }
+
     pub(in crate::app) fn plugin_prepared(&mut self, result: Result<InstallPlugin, String>) {
         if !self.plugins_enabled() {
             return;
         }
         match result {
             Ok(plugin) if plugin.unchanged => self.keep_unchanged_plugin(plugin),
+            Ok(plugin)
+                if plugin.old.is_some()
+                    && plugin.updating
+                    && plugin
+                        .git_source
+                        .as_ref()
+                        .is_some_and(|next| self.same_plugin_origin(&plugin.id, next))
+                    && plugin.binary.as_ref().is_none_or(|binary| {
+                        plugin.old.as_ref().is_some_and(|(old_dir, _)| {
+                            binaries::installed_digest(old_dir).as_deref()
+                                == Some(binary.sha256.as_str())
+                        })
+                    }) =>
+            {
+                self.install_plugin(plugin);
+            }
             Ok(plugin) if plugin.old.is_some() => {
                 let old = plugin
                     .old
@@ -826,6 +940,26 @@ impl App {
                     old = old,
                     new = plugin.version.as_str()
                 );
+                if let Some(next) = plugin.git_source.as_ref().filter(|s| s.registry.is_some())
+                    && !self.same_plugin_origin(&plugin.id, next)
+                {
+                    let prior = self.state.plugin_source(&plugin.id);
+                    detail.push('\n');
+                    let old = match prior {
+                        None => t!("settings-plugin-source-local"),
+                        Some(source)
+                            if source.registry.is_none() && source.same_repository(&next.url) =>
+                        {
+                            t!("settings-plugin-source-manual")
+                        }
+                        Some(source) => source.url.as_str(),
+                    };
+                    detail.push_str(&t!(
+                        "settings-plugin-transfer",
+                        old = old,
+                        new = next.url.as_str()
+                    ));
+                }
                 if plugin.git_source.is_none() {
                     detail.push('\n');
                     detail.push_str(t!("settings-plugin-replace-reapprove"));
@@ -868,6 +1002,25 @@ impl App {
                     self.next_plugin_update();
                 }
             }
+            Ok(plugin) if plugin.binary.is_some() => {
+                let message = plugin.name.clone();
+                let detail = plugin.download_line().unwrap_or_default();
+                let sequenced = self.plugin_update_confirming(&plugin.id);
+                let buttons = vec![
+                    AlertButton::new(t!("settings-plugin-install")),
+                    AlertButton::cancel(t!("common-cancel")),
+                ];
+                let shown = self.show_alert(&message, &detail, buttons, None, move |index, _| {
+                    if index == 0 {
+                        Some(UserEvent::PluginReplace(Box::new(plugin.clone())))
+                    } else {
+                        sequenced.then_some(UserEvent::PluginUpdateNext)
+                    }
+                });
+                if sequenced && !shown {
+                    self.next_plugin_update();
+                }
+            }
             Ok(plugin) => self.install_plugin(plugin),
             Err(error) => self.plugin_operation(Err(error)),
         }
@@ -879,9 +1032,17 @@ impl App {
             self.notify(NoticeKind::Info, t!("settings-plugin-git-up-to-date"));
         }
         self.plugin_update_installing(&plugin.id);
+        let folder = plugin
+            .old
+            .as_ref()
+            .map(|(path, _)| path.clone())
+            .unwrap_or_else(|| plugin.root.join(&plugin.id));
         self.plugin_operation(Ok(PluginOperation::Installed {
             replaced_locally: false,
+            folder,
             id: plugin.id,
+            version: plugin.version,
+            permissions: plugin.permissions,
             source: plugin.git_source,
             tree: plugin.git_tree,
         }));
@@ -889,16 +1050,38 @@ impl App {
 
     pub(in crate::app) fn install_plugin(&mut self, prepared: InstallPlugin) {
         self.plugin_update_installing(&prepared.id);
-        self.run_plugin_operation(move || install(prepared));
+        if prepared.old.is_some() && self.keep_editing_pages_anywhere(Some(&prepared.id)) {
+            self.plugin_update_installed(Some(&prepared.id));
+            return;
+        }
+        // 下载或等待替换确认期间，所选提交可能已被撤销或下架。
+        if let Some(source) = prepared
+            .git_source
+            .as_ref()
+            .filter(|s| s.registry.is_some())
+            && let Some(index) = self.latest_registry()
+            && !index
+                .entry(&prepared.id)
+                .is_some_and(|entry| entry.confirms(&prepared.version, source))
+        {
+            self.plugin_operation(Err(t!("settings-plugin-registry-changed").to_owned()));
+            return;
+        }
+        let stop_id = prepared.old.as_ref().map(|_| prepared.id.clone());
+        self.run_plugin_fs_operation(stop_id, move || install(prepared));
     }
 
     pub(in crate::app) fn ask_remove_plugin(&mut self, path: &Path) {
-        let Some(plugin) = self
-            .plugins
-            .as_ref()
-            .and_then(|plugins| plugins.catalog.as_ref())
-            .and_then(|catalog| catalog.plugins.iter().find(|plugin| plugin.folder == path))
-        else {
+        let Some(plugin) = self.plugin_in(path) else {
+            return;
+        };
+        if let Ok(manifest) = &plugin.manifest {
+            let id = manifest.id.clone();
+            if self.keep_editing_pages_anywhere(Some(&id)) {
+                return;
+            }
+        }
+        let Some(plugin) = self.plugin_in(path) else {
             return;
         };
         let message = t!("settings-plugin-remove-confirm", name = plugin.name());
@@ -925,7 +1108,7 @@ impl App {
         else {
             return;
         };
-        let Some(plugin) = catalog.plugins.iter().find(|plugin| plugin.folder == path) else {
+        let Some(plugin) = catalog.plugin_in(&path) else {
             return;
         };
         let id = plugin
@@ -938,7 +1121,14 @@ impl App {
             let name = path.file_name()?.to_str()?;
             winc_config::plugin::valid_id(name).then(|| name.to_owned())
         });
-        if plugin.development {
+        let development = plugin.development;
+        let root = catalog.folder.clone();
+        if let Some(check) = records.clone()
+            && self.keep_editing_pages_anywhere(Some(&check))
+        {
+            return;
+        }
+        if development {
             self.config.plugins_dev.retain(|folder| *folder != path);
             self.plugin_operation(Ok(PluginOperation::Removed {
                 id: records,
@@ -948,8 +1138,8 @@ impl App {
             self.save_config();
             return;
         }
-        let root = catalog.folder.clone();
-        self.run_plugin_operation(move || {
+        let stop_id = records.clone();
+        self.run_plugin_fs_operation(stop_id, move || {
             let _lock = lock_plugins(&root)?;
             if path.parent() != Some(root.as_path())
                 || !fs::symlink_metadata(&path).is_ok_and(|metadata| metadata.is_dir())
@@ -963,7 +1153,7 @@ impl App {
             // 先整个移入临时目录再删除：删除中途失败时，剩下的内容留在临时目录中，下次清理时删除，
             // 不会在插件目录中留下残缺的插件。
             let trash = next_temp_dir(&root)?;
-            if let Err(error) = fs::rename(&path, trash.join(PREVIOUS)) {
+            if let Err(error) = rename_with_retry(&path, &trash.join(PREVIOUS)) {
                 remove_temp_dir(&trash);
                 return Err(path_problem(&path)(error));
             }
@@ -1013,6 +1203,32 @@ impl App {
         })
     }
 
+    fn run_plugin_fs_operation(
+        &mut self,
+        plugin_id: Option<String>,
+        work: impl FnOnce() -> Result<PluginOperation, String> + Send + 'static,
+    ) {
+        if !self.plugins_enabled() {
+            return;
+        }
+        if let Some(plugin) = plugin_id {
+            if self.link.proxy.is_some() {
+                self.link
+                    .shared
+                    .queue_plugin_fs_op(self.link.key, plugin, Box::new(work));
+            } else {
+                if let Some(handle) = self.stop_code_plugin_for_fs(&plugin) {
+                    handle.wait(Duration::from_secs(2));
+                }
+                let result = work();
+                self.plugin_operation(result);
+                self.code_settled();
+            }
+        } else {
+            self.run_plugin_operation(work);
+        }
+    }
+
     pub(super) fn run_plugin_operation(
         &mut self,
         work: impl FnOnce() -> Result<PluginOperation, String> + Send + 'static,
@@ -1030,44 +1246,91 @@ impl App {
         }
     }
 
-    pub(in crate::app) fn plugin_operation(&mut self, result: Result<PluginOperation, String>) {
+    pub(crate) fn plugin_operation(&mut self, result: Result<PluginOperation, String>) {
         match result {
             Ok(PluginOperation::Installed {
+                folder,
                 id,
-                source,
+                version,
+                permissions,
+                mut source,
                 tree,
                 replaced_locally,
             }) => {
+                // 写入目录期间收到的撤销也适用于刚安装的提交。
+                if let Some(source) = &mut source
+                    && let Some(record) = &mut source.registry
+                    && let Some(index) = self.latest_registry()
+                {
+                    record.status = index.installed_status(&id, &source.commit);
+                }
                 self.forget_plugin_update(&id);
                 let installed = id.clone();
                 // 来源改变后须重新批准，机密设置只留给同一来源的插件。开发插件的批准另行记录，
                 // 机密设置在开发插件覆盖时归它所有。
-                let repository =
-                    |source: Option<&PluginSource>| source.map(PluginSource::repository);
-                let moved =
-                    repository(self.state.plugin_source(&id)) != repository(source.as_ref());
+                let moved = match (self.state.plugin_source(&id), source.as_ref()) {
+                    (Some(a), Some(b)) => !a.same_origin(b),
+                    (None, None) => false,
+                    _ => true,
+                };
                 if moved && !self.development_plugin_has(&id) {
                     self.forget_all_plugin_secrets(&id);
                 }
+                let carry_id = id.clone();
+                let carry_version = version.clone();
+                let carry_permissions = permissions.clone();
                 self.update_state(move |state| {
                     if moved || replaced_locally {
-                        state.forget_plugin_approval(&id);
+                        state.forget_plugin_approval(&carry_id);
+                    } else {
+                        // 同源更新沿用原有批准，已开启的插件不因此关闭；新声明的权限记为等待允许。
+                        state.carry_plugin_approval(&carry_id, &carry_version, &carry_permissions);
                     }
                     match source {
                         Some(source) => {
-                            state.set_plugin_source(
-                                &id,
-                                &source.url,
-                                &source.commit,
-                                source.path.as_deref(),
-                            );
+                            state.record_plugin_source(&carry_id, source);
                             if let Some(tree) = &tree {
-                                state.set_plugin_source_tree(&id, tree);
+                                state.set_plugin_source_tree(&carry_id, tree);
                             }
                         }
-                        None => state.forget_plugin_source(&id),
+                        None => state.forget_plugin_source(&carry_id),
                     }
                 });
+                self.link
+                    .shared
+                    .request(crate::winc::Request::PluginGrantsChanged(self.link.key));
+                if !moved
+                    && !replaced_locally
+                    && self.config.plugins_active.get(&id).copied() != Some(false)
+                    && let Some(pending) = self
+                        .state
+                        .plugin_pending(&id, &version, &permissions)
+                        .filter(|pending| !pending.is_empty())
+                        .map(<[Permission]>::to_vec)
+                {
+                    let name = self
+                        .plugin_in(&folder)
+                        .map(|plugin| plugin.name().to_owned())
+                        .unwrap_or_else(|| id.clone());
+                    let approval = PluginApproval {
+                        id: id.clone(),
+                        folder: folder.clone(),
+                        development: false,
+                        version,
+                        permissions,
+                        change: None,
+                    };
+                    if self.approval_at(&folder).as_ref() == Some(&approval) {
+                        self.notify_plugin_permissions(&name, approval, pending);
+                    } else if let Some(plugins) = self.plugins.as_mut()
+                        && !plugins
+                            .deferred_permission_prompts
+                            .iter()
+                            .any(|(f, _)| f == &folder)
+                    {
+                        plugins.deferred_permission_prompts.push((folder, id));
+                    }
+                }
                 self.refresh_community_view();
                 self.request_redraw();
                 self.plugin_update_installed(Some(&installed));
@@ -1088,6 +1351,9 @@ impl App {
                             development,
                         });
                     });
+                    self.link
+                        .shared
+                        .request(crate::winc::Request::PluginGrantsChanged(self.link.key));
                 }
                 if let Some(id) =
                     id.filter(|id| !development && !self.plugin_id_remains(id, &folder))
@@ -1097,7 +1363,11 @@ impl App {
                         state.forget_plugin_approval(&approved);
                         state.forget_all_plugin_inputs(&approved);
                         state.forget_plugin_source(&approved);
+                        state.forget_plugin_defaults(&approved);
                     });
+                    self.link
+                        .shared
+                        .request(crate::winc::Request::PluginGrantsChanged(self.link.key));
                     self.forget_plugin_update(&id);
                     self.config.plugins_active.remove(&id);
                     self.forget_all_plugin_secrets(&id);
@@ -1117,3 +1387,6 @@ impl App {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

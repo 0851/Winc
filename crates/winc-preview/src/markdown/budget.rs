@@ -69,17 +69,6 @@ pub(super) fn build(text: &str, options: Options, limit: usize) -> Option<Builde
     Some(builder)
 }
 
-/// 解析合并软换行的正文，返回块和包含目录文字的字符数。
-/// 超过块数、字节或字符上限时返回空值。
-pub fn parse_bounded(
-    text: &str,
-    limit: usize,
-    bytes: usize,
-    chars: usize,
-) -> Option<(Vec<Block>, usize)> {
-    parse_bounded_at(text, limit, bytes, chars, |_| {})
-}
-
 /// 按配额解析正文，并按顺序记录各顶层块在原文中的起始字节。
 pub fn parse_bounded_at(
     text: &str,

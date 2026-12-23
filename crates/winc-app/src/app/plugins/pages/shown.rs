@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use super::media::{Anim, Repeat};
 use super::tree::{NodeKind, Nodes, PageNode, tabs_key};
-use super::{LinkTarget, PageAction, PageState, PluginPage, URL_KEY};
+use super::{LinkTarget, PageAction, PageEvent, PageState, PluginPage, URL_KEY};
 use crate::system::openable_url;
 
 /// 一个页面计入焦点顺序的文字段链接最多的个数。
@@ -210,7 +210,7 @@ pub(crate) struct PageView {
     /// 最近一次手动滚动页面或容器的时刻。
     pub(in crate::app) scrolled: Option<Instant>,
     /// 最近一次拖动的滚动条实例。
-    pub(in crate::app) dragged: Option<crate::layout::Scrollbar>,
+    pub(in crate::app) dragged: Option<winc_layout::Scrollbar>,
     /// 内容更新前从内向外记录的可见节点。
     pub anchors: Vec<ScrollAnchor>,
     /// 等待新布局完成后定位的节点。
@@ -277,11 +277,7 @@ impl PageView {
             .clamp(0.0, max)
     }
 
-    /// 到达末尾时恢复跟随，偏移变化后使旧命中范围失效。
-    pub(crate) fn set_offset(&mut self, id: &Arc<str>, offset: f32, max: f32, end: bool) {
-        if self.offset(id, max, end) != offset {
-            self.geometry += 1;
-        }
+    fn store_offset(&mut self, id: &Arc<str>, offset: f32, max: f32, end: bool) {
         if end && offset == max {
             self.offsets.remove(id);
         } else if let Some(old) = self.offsets.get_mut(id) {
@@ -289,6 +285,19 @@ impl PageView {
         } else if end || offset > 0.0 {
             self.offsets.insert(id.clone(), offset);
         }
+    }
+
+    /// 到达末尾时恢复跟随，偏移变化后使旧命中范围失效。
+    pub(crate) fn set_offset(&mut self, id: &Arc<str>, offset: f32, max: f32, end: bool) {
+        if self.offset(id, max, end) != offset {
+            self.geometry += 1;
+        }
+        self.store_offset(id, offset, max, end);
+    }
+
+    /// 绘制同步视口时保存偏移，不使当前帧已登记的命中范围失效。
+    pub(crate) fn sync_offset(&mut self, id: &Arc<str>, offset: f32, max: f32, end: bool) {
+        self.store_offset(id, offset, max, end);
     }
 
     /// 焦点键为 `key` 的标签组打开的子节点：用户的选择仍有效时按选择，否则按插件给出的取值
@@ -533,6 +542,39 @@ impl PluginPage {
         ))
     }
 
+    /// 等待附件期间节点可能被替换、隐藏或禁用。富文本链接和图片热点没有独立的节点。
+    pub(in crate::app::plugins) fn accepts_action(&self, event: &PageEvent) -> bool {
+        let PageState::Ready(tree) = &self.state else {
+            return false;
+        };
+        match event {
+            PageEvent::Activate(id) => tree
+                .visible(id, &self.view)
+                .is_some_and(|n| n.kind.activatable()),
+            PageEvent::Click(id) if tree.contains(id) => {
+                matches!(self.action_of(id), Some(PageAction::Click(_)))
+                    || tree
+                        .visible(id, &self.view)
+                        .is_some_and(|n| n.kind.clickable())
+            }
+            PageEvent::Click(id) => any_node(
+                &tree.roots,
+                &mut Vec::new(),
+                Some(&self.view),
+                &mut |node, _| {
+                    match &node.kind {
+                    NodeKind::Media(media) => media.hotspots.iter().any(|spot| spot.id.as_deref() == Some(id)),
+                    NodeKind::Rich(rich) => node.linked.iter().any(|&i| {
+                        matches!(&rich.spans[i].style.link, Some(LinkTarget::Click(key)) if &**key == id)
+                    }),
+                    _ => false,
+                }
+                },
+            ),
+            _ => true,
+        }
+    }
+
     /// 指定焦点时只构造与之相符的动作。
     pub(super) fn stops(&self, target: Option<&str>) -> Vec<(Arc<str>, PageAction)> {
         let PageState::Ready(tree) = &self.state else {
@@ -726,40 +768,59 @@ fn each_anim(
     view: Option<&PageView>,
     f: &mut dyn FnMut(&str, &Anim),
 ) {
-    for (at, node) in nodes.iter().enumerate() {
-        path.push(at as u16);
-        visit_anim(node, path, view, f);
-        path.pop();
-    }
+    any_node(nodes, path, view, &mut |node, path| {
+        if let NodeKind::Anim(anim) = &node.kind {
+            f(&tabs_key(node.id.as_ref(), path), anim);
+        }
+        false
+    });
 }
 
-/// 对位置 `path` 上的节点 `node` 及其子节点中的动画调用 `f`，规则同 [`each_anim`]。
-fn visit_anim(
+/// 沿节点路径查找，给出显示状态时只访问标签组中展开的分支。
+fn any_node(
+    nodes: &Nodes,
+    path: &mut Vec<u16>,
+    view: Option<&PageView>,
+    test: &mut dyn FnMut(&PageNode, &[u16]) -> bool,
+) -> bool {
+    nodes.iter().enumerate().any(|(i, node)| {
+        path.push(i as u16);
+        let found = visit_node(node, path, view, test);
+        path.pop();
+        found
+    })
+}
+
+fn visit_node(
     node: &PageNode,
     path: &mut Vec<u16>,
     view: Option<&PageView>,
-    f: &mut dyn FnMut(&str, &Anim),
-) {
-    match (&node.kind, view) {
-        (NodeKind::Anim(anim), _) => f(&tabs_key(node.id.as_ref(), path), anim),
-        (
-            NodeKind::Tabs {
-                accordion,
-                selected,
-                children,
-                ..
-            },
-            Some(view),
-        ) => {
-            let key = tabs_key(node.id.as_ref(), path);
-            if let Some(open) = view.open_child(&key, *accordion, *selected, children.len()) {
-                path.push(open as u16);
-                visit_anim(&children[open], path, Some(view), f);
-                path.pop();
-            }
-        }
-        _ => each_anim(node.children(), path, view, f),
+    test: &mut dyn FnMut(&PageNode, &[u16]) -> bool,
+) -> bool {
+    if test(node, path) {
+        return true;
     }
+    if let (
+        NodeKind::Tabs {
+            accordion,
+            selected,
+            children,
+            ..
+        },
+        Some(view),
+    ) = (&node.kind, view)
+    {
+        let key = tabs_key(node.id.as_ref(), path);
+        return view
+            .open_child(&key, *accordion, *selected, children.len())
+            .is_some_and(|open| {
+                path.push(open as u16);
+                let found = visit_node(&children[open], path, Some(view), test);
+                path.pop();
+                found
+            });
+    }
+    any_node(node.children(), path, view, test)
 }
 
 /// 按文档顺序对 `nodes` 中的每个标签组（含未显示的）调用 `f`，传入焦点键和信息。`path` 为

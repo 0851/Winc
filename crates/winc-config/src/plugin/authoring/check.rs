@@ -3,6 +3,7 @@
 use std::ops::Range;
 
 use crate::plugin::issue::{Reason, Report, Spot, Step};
+use crate::plugin::variables::plugin_files;
 use crate::plugin::{Plugin, locale_reference};
 
 use super::tree::{self, Node};
@@ -13,19 +14,25 @@ pub fn check(text: &str, winc_version: &str) -> Vec<Problem> {
     check_targets(text, winc_version, None)
 }
 
-/// 检查清单文字，返回按位置排序的问题。`builtin` 判断名称是否为内置命令。
+/// 检查清单文字，返回按位置排序的问题。`builtin` 判断名称是否为内置命令，`editor_command` 判断
+/// 内置命令能否用作快捷键的步骤。
 ///
 /// 每个解析问题对应一项，位于问题所指的键或值。路径中途缺少的部分无法定位时，问题位于已找到的
 /// 最深一层的开头。菜单、按钮、快捷键与对话框按钮指向不存在的命令或对话框时另报告一项。
-pub fn check_with(text: &str, winc_version: &str, builtin: &dyn Fn(&str) -> bool) -> Vec<Problem> {
-    check_targets(text, winc_version, Some(builtin))
+pub fn check_with(
+    text: &str,
+    winc_version: &str,
+    builtin: &dyn Fn(&str) -> bool,
+    editor_command: &dyn Fn(&str) -> bool,
+) -> Vec<Problem> {
+    check_targets(text, winc_version, Some((builtin, editor_command)))
 }
 
-/// 与 [`check_with`] 相同。`builtin` 为 `None` 时不知道内置命令，不带点号的命令名都当作内置命令。
+/// 与 [`check_with`] 相同。`commands` 为 `None` 时不知道内置命令，不带点号的命令名都当作内置命令。
 fn check_targets(
     text: &str,
     winc_version: &str,
-    builtin: Option<&dyn Fn(&str) -> bool>,
+    commands: Option<(super::targets::Check<'_>, super::targets::Check<'_>)>,
 ) -> Vec<Problem> {
     let lines = Lines::new(text);
     let found = match Plugin::parse_located(text, winc_version) {
@@ -33,7 +40,7 @@ fn check_targets(
             let invalid = report.invalid_names();
             let mut found = report.found;
             if let Ok((root, _)) = crate::Json::parse_jsonc_detailed(text) {
-                found.extend(super::targets::unknown(&root, &plugin, &invalid, builtin));
+                found.extend(super::targets::unknown(&root, &plugin, &invalid, commands));
             }
             found
         }
@@ -78,27 +85,26 @@ pub fn locale_references(text: &str) -> Vec<(String, Problem)> {
 /// 字段、说明文件不存在的错误。
 ///
 /// 查看的字段为 `themes` 与 `grammarFragments` 的各项、`languages` 的 `grammar`、`snippets` 的
-/// `path`、`fileIcons` 的 `icon` 和 `buttons` 中不以 `winc:` 开头的 `icon`。同一文件被多处引用时
-/// 每一处各报告一次。
+/// `path`、主进程的相对入口、按钮和页面中不以 `winc:` 开头的 `icon`、`fileIcons` 的 `icon`，
+/// 以及各命令和进程权限以 `${plugin:dir}/` 引用的路径。同一文件被多处引用时每一处各报告一次。
 pub fn missing_files(text: &str, missing: &dyn Fn(&str) -> bool) -> Vec<(String, Problem)> {
     let (Ok((root, _)), Some(tree)) = (crate::Json::parse_jsonc_detailed(text), tree::parse(text))
     else {
         return Vec::new();
     };
-    let Some(contributes) = tree.get("contributes") else {
-        return Vec::new();
-    };
     let mut found = Vec::new();
+    let contributes = tree.get("contributes");
     for (field, key) in [
         ("themes", None),
+        ("localizations", Some("path")),
         ("grammarFragments", None),
         ("languages", Some("grammar")),
         ("snippets", Some("path")),
         ("buttons", Some("icon")),
+        ("pages", Some("icon")),
         ("fileIcons", Some("icon")),
     ] {
-        let items = contributes.get(field).and_then(Node::items);
-        for (index, item) in items.into_iter().flatten().enumerate() {
+        for (index, item) in entries(contributes, field) {
             let value = match key {
                 Some(key) => item.get(key),
                 None => Some(item),
@@ -106,7 +112,7 @@ pub fn missing_files(text: &str, missing: &dyn Fn(&str) -> bool) -> Vec<(String,
             let Some(path) = value.and_then(Node::as_str) else {
                 continue;
             };
-            if path.starts_with("winc:") || !missing(path) {
+            if path.starts_with("winc:") {
                 continue;
             }
             let mut steps = vec![
@@ -118,17 +124,143 @@ pub fn missing_files(text: &str, missing: &dyn Fn(&str) -> bool) -> Vec<(String,
             found.push((steps, path.to_owned()));
         }
     }
+    found.extend(command_files(text, &tree));
+    report_missing(text, &root, &tree, found, missing)
+}
+
+/// 返回 `node` 中数组 `field` 的各项及其序号，`node` 或字段不存在时为空。
+fn entries<'a>(node: Option<&'a Node>, field: &str) -> impl Iterator<Item = (usize, &'a Node)> {
+    let items = node.and_then(|node| node.get(field)).and_then(Node::items);
+    items.into_iter().flatten().enumerate()
+}
+
+/// 为 `found` 中 `missing` 认为不存在的文件各生成一个问题。
+fn report_missing(
+    text: &str,
+    root: &crate::Json,
+    tree: &Node,
+    found: Vec<(Vec<Step>, String)>,
+    missing: &dyn Fn(&str) -> bool,
+) -> Vec<(String, Problem)> {
     let lines = Lines::new(text);
     let mut out = Vec::new();
-    for (steps, path) in found {
+    for (steps, path) in found.into_iter().filter(|(_, path)| missing(path)) {
         let mut report = Report::default();
-        report.path(&root, steps, false, Reason::MissingFile(path.clone()), true);
+        report.path(root, steps, false, Reason::MissingFile(path.clone()), true);
         if let Some(found) = report.found.pop() {
-            let span = locate(text, Some(&tree), &found.spot);
+            let span = locate(text, Some(tree), &found.spot);
             out.push((path, lines.problem(span, true, found.message)));
         }
     }
     out
+}
+
+/// 返回主进程入口和各命令、进程权限引用的插件内路径及其所在字段。
+fn command_files(text: &str, tree: &Node) -> Vec<(Vec<Step>, String)> {
+    let mut found = Vec::new();
+    let key = |name: &str| Step::Key(name.to_owned());
+    for (index, item) in entries(tree.get("main"), "files") {
+        if let Some(path) = item.as_str() {
+            found.push((
+                vec![key("main"), key("files"), Step::Index(index)],
+                path.to_owned(),
+            ));
+        }
+    }
+    if let Some(command) = tree.get("main").and_then(|main| main.get("command")) {
+        collect_paths(
+            command,
+            vec![key("main"), key("command")],
+            &|line| crate::plugin::main::command_files(line, &mut |_, _| {}),
+            &mut found,
+        );
+    }
+    for (index, item) in entries(Some(tree), "permissions") {
+        let steps = vec![key("permissions"), Step::Index(index)];
+        collect_command(text, item, steps, false, &mut found);
+    }
+    let contributes = tree.get("contributes");
+    for (index, item) in entries(contributes, "commands") {
+        let steps = vec![key("contributes"), key("commands"), Step::Index(index)];
+        collect_command(text, item, steps, true, &mut found);
+    }
+    for field in ["settings", "inputs"] {
+        for (index, item) in entries(contributes, field) {
+            let Some(command) = item.get("discover").and_then(|node| node.get("command")) else {
+                continue;
+            };
+            let steps = vec![
+                key("contributes"),
+                key(field),
+                Step::Index(index),
+                key("discover"),
+                key("command"),
+            ];
+            collect_command(text, command, steps, true, &mut found);
+        }
+    }
+    found
+}
+
+/// 收集命令对象 `node` 的 `command` 与 `args` 中引用的路径。`shell_default` 是对象没有写
+/// `shell` 时命令行是否交给 shell。
+fn collect_command(
+    text: &str,
+    node: &Node,
+    steps: Vec<Step>,
+    shell_default: bool,
+    out: &mut Vec<(Vec<Step>, String)>,
+) {
+    let shell = match node.get("shell") {
+        Some(value) => text.get(value.start..value.end) != Some("false"),
+        None => shell_default,
+    };
+    for (field, shell) in [("command", shell), ("args", false)] {
+        if let Some(value) = node.get(field) {
+            let mut at = steps.clone();
+            at.push(Step::Key(field.to_owned()));
+            collect_paths(
+                value,
+                at,
+                &|line| {
+                    plugin_files(line, shell)
+                        .into_iter()
+                        .map(str::to_owned)
+                        .collect()
+                },
+                out,
+            );
+        }
+    }
+}
+
+/// 收集 `node` 中各字符串引用的路径，字符串可以在数组或按系统分组的对象之内。
+fn collect_paths(
+    node: &Node,
+    steps: Vec<Step>,
+    paths: &dyn Fn(&str) -> Vec<String>,
+    out: &mut Vec<(Vec<Step>, String)>,
+) {
+    if let Some(text) = node.as_str() {
+        for path in paths(text) {
+            out.push((steps.clone(), path));
+        }
+    } else if let Some(members) = node.members() {
+        for member in members
+            .iter()
+            .filter_map(|member| Some((member, member.value.as_ref()?)))
+        {
+            let mut at = steps.clone();
+            at.push(Step::Key(member.0.key.clone()));
+            collect_paths(member.1, at, paths, out);
+        }
+    } else if let Some(items) = node.items() {
+        for (index, item) in items.iter().enumerate() {
+            let mut at = steps.clone();
+            at.push(Step::Index(index));
+            collect_paths(item, at, paths, out);
+        }
+    }
 }
 
 fn collect_references(node: &Node, path: &mut Vec<Step>, out: &mut Vec<(Vec<Step>, String)>) {

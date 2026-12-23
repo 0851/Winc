@@ -10,7 +10,7 @@ use winit::keyboard::{Key, NamedKey};
 use super::code::PageIcon;
 use super::pages::{PageEvent, PageState, PluginPage};
 use super::*;
-use crate::layout::SidebarView;
+use winc_layout::SidebarView;
 
 /// 插件页面图标的边长（逻辑像素）。
 const VIEW_ICON_EDGE: f32 = 14.0;
@@ -37,7 +37,7 @@ impl App {
 
     /// 内置视图数量只取决于仓库状态。
     pub(in crate::app) fn sidebar_view_count(&self) -> usize {
-        crate::layout::BASE_VIEWS.len()
+        winc_layout::BASE_VIEWS.len()
             + usize::from(self.git.root.is_some())
             + self.contributed_views().len()
     }
@@ -45,14 +45,14 @@ impl App {
     /// 按显示比例排布侧栏视图，提交视图淡出时仍参与排版。
     pub(crate) fn sidebar_tabs(&self) -> impl Iterator<Item = (Rect, SidebarView)> + Clone + '_ {
         let commit = self.view_tab_share(SidebarView::Commit);
-        let views = crate::layout::BASE_VIEWS
+        let views = winc_layout::BASE_VIEWS
             .into_iter()
             .map(|v| (v, 1.0))
             .chain(
                 (self.git.root.is_some() || commit > 0.0).then_some((SidebarView::Commit, commit)),
             )
             .chain(self.contributed_views().iter().map(|&v| (v, 1.0)));
-        crate::layout::view_tabs(self.layout.sidebar_button, self.layout.sidebar, views)
+        winc_layout::view_tabs(self.layout.sidebar_button, self.layout.sidebar, views)
     }
 
     /// 指针所在的侧栏视图。
@@ -95,7 +95,7 @@ impl App {
         if let Some(icon) = icon {
             self.draw_page_icon(frame, icon, center, color, clip);
         } else if let Some(line) = interface::builtin_icon("layers") {
-            crate::icons::menu(frame, line, center, color, clip);
+            crate::icons::stroke(frame, line, center, color, clip);
         }
     }
 
@@ -170,7 +170,7 @@ impl App {
                 let rect = Rect::new(center.0 - w / 2.0, center.1 - h / 2.0, w, h);
                 frame.pixels_scaled(rect, pixels.width, pixels.height, &pixels.rgba, clip);
             }
-            PageIcon::Line(line) => crate::icons::menu(frame, *line, center, color, clip),
+            PageIcon::Line(line) => crate::icons::stroke(frame, *line, center, color, clip),
         }
     }
 
@@ -196,6 +196,46 @@ impl App {
         }
     }
 
+    /// 查找或新建停靠在侧栏（`panel = false`）或面板（`panel = true`）中的页面，返回 `(doc, opened)`。
+    pub(super) fn ensure_docked_page(
+        &mut self,
+        plugin: &str,
+        page: &str,
+        panel: bool,
+    ) -> Option<(DocumentId, bool)> {
+        let existing = (self.plugins.as_ref()).and_then(|p| p.pages.docked(plugin, page));
+        if let Some(doc) = existing {
+            return Some((doc, false));
+        }
+        let doc = self.editor.allocate_id();
+        let plugins = self.plugins.as_mut()?;
+        if plugins.pages.full() {
+            self.notify(
+                NoticeKind::Error,
+                t!("plugin-page-limit", count = code::MAX_PAGES),
+            );
+            return None;
+        }
+        plugins
+            .pages
+            .push_docked(PluginPage::docked_new(doc, plugin, page, panel));
+        Some((doc, true))
+    }
+
+    /// 结束停靠在侧栏或面板中的页面输入法组字与焦点。
+    pub(super) fn blur_docked_page(&mut self, panel: bool) {
+        let matches = |page: &PluginPage| if panel { page.panel } else { page.sidebar };
+        if self.focus == Focus::PageField
+            && let Some(doc) = self.plugins.as_ref().and_then(|p| p.pages.typing)
+            && self.plugin_page(doc).is_some_and(matches)
+        {
+            self.leave_page_field(doc);
+            self.set_focus(Focus::Editor);
+        } else if panel && self.focus == Focus::PanelPage {
+            self.set_focus(Focus::Editor);
+        }
+    }
+
     /// 把侧栏切换到序号为 `id` 的插件页面并显示侧栏，键盘焦点交给页面。页面第一次显示时登记
     /// 页面，进程已在运行时告诉进程页面已打开，没有运行时启动它。
     pub(in crate::app) fn show_plugin_view(&mut self, id: u32) {
@@ -205,26 +245,8 @@ impl App {
         else {
             return;
         };
-        let existing = (self.plugins.as_ref()).and_then(|p| p.pages.docked(&plugin, &page));
-        let opened = existing.is_none();
-        let doc = match existing {
-            Some(doc) => doc,
-            None => {
-                let doc = self.editor.allocate_id();
-                let Some(plugins) = self.plugins.as_mut() else {
-                    return;
-                };
-                if plugins.pages.full() {
-                    self.notify(
-                        NoticeKind::Error,
-                        t!("plugin-page-limit", count = code::MAX_PAGES),
-                    );
-                    return;
-                }
-                let page = PluginPage::docked_new(doc, &plugin, &page, false);
-                plugins.pages.push_docked(page);
-                doc
-            }
+        let Some((doc, opened)) = self.ensure_docked_page(&plugin, &page, false) else {
+            return;
         };
         self.set_sidebar_view(SidebarView::Plugin(id));
         if !self.panels.sidebar.visible {
@@ -331,13 +353,7 @@ impl App {
 
     /// 隐藏侧栏页面和收缩栏页面时结束所属输入框的组字和键盘焦点。
     pub(in crate::app) fn blur_sidebar_page(&mut self) {
-        if self.focus == Focus::PageField
-            && let Some(doc) = self.plugins.as_ref().and_then(|p| p.pages.typing)
-            && self.plugin_page(doc).is_some_and(|page| page.sidebar)
-        {
-            self.leave_page_field(doc);
-            self.set_focus(Focus::Editor);
-        }
+        self.blur_docked_page(false);
         for doc in self.shown_docked_pages() {
             if self.plugin_page(doc).is_some_and(|page| page.section) {
                 self.blur_section_page(doc, Focus::Editor);

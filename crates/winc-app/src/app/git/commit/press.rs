@@ -180,9 +180,12 @@ impl App {
                 let Some(status) = self.git.status.as_ref() else {
                     return;
                 };
-                let on = self.git.commit.group_state(status, group) != Some(true);
-                let staging = self.git.commit.staging();
-                let held = status.entries.iter().filter(|e| group.holds(e, staging));
+                let root = self.git.root.as_deref();
+                let on = self.git.commit.group_state_in(root, status, group) != Some(true);
+                let held = status
+                    .entries
+                    .iter()
+                    .filter(|e| self.git.commit.group_holds(root, group, e));
                 let paths: Vec<PathBuf> = held.map(|e| e.path.clone()).collect();
                 self.set_commit_checked(&paths, on);
             }
@@ -239,7 +242,7 @@ impl App {
                     self.request_redraw();
                     return;
                 }
-                // 双击打开文件本身，单击选中并预览差异。同一个文件在两组各有一行时，记下点的是
+                // 双击打开文件本身，单击选中并预览。同一个文件在两组各有一行时，记下点的是
                 // 哪一行：预览按它所在的组比较，之后用键盘也从这一行移动。
                 let preview = conflicted && self.config.git_combined_diff != Some(true);
                 if self.click_count(x, y) >= 2 && self.may_be_file(&path) {

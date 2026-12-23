@@ -2,31 +2,29 @@
 
 use winit::event::KeyEvent;
 
-use super::super::pages::{MAX_CODE_TEXT, MAX_FIELD_TEXT, PageField};
+use super::super::pages::{MAX_CODE_TEXT, PageField, controls::InputKind};
 use super::*;
 use crate::app::input::keyboard::EditorKey;
 
-/// 文字超过字符数上限时去掉光标前多出的字符。
-///
-/// 先撤销刚才的修改，再把去掉多余字符后的文字作为一步修改写入，撤销记录中不留下超长的文字。
-fn clip_field(field: &mut TextField, limit: usize) {
+/// 按当前分支中的数值增减一步，保留尚未输入完整或超出范围的数值。
+fn step_number(field: &mut TextField, kind: InputKind, up: bool) -> bool {
     let text = field.text();
-    if text.len() <= limit {
-        return;
-    }
-    let excess = text.chars().count().saturating_sub(limit);
-    if excess == 0 {
-        return;
-    }
-    let caret = field.caret();
-    let start = (text[..caret].char_indices().rev())
-        .nth(excess - 1)
-        .map_or(0, |(at, _)| at);
-    let joined = format!("{}{}", &text[..start], &text[caret..]);
-    let clipped: String = joined.chars().take(limit).collect();
-    field.undo();
-    field.set_text(&clipped);
-    field.set_caret(start.min(clipped.len()), false);
+    let number = if text.is_empty() { "0" } else { text };
+    let step = if up { 1 } else { -1 };
+    let value = match kind {
+        InputKind::Int => number
+            .parse::<i64>()
+            .ok()
+            .and_then(|n| n.checked_add(step))
+            .map(|n| n.to_string()),
+        InputKind::Float => number
+            .parse::<f64>()
+            .ok()
+            .filter(|n| n.is_finite())
+            .map(|n| (n + step as f64).to_string()),
+        _ => return false,
+    };
+    value.is_some_and(|value| value != field.text() && field.rewrite(&value))
 }
 
 /// 在选区起点换行，延续该行在插入点之前的缩进。
@@ -94,6 +92,30 @@ fn indent_lines(field: &mut TextField, outdent: bool) -> bool {
     true
 }
 
+/// 统计代码框粘贴文字在行尾归一化（`CRLF`/`CR` 视为单个 `\n`）后的字符数；
+/// 超长或含不支持的控制字符时拒绝整段文字。
+fn pasted_code_length(text: &str) -> Option<usize> {
+    if text.len() > 4 * MAX_CODE_TEXT {
+        return None;
+    }
+    let mut count = 0;
+    let mut cr = false;
+    for c in text.chars() {
+        let prev = std::mem::replace(&mut cr, c == '\r');
+        match c {
+            '\n' if prev => continue,
+            '\r' | '\n' | '\t' => {}
+            _ if c.is_control() => return None,
+            _ => {}
+        }
+        count += 1;
+        if count > MAX_CODE_TEXT {
+            return None;
+        }
+    }
+    Some(count)
+}
+
 impl App {
     /// 指针下的代码框优先滚动，到达边界后由页面接收滚轮。
     pub(in crate::app) fn scroll_code_cell(
@@ -145,6 +167,26 @@ impl App {
         }
         self.plugin_page_mut(doc)?.focused_input()
     }
+    /// 返回当前键盘目标的页面输入框及其稳定标识，供组字提交核对同一字段。
+    pub(in crate::app) fn current_page_field_identity(&self) -> Option<(DocumentId, u64)> {
+        if self.focus != Focus::PageField {
+            return None;
+        }
+        let doc = self.keyboard_page()?;
+        if self.ink_typing(doc) {
+            return self.ink_input_identity(doc).map(|id| (doc, id));
+        }
+        let page = self.plugin_page(doc)?;
+        if !matches!(page.state, PageState::Ready(_)) {
+            return None;
+        }
+        let focus = page.focus.as_deref()?;
+        let slot = page
+            .inputs
+            .iter()
+            .find(|slot| slot.id == focus && !slot.disabled)?;
+        Some((doc, slot.instance))
+    }
 
     /// 键盘作用的插件页面上是否有焦点所在的输入框。
     fn page_field_shown(&self) -> bool {
@@ -164,7 +206,6 @@ impl App {
 
     /// 把页面 `doc` 的焦点交给输入框 `id`，键盘输入进入输入框。
     pub(in crate::app) fn focus_page_field(&mut self, doc: DocumentId, id: String) {
-        let typing = self.focus == Focus::PageField && self.keyboard_page() == Some(doc);
         let Some(page) = self.plugin_page_mut(doc) else {
             return;
         };
@@ -176,14 +217,10 @@ impl App {
         {
             return;
         }
-        let moved = page.focus.as_deref() != Some(id.as_str());
         page.view.selection = None;
         page.focus = Some(id);
         if let Some(plugins) = self.plugins.as_mut() {
             plugins.pages.typing = Some(doc);
-        }
-        if moved || !typing {
-            self.ime.field_preedit.clear();
         }
         self.set_focus(Focus::PageField);
     }
@@ -202,7 +239,6 @@ impl App {
             if let Some(plugins) = &mut self.plugins {
                 plugins.pages.typing = None;
             }
-            self.ime.field_preedit.clear();
             self.set_focus(self.page_home_focus(doc));
         }
     }
@@ -212,7 +248,6 @@ impl App {
     pub(in crate::app) fn on_key_page_field(&mut self, event: &KeyEvent, base: &str, cmd: bool) {
         if !self.page_field_shown() {
             let Some(doc) = self.keyboard_page() else {
-                self.ime.field_preedit.clear();
                 self.set_focus(Focus::Editor);
                 return;
             };
@@ -239,10 +274,16 @@ impl App {
     /// `⌘↩`（macOS 以外为 `Ctrl+↩`）提交。回车提交的多行输入框中，回车提交，`⇧↩` 换行，
     /// 输入法正在组字时回车不做任何事。
     pub(in crate::app) fn page_field_key(&mut self, key: &Key, cmd: bool) -> bool {
+        self.clear_ime_empty_wait();
         let Some(doc) = self.keyboard_page() else {
             return false;
         };
-        self.page_interaction(Some(doc));
+        if matches!(key, Key::Named(NamedKey::Enter)) && !self.ime.field_preedit.is_empty() {
+            return true;
+        }
+        if !matches!(key, Key::Named(NamedKey::Escape)) {
+            self.page_interaction(Some(doc));
+        }
         if self.ink_typing(doc) {
             match key {
                 Key::Named(NamedKey::Escape) => {
@@ -264,38 +305,17 @@ impl App {
         let enter_submits = self
             .plugin_page(doc)
             .is_some_and(|page| page.enter_submits());
-        let composing = !self.ime.field_preedit.is_empty();
         let Some(input) = self.focused_page_field() else {
             return false;
         };
         let code = input.language.is_some();
         let multiline = input.field.is_multiline();
         match key {
-            Key::Named(dir @ (NamedKey::ArrowUp | NamedKey::ArrowDown)) if !cmd => {
-                use super::super::pages::controls::InputKind;
-                let up = *dir == NamedKey::ArrowUp;
-                let text = input.field.text();
-                let number = if text.is_empty() { "0" } else { text };
-                let value = match input.kind {
-                    InputKind::Int => number
-                        .parse::<i64>()
-                        .ok()
-                        .and_then(|n| n.checked_add(if up { 1 } else { -1 }))
-                        .map(|n| n.to_string()),
-                    InputKind::Float => number
-                        .parse::<f64>()
-                        .ok()
-                        .filter(|n| n.is_finite())
-                        .map(|n| (n + if up { 1.0 } else { -1.0 }).to_string()),
-                    _ => return false,
-                };
-                // 保留尚未输入完整或超出范围的数值。
-                let Some(value) = value.filter(|value| value != text) else {
-                    return true;
-                };
-                input.field.set_text(&value);
-                input.field.set_caret(value.len(), false);
-                self.page_field_edited();
+            Key::Named(dir @ (NamedKey::ArrowUp | NamedKey::ArrowDown))
+                if !cmd && matches!(input.kind, InputKind::Int | InputKind::Float) =>
+            {
+                let kind = input.kind;
+                self.edit_field(|field| step_number(field, kind, *dir == NamedKey::ArrowUp));
             }
             Key::Named(NamedKey::Tab) if code && !cmd => {
                 self.edit_field(|field| indent_lines(field, shift));
@@ -311,7 +331,6 @@ impl App {
             }
             Key::Named(NamedKey::Enter) if code && !shift && !cmd => self.edit_field(newline),
             Key::Named(NamedKey::Enter) if code => self.submit_page_field(doc),
-            Key::Named(NamedKey::Enter) if multiline && enter_submits && !cmd && composing => {}
             Key::Named(NamedKey::Enter) if multiline && enter_submits && !cmd && !shift => {
                 self.submit_page_field(doc);
             }
@@ -366,7 +385,7 @@ impl App {
             let field = &input.field;
             let (from, to) = field.selection();
             let current = field.text();
-            let fits = super::super::pages::code_length(text).is_some_and(|n| {
+            let fits = pasted_code_length(text).is_some_and(|n| {
                 current.len() - (to - from) + n <= MAX_CODE_TEXT
                     || current[..from].chars().count() + current[to..].chars().count() + n
                         <= MAX_CODE_TEXT
@@ -379,7 +398,21 @@ impl App {
         self.edit_field(|field| field.insert(text));
     }
 
-    /// 记下输入框的改动，留待合并发送。普通输入框按字符数截取。
+    /// 例如在空框粘贴后立刻撤销，只有文字分支发生了编辑。图片成功时不能标脏或发空输入。
+    pub(in crate::app) fn deferred_field_edited(&mut self) {
+        let Some(doc) = self.keyboard_page() else {
+            return;
+        };
+        let Some(input) = self.focused_page_field().filter(|i| !i.changed) else {
+            return;
+        };
+        let id = input.id.clone();
+        let mut value = input.field.field_value();
+        value.deferred_only = true;
+        self.send_page_event(doc, PageEvent::Input { id, value });
+    }
+
+    /// 记下输入框的改动，留待合并发送。
     pub(in crate::app) fn page_field_edited(&mut self) {
         let Some(doc) = self.keyboard_page() else {
             return;
@@ -387,7 +420,6 @@ impl App {
         if self.ink_typing(doc)
             && let Some(i) = self.ink_input(doc)
         {
-            clip_field(&mut i.field, MAX_FIELD_TEXT);
             i.edited();
             if let Some(page) = self.plugin_page_mut(doc) {
                 page.local_revision += 1
@@ -395,20 +427,23 @@ impl App {
             self.mark_page_unsaved(doc);
             return;
         }
+        self.record_field_edit(doc, None);
+    }
+
+    /// 后台粘贴更新原输入框，无需临时移动键盘焦点。
+    pub(super) fn record_field_edit(&mut self, doc: DocumentId, target: Option<&str>) {
         let Some(page) = self.plugin_page_mut(doc) else {
             return;
         };
-        let persistent = page
-            .focus
-            .as_deref()
-            .is_some_and(|id| page.editing.persists(id, true));
-        let Some(input) = page.focused_input() else {
+        let Some(id) = target.or(page.focus.as_deref()) else {
             return;
         };
+        let persistent = page.editing.persists(id, true);
+        let Some(input) = page.inputs.iter_mut().find(|i| i.id == id && !i.disabled) else {
+            return;
+        };
+        let input = &mut **input;
         input.edited();
-        if input.language.is_none() {
-            clip_field(&mut input.field, MAX_FIELD_TEXT);
-        }
         let chars = input.field.text().chars().count();
         let old = std::mem::replace(&mut input.chars, chars);
         input.changed = true;
@@ -418,8 +453,8 @@ impl App {
             page.view.edit = (page.view.edit.0 + 1, Some(id));
             page.view.geometry += 1;
         }
-        page.local_revision += 1;
         if persistent {
+            page.local_revision += 1;
             self.page_modified(doc);
         }
         if let Some(plugins) = self.plugins.as_mut() {
@@ -434,33 +469,36 @@ impl App {
             return;
         };
         let values = plugins.pages.take_value_changes();
-        let changes = plugins.pages.take_changes();
-        for (doc, plugin, page, id, value) in changes {
-            self.page_tab_event(&plugin, &page, Some(doc), PageEvent::Input { id, value });
-        }
+        self.flush_page_fields();
         for (doc, plugin, page, event) in values {
             self.page_tab_event(&plugin, &page, Some(doc), event);
         }
     }
 
+    /// 删除子节点前先收齐文字，控件索引要等发布时才能确定。
+    pub(in crate::app::plugins) fn flush_page_fields(&mut self) {
+        let Some(plugins) = (self.plugins.as_mut()).filter(|plugins| plugins.pages.pending) else {
+            return;
+        };
+        let changes = plugins.pages.take_changes();
+        for (doc, plugin, page, id, value) in changes {
+            self.page_tab_event(&plugin, &page, Some(doc), PageEvent::Input { id, value });
+        }
+    }
+
     /// 提交页面 `doc` 中焦点所在的输入框：尚未发出的改动先发出，再发出 `winc/submit`。
     fn submit_page_field(&mut self, doc: DocumentId) {
-        let Some(page) = self.plugin_page_mut(doc) else {
+        let Some(input) = self
+            .plugin_page_mut(doc)
+            .and_then(|page| page.focused_input())
+        else {
             return;
         };
-        let (plugin, name) = (page.plugin.clone(), page.page.clone());
-        let Some(input) = page.focused_input() else {
-            return;
+        let event = PageEvent::Submit {
+            id: input.id.clone(),
+            value: input.field.field_value(),
         };
-        let (id, value) = (input.id.clone(), input.field.snapshot());
-        if std::mem::take(&mut input.changed) {
-            let event = PageEvent::Input {
-                id: id.clone(),
-                value: value.clone(),
-            };
-            self.page_tab_event(&plugin, &name, Some(doc), event);
-        }
-        self.page_tab_event(&plugin, &name, Some(doc), PageEvent::Submit { id, value });
+        self.send_page_event(doc, event);
     }
 
     /// 内容改变时核对焦点，原输入框消失或被禁用时将键盘交还页面。

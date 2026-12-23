@@ -106,6 +106,17 @@ pub(super) struct Asking {
     kind: AskKind,
 }
 
+#[cfg(test)]
+impl Asking {
+    pub(super) fn files_for_test(token: u64, id: Json) -> Self {
+        Self {
+            token,
+            id,
+            kind: AskKind::Files,
+        }
+    }
+}
+
 /// 快速打开面板中列出的插件选项。
 #[derive(Debug, Clone)]
 pub(crate) struct PluginPick {
@@ -230,7 +241,16 @@ pub(super) fn choose_file(params: &Json) -> Result<Request, Reason> {
 pub(super) fn show_input(params: &Json) -> Result<Request, Reason> {
     let method = "winc/showInput";
     let title = title(params, method)?;
-    let value = optional_text(params, "value", MAX_FIELD_TEXT, method)?;
+    let value = match params.get("value") {
+        None | Some(Json::Null) => String::new(),
+        Some(Json::String(text)) => super::messages::editable_line(text, MAX_FIELD_TEXT),
+        Some(_) => {
+            return Err(Reason::BadParams {
+                method,
+                field: "value",
+            });
+        }
+    };
     let placeholder = optional_text(params, "placeholder", MAX_LABEL, method)?;
     let password = match params.get("password") {
         None | Some(Json::Null) => false,
@@ -268,8 +288,15 @@ impl App {
             Some(t!("plugin-log-code-ask-open"))
         } else if self.panels.name_input.is_some()
             || self.bars.goto_input.is_some()
-            || (self.focus.is_field() && !matches!(ask, Ask::Files(_)))
+            || (self.focus.is_field()
+                && !matches!(ask, Ask::Files(_))
+                && !(self.focus == Focus::PageField
+                    && self
+                        .keyboard_page()
+                        .and_then(|doc| self.plugin_page(doc))
+                        .is_some_and(|p| p.plugin == plugin)))
             || overlays.alert.is_some()
+            || overlays.project_icon_dialog.is_some()
             || overlays.picker.open
             || overlays.plugin_input.is_some()
             || overlays.form_dialog.is_some()
@@ -287,7 +314,12 @@ impl App {
         };
         if !process.take_interaction(received) {
             let text = t!("plugin-log-code-no-interaction", method = method);
-            return self.code_answer(plugin, id, method, Err((ASK_BUSY, text)));
+            return self.code_answer(
+                plugin,
+                id,
+                method,
+                Err((super::editor::NO_INTERACTION, text)),
+            );
         }
         process.tokens += 1;
         let token = process.tokens;
@@ -332,6 +364,8 @@ impl App {
         let doc = self.editor.active().map(|doc| doc.id);
         let picker = &mut self.overlays.picker;
         picker.compare_file = None;
+        picker.log_choices = None;
+        picker.tab_windows = None;
         picker.mode = crate::app::workspace::picker::PickerMode::Plugin(PluginPick {
             plugin: plugin.to_owned(),
             token,
@@ -442,7 +476,13 @@ impl App {
     ) {
         let current = (self.plugins.as_ref())
             .and_then(|p| p.code.running.get(&ask.plugin))
-            .is_some_and(|process| process.generation == ask.generation);
+            .is_some_and(|process| {
+                process.generation == ask.generation
+                    && process
+                        .asking
+                        .as_ref()
+                        .is_some_and(|asking| asking.token == ask.token)
+            });
         if !current {
             return;
         }
@@ -459,8 +499,12 @@ impl App {
                 Vec::new()
             }
         };
-        self.code_interacted(&ask.plugin);
-        let paths = self.code_grant_files(&ask.plugin, &paths);
+        let paths = if paths.is_empty() {
+            Vec::new()
+        } else {
+            self.code_interacted(&ask.plugin);
+            self.code_grant_files(&ask.plugin, &paths)
+        };
         self.code_answer_ask(&ask.plugin, ask.token, files_result(&paths));
     }
 

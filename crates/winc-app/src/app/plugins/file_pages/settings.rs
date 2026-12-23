@@ -1,7 +1,7 @@
 //! 插件设置页「打开文件」一组的内容和开关：每个声明了 `opens` 的页面是否用来打开匹配的文件。
 
 use super::*;
-use crate::layout::PluginFilePageLine;
+use winc_layout::PluginFilePageLine;
 
 impl App {
     /// 重新列出打开着的插件设置页「打开文件」一组的各行，内容改变时重绘。
@@ -42,6 +42,9 @@ impl App {
             return;
         };
         self.update_state(move |state| state.set_file_page_on(&line.plugin, &line.page, on));
+        self.link
+            .shared
+            .request(crate::winc::Request::PluginGrantsChanged(self.link.key));
         self.refresh_plugins();
         self.request_redraw();
     }

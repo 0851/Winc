@@ -635,34 +635,47 @@ fn read_tab(params: &Json) -> Option<Option<u64>> {
 
 /// 把 `text` 中的控制字符换成空格，截取前 `max` 个字符。`multiline` 为真时保留换行，`\r\n`
 /// 和单独的 `\r` 都换成 `\n`。
-pub(super) fn plain(text: &str, max: usize, multiline: bool) -> String {
-    clean_text(text, max, multiline, false)
+pub(in crate::app::plugins) fn plain(text: &str, max: usize, multiline: bool) -> String {
+    clean_text(text, max, multiline, false, true)
 }
 
-/// 输入框保留制表符。
+/// 输入框保留制表符和方向控制字符，避免悄悄修改用户或文件文本。
 pub(super) fn input_text(text: &str, multiline: bool) -> String {
-    clean_text(text, MAX_FIELD_TEXT, multiline, true)
+    clean_text(text, MAX_FIELD_TEXT, multiline, true, false)
 }
 
-fn clean_text(text: &str, max: usize, multiline: bool, tabs: bool) -> String {
+/// 单行对话框输入初值保留方向控制字符。
+pub(super) fn editable_line(text: &str, max: usize) -> String {
+    clean_text(text, max, false, false, false)
+}
+
+fn clean_text(text: &str, max: usize, multiline: bool, tabs: bool, strip_bidi: bool) -> String {
     let mut chars = text.chars().peekable();
     let mut kept = String::new();
     for _ in 0..max {
         let Some(c) = chars.next() else {
             break;
         };
-        kept.push(match c {
+        match c {
             '\r' if multiline => {
                 chars.next_if_eq(&'\n');
-                '\n'
+                kept.push('\n');
             }
-            '\n' if multiline => '\n',
-            '\t' if tabs => '\t',
-            c if c.is_control() => ' ',
-            c => c,
-        });
+            '\n' if multiline => kept.push('\n'),
+            '\t' if tabs => kept.push('\t'),
+            c if strip_bidi && is_bidi_control(c) => {}
+            c if c.is_control() => kept.push(' '),
+            c => kept.push(c),
+        }
     }
     kept
+}
+
+pub(in crate::app::plugins) fn is_bidi_control(c: char) -> bool {
+    matches!(
+        c,
+        '\u{061C}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}'
+    )
 }
 
 /// 按钮和链接的标识是否有效：非空，不超过 [`MAX_ID`] 个字符，且不以网址链接的焦点键
@@ -681,18 +694,18 @@ pub(super) fn openable(url: &str) -> bool {
 
 /// 读取 `winc/notify` 的参数。
 fn notify(params: &Json) -> Result<Inbound, Reason> {
-    let message = (params.get("message").and_then(Json::as_str))
-        .map(str::trim)
+    let message = params
+        .get("message")
+        .and_then(Json::as_str)
+        .map(|raw| plain(raw, MAX_NOTICE, false))
+        .map(|cleaned| cleaned.trim().to_owned())
         .filter(|message| !message.is_empty())
         .ok_or(Reason::BadParams {
             method: "winc/notify",
             field: "message",
         })?;
     let error = params.get("level").and_then(Json::as_str) == Some("error");
-    Ok(Inbound::Notify {
-        message: clip(message, MAX_NOTICE),
-        error,
-    })
+    Ok(Inbound::Notify { message, error })
 }
 
 /// 读取 `winc/setTitle` 的参数。
@@ -704,14 +717,11 @@ fn set_title(params: &Json) -> Result<Inbound, Reason> {
     let page = (params.get("page").and_then(Json::as_str)).ok_or_else(|| bad("page"))?;
     let tab = read_tab(params).ok_or_else(|| bad("tab"))?;
     let title = (params.get("title").and_then(Json::as_str)).ok_or_else(|| bad("title"))?;
-    let title: String = title
-        .chars()
-        .map(|c| if c.is_control() { ' ' } else { c })
-        .collect();
+    let title = plain(title, MAX_TITLE, false);
     Ok(Inbound::SetTitle {
         page: page.to_owned(),
         tab,
-        title: clip(title.trim(), MAX_TITLE),
+        title: title.trim().to_owned(),
     })
 }
 
@@ -1046,8 +1056,19 @@ fn apply_edit(params: &Json) -> Result<Request, Reason> {
     }))
 }
 
+/// 返回发给插件的请求 `method` 的正文，标识为 `id`。
+pub(in crate::app) fn request(id: Json, method: &str, params: Json) -> String {
+    Json::object([
+        ("jsonrpc", Json::String("2.0".to_owned())),
+        ("id", id),
+        ("method", Json::String(method.to_owned())),
+        ("params", params),
+    ])
+    .compact()
+}
+
 /// 返回通知消息 `method` 的正文。
-pub(super) fn notification(method: &str, params: Json) -> String {
+pub(in crate::app) fn notification(method: &str, params: Json) -> String {
     Json::object([
         ("jsonrpc", Json::String("2.0".to_owned())),
         ("method", Json::String(method.to_owned())),

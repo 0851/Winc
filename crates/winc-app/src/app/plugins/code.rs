@@ -28,7 +28,7 @@ mod language;
 mod lifetime;
 mod mailbox;
 mod marks;
-mod messages;
+pub(in crate::app) mod messages;
 mod navigation;
 pub(in crate::app::plugins) mod nodes;
 mod page_size;
@@ -36,7 +36,7 @@ mod place;
 mod process;
 mod projects;
 mod saving;
-mod scope;
+pub(super) mod scope;
 mod secrets;
 mod selection;
 mod spec;
@@ -60,7 +60,8 @@ use super::*;
 pub(crate) use annotations::{Note, NoteKey, ShownNotes};
 pub(crate) use asks::{FilesAsk, PluginPick};
 pub(in crate::app::plugins) use page_size::SentSize;
-pub(crate) use process::{CodeStarted, launching_plugins};
+pub(crate) use process::{CodeStarted, launching_plugins, wait_plugin_launches};
+pub(crate) use saving::PageLimit;
 pub(in crate::app::plugins) use secrets::SecretRead;
 pub(in crate::app::plugins) use spec::PageIcon;
 pub(in crate::app) use spec::{Blocked, CodeLaunch, CodePage, CodePlugin, CodeTarget, resolve};
@@ -128,7 +129,12 @@ struct Followed {
     refresh: decorations::Refresh,
 }
 
-type LaunchResult = std::sync::OnceLock<Result<Peer<messages::Parsed>, String>>;
+enum LaunchFailure {
+    Missing(String),
+    Other(String),
+}
+
+type LaunchResult = std::sync::OnceLock<Result<Peer<messages::Parsed>, LaunchFailure>>;
 
 /// 受写入容量限制而暂缓发送的消息。
 struct Outgoing {
@@ -158,7 +164,7 @@ struct Process {
     deferred_bytes: usize,
     /// 发给进程的最近一份设置值。
     settings: Json,
-    /// 最近一次与进程往来的时刻。
+    /// 最近一次插件活动，不计入向所有进程广播的通知和延迟写入。
     activity: Instant,
     /// 最近显示通知的时刻。
     notices: Vec<Instant>,
@@ -338,9 +344,20 @@ impl Process {
             .is_some_and(|at| at.elapsed() <= INTERACTION_WINDOW)
     }
 
+    /// 已入队的协议消息可能还在等待窗口处理唤醒事件。
+    fn has_unread(&self) -> bool {
+        self.peer
+            .as_ref()
+            .is_some_and(|peer| self.read < peer.received())
+    }
+
     fn idle(&self) -> bool {
         self.followed.is_empty()
             && self.deliveries.is_empty()
+            && self.queue.is_empty()
+            && self.reopen.is_empty()
+            && self.actions.is_empty()
+            && !self.reply_wait
             && self.status.is_empty()
             && self.badges.is_empty()
             && self.problems.is_empty()
@@ -348,6 +365,7 @@ impl Process {
             && self.projects.is_none()
             && self.watching.is_none()
             && self.jobs.is_empty()
+            && self.lsp.is_empty()
             && self.opening.is_empty()
             && self.writing.is_empty()
             && self.asking.is_none()
@@ -358,6 +376,7 @@ impl Process {
             && self.parked.is_empty()
             && self.backlog.is_empty()
             && self.outgoing.is_empty()
+            && !self.has_unread()
     }
 
     /// 控制消息和应答必须按序送达，无法入队时停止分派。
@@ -371,9 +390,25 @@ impl Process {
         now: Instant,
         encode: impl FnOnce() -> String + Send + 'static,
     ) -> bool {
+        self.activity = now;
+        self.queue_notification(bytes, encode)
+    }
+
+    /// 被动广播仍按序送达，不延长空闲进程的寿命。多个进程共享正文，写入时再复制。
+    fn broadcast(&mut self, body: Arc<str>) {
+        self.queue_notification(body.len(), move || body.to_string());
+    }
+
+    fn queue_notification(
+        &mut self,
+        bytes: usize,
+        encode: impl FnOnce() -> String + Send + 'static,
+    ) -> bool {
         self.observe_exit();
         if self.phase == Phase::Starting
-            || self.phase == Phase::Running && (!self.reopen.is_empty() || !self.queue.is_empty())
+            || self.phase == Phase::Running
+                && self.outgoing.is_empty()
+                && (!self.reopen.is_empty() || !self.queue.is_empty())
         {
             if self.queue.len() + self.actions.len() < MAX_QUEUED
                 && bytes <= STARTUP_BYTES - self.queued_bytes
@@ -383,13 +418,12 @@ impl Process {
                     bytes,
                     encode: Box::new(encode),
                 });
-                self.activity = now;
                 return true;
             }
             self.phase = Phase::Failed;
             return false;
         }
-        self.send_with(bytes, now, encode)
+        self.send_or_defer(bytes, encode)
     }
 
     fn send_with(
@@ -398,11 +432,20 @@ impl Process {
         now: Instant,
         encode: impl FnOnce() -> String + Send + 'static,
     ) -> bool {
+        self.activity = now;
+        self.send_or_defer(bytes, encode)
+    }
+
+    fn send_or_defer(
+        &mut self,
+        bytes: usize,
+        encode: impl FnOnce() -> String + Send + 'static,
+    ) -> bool {
         if !self.running() {
             return false;
         }
         if self.ready(bytes) {
-            return self.enqueue(bytes, now, encode);
+            return self.write(bytes, encode);
         }
         let (count, limit) = Peer::<messages::Parsed>::OUTBOX_LIMITS;
         if self.outgoing.len() == count || bytes > limit.saturating_sub(self.deferred_bytes) {
@@ -429,23 +472,33 @@ impl Process {
                 && bytes <= (limit / 2).saturating_sub(self.deferred_bytes)
     }
 
-    fn ready(&self, bytes: usize) -> bool {
-        self.outgoing.is_empty() && self.peer.as_ref().is_none_or(|p| p.can_send(bytes))
+    fn can_write(&self, bytes: usize) -> bool {
+        self.peer.as_ref().is_none_or(|p| p.can_send(bytes))
     }
 
-    fn flush_outgoing(&mut self, now: Instant) {
+    fn ready(&self, bytes: usize) -> bool {
+        self.reopen.is_empty()
+            && self.queue.is_empty()
+            && self.outgoing.is_empty()
+            && self.can_write(bytes)
+    }
+
+    fn flush_outgoing(&mut self) {
+        if !self.reopen.is_empty() || !self.queue.is_empty() {
+            return;
+        }
         for _ in 0..BATCH {
             let Some(item) = self.outgoing.front() else {
                 break;
             };
-            if self.peer.as_ref().is_some_and(|p| !p.can_send(item.bytes)) {
+            if !self.can_write(item.bytes) {
                 break;
             }
             let Some(item) = self.outgoing.pop_front() else {
                 break;
             };
             self.deferred_bytes -= item.bytes;
-            if !self.write(item.bytes, now, item.encode) {
+            if !self.write(item.bytes, item.encode) {
                 self.observe_exit();
                 if self.phase != Phase::Draining {
                     self.phase = Phase::Failed;
@@ -462,16 +515,15 @@ impl Process {
         now: Instant,
         encode: impl FnOnce() -> String + Send + 'static,
     ) -> bool {
-        self.ready(bytes) && self.write(bytes, now, encode)
+        let accepted = self.ready(bytes) && self.write(bytes, encode);
+        if accepted {
+            self.activity = now;
+        }
+        accepted
     }
 
-    fn write(
-        &mut self,
-        bytes: usize,
-        now: Instant,
-        encode: impl FnOnce() -> String + Send + 'static,
-    ) -> bool {
-        let accepted = match &self.peer {
+    fn write(&mut self, bytes: usize, encode: impl FnOnce() -> String + Send + 'static) -> bool {
+        match &self.peer {
             Some(peer) => peer.send_with(bytes, encode),
             #[cfg(test)]
             None => {
@@ -480,11 +532,7 @@ impl Process {
             }
             #[cfg(not(test))]
             None => false,
-        };
-        if accepted {
-            self.activity = now;
         }
-        accepted
     }
 
     /// 现在是否可以显示通知，可以时记下这一次。
@@ -514,6 +562,8 @@ pub(crate) struct CodeProcesses {
     writes: host::Writes,
     /// 只记录近期的意外退出，按发生顺序淘汰。
     crashes: VecDeque<(String, Instant)>,
+    /// 已确认可执行文件缺失的插件，避免自动激活每分钟重复弹通知。
+    missing_programs: std::collections::HashSet<String>,
     /// 等待项目设置生效后再打开的页面所属插件。
     suspended: Vec<String>,
     documents: documents::Subscriptions,
@@ -552,6 +602,16 @@ pub(crate) struct CodeProcesses {
     vim_keys: Option<(bool, Option<String>, Vec<winc_config::VimMapping>)>,
 }
 
+impl CodeProcesses {
+    /// 迁移时让两个路径上已受理的写入重新核对占用；后续请求按新路径判断。
+    pub(super) fn page_path_changed(&self, before: &Path, after: &Path) {
+        if before != after {
+            self.writes.changed(after);
+            self.writes.changed(before);
+        }
+    }
+}
+
 impl App {
     /// 把插件 `plugin` 的页面 `page` 上发生的 `event` 交给插件进程，事件发生在页面最先打开的
     /// 标签中。
@@ -570,6 +630,53 @@ impl App {
         tab: Option<DocumentId>,
         event: PageEvent,
     ) {
+        if let Some(doc) = tab
+            && let Some(process) = self
+                .plugins
+                .as_mut()
+                .and_then(|p| p.code.running.get_mut(plugin))
+            && let Some(batch) = process.files.defer(doc, &event)
+        {
+            if !batch.push(event) {
+                self.notify(NoticeKind::Warning, t!("plugin-page-files-busy"));
+            }
+            return;
+        }
+        if let Some(doc) = tab
+            && let PageEvent::Change {
+                id,
+                property: "selected",
+                value,
+            } = &event
+            && let Some(plugins) = self.plugins.as_mut()
+            && let Some(broadcast) = plugins
+                .code
+                .running
+                .get(plugin)
+                .and_then(|p| p.broadcast.as_ref())
+            && plugins
+                .pages
+                .get(doc)
+                .is_some_and(|open| broadcast.removing(open))
+        {
+            plugins
+                .pages
+                .queue_change(doc, id.as_str().into(), "selected", value.clone());
+            return;
+        }
+        self.deliver_page_event(plugin, page, tab, event);
+    }
+
+    fn deliver_page_event(
+        &mut self,
+        plugin: &str,
+        page: &str,
+        tab: Option<DocumentId>,
+        event: PageEvent,
+    ) {
+        if matches!(&event, PageEvent::Input { value, .. } if !value.applies()) {
+            return;
+        }
         let open = tab.and_then(|id| self.plugin_page(id));
         if open.is_some_and(|p| p.detached() || p.plugin != plugin || p.page != page)
             || (tab.is_some()
@@ -595,19 +702,8 @@ impl App {
             PageEvent::Change {
                 id,
                 property,
-                mut value,
+                value,
             } => {
-                if property == "selected"
-                    && let Some(doc) = tab
-                    && let Some(broadcast) = self
-                        .plugins
-                        .as_ref()
-                        .and_then(|p| p.code.running.get(plugin))
-                        .and_then(|process| process.broadcast.as_ref())
-                    && let Some(page) = self.plugin_page(doc)
-                {
-                    broadcast.remap(page, &id, &mut value);
-                }
                 // 定时递增也发送改动，操作权限只在手动改变控件时授予。
                 let mut params = with_tab(&[("page", page), ("id", &id), ("property", property)]);
                 if let Json::Object(fields) = &mut params {
@@ -662,7 +758,7 @@ impl App {
                     let bytes = data.len().div_ceil(3) * 4 + page.len() + id.len() + 256;
                     process.notify_with(bytes, Instant::now(), move || {
                         if let Json::Object(fields) = &mut params {
-                            let text = host::encode_base64(&data);
+                            let text = base64::encode(&data);
                             fields.insert("data".into(), Json::String(text));
                         }
                         messages::notification("winc/paste", params)
@@ -670,7 +766,9 @@ impl App {
                 }
             }
             PageEvent::Key { id, key } => {
-                self.code_interacted(plugin);
+                if key != "escape" {
+                    self.code_interacted(plugin);
+                }
                 let params = with_tab(&[("page", page), ("id", &id), ("key", key)]);
                 self.code_send(plugin, "winc/key", params);
             }
@@ -687,6 +785,7 @@ impl App {
                     .as_mut()
                     .and_then(|p| p.code.running.get_mut(plugin))
                 {
+                    let value = value.into_text();
                     let bytes = value.capacity() + page.len() + id.len() + 256;
                     process.notify_with(bytes, Instant::now(), move || {
                         if let Json::Object(fields) = &mut params {
@@ -727,7 +826,7 @@ impl App {
 impl App {
     /// 测试用：登记插件 `plugin` 已启动 `command`，并写入输出记录的开始一行。
     pub(in crate::app) fn code_fake_start(&mut self, plugin: &str, command: &str) {
-        let run = self.plugin_command_runs.running.next_run();
+        let run = self.plugin_runtime.command_runs.running.next_run();
         let opened = self
             .plugins
             .iter()
@@ -801,38 +900,61 @@ impl App {
         code.running.get_mut(plugin)
     }
 
+    #[cfg(test)]
+    pub(in crate::app::plugins) fn code_fake_plugin(
+        &mut self,
+        plugin: &str,
+    ) -> Option<&mut spec::CodePlugin> {
+        let plugins = self.plugins.as_mut()?;
+        Some(
+            plugins
+                .active
+                .code
+                .entry(plugin.to_owned())
+                .or_insert_with(|| spec::CodePlugin {
+                    name: Arc::from(plugin),
+                    grants: Arc::from([Permission::AllFiles]),
+                    launch: spec::CodeLaunch {
+                        folder: std::path::PathBuf::new(),
+                        words: vec!["python3".to_owned()],
+                        stamp: 0,
+                    },
+                    pages: Vec::new(),
+                    settings: Json::Object(BTreeMap::new()),
+                    secrets: Vec::new(),
+                    documents: Vec::new(),
+                    completion: None,
+                    formatting: None,
+                    worktrees: false,
+                    messages: false,
+                }),
+        )
+    }
+
     /// 测试用：登记插件 `plugin` 可用，它的主进程跟踪语言为 `documents` 的文本文档。
     pub(in crate::app) fn code_fake_documents(&mut self, plugin: &str, documents: &[&str]) {
-        let code = spec::CodePlugin {
-            name: Arc::from(plugin),
-            grants: Arc::from([Permission::AllFiles]),
-            launch: spec::CodeLaunch {
-                folder: std::path::PathBuf::new(),
-                words: vec!["python3".to_owned()],
-            },
-            pages: Vec::new(),
-            settings: Json::Object(BTreeMap::new()),
-            secrets: Vec::new(),
-            documents: documents.iter().map(|&each| each.to_owned()).collect(),
-            completion: None,
-            formatting: None,
-            worktrees: false,
-            messages: false,
-        };
-        if let Some(plugins) = self.plugins.as_mut() {
-            plugins.active.code.insert(plugin.to_owned(), code);
+        if let Some(code) = self.code_fake_plugin(plugin) {
+            code.documents = documents.iter().map(|&each| each.to_owned()).collect();
             self.code_subscriptions();
         }
     }
 
     /// 测试用：让插件 `plugin` 参与语言为 `rust` 的补全，`transform` 为真时同时处理服务器的候选。
-    #[cfg(unix)]
     pub(in crate::app) fn code_fake_completion(&mut self, plugin: &str, transform: bool) {
-        let code = (self.plugins.as_mut()).and_then(|p| p.active.code.get_mut(plugin));
-        if let Some(code) = code {
+        self.code_fake_completion_with(plugin, transform, &[]);
+    }
+
+    /// 测试用：同上，并声明 `triggers` 中的触发字符。
+    pub(in crate::app) fn code_fake_completion_with(
+        &mut self,
+        plugin: &str,
+        transform: bool,
+        triggers: &[&str],
+    ) {
+        if let Some(code) = self.code_fake_plugin(plugin) {
             code.completion = Some(winc_config::plugin::CompletionSpec {
                 languages: vec!["rust".to_owned()],
-                trigger_characters: Vec::new(),
+                trigger_characters: triggers.iter().map(|&each| each.to_owned()).collect(),
                 transform,
             });
         }
@@ -840,12 +962,7 @@ impl App {
 
     /// 为模拟进程设置已批准的权限。
     pub(in crate::app) fn code_fake_grants(&mut self, plugin: &str, grants: &[Permission]) {
-        self.code_fake_documents(plugin, &[]);
-        if let Some(code) = self
-            .plugins
-            .as_mut()
-            .and_then(|p| p.active.code.get_mut(plugin))
-        {
+        if let Some(code) = self.code_fake_plugin(plugin) {
             code.grants = grants.into();
         }
     }

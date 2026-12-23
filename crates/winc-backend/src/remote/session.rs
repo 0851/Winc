@@ -38,13 +38,16 @@ impl Session {
         self.connection.host()
     }
 
-    /// 首次查询成功后，在本连接内复用程序查找路径。
-    pub fn search_path(&self, query: impl FnOnce() -> Option<String>) -> Option<&str> {
-        let path = &self.connection.link.search_path;
-        if path.get().is_none() {
-            let _ = path.set(query()?);
+    /// 首次查询成功后，在本连接内复用登录 shell 环境变量。
+    pub fn login_env(
+        &self,
+        query: impl FnOnce() -> Option<Vec<(String, String)>>,
+    ) -> Option<&[(String, String)]> {
+        let env = &self.connection.link.login_env;
+        if env.get().is_none() {
+            let _ = env.set(query()?);
         }
-        path.get().map(String::as_str)
+        env.get().map(Vec::as_slice)
     }
 
     fn submit(
@@ -120,16 +123,86 @@ impl Session {
         )
     }
 
-    pub(crate) fn inspect(
+    fn query_path(
+        &self,
+        request: u8,
+        path: &Path,
+        deadline: Instant,
+        cancelled: &dyn Fn() -> bool,
+    ) -> io::Result<Vec<u8>> {
+        let at = crate::locate(path)
+            .filter(|at| at.target == self.target)
+            .ok_or(io::ErrorKind::PermissionDenied)?;
+        let (id, replies) = self.submit(
+            request,
+            Writer::default().bytes(&at.path).finish(),
+            deadline,
+            cancelled,
+        )?;
+        let result = receive(&replies, deadline, cancelled).and_then(finish);
+        if result.is_err() && self.connection.link.forget(id) {
+            self.connection.link.cancel(id);
+        }
+        result
+    }
+
+    /// 在指定连接上读取远端路径的文件信息，响应时限与取消。
+    ///
+    /// # Errors
+    ///
+    /// 路径不属于本连接、传输失败、超时或请求已取消时返回错误。
+    pub fn metadata(
+        &self,
+        path: &Path,
+        follow: bool,
+        deadline: Instant,
+        cancelled: &dyn Fn() -> bool,
+    ) -> io::Result<Metadata> {
+        let request = if follow {
+            kind::METADATA
+        } else {
+            kind::SYMLINK_METADATA
+        };
+        let reply = self.query_path(request, path, deadline, cancelled)?;
+        let mut reply = Reader::new(&reply);
+        let metadata = wire::read_metadata(&mut reply)?;
+        reply.finish()?;
+        Ok(metadata)
+    }
+
+    /// 在指定连接上读取远端符号链接的目标，响应时限与取消。
+    ///
+    /// # Errors
+    ///
+    /// 路径不属于本连接、传输失败、超时或请求已取消时返回错误。
+    pub fn read_link(
+        &self,
+        path: &Path,
+        deadline: Instant,
+        cancelled: &dyn Fn() -> bool,
+    ) -> io::Result<PathBuf> {
+        let reply = self.query_path(kind::READ_LINK, path, deadline, cancelled)?;
+        let mut reply = Reader::new(&reply);
+        let target = reply.bytes()?.to_vec();
+        reply.finish()?;
+        #[cfg(unix)]
+        let target: std::ffi::OsString = std::os::unix::ffi::OsStringExt::from_vec(target);
+        #[cfg(not(unix))]
+        let target = String::from_utf8_lossy(&target).into_owned();
+        Ok(PathBuf::from(target))
+    }
+
+    fn query_file_meta(
         &self,
         path: &Path,
         access: &crate::fs::FileAccess<'_>,
-    ) -> io::Result<(PathBuf, Metadata)> {
+        mode: u8,
+    ) -> io::Result<Vec<u8>> {
         let payload = self
             .file_payload(path, access)?
             .flag(false)
             .flag(false)
-            .u8(3);
+            .u8(mode);
         let (id, replies) = self.submit(
             kind::FILE,
             payload.finish(),
@@ -140,15 +213,27 @@ impl Session {
         if result.is_err() && self.connection.link.forget(id) {
             self.connection.link.cancel(id);
         }
-        let data = result?;
+        result
+    }
+
+    fn checked_virtual_path(&self, raw: &[u8]) -> io::Result<PathBuf> {
+        if !raw.starts_with(b"/") || raw.contains(&0) {
+            return Err(wire::invalid("invalid file path"));
+        }
+        Ok(crate::virtual_path(&self.target, raw))
+    }
+
+    pub(crate) fn inspect(
+        &self,
+        path: &Path,
+        access: &crate::fs::FileAccess<'_>,
+    ) -> io::Result<(PathBuf, Metadata)> {
+        let data = self.query_file_meta(path, access, 3)?;
         let mut input = Reader::new(&data);
         let metadata = wire::read_metadata(&mut input)?;
         let real = input.bytes()?;
         input.finish()?;
-        if !real.starts_with(b"/") || real.contains(&0) {
-            return Err(wire::invalid("invalid file path"));
-        }
-        Ok((crate::virtual_path(&self.target, real), metadata))
+        Ok((self.checked_virtual_path(real)?, metadata))
     }
 
     /// 在指定连接上解析文件位置。
@@ -161,38 +246,25 @@ impl Session {
         path: &Path,
         access: &crate::fs::FileAccess<'_>,
     ) -> io::Result<PathBuf> {
-        let payload = self
-            .file_payload(path, access)?
-            .flag(false)
-            .flag(false)
-            .flag(true);
-        let (id, replies) = self.submit(
-            kind::FILE,
-            payload.finish(),
-            access.deadline,
-            access.cancelled,
-        )?;
-        let result = receive(&replies, access.deadline, access.cancelled).and_then(finish);
-        if result.is_err() && self.connection.link.forget(id) {
-            self.connection.link.cancel(id);
-        }
-        let real = result?;
-        if !real.starts_with(b"/") || real.contains(&0) {
-            return Err(wire::invalid("invalid file path"));
-        }
-        Ok(crate::virtual_path(&self.target, &real))
+        let real = self.query_file_meta(path, access, 1)?;
+        self.checked_virtual_path(&real)
     }
 
-    fn file_payload(&self, path: &Path, access: &crate::fs::FileAccess<'_>) -> io::Result<Writer> {
+    fn remote_paths(&self, path: &Path, root: Option<&Path>) -> io::Result<(Vec<u8>, Vec<u8>)> {
         let native = |path: &Path| {
             crate::locate(path)
                 .filter(|at| at.target == self.target)
                 .map(|at| at.path)
                 .ok_or(io::ErrorKind::PermissionDenied)
         };
-        let root = access.root.map(native).transpose()?.unwrap_or_default();
+        let root = root.map(native).transpose()?.unwrap_or_default();
+        Ok((native(path)?, root))
+    }
+
+    fn file_payload(&self, path: &Path, access: &crate::fs::FileAccess<'_>) -> io::Result<Writer> {
+        let (target, root) = self.remote_paths(path, access.root)?;
         Ok(Writer::default()
-            .bytes(&native(path)?)
+            .bytes(&target)
             .bytes(&root)
             .u64(access.limit as u64))
     }
@@ -242,17 +314,23 @@ impl Session {
         protected: &[PathBuf],
     ) -> io::Result<()> {
         let (deadline, cancelled) = (access.deadline, access.cancelled);
-        let header = self.file_payload(path, access)?.flag(true).bytes(&[]);
+        let (target, root) = self.remote_paths(path, access.root)?;
+        let header = Writer::default()
+            .bytes(&target)
+            .bytes(&root)
+            .u64(access.limit as u64)
+            .flag(true)
+            .bytes(&[]);
         let policy = self.policy(header, true, Some(version), protected)?;
         let end = policy
             .u64(self.server_deadline(deadline, cancelled)?)
             .finish();
-        let native = crate::locate(path).ok_or(io::ErrorKind::InvalidInput)?;
         let begin = Writer::default()
-            .bytes(&native.path)
+            .bytes(&target)
             .flag(false)
             .flag(false)
             .u64(length as u64)
+            .bytes(&root)
             .finish();
         let (id, replies) = self.submit(kind::SAVE_BEGIN, begin, deadline, cancelled)?;
         let link = &self.connection.link;

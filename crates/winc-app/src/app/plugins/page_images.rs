@@ -7,7 +7,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{
-    Arc, OnceLock,
+    Arc, Mutex, OnceLock, PoisonError,
     atomic::{AtomicUsize, Ordering},
     mpsc,
 };
@@ -17,7 +17,8 @@ use winc_preview::image::{self, Picture, Pixels};
 use winc_preview::svg;
 use winc_typeset::ImageSlot;
 
-use crate::app::plugins::pages::{Blob, MAX_PIXELS, MediaSource};
+use crate::app::plugins::code::CodeProcesses;
+use crate::app::plugins::pages::{Blob, MAX_PIXELS, MediaSource, PluginPages};
 use crate::app::preview::images::system_glyphs;
 use crate::app::{App, UserEvent};
 use crate::winc::WindowProxy;
@@ -33,25 +34,32 @@ pub(crate) type ImageId = u128;
 /// 一帧登记的各尺寸像素合计最多占用 128 MiB。
 pub(super) const PIXEL_BYTES: usize = 128 << 20;
 
-/// 一个槽位的来源：解码用的字节，以及矢量图的 `currentColor`。
-#[derive(Debug, Clone)]
-struct Source {
-    /// 图片的字节。
-    blob: Blob,
-    /// 矢量图的 `currentColor`（RGBA）。
-    tint: [u8; 4],
+impl MediaSource {
+    /// 排版和绘制共用同一份图片，只有交给后台时才需要持有字节。
+    fn resolve<'a>(
+        &'a self,
+        doc: DocumentId,
+        pages: &'a PluginPages,
+        code: &'a CodeProcesses,
+    ) -> Option<&'a Blob> {
+        match self {
+            Self::Blob(blob) => Some(blob),
+            Self::Key(key, svg) => code
+                .page_assets(pages.get(doc)?)?
+                .get(key)
+                .filter(|blob| !svg || blob.mime == "image/svg+xml"),
+        }
+    }
 }
 
-impl Source {
-    /// 图片按内容和前景色生成的槽位名。
-    fn id(&self) -> ImageId {
-        let colour = if self.blob.mime == "image/svg+xml" {
-            u32::from_be_bytes(self.tint)
-        } else {
-            0
-        };
-        (u128::from(self.blob.hash) << 32) | u128::from(colour)
-    }
+/// 低 32 位保存 SVG 解码所用的前景色，位图不依赖主题。
+fn image_id(blob: &Blob, c: cpui_render::Color) -> ImageId {
+    let colour = if blob.mime == "image/svg+xml" {
+        u32::from_be_bytes([c.r, c.g, c.b, c.a].map(|v| (v * 255.0).round() as u8))
+    } else {
+        0
+    };
+    (u128::from(blob.hash) << 32) | u128::from(colour)
 }
 
 /// 后台任务的结果。
@@ -69,8 +77,8 @@ enum Done {
 pub(crate) struct PageImages {
     /// 各槽位。
     slots: HashMap<ImageId, ImageSlot>,
-    /// 尚未解码的来源，任务开始后由后台持有。
-    sources: HashMap<ImageId, Source>,
+    /// 本帧可提交的解码候选，优先给已知尺寸的图片绘制像素。
+    pending: Vec<(ImageId, Blob)>,
     /// 当前布局中需要尺寸的图片，按文档登记。
     layouts: HashMap<DocumentId, HashSet<ImageId>>,
     docs: HashSet<DocumentId>,
@@ -99,7 +107,7 @@ impl Default for PageImages {
         let (sender, receiver) = mpsc::channel();
         Self {
             slots: HashMap::new(),
-            sources: HashMap::new(),
+            pending: Vec::new(),
             layouts: HashMap::new(),
             docs: HashSet::new(),
             shown: HashMap::new(),
@@ -114,46 +122,55 @@ impl Default for PageImages {
     }
 }
 
+/// 插件图片解码与绘制专用线程池，避免占满全局保存/IO 工作池。
+fn spawn_image_work(task: impl FnOnce() + Send + 'static) {
+    type Job = Box<dyn FnOnce() + Send>;
+    static POOL: OnceLock<mpsc::Sender<Job>> = OnceLock::new();
+    let tx = POOL.get_or_init(|| {
+        let (tx, rx) = mpsc::channel::<Job>();
+        let rx = Arc::new(Mutex::new(rx));
+        for index in 0..2 {
+            let rx = Arc::clone(&rx);
+            let _ = std::thread::Builder::new()
+                .name(format!("winc-plugin-image-{index}"))
+                .spawn(move || {
+                    loop {
+                        let job = rx.lock().unwrap_or_else(PoisonError::into_inner).recv();
+                        match job {
+                            Ok(job) => job(),
+                            Err(_) => break,
+                        }
+                    }
+                });
+        }
+        tx
+    });
+    let _ = tx.send(Box::new(task));
+}
+
 /// 解码 `source` 中的图片。
-fn decode(source: &Source) -> Result<Picture, String> {
-    if source.blob.mime == "image/svg+xml" {
-        let text = std::str::from_utf8(&source.blob.bytes).map_err(|e| e.to_string())?;
-        return svg::load_tinted(text, None, Some(system_glyphs()), source.tint);
+fn decode(path: ImageId, source: &Blob) -> Result<Picture, String> {
+    if source.mime == "image/svg+xml" {
+        let text = std::str::from_utf8(&source.bytes).map_err(|e| e.to_string())?;
+        return svg::load_tinted(
+            text,
+            None,
+            Some(system_glyphs()),
+            (path as u32).to_be_bytes(),
+        );
     }
-    image::load_bytes_within(&source.blob.bytes, MAX_PIXELS)
+    image::load_bytes_within(&source.bytes, MAX_PIXELS)
 }
 
 impl PageImages {
-    /// 登记排版或绘制需要的图片，按内容去重。
-    fn request(&mut self, path: ImageId, source: Source) {
-        if self.slots.contains_key(&path) {
-            return;
-        }
-        self.slots.insert(path, ImageSlot::Loading);
-        self.sources.insert(path, source);
-    }
-
-    fn start(&mut self, proxy: Option<WindowProxy>) {
-        let mut visible = self
-            .shown
-            .keys()
-            .filter(|p| matches!(self.slots.get(*p), Some(ImageSlot::Loading)))
-            .copied();
-        while self.jobs < JOBS {
-            let Some(path) = visible.next() else {
-                break;
-            };
-            if self.loading.contains(&path) {
-                continue;
-            }
-            let Some(source) = self.sources.remove(&path) else {
-                continue;
-            };
+    fn start(&mut self, proxy: Option<&WindowProxy>) {
+        // 绘制任务可能已占用部分名额，剩余图片在下一帧仍可见时重新登记。
+        for (path, source) in self.pending.drain(..).take(JOBS - self.jobs) {
             self.loading.insert(path);
-            let (sender, proxy) = (self.sender.clone(), proxy.clone());
+            let (sender, proxy) = (self.sender.clone(), proxy.cloned());
             self.jobs += 1;
-            winc_editor::background::spawn(move || {
-                let result = decode(&source).map(Arc::new);
+            spawn_image_work(move || {
+                let result = decode(path, &source).map(Arc::new);
                 if sender.send(Done::Loaded(path, result)).is_ok()
                     && let Some(proxy) = proxy
                 {
@@ -169,9 +186,13 @@ impl PageImages {
         &mut self,
         path: &ImageId,
         size: (u32, u32),
-        source: Source,
-        proxy: Option<WindowProxy>,
+        source: &Blob,
+        proxy: Option<&WindowProxy>,
     ) {
+        let bytes = size.0 as usize * size.1 as usize * 4;
+        let Some(left) = self.remaining.checked_sub(bytes) else {
+            return;
+        };
         let sizes = self.shown.entry(*path).or_default();
         if sizes.contains(&size) {
             return;
@@ -179,18 +200,22 @@ impl PageImages {
         let Some(slot) = sizes.iter_mut().find(|s| **s == (0, 0)) else {
             return;
         };
-        let bytes = size.0 as usize * size.1 as usize * 4;
-        let Some(left) = self.remaining.checked_sub(bytes) else {
-            return;
-        };
         self.remaining = left;
         *slot = size;
-        let Some(ImageSlot::Ready {
+        let slot = self.slots.entry(*path).or_insert(ImageSlot::Loading);
+        if matches!(slot, ImageSlot::Loading)
+            && sizes[0] == size
+            && self.jobs + self.pending.len() < JOBS
+            && !self.loading.contains(path)
+        {
+            self.pending.push((*path, source.clone()));
+        }
+        let ImageSlot::Ready {
             picture,
             pixels,
             drawing,
             ..
-        }) = self.slots.get_mut(path)
+        } = slot
         else {
             return;
         };
@@ -204,8 +229,10 @@ impl PageImages {
         drawing.push(size);
         let picture = picture.take();
         let (sender, path) = (self.sender.clone(), *path);
-        winc_editor::background::spawn(move || {
-            let picture = picture.map_or_else(|| decode(&source).map(Arc::new), Ok);
+        let proxy = proxy.cloned();
+        let source = source.clone();
+        spawn_image_work(move || {
+            let picture = picture.map_or_else(|| decode(path, &source).map(Arc::new), Ok);
             let done = match picture {
                 Ok(picture) => Done::Drawn(path, Arc::new(picture.render(size.0, size.1))),
                 Err(_) => Done::Undrawn(path, size),
@@ -219,7 +246,7 @@ impl PageImages {
     }
 
     /// 接收后台完成的结果，返回是否有变化。
-    fn poll(&mut self, layouts: &mut crate::layout::PageLayouts) -> bool {
+    fn poll(&mut self, layouts: &mut crate::plugin_page::PageLayouts) -> bool {
         if self.jobs == 0
             && self
                 .painting
@@ -242,7 +269,6 @@ impl PageImages {
                 }
                 Done::Loaded(path, result) => {
                     self.loading.remove(&path);
-                    self.sources.remove(&path);
                     // 读取期间槽位已被去掉，丢弃结果。
                     if !matches!(self.slots.get(&path), Some(ImageSlot::Loading)) {
                         continue;
@@ -289,7 +315,11 @@ impl PageImages {
     }
 
     /// 所有窗格和侧栏都绘制完后统一释放像素，避免不同页面互相清除缓存。
-    fn finish(&mut self, proxy: Option<WindowProxy>, layouts: &mut crate::layout::PageLayouts) {
+    fn finish(
+        &mut self,
+        proxy: Option<&WindowProxy>,
+        layouts: &mut crate::plugin_page::PageLayouts,
+    ) {
         self.layouts.retain(|doc, paths| {
             if self.docs.contains(doc) {
                 return true;
@@ -301,7 +331,6 @@ impl PageImages {
         for path in self.release.drain() {
             let shown = self.shown.contains_key(&path);
             if !shown && !self.layouts.values().any(|paths| paths.contains(&path)) {
-                self.sources.remove(&path);
                 if self.slots.remove(&path).is_some() {
                     layouts.invalidate_image(path);
                 }
@@ -345,7 +374,7 @@ impl Painting {
         self.count.fetch_add(1, Ordering::Release);
         let sender = self.sender.clone();
         let proxy = self.proxy.clone();
-        winc_editor::background::spawn(move || {
+        spawn_image_work(move || {
             task();
             if sender.send(Done::Painted).is_ok()
                 && let Some(proxy) = proxy
@@ -367,26 +396,20 @@ impl App {
             proxy: self.link.proxy.clone(),
         })
     }
-    /// 解析节点的图片引用。矢量图的前景色取页面正文颜色。
-    fn page_source(&self, doc: DocumentId, source: &MediaSource) -> Option<Source> {
-        let blob = match source {
-            MediaSource::Blob(blob) => blob.clone(),
-            MediaSource::Key(key, svg) => self
-                .page_asset(doc, key)
-                .filter(|blob| !svg || blob.mime == "image/svg+xml")?,
-        };
-        let c = self.palette.text;
-        let tint = [c.r, c.g, c.b, c.a].map(|v| (v * 255.0).round() as u8);
-        Some(Source { blob, tint })
-    }
 
     /// 解析排版用的图片槽位名。
     pub(crate) fn page_image_id(&self, doc: DocumentId, source: &MediaSource) -> Option<ImageId> {
-        Some(self.page_source(doc, source)?.id())
+        let plugins = self.plugins.as_ref()?;
+        let blob = source.resolve(doc, &plugins.pages, &plugins.code)?;
+        Some(image_id(blob, self.palette.text))
     }
 
     /// 记录本帧显示的页面，在重排或页面重新出现后更新依赖的图片。
-    pub(crate) fn page_image_layout(&mut self, layout: &crate::layout::PageLayout, rebuilt: bool) {
+    pub(crate) fn page_image_layout(
+        &mut self,
+        layout: &crate::plugin_page::PageLayout,
+        rebuilt: bool,
+    ) {
         let Some(plugins) = self.plugins.as_mut() else {
             return;
         };
@@ -417,14 +440,12 @@ impl App {
         media: &MediaSource,
         size: (u32, u32),
     ) -> Option<ImageId> {
-        let source = self.page_source(doc, media)?;
-        let path = source.id();
-        let images = &mut self.plugins.as_mut()?.images;
-        if !images.slots.contains_key(&path) {
-            images.release.insert(path);
-            images.request(path, source.clone());
-        }
-        images.request_pixels(&path, size, source, self.link.proxy.clone());
+        let plugins = self.plugins.as_mut()?;
+        let blob = media.resolve(doc, &plugins.pages, &plugins.code)?;
+        let path = image_id(blob, self.palette.text);
+        plugins
+            .images
+            .request_pixels(&path, size, blob, self.link.proxy.as_ref());
         Some(path)
     }
 
@@ -436,7 +457,7 @@ impl App {
         if !plugins.images.layouts.is_empty() || !plugins.images.slots.is_empty() {
             plugins
                 .images
-                .finish(self.link.proxy.clone(), &mut self.preview.pages);
+                .finish(self.link.proxy.as_ref(), &mut self.preview.pages);
         }
         plugins.timers.finish(&mut plugins.pages);
         self.finish_document_frame();

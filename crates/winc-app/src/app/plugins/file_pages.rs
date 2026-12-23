@@ -38,6 +38,28 @@ pub(super) fn names_ignore_case(path: &Path) -> bool {
     }
 }
 
+/// 返回编辑器当前工作区的逻辑根目录及已缓存的真实根目录（无阻塞系统调用）。
+pub(in crate::app::plugins) fn editor_roots(
+    editor: &winc_editor::Editor,
+) -> (Option<&Path>, Option<&Path>) {
+    let root = editor.root();
+    let real = root.and_then(|r| {
+        editor
+            .workspace
+            .as_ref()
+            .and_then(|ws| ws.links().real_of(r))
+    });
+    (root, real)
+}
+
+/// 若 `file` 位于编辑器工作区逻辑根或真实根之内，返回命中的根目录。
+pub(in crate::app::plugins) fn editor_workspace_root_for(
+    editor: &winc_editor::Editor,
+    file: &Path,
+) -> Option<PathBuf> {
+    code::scope::match_workspace_root(file, editor_roots(editor))
+}
+
 impl App {
     /// 打开文件 `path` 的各个页面：（插件标识，页面标识，页面标题），按 [`Contributions::opens`]
     /// 的顺序。没有页面声明 `opens` 时立即返回空表。
@@ -76,7 +98,22 @@ impl App {
             Some(Some((p, id))) => {
                 let chosen = pages.find(|(plugin, page)| plugin == p && page == id);
                 if chosen.is_none() {
-                    self.notify(NoticeKind::Info, t!("plugin-view-fallback"))
+                    let missing_id = p.to_owned();
+                    let installed = self
+                        .plugins
+                        .as_ref()
+                        .and_then(|plugins| plugins.catalog.as_ref())
+                        .is_some_and(|catalog| {
+                            catalog.plugins.iter().any(|item| {
+                                item.manifest
+                                    .as_ref()
+                                    .is_ok_and(|manifest| manifest.id == missing_id)
+                            })
+                        });
+                    self.notify(NoticeKind::Info, t!("plugin-view-fallback"));
+                    if !installed {
+                        self.update_state(move |state| state.forget_plugin_defaults(&missing_id));
+                    }
                 }
                 chosen
             }
@@ -84,12 +121,57 @@ impl App {
     }
 
     /// 文件 `file`（编辑器中的文档路径）在页面标签中打开着时返回其中最先打开的标签及其页面。
-    fn file_page_tab(&self, file: &Path) -> Option<(DocumentId, FilePage)> {
+    pub(in crate::app::plugins) fn file_page_tab(
+        &self,
+        file: &Path,
+    ) -> Option<(DocumentId, FilePage)> {
         let pages = &self.plugins.as_ref()?.pages;
         let open = pages
             .iter()
             .find(|open| open.file.as_deref() == Some(file))?;
         Some((open.doc, (open.plugin.clone(), open.page.clone())))
+    }
+
+    /// 返回当前打开的工作区逻辑根目录及已缓存的真实根目录（无阻塞系统调用）。
+    pub(in crate::app::plugins) fn workspace_roots(&self) -> (Option<&Path>, Option<&Path>) {
+        editor_roots(&self.editor)
+    }
+
+    /// 若 `file` 位于当前打开的工作区逻辑根或真实根之内，返回命中的根目录。
+    pub(in crate::app::plugins) fn workspace_root_for(&self, file: &Path) -> Option<PathBuf> {
+        editor_workspace_root_for(&self.editor, file)
+    }
+
+    /// 路径 `file` 是否位于当前打开的工作区根目录之内（兼容经符号链接打开的工作区）。
+    pub(in crate::app::plugins) fn file_in_workspace(&self, file: &Path) -> bool {
+        self.workspace_root_for(file).is_some()
+    }
+
+    /// 无 `AllFiles` 权限的插件不得通过工作区内的符号链接打开工作区外文件。
+    pub(super) fn escapes_workspace(
+        &self,
+        plugin: &str,
+        from_workspace: bool,
+        file: &Path,
+    ) -> bool {
+        let has_all = self
+            .contributions()
+            .and_then(|c| c.code.get(plugin))
+            .is_some_and(|c| c.grants.contains(&Permission::AllFiles));
+        from_workspace && !self.file_in_workspace(file) && !has_all
+    }
+
+    /// 无 `AllFiles` 权限的插件不得通过工作区内的符号链接打开工作区外文件。
+    pub(super) fn blocks_workspace_escape(&self, plugin: &str, raw: &Path, file: &Path) -> bool {
+        self.escapes_workspace(plugin, self.file_in_workspace(raw), file)
+    }
+
+    /// 配置文件与已安装/开发插件清单始终由文本编辑器打开，避免异常插件接管后无法修复。
+    pub(super) fn is_protected_config_or_manifest(&self, path: &Path) -> bool {
+        self.config_kind(path).is_some()
+            || self.store.config_path.as_deref() == Some(path)
+            || self.store.state_path.as_deref() == Some(path)
+            || (crate::app::lsp::manifest::named_manifest(path) && self.manifest_location(path))
     }
 
     /// 文件 `path` 由插件页面打开时在页面中打开它并返回真，否则返回假，由文本编辑器打开。
@@ -103,18 +185,12 @@ impl App {
         preview: bool,
         origin: OpenOrigin,
     ) -> bool {
-        if self.contributions().is_none_or(|c| c.opens.is_empty()) {
-            return false;
-        }
-        let picked = self.file_page_for(path);
-        if picked.is_none()
-            && self
-                .plugins
-                .as_ref()
-                .is_none_or(|p| !p.pages.iter().any(|p| p.file.is_some()))
+        if self.contributions().is_none_or(|c| c.opens.is_empty())
+            || self.is_protected_config_or_manifest(path)
         {
             return false;
-        };
+        }
+        let from_workspace = self.file_in_workspace(path);
         let file = if origin == OpenOrigin::Checked {
             path.to_owned()
         } else {
@@ -123,7 +199,21 @@ impl App {
             }
             self.editor.document_path(path)
         };
-        let target = match self.file_page_tab(&file) {
+        if self.is_protected_config_or_manifest(&file) {
+            return false;
+        }
+        let picked = self.file_page_for(&file);
+        if picked.is_none()
+            && self
+                .plugins
+                .as_ref()
+                .is_none_or(|p| !p.pages.iter().any(|p| p.file.is_some()))
+        {
+            return false;
+        }
+        let existing = self.file_page_tab(&file);
+        let already_open = existing.is_some();
+        let target = match existing {
             Some((_, open)) => open,
             None if (self.editor.documents.iter()).any(|doc| doc.path.as_ref() == Some(&file)) => {
                 return false;
@@ -133,22 +223,96 @@ impl App {
                 None => return false,
             },
         };
+        if self.escapes_workspace(&target.0, from_workspace, &file) {
+            return false;
+        }
+        let target_grants = self
+            .contributions()
+            .and_then(|c| c.code.get(&target.0))
+            .map(|c| &*c.grants)
+            .unwrap_or(&[]);
+        let has_all = target_grants.contains(&Permission::AllFiles);
+        let has_ws = has_all || target_grants.contains(&Permission::WorkspaceFiles);
+        let in_workspace = self.file_in_workspace(&file);
+        if origin != OpenOrigin::User && !already_open {
+            let allowed = if in_workspace { has_ws } else { has_all };
+            if !allowed {
+                return false;
+            }
+        }
         let replace = (preview.then(|| self.preview_index()).flatten())
             .map(|index| self.editor.documents[index].id);
-        let Some((doc, opened)) = self.show_file_page(&target.0, &target.1, &file, origin) else {
+        let before_count = self.editor.tab_count();
+        let startup = self
+            .startup_file_index()
+            .map(|i| self.editor.documents[i].id);
+        let Some((doc, _)) = self.show_file_page(&target.0, &target.1, &file, origin) else {
             return false;
         };
-        if opened && preview {
-            let old = replace.and_then(|id| self.editor.index_of(id));
-            if let (Some(old), Some(new)) = (old, self.editor.index_of(doc)) {
+        let pinned = self
+            .editor
+            .document(doc)
+            .is_some_and(winc_editor::Document::is_pinned);
+        let added = self.editor.tab_count() > before_count;
+        if added {
+            if preview && !pinned {
+                if let Some(old) = replace.or(startup).and_then(|id| self.tab_index(id))
+                    && let Some(new) = self.tab_index(doc)
+                {
+                    self.replace_preview_tab(old, new);
+                }
+                self.tabs.preview = Some(doc);
+            } else if let Some(old) = startup.and_then(|id| self.tab_index(id))
+                && let Some(new) = self.tab_index(doc)
+            {
                 self.replace_preview_tab(old, new);
             }
-            self.preview_tab = Some(doc);
-        } else if !preview && self.preview_tab == Some(doc) {
-            self.preview_tab = None;
+        }
+        if !preview || pinned {
+            self.forget_preview_tab(doc);
         }
         self.auto_reveal_active();
         true
+    }
+
+    /// 恢复文件原来的打开方式前，核对插件仍然可用且匹配当前文件名。
+    fn matching_file_page(&self, path: &Path, page: FilePage) -> Option<FilePage> {
+        self.file_pages_for(path)
+            .into_iter()
+            .map(|(plugin, id, _)| (plugin, id))
+            .find(|open| *open == page)
+    }
+
+    /// 原页面不可用时与恢复现场一样，保留文本编辑器作为后备。
+    pub(in crate::app) fn reopen_file_page(&mut self, path: &Path, page: FilePage) {
+        let file = self.editor.document_path(path);
+        if self.is_protected_config_or_manifest(path) || self.is_protected_config_or_manifest(&file)
+        {
+            self.open_text_path(&file);
+            return;
+        }
+        let target = match self.file_page_tab(&file) {
+            Some((_, open)) => Some(open),
+            None if self
+                .editor
+                .documents
+                .iter()
+                .any(|doc| doc.path.as_ref() == Some(&file)) =>
+            {
+                None
+            }
+            None => self.matching_file_page(&file, page),
+        };
+        if let Some((plugin, page)) = target
+            && !self.blocks_workspace_escape(&plugin, path, &file)
+            && self
+                .show_file_page(&plugin, &page, &file, OpenOrigin::User)
+                .is_some()
+        {
+            self.auto_reveal_active();
+        } else {
+            self.open_text_path(&file);
+        }
     }
 
     /// 页面激活后才登记本次操作，插件发起的跳转不授予权限。
@@ -166,31 +330,65 @@ impl App {
         Some(shown)
     }
 
+    /// 前台标签 `old` 当前是否无未保存修改、无挂起保存或输入法组字，可以原位替换。
+    pub(super) fn can_replace_in_place(&self, old: DocumentId) -> bool {
+        let Some(to) = self.tab_index(old) else {
+            return false;
+        };
+        !self.editor.documents[to].is_dirty()
+            && !self.page_request_pending(old)
+            && !(self.page_composing() && self.keyboard_page() == Some(old))
+            && self.composing_page() != Some(old)
+            && !self.awaiting_text_commit(old)
+    }
+
     /// 把标签 `new` 移到标签 `old` 的位置并关闭 `old`，`old` 固定时 `new` 也固定。`old` 有未保存
     /// 的修改、不在前台窗格中或就是 `new` 时不移动也不关闭。
     fn put_in_place(&mut self, old: DocumentId, new: DocumentId) {
-        let shown = self.editor.tab_count();
-        let at = |id| self.editor.index_of(id).filter(|&index| index < shown);
-        let (Some(from), Some(to)) = (at(new), at(old)) else {
+        if old == new || self.tab_index(new).is_none() || !self.can_replace_in_place(old) {
+            return;
+        }
+        if self.plugins.is_some() && self.page_messages_pending(old) {
+            let pane = self.editor.panes.focused;
+            let owner = self.plugin_page(old).map(|p| p.plugin.clone());
+            self.after_page_messages(owner.as_deref(), Some(old), move |app| {
+                if app.editor.panes.focused == pane {
+                    app.put_in_place_now(old, new);
+                    app.request_redraw();
+                }
+            });
+            return;
+        }
+        self.put_in_place_now(old, new);
+    }
+
+    fn put_in_place_now(&mut self, old: DocumentId, new: DocumentId) {
+        self.flush_page_inputs();
+        if old == new
+            || self.page_messages_pending(old)
+            || !self.can_replace_in_place(old)
+            || self.tab_index(new).is_none()
+        {
+            return;
+        }
+        if self.editor.panes.elsewhere(old) {
+            self.leave_other_panes(&[old]);
+            self.forget_closed_panes();
+        }
+        let (Some(from), Some(to)) = (self.tab_index(new), self.tab_index(old)) else {
             return;
         };
-        let doc = &self.editor.documents[to];
-        if old == new
-            || doc.is_dirty()
-            || self.page_request_pending(old)
-            || (self.page_composing() && self.keyboard_page() == Some(old))
-        {
+        if self.editor.documents[to].is_pinned() && !self.editor.documents[from].is_pinned() {
+            self.editor.pin_tab(from, true);
+        }
+        let (Some(from), Some(to)) = (self.tab_index(new), self.tab_index(old)) else {
             return;
-        }
-        if doc.is_pinned()
-            && let Some(doc) = self.editor.document_mut(new)
-        {
-            doc.set_pinned(true);
-        }
-        if self.preview_tab == Some(old) {
-            self.preview_tab = Some(new);
+        };
+        if self.tabs.preview == Some(old) {
+            self.tabs.preview = Some(new);
         }
         self.replace_preview_tab(to, from);
+        self.relayout();
         self.remember_session();
     }
 
@@ -200,29 +398,32 @@ impl App {
         if !any {
             return;
         }
-        self.flush_page_inputs();
         // 页面所示的文件是文档路径的写法，`from` 和 `to` 换成同一写法后再做前缀比较。
         let (from, to) = (
             self.editor.document_path(from),
             self.editor.document_path(to),
         );
-        self.cancel_moved_stages(&from);
+        if from == to {
+            return;
+        }
+        self.flush_page_inputs();
+        self.cancel_saves_under(std::slice::from_ref(&from), false);
         let Some(plugins) = self.plugins.as_mut() else {
             return;
         };
         let mut moved = Vec::new();
         for open in plugins.pages.iter_mut() {
-            let Some(rest) = open
-                .file
-                .as_deref()
-                .and_then(|file| file.strip_prefix(&from).ok())
-            else {
+            let Some(before) = open.file.as_deref() else {
+                continue;
+            };
+            let Ok(rest) = before.strip_prefix(&from) else {
                 continue;
             };
             let file = match rest.as_os_str().is_empty() {
                 true => to.clone(),
                 false => to.join(rest),
             };
+            plugins.code.page_path_changed(before, &file);
             open.file = Some(file);
             moved.push((open.doc, open.plugin.clone(), open.page.clone()));
         }
@@ -250,14 +451,9 @@ impl App {
     /// 测试用：登记插件 `plugin` 可用，它的页面 `page` 打开文件名符合 `opens` 的文件。
     #[cfg(test)]
     pub(in crate::app) fn code_fake_file_page(&mut self, plugin: &str, page: &str, opens: &[&str]) {
-        let code = code::CodePlugin {
-            name: std::sync::Arc::from(plugin),
-            grants: std::sync::Arc::from([Permission::AllFiles]),
-            launch: code::CodeLaunch {
-                folder: PathBuf::new(),
-                words: vec!["python3".to_owned()],
-            },
-            pages: vec![code::CodePage {
+        if let Some(code) = self.code_fake_plugin(plugin) {
+            let row = code.pages.len();
+            code.pages.push(code::CodePage {
                 id: page.to_owned(),
                 title: page.to_owned(),
                 opens: opens.iter().map(|&each| each.to_owned()).collect(),
@@ -267,40 +463,119 @@ impl App {
                 panel: false,
                 dock: false,
                 icon: None,
-            }],
-            settings: winc_config::Json::Object(std::collections::BTreeMap::new()),
-            secrets: Vec::new(),
-            documents: Vec::new(),
-            completion: None,
-            formatting: None,
-            worktrees: false,
-            messages: false,
-        };
-        if let Some(plugins) = self.plugins.as_mut() {
-            plugins.active.code.insert(plugin.to_owned(), code);
-            plugins.active.opens.push((plugin.to_owned(), 0));
+            });
+            if let Some(plugins) = self.plugins.as_mut() {
+                plugins.active.opens.push((plugin.to_owned(), row));
+            }
         }
     }
 
-    /// 返回文件页面标签中所示文件位于 `deleted` 之中某一项之下的标签。
-    pub(in crate::app) fn page_tabs_under(&mut self, deleted: &[PathBuf]) -> Vec<DocumentId> {
+    /// 文件已删除：关闭仍未修改的页面，判定前等本轮已入队的消息。
+    pub(in crate::app) fn close_deleted_pages(&mut self, deleted: &[PathBuf]) {
+        let any = (self.plugins.as_ref()).is_some_and(|p| p.pages.iter().any(|o| o.file.is_some()));
+        if !any {
+            return;
+        }
+        let deleted: Vec<PathBuf> = deleted
+            .iter()
+            .map(|path| self.editor.document_path(path))
+            .collect();
         self.flush_page_inputs();
-        let Some(plugins) = self.plugins.as_ref() else {
-            return Vec::new();
+        self.cancel_saves_under(&deleted, true);
+        let Some(plugins) = self.plugins.as_mut() else {
+            return;
         };
-        let composing = self.composing_page();
-        let under = |file: &Path| deleted.iter().any(|gone| file.starts_with(gone));
-        (plugins.pages.iter())
-            .filter(|open| open.file.as_deref().is_some_and(under))
-            .filter(|open| {
-                composing != Some(open.doc)
-                    && !self.page_request_pending(open.doc)
-                    && self
-                        .editor
-                        .document(open.doc)
-                        .is_some_and(|doc| !doc.is_dirty())
+        let pages: Vec<_> = plugins
+            .pages
+            .iter_mut()
+            .filter_map(|open| {
+                let file = open.file.as_deref()?;
+                let depth = deleted
+                    .iter()
+                    .find_map(|gone| Some(file.strip_prefix(gone).ok()?.components().count()))?;
+                // 旧读取仍持有原版本的引用，不能重新建立删除后的版本。
+                open.disk = Some(std::sync::Arc::new(std::sync::Mutex::new(
+                    pages::FileBasis::removed(depth),
+                )));
+                Some((open.doc, file.to_owned()))
             })
-            .map(|open| open.doc)
-            .collect()
+            .collect();
+        for (doc, file) in pages {
+            self.close_deleted_page(doc, file);
+        }
+    }
+
+    pub(super) fn close_deleted_page(&mut self, doc: DocumentId, file: PathBuf) {
+        if self.plugin_page_file(doc) != Some(file.as_path()) || !self.can_close_deleted_page(doc) {
+            return;
+        }
+        if self.page_messages_pending(doc) {
+            let plugin = self.plugin_page(doc).map(|page| page.plugin.clone());
+            self.after_page_messages(plugin.as_deref(), Some(doc), move |app| {
+                app.flush_page_inputs();
+                if app.plugin_page_file(doc) == Some(file.as_path())
+                    && app.can_close_deleted_page(doc)
+                {
+                    app.close_documents(&[doc]);
+                }
+            });
+        } else {
+            self.close_documents(&[doc]);
+        }
+    }
+
+    fn can_close_deleted_page(&self, doc: DocumentId) -> bool {
+        self.composing_page() != Some(doc)
+            && !self.page_request_pending(doc)
+            && self.editor.document(doc).is_some_and(|d| !d.is_dirty())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn config_and_plugin_manifests_are_protected_from_file_pages() {
+        let mut app = App::for_test(winc_editor::Editor::default(), Config::default());
+        app.plugins = Some(Box::default());
+        app.code_fake_file_page("acme.json", "view", &["*.json"]);
+        let dir = tempfile::tempdir().unwrap();
+        let config_path = dir.path().join("config.json");
+        std::fs::write(&config_path, "{}").unwrap();
+        app.store.config_path = Some(config_path.clone());
+        let dev_dir = dir.path().join("dev-plugin");
+        std::fs::create_dir(&dev_dir).unwrap();
+        let manifest_path = dev_dir.join(winc_config::plugin::authoring::MANIFEST_FILE);
+        std::fs::write(&manifest_path, "{}").unwrap();
+        app.config.plugins_dev.push(dev_dir);
+
+        assert!(!app.open_in_file_page(&config_path, false, OpenOrigin::User));
+        assert!(!app.open_in_file_page(&manifest_path, false, OpenOrigin::User));
+
+        app.reopen_file_page(&config_path, ("acme.json".into(), "view".into()));
+        assert!(app.file_page_tab(&config_path).is_none());
+        app.reopen_file_page(&manifest_path, ("acme.json".into(), "view".into()));
+        assert!(app.file_page_tab(&manifest_path).is_none());
+
+        let mut app2 = App::for_test(winc_editor::Editor::default(), Config::default());
+        app2.plugins = Some(Box::default());
+        app2.code_fake_file_page("acme.json", "view", &["*.json"]);
+        app2.store.config_path = Some(config_path.clone());
+        let mut doc = winc_editor::Document::from_text(winc_editor::DocumentId(99), "{}");
+        doc.path = Some(config_path.clone());
+        app2.editor.insert_document(doc);
+        let target_path = dir.path().join("target.json");
+        let mut symlink_doc = winc_editor::Document::from_text(winc_editor::DocumentId(100), "{}");
+        symlink_doc.path = Some(target_path.clone());
+        symlink_doc.opened_path = Some(config_path.clone());
+        app2.editor.insert_document(symlink_doc);
+        app2.wait_for_pages([
+            (winc_editor::DocumentId(99), None),
+            (winc_editor::DocumentId(100), None),
+        ]);
+        app2.settle_page_waits();
+        assert!(app2.file_page_tab(&config_path).is_none());
+        assert!(app2.file_page_tab(&target_path).is_none());
     }
 }

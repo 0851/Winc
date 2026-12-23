@@ -2,6 +2,7 @@
 //!
 //! 编辑落在源文档上，预览随之重新解析；光标的定位与移动在 `live_caret` 中。
 
+use super::writing::{chars_in, lines_above};
 use super::*;
 
 mod replace;
@@ -38,6 +39,15 @@ impl App {
     /// 其余的键返回 `false`，交给编辑区按普通编辑处理（输入、删除、←→、⌘↑↓ 等都作用于文档）。
     pub(super) fn live_key(&mut self, key: &Key, cmd: bool, area: cpui_render::Rect) -> bool {
         self.parse_markdown_inline();
+        // 刚打开预览尚未点击或输入进入编辑态时，方向键、翻页键与 Home/End 直接按当前视口滚动，
+        // 不显示光标也不展开 Markdown 源码。
+        if !self.live_editing()
+            && !self.pointer.modifiers.shift_key()
+            && !self.pointer.modifiers.alt_key()
+            && self.scroll_markdown_key(key, cmd, area, false)
+        {
+            return true;
+        }
         // macOS 上 ⌘← / ⌘→ 与 Home / End 相同，移到显示行的开头、末尾。
         if cfg!(target_os = "macos") && cmd && !self.pointer.modifiers.alt_key() {
             match key {
@@ -64,16 +74,8 @@ impl App {
         {
             return true;
         }
-        // 表格中 ⌘↩ 在下方插入一行，⌘⇧⌫ 删除当前行。
-        if cmd && !self.pointer.modifiers.alt_key() && self.live_leaf().is_some_and(|l| l.table) {
-            let shift = self.pointer.modifiers.shift_key();
-            match key {
-                Key::Named(NamedKey::Enter) if !shift => return self.live_table_tool("row"),
-                Key::Named(NamedKey::Backspace) if shift => {
-                    return self.live_table_tool("delete-row");
-                }
-                _ => {}
-            }
+        if self.live_table_key(key, cmd) {
+            return true;
         }
         if cmd || self.pointer.modifiers.alt_key() {
             return false;
@@ -83,7 +85,7 @@ impl App {
         match key {
             Key::Named(NamedKey::Tab) => {
                 return self.live_table_step(if shift { Step::Previous } else { Step::Next })
-                    || self.live_list_shift(shift);
+                    || self.shift_list(shift, false);
             }
             Key::Named(NamedKey::Enter) if !shift && self.live_table_step(Step::Down) => {
                 return true;
@@ -112,8 +114,7 @@ impl App {
             Key::Named(NamedKey::PageDown) => (true, Some(page)),
             _ => return false,
         };
-        self.live_vertical(down, by);
-        true
+        self.live_vertical(down, by)
     }
 
     /// 切换选中的各行（没有选区时是光标所在的一行）中任务项的勾选框：有未勾选的项时全部
@@ -239,29 +240,29 @@ impl App {
         let Some(target) = cells::step(&text, caret - live.leaf.start, step) else {
             return false;
         };
-        let mut select = target.select;
+        let select = target.select;
         if let Some((at, row)) = target.insert {
             let before = rope.len_bytes();
-            let at = live.leaf.start + at;
-            if let Some(doc) = self.editor.active_mut()
-                && let Some(rope) = doc.text().rope()
-            {
-                let pos = rope.byte_to_char(at);
-                doc.collapse_selections();
-                doc.selection = winc_core::Selection::point(pos);
-            }
+            let pos = rope.byte_to_char(live.leaf.start + at);
             let len = row.len();
-            self.run(winc_editor::Command::Insert(row));
-            // 文档的行尾为 `\r\n` 时，插入的文字比 `row` 长。
-            let after = self
-                .editor
-                .active()
-                .and_then(|d| d.text().rope())
-                .map_or(before, |r| r.len_bytes());
-            let grown = (after - before).saturating_sub(len);
-            select = select.start + grown..select.end + grown;
-        }
-        if let Some(doc) = self.editor.active_mut()
+            self.run_in_range(
+                winc_core::Selection::point(pos),
+                winc_editor::Command::Insert(row),
+                |doc| {
+                    if let Some(rope) = doc.text().rope() {
+                        // 文档的行尾为 `\r\n` 时，插入的文字比 `row` 长。
+                        let grown = (rope.len_bytes() - before).saturating_sub(len);
+                        let select = select.start + grown..select.end + grown;
+                        let char_at = |b: usize| {
+                            rope.byte_to_char((live.leaf.start + b).min(rope.len_bytes()))
+                        };
+                        let (a, b) = (char_at(select.start), char_at(select.end));
+                        doc.goal_cell = None;
+                        doc.selection = winc_core::Selection::new(a, b);
+                    }
+                },
+            );
+        } else if let Some(doc) = self.editor.active_mut()
             && let Some(rope) = doc.text().rope()
         {
             let char_at = |b: usize| rope.byte_to_char((live.leaf.start + b).min(rope.len_bytes()));
@@ -303,7 +304,7 @@ impl App {
         let head = doc.selection.head;
         let line = rope.char_to_line(head);
         let start = rope.line_to_char(line);
-        let end = start + crate::app::preview::line_text(rope, line).chars().count();
+        let end = rope.line_end(line);
         let blank = rope.slice(start..end).to_string();
         let ending = doc.line_ending.as_str().chars().count();
         // 这一行原有的空白留在输入的文字之前：空行整行换成「补行、空白、补行」，光标回到空白
@@ -311,12 +312,11 @@ impl App {
         let (padded, _) = gaps.pad(&blank, 0..0);
         let caret = head + usize::from(gaps.leading) * ending;
         doc.history.begin_group();
-        doc.collapse_selections();
-        doc.selection = winc_core::Selection::new(start, end);
-        self.run(winc_editor::Command::Insert(padded));
-        if let Some(doc) = self.editor.active_mut() {
-            doc.selection = winc_core::Selection::point(caret);
-        }
+        self.run_in_range(
+            winc_core::Selection::new(start, end),
+            winc_editor::Command::Insert(padded),
+            |doc| doc.selection = winc_core::Selection::point(caret),
+        );
         edit(self);
         if let Some(doc) = self.editor.active_mut() {
             doc.history.end_group();
@@ -409,7 +409,7 @@ impl App {
         let (start, end) = if line + 2 < rope.len_lines() {
             (rope.line_to_char(line + 1), rope.line_to_char(line + 2))
         } else {
-            (line_end(rope, line), rope.len_chars())
+            (rope.line_end(line), rope.len_chars())
         };
         if start >= end {
             return false;
@@ -443,7 +443,7 @@ impl App {
     ///
     /// `source` 为真时是源代码中的回车（规则见 `winc_preview::markdown::enter::source`）：不在
     /// 列表项或引用中时返回 `false`，由调用方按普通方式换行。
-    pub(super) fn live_enter(&mut self, shift: bool, source: bool) -> bool {
+    fn live_enter(&mut self, shift: bool, source: bool) -> bool {
         use winc_preview::markdown::enter;
         if !source && !shift && self.live_fence() {
             return true;
@@ -457,24 +457,22 @@ impl App {
         let Some(rope) = doc.text().rope() else {
             return false;
         };
+        if source && !doc.extra_selections().is_empty() {
+            return false;
+        }
         let chars = rope.len_chars();
         let (from, to) = (
             doc.selection.from().min(chars),
             doc.selection.to().min(chars),
         );
         let (from, to) = (rope.char_to_byte(from), rope.char_to_byte(to));
-        let line_of = |at: usize| rope.byte_to_line(at);
-        let line_text = |line: usize| {
-            let text = rope.line(line).to_string();
-            text.trim_end_matches(['\n', '\r']).to_owned()
-        };
-        let start = rope.line_to_byte(line_of(from));
+        let first = rope.byte_to_line(from);
+        let line_text = |line| crate::app::preview::line_text(rope, line);
+        let start = rope.line_to_byte(first);
         let before = rope.byte_slice(start..from).to_string();
-        let to_line = line_of(to);
+        let to_line = rope.byte_to_line(to);
         let rest = line_text(to_line);
-        let after = rest[(to - rope.line_to_byte(to_line)).min(rest.len())..].to_owned();
-        let first = line_of(from);
-        let prev = (first > 0).then(|| line_text(first - 1));
+        let after = &rest[(to - rope.line_to_byte(to_line)).min(rest.len())..];
         let edit = if shift {
             // 严格换行时单个换行按空格连接：预览中写成硬换行，行尾加反斜杠。
             let hard = !source && self.config.markdown_strict_breaks == Some(true);
@@ -485,25 +483,25 @@ impl App {
             }
         } else {
             let next = (to_line + 1 < rope.len_lines()).then(|| line_text(to_line + 1));
-            let above: Vec<String> = (first.saturating_sub(200)..first)
-                .rev()
-                .map(line_text)
-                .collect();
-            let above = above.iter().map(String::as_str);
+            let above = lines_above(rope, first);
             let edit = if source {
-                enter::source(&before, &after, next.as_deref(), above)
+                enter::source(&before, after, next.as_deref(), above)
             } else {
-                Some(enter::enter(&before, &after, next.as_deref(), above))
+                Some(enter::enter(&before, after, next.as_deref(), above))
             };
             let Some(edit) = edit else {
                 return false;
             };
             edit
         };
+        if source && self.preview.markdown.inside_fence(doc, rope, first) {
+            return false;
+        }
         // 退出引用时连同上一行的空引用行一起替换。
         let gap = !shift
             && edit.before == before.len()
-            && enter::quote_gap(&before, &after, prev.as_deref());
+            && first > 0
+            && enter::quote_gap(&before, after, Some(&line_text(first - 1)));
         let a = if gap {
             rope.line_to_byte(first - 1)
         } else {
@@ -519,31 +517,33 @@ impl App {
         } else {
             enter::renumber(item, below)
         };
-        let mut text = edit.text.clone();
+        let a = rope.byte_to_char(a);
+        // 重排后光标停在新增的一项之后，插入时换行符按文档的行尾风格转换。
+        let caret = (!changes.is_empty()).then(|| {
+            a + chars_in(
+                &edit.text,
+                edit.text.len(),
+                doc.line_ending == winc_core::LineEnding::CrLf,
+            )
+        });
+        let mut text = edit.text;
         let mut end = b;
-        for (i, range, number) in changes {
+        for (i, range, replacement) in changes {
             let start = rope.line_to_byte(to_line + 1 + i);
             text.push_str(&rope.byte_slice(end..start + range.start).to_string());
-            text.push_str(&number.to_string());
+            text.push_str(&replacement);
             end = start + range.end;
         }
-        let (a, b) = (rope.byte_to_char(a), rope.byte_to_char(end));
-        // 光标停在新增的一项之后；换行符在插入时按文档的行尾风格转换，长度随之变化。
-        let caret = (text.len() > edit.text.len()).then(|| {
-            let ending = doc.line_ending.as_str().chars().count();
-            let breaks = edit.text.matches('\n').count();
-            a + edit.text.chars().count() + breaks * (ending - 1)
-        });
-        if let Some(doc) = self.editor.active_mut() {
-            doc.collapse_selections();
-            doc.selection = winc_core::Selection::new(a, b);
-        }
-        self.run(winc_editor::Command::Insert(text));
-        if let Some(caret) = caret
-            && let Some(doc) = self.editor.active_mut()
-        {
-            doc.selection = winc_core::Selection::point(caret);
-        }
+        let b = rope.byte_to_char(end);
+        self.run_in_range(
+            winc_core::Selection::new(a, b),
+            winc_editor::Command::Insert(text),
+            |doc| {
+                if let Some(caret) = caret {
+                    doc.selection = winc_core::Selection::point(caret);
+                }
+            },
+        );
         self.preview.markdown.goal = None;
         if source {
             self.ensure_caret_visible();
@@ -556,24 +556,12 @@ impl App {
     /// 在源代码中按回车：Markdown 文件开着写作快捷键、光标不在代码块或公式块中时，列表项和
     /// 引用续写记号（见 [`Self::live_enter`]）；返回是否已处理。
     pub(in crate::app) fn source_markdown_enter(&mut self) -> bool {
-        if !self.markdown_keys() || self.markdown_live() {
-            return false;
-        }
-        let Some(doc) = self.editor.active() else {
-            return false;
-        };
-        if !doc.extra_selections().is_empty() {
-            return false;
-        }
-        let Some(rope) = doc.text().rope() else {
-            return false;
-        };
-        let head = rope.char_to_line(doc.selection.from().min(rope.len_chars()));
-        let lines: Vec<String> = (0..head).map(|l| rope.line(l).to_string()).collect();
-        if winc_preview::markdown::enter::inside_fence(lines.iter().map(String::as_str)) {
-            return false;
-        }
-        self.live_enter(false, true)
+        self.source_markdown_keys() && self.live_enter(false, true)
+    }
+
+    /// 在源代码中按 Tab 或 ⇧Tab：条件同 [`Self::source_markdown_enter`]，调整列表项的层级。
+    pub(in crate::app) fn source_markdown_list_shift(&mut self, outdent: bool) -> bool {
+        self.source_markdown_keys() && self.shift_list(outdent, true)
     }
 
     /// 补全闭围栏：在围栏行（```` ```rust ````、`$$`）末尾按回车时，光标移到两行围栏之间的空行。
@@ -600,10 +588,7 @@ impl App {
         let byte = rope.char_to_byte(caret);
         let start = rope.line_to_byte(line);
         let before = rope.byte_slice(start..byte).to_string();
-        let text = |l: usize| {
-            let text = rope.line(l).to_string();
-            text.trim_end_matches(['\n', '\r']).to_owned()
-        };
+        let text = |l| crate::app::preview::line_text(rope, l);
         let after = text(line)[byte - start..].to_owned();
         if !before.contains(['`', '~', '$']) {
             return false;
@@ -632,8 +617,8 @@ impl App {
     ///
     /// 规则见 `winc_preview::markdown::enter::shift`，光标和选区随该行移动，子项和续行随该项
     /// 移动。不是列表项、有多个光标或选区跨行时返回 `false`，交给编辑区按普通缩进处理。
-    pub(super) fn live_list_shift(&mut self, outdent: bool) -> bool {
-        if self.live_leaf().is_some_and(|l| !l.prose) {
+    fn shift_list(&mut self, outdent: bool, source: bool) -> bool {
+        if !source && self.live_leaf().is_some_and(|l| !l.prose) {
             return false;
         }
         let Some(doc) = self.editor.active() else {
@@ -648,78 +633,52 @@ impl App {
         if !doc.extra_selections().is_empty() || rope.char_to_line(sel.anchor.min(chars)) != line {
             return false;
         }
-        let line_text = |l: usize| {
-            let text = rope.line(l).to_string();
-            text.trim_end_matches(['\n', '\r']).to_owned()
-        };
-        let above: Vec<String> = (line.saturating_sub(200)..line)
-            .rev()
-            .map(line_text)
-            .collect();
-        let text = line_text(line);
-        let Some((range, indent)) =
-            winc_preview::markdown::enter::shift(&text, above.iter().map(String::as_str), outdent)
+        let text = crate::app::preview::line_text(rope, line);
+        let Some((range, indent)) = markdown::enter::shift(&text, lines_above(rope, line), outdent)
         else {
             return false;
         };
+        if source && self.preview.markdown.inside_fence(doc, rope, line) {
+            return false;
+        }
         if text[range.clone()] == indent {
             return true;
         }
-        // 替换的范围只含空格、Tab 和有序列表的序号，字节数等于字符数。
-        let start = rope.line_to_char(line);
-        let (a, b) = (start + range.start, start + range.end);
-        let moved = |c: usize| {
-            if c >= b {
-                (c + indent.len()).saturating_sub(range.len())
-            } else {
-                c.min(a + indent.len())
-            }
-        };
-        let after = winc_core::Selection::new(moved(sel.anchor), moved(sel.head));
-        // 子项和续行（缩进多于该项的各行）随该项移动同样的宽度，层级关系不变。
+        // 只动列表编号和缩进，保留子项之间的空白行和各行原有的换行符。
         use winc_preview::markdown::enter::margins;
         let (quote, old) = margins(&text);
         let new = indent.len() - indent.trim_start_matches([' ', '\t']).len();
-        let mut lines = vec![format!(
-            "{}{indent}{}",
-            &text[..range.start],
-            &text[range.end..]
-        )];
-        let (mut last, mut blanks) = (line, 0);
-        for l in line + 1..rope.len_lines() {
-            let child = line_text(l);
-            if child.trim().is_empty() {
-                blanks += 1;
-                continue;
+        let mut changes = vec![winc_core::Change {
+            start: rope.line_to_char(line) + range.start,
+            removed: text[range].to_owned(),
+            inserted: indent,
+        }];
+        if new != old {
+            for l in line + 1..rope.len_lines() {
+                let child = std::borrow::Cow::<str>::from(rope.line(l));
+                if child.trim().is_empty() {
+                    continue;
+                }
+                let (q, i) = margins(&child);
+                if q != quote || i <= old {
+                    break;
+                }
+                changes.push(winc_core::Change {
+                    start: rope.line_to_char(l) + q,
+                    removed: child[q..q + old.saturating_sub(new)].to_owned(),
+                    inserted: " ".repeat(new.saturating_sub(old)),
+                });
             }
-            let (q, i) = margins(&child);
-            if q != quote || i <= old {
-                break;
-            }
-            lines.extend(std::iter::repeat_n(String::new(), blanks));
-            blanks = 0;
-            let (head, tail) = child.split_at(q);
-            lines.push(if new >= old {
-                format!("{head}{}{tail}", " ".repeat(new - old))
-            } else {
-                format!("{head}{}", &tail[(old - new).min(i)..])
-            });
-            last = l;
         }
-        let (a, b, indent) = if last == line {
-            (a, b, indent)
-        } else {
-            (start, line_end(rope, last), lines.join("\n"))
-        };
-        if let Some(doc) = self.editor.active_mut() {
-            doc.selection = winc_core::Selection::new(a, b);
-        }
-        self.run(winc_editor::Command::Insert(indent));
-        if let Some(doc) = self.editor.active_mut() {
-            doc.selection = after;
+        changes.reverse();
+        let after = winc_core::edit::shift_selection(sel, &changes);
+        if !self.apply_live_transaction(changes, after) {
+            return false;
         }
         self.preview.markdown.goal = None;
-        self.start_live_editing();
+        if !source {
+            self.start_live_editing();
+        }
         true
     }
 
@@ -775,10 +734,11 @@ impl App {
                 || (line_is_blank(rope, line) && (line == 0 || line_is_blank(rope, line - 1)));
             if !before.is_empty() && blank_paragraph {
                 let to = rope.byte_to_char(caret);
-                if let Some(doc) = self.editor.active_mut() {
-                    doc.selection = winc_core::Selection::new(to - 1, to);
-                }
-                self.run(winc_editor::Command::Insert(String::new()));
+                self.run_in_range(
+                    winc_core::Selection::new(to - 1, to),
+                    winc_editor::Command::Insert(String::new()),
+                    |_| {},
+                );
                 self.preview.markdown.goal = None;
                 self.start_live_editing();
                 return true;
@@ -796,12 +756,12 @@ impl App {
                 if before.is_empty() {
                     return false;
                 }
-                line_end(rope, line - 1)
+                rope.line_end(line - 1)
             } else {
                 let Some(above) = (0..line).rev().find(|&l| !line_is_blank(rope, l)) else {
                     return false;
                 };
-                let from = line_end(rope, above);
+                let from = rope.line_end(above);
                 let Some(prose) = self.live_prose_at(rope.char_to_byte(from)) else {
                     return false;
                 };
@@ -811,7 +771,7 @@ impl App {
                     let last = rope.line(above).to_string();
                     let last = last.trim_end();
                     let from = if above > 0 && ["```", "~~~", "$$"].contains(&last.trim_start()) {
-                        line_end(rope, above - 1)
+                        rope.line_end(above - 1)
                     } else if let Some(cell) = last.strip_suffix('|') {
                         from - (last.chars().count() - cell.trim_end().chars().count())
                     } else {
@@ -831,31 +791,25 @@ impl App {
                 if line_is_blank(rope, line) {
                     let rejoin = line == above + 2 && line + 1 < rope.len_lines() && {
                         let below = crate::app::preview::line_text(rope, line + 1);
-                        let upper: Vec<String> = (above.saturating_sub(LIST_LOOKBACK)..=above)
-                            .rev()
-                            .map(|l| crate::app::preview::line_text(rope, l))
-                            .collect();
-                        let upper = upper.iter().map(String::as_str);
-                        winc_preview::markdown::enter::same_list(&below, upper)
+                        markdown::enter::same_list(&below, lines_above(rope, above + 1))
                     };
                     let break_end = rope.line_to_char(if rejoin { line } else { above + 1 });
-                    if let Some(doc) = self.editor.active_mut() {
-                        doc.selection = winc_core::Selection::new(from, break_end);
-                    }
-                    self.run(winc_editor::Command::Insert(String::new()));
-                    if let Some(doc) = self.editor.active_mut() {
-                        doc.selection = winc_core::Selection::point(from);
-                    }
+                    self.run_in_range(
+                        winc_core::Selection::new(from, break_end),
+                        winc_editor::Command::Insert(String::new()),
+                        |doc| doc.selection = winc_core::Selection::point(from),
+                    );
                     self.preview.markdown.goal = None;
                     self.start_live_editing();
                     return true;
                 }
                 from
             };
-            if let Some(doc) = self.editor.active_mut() {
-                doc.selection = winc_core::Selection::new(from, to);
-            }
-            self.run(winc_editor::Command::Insert(String::new()));
+            self.run_in_range(
+                winc_core::Selection::new(from, to),
+                winc_editor::Command::Insert(String::new()),
+                |_| {},
+            );
             self.preview.markdown.goal = None;
             self.start_live_editing();
             return true;
@@ -865,10 +819,11 @@ impl App {
             rope.byte_to_char(caret - edit.before),
             rope.byte_to_char(caret),
         );
-        if let Some(doc) = self.editor.active_mut() {
-            doc.selection = winc_core::Selection::new(a, b);
-        }
-        self.run(winc_editor::Command::Insert(edit.text));
+        self.run_in_range(
+            winc_core::Selection::new(a, b),
+            winc_editor::Command::Insert(edit.text),
+            |_| {},
+        );
         if let Some(line) = collapse
             && self.live_collapse_emptied_gap(line)
         {
@@ -904,8 +859,12 @@ impl App {
         let collapse = (!prev_text).then(|| self.live_collapsible_line()).flatten();
         let (a, b) = (rope.byte_to_char(start), rope.byte_to_char(end));
         let after = winc_core::Selection::point(a + inserted.chars().count());
-        let before = self.editor.active().map_or(after, |d| d.selection);
-        if !self.apply_live_transaction(a..b, inserted, before, after) {
+        let change = winc_core::Change {
+            start: a,
+            removed: rope.slice(a..b).to_string(),
+            inserted,
+        };
+        if !self.apply_live_transaction(vec![change], after) {
             return false;
         }
         if let Some(line) = collapse
@@ -918,14 +877,10 @@ impl App {
         true
     }
 
-    /// 以一次修改把字符范围 `replace` 换成 `inserted`，撤销、重做时的选区分别为 `before`、
-    /// `after`：退格用临时的跨行选区删除时，撤销后不留下那个选区。行数变化时重排并更新
-    /// 有序列表的序号。文档不能编辑时返回 `false`，因只读等原因不能改时提示原因。
+    /// 一次提交所有修改，撤销时恢复原选区，重做时恢复 `after`。行数变化时重排并更新列表序号。
     fn apply_live_transaction(
         &mut self,
-        replace: std::ops::Range<usize>,
-        inserted: String,
-        before: winc_core::Selection,
+        changes: Vec<winc_core::Change>,
         after: winc_core::Selection,
     ) -> bool {
         let Some(doc) = self.editor.active() else {
@@ -942,15 +897,9 @@ impl App {
             return true;
         }
         let lines_before = rope.len_lines();
-        let removed = rope.slice(replace.clone()).to_string();
         let revision = doc.revision;
-        let change = winc_core::Change {
-            start: replace.start,
-            removed,
-            inserted,
-        };
-        let kind = winc_core::EditKind::Other;
-        let transaction = winc_core::Transaction::new(vec![change], before, after, kind);
+        let transaction =
+            winc_core::Transaction::new(changes, doc.selection, after, winc_core::EditKind::Other);
         let Some(doc) = self.editor.active_mut() else {
             return false;
         };
@@ -1006,7 +955,12 @@ impl App {
             rope.byte_to_char(base + expanded.end),
         );
         let after = winc_core::Selection::point(a);
-        if !self.apply_live_transaction(a..b, String::new(), before, after) {
+        let change = winc_core::Change {
+            start: a,
+            removed: rope.slice(a..b).to_string(),
+            inserted: String::new(),
+        };
+        if !self.apply_live_transaction(vec![change], after) {
             return false;
         }
         self.preview.markdown.goal = None;
@@ -1047,8 +1001,8 @@ impl App {
         }
         let head = doc.selection.head.min(rope.len_chars());
         let line = rope.char_to_line(head);
-        let blank = |l: usize| rope.line(l).chars().all(char::is_whitespace);
-        if head != line_end(rope, line) || line + 1 >= rope.len_lines() || !blank(line + 1) {
+        let blank = |l| line_is_blank(rope, l);
+        if head != rope.line_end(line) || line + 1 >= rope.len_lines() || !blank(line + 1) {
             return false;
         }
         // 光标在空行上，或其后的空行中有显示为空段落的：按普通删除只去掉一个空行。
@@ -1062,15 +1016,14 @@ impl App {
         let Some(prose) = self.live_prose_at(rope.char_to_byte(to)) else {
             return false;
         };
-        if let Some(doc) = self.editor.active_mut() {
-            doc.selection = if prose {
-                winc_core::Selection::new(head, to)
-            } else {
-                winc_core::Selection::point(to)
-            };
-        }
         if prose {
-            self.run(winc_editor::Command::Insert(String::new()));
+            self.run_in_range(
+                winc_core::Selection::new(head, to),
+                winc_editor::Command::Insert(String::new()),
+                |_| {},
+            );
+        } else if let Some(doc) = self.editor.active_mut() {
+            doc.selection = winc_core::Selection::point(to);
         }
         self.preview.markdown.goal = None;
         self.start_live_editing();
@@ -1108,10 +1061,11 @@ impl App {
             rope.byte_to_char(caret - edit.before),
             rope.byte_to_char(caret + edit.after),
         );
-        if let Some(doc) = self.editor.active_mut() {
-            doc.selection = winc_core::Selection::new(a, b);
-        }
-        self.run(winc_editor::Command::Insert(edit.text));
+        self.run_in_range(
+            winc_core::Selection::new(a, b),
+            winc_editor::Command::Insert(edit.text),
+            |_| {},
+        );
         self.preview.markdown.goal = None;
         self.start_live_editing();
         true
@@ -1138,10 +1092,7 @@ impl App {
         }
         let caret = rope.char_to_byte(doc.selection.head.min(rope.len_chars()));
         let line = rope.byte_to_line(caret);
-        let text = |l: usize| {
-            let text = rope.line(l).to_string();
-            text.trim_end_matches(['\n', '\r']).to_owned()
-        };
+        let text = |l| crate::app::preview::line_text(rope, l);
         let current = text(line);
         let at = (caret - rope.line_to_byte(line)).min(current.len());
         let typed = format!("{}{mark}", &current[..at]);
@@ -1212,15 +1163,12 @@ impl App {
         let Some(rope) = self.editor.active().and_then(|d| d.text().rope()) else {
             return;
         };
-        let (a, b) = (rope.line_to_char(fenced.first), line_end(rope, fenced.last));
-        if let Some(doc) = self.editor.active_mut() {
-            doc.collapse_selections();
-            doc.selection = winc_core::Selection::new(a, b);
-        }
-        self.run(winc_editor::Command::Insert(text));
-        if let Some(doc) = self.editor.active_mut() {
-            doc.selection = winc_core::Selection::point(a);
-        }
+        let (a, b) = (rope.line_to_char(fenced.first), rope.line_end(fenced.last));
+        self.run_in_range(
+            winc_core::Selection::new(a, b),
+            winc_editor::Command::Insert(text),
+            |doc| doc.selection = winc_core::Selection::point(a),
+        );
         self.preview.markdown.goal = None;
         self.start_live_editing();
         self.request_redraw();
@@ -1251,7 +1199,7 @@ impl App {
         if fenced.empty {
             self.replace_fenced(&fenced, String::new());
         } else if on_close {
-            let end = line_end(rope, fenced.last - 1);
+            let end = rope.line_end(fenced.last - 1);
             if let Some(doc) = self.editor.active_mut() {
                 doc.selection = winc_core::Selection::point(end);
             }
@@ -1290,7 +1238,7 @@ impl App {
         let head = doc.selection.head.min(rope.len_chars());
         let line = rope.char_to_line(head);
         let before_close = fenced.closed && line + 1 == fenced.last;
-        head == line_end(rope, line) && (line == fenced.first || before_close)
+        head == rope.line_end(line) && (line == fenced.first || before_close)
     }
 
     /// 在光标所在的围栏代码块、公式之后另起一段，光标移到新的一段；光标不在已闭合的这类
@@ -1302,7 +1250,7 @@ impl App {
         let Some(rope) = self.editor.active().and_then(|d| d.text().rope()) else {
             return false;
         };
-        let end = line_end(rope, fenced.last);
+        let end = rope.line_end(fenced.last);
         if let Some(doc) = self.editor.active_mut() {
             doc.collapse_selections();
             doc.selection = winc_core::Selection::point(end);
@@ -1349,8 +1297,9 @@ impl App {
     /// 对选区切换行内格式的标记 `mark`（`**`、`*`、`` ` ``、`~~`、`==`），规则见
     /// `winc_preview::markdown::format::toggle`。
     ///
-    /// 只处理一行之内的单个选区；选区跨行、有多个光标、或光标位于代码块、公式等按原文显示的
-    /// 块中时不修改。
+    /// 单行内支持正文与表格；跨多行时仅处理全部落在普通正文段落中的选区（逐行包裹有效文字，
+    /// 保留空行与段落外未选中的部分），遇到代码块、表格、标题、列表、引用等复杂块或多个光标时
+    /// 不修改。
     pub(in crate::app) fn live_format(&mut self, mark: &str) {
         self.parse_markdown_inline();
         if self.live_leaf().is_some_and(|l| !l.prose && !l.table) {
@@ -1366,62 +1315,172 @@ impl App {
             return;
         }
         let chars = rope.len_chars();
+        let reversed = doc.selection.anchor > doc.selection.head;
         let (from, to) = (
             doc.selection.from().min(chars),
             doc.selection.to().min(chars),
         );
-        let line = rope.char_to_line(from);
-        if rope.char_to_line(to) != line {
-            return;
-        }
-        let start = rope.line_to_byte(line);
-        let text = rope.line(line).to_string();
-        let text = text.trim_end_matches(['\n', '\r']);
-        let local = |c: usize| (rope.char_to_byte(c) - start).min(text.len());
-        let t = winc_preview::markdown::format::toggle(text, local(from)..local(to), mark);
-        // 修改只涉及这一行：行首之前的字符数不变，行内的位置按修改之后的文字换算。
-        let first = rope.line_to_char(line);
-        let chars_to = |text: &str, byte: usize| first + text[..byte].chars().count();
-        let (a, b) = (chars_to(text, t.range.start), chars_to(text, t.range.end));
-        let edited = format!(
-            "{}{}{}",
-            &text[..t.range.start],
-            t.text,
-            &text[t.range.end..]
-        );
-        let select = (
-            chars_to(&edited, t.select.start),
-            chars_to(&edited, t.select.end),
-        );
-        let changed = a != b || !t.text.is_empty();
-        let ending = doc.line_ending.as_str().chars().count();
-        let gaps = (changed && !t.text.trim().is_empty())
-            .then(|| self.live_blank_gaps())
-            .flatten();
-        let apply = |app: &mut Self, shift: usize| {
-            if let Some(doc) = app.editor.active_mut() {
-                doc.collapse_selections();
-                doc.selection = winc_core::Selection::new(a + shift, b + shift);
+        let first_line = rope.char_to_line(from);
+        let last_line = rope.char_to_line(to);
+        if first_line != last_line {
+            if !self.live_format_paragraphs(from, to, first_line, last_line, reversed, mark) {
+                return;
             }
-            if changed {
-                // 按粘贴处理：整段替换，不触发输入单个字符时的括号、引号配对。
-                app.run(winc_editor::Command::Paste(t.text));
-            }
-            if let Some(doc) = app.editor.active_mut() {
-                doc.selection = winc_core::Selection::new(select.0 + shift, select.1 + shift);
-            }
-        };
-        if let Some(gaps) = gaps {
-            let shift = usize::from(gaps.leading) * ending;
-            self.with_live_gaps(gaps, |app| apply(app, shift));
         } else {
-            apply(self, 0);
+            let line = first_line;
+            let start = rope.line_to_byte(line);
+            let text = rope.line(line).to_string();
+            let text = text.trim_end_matches(['\n', '\r']);
+            let local = |c: usize| (rope.char_to_byte(c) - start).min(text.len());
+            let t = winc_preview::markdown::format::toggle(text, local(from)..local(to), mark);
+            // 修改只涉及这一行：行首之前的字符数不变，行内的位置按修改之后的文字换算。
+            let first = rope.line_to_char(line);
+            let chars_to = |text: &str, byte: usize| first + text[..byte].chars().count();
+            let (a, b) = (chars_to(text, t.range.start), chars_to(text, t.range.end));
+            let edited = format!(
+                "{}{}{}",
+                &text[..t.range.start],
+                t.text,
+                &text[t.range.end..]
+            );
+            let select = (
+                chars_to(&edited, t.select.start),
+                chars_to(&edited, t.select.end),
+            );
+            let changed = a != b || !t.text.is_empty();
+            let ending = doc.line_ending.as_str().chars().count();
+            let gaps = (changed && !t.text.trim().is_empty())
+                .then(|| self.live_blank_gaps())
+                .flatten();
+            let apply = |app: &mut Self, shift: usize| {
+                let target = winc_core::Selection::new(select.0 + shift, select.1 + shift);
+                if changed {
+                    // 按粘贴处理：整段替换，不触发输入单个字符时的括号、引号配对。
+                    app.run_in_range(
+                        winc_core::Selection::new(a + shift, b + shift),
+                        winc_editor::Command::Paste(t.text),
+                        |doc| doc.selection = target,
+                    );
+                } else if let Some(doc) = app.editor.active_mut() {
+                    doc.collapse_selections();
+                    doc.selection = target;
+                }
+            };
+            if let Some(gaps) = gaps {
+                let shift = usize::from(gaps.leading) * ending;
+                self.with_live_gaps(gaps, |app| apply(app, shift));
+            } else {
+                apply(self, 0);
+            }
         }
         self.preview.markdown.goal = None;
         self.preview.markdown.line_end = None;
         self.start_live_editing();
         self.reset_blink();
         self.request_redraw();
+    }
+
+    /// 跨多行选区全部位于普通正文段落时，逐行对选中文字切换行内格式 `mark`，保留空行并在
+    /// 一次撤销中恢复原文和选区方向；有修改时返回 `true`。
+    fn live_format_paragraphs(
+        &mut self,
+        from: usize,
+        to: usize,
+        first_line: usize,
+        last_line: usize,
+        reversed: bool,
+        mark: &str,
+    ) -> bool {
+        let (Some(doc), Some(parsed)) =
+            (self.editor.active(), self.preview.markdown.parsed.as_ref())
+        else {
+            return false;
+        };
+        let Some(rope) = doc.text().rope() else {
+            return false;
+        };
+        let (from_byte, to_byte) = (rope.char_to_byte(from), rope.char_to_byte(to));
+        let plain_only = parsed
+            .blocks
+            .iter()
+            .zip(&parsed.ranges)
+            .all(|(block, range)| {
+                range.end <= from_byte
+                    || range.start >= to_byte
+                    || matches!(block, winc_preview::markdown::Block::Paragraph(_))
+            });
+        if !plain_only {
+            return false;
+        }
+
+        let range_start = rope.line_to_char(first_line);
+        let last_line_text = rope.line(last_line).to_string();
+        let last_trimmed = last_line_text.trim_end_matches(['\n', '\r']);
+        let range_end = rope.line_to_char(last_line) + last_trimmed.chars().count();
+
+        let mut out = String::new();
+        let mut cursor = range_start;
+        let mut sel_start = None;
+        let mut sel_end = None;
+        let mut any_changed = false;
+
+        for line in first_line..=last_line {
+            let raw = rope.line(line).to_string();
+            let text = raw.trim_end_matches(['\n', '\r']);
+            let ending = if line < last_line {
+                &raw[text.len()..]
+            } else {
+                ""
+            };
+            let line_byte = rope.line_to_byte(line);
+            let local = |c: usize| (rope.char_to_byte(c) - line_byte).min(text.len());
+            let a = if line == first_line { local(from) } else { 0 };
+            let b = if line == last_line {
+                local(to)
+            } else {
+                text.len()
+            };
+
+            if a < b && !text[a..b].trim().is_empty() {
+                let t = winc_preview::markdown::format::toggle(text, a..b, mark);
+                let edited = format!(
+                    "{}{}{}",
+                    &text[..t.range.start],
+                    t.text,
+                    &text[t.range.end..]
+                );
+                if edited != text {
+                    any_changed = true;
+                }
+                let s0 = cursor + edited[..t.select.start].chars().count();
+                let s1 = cursor + edited[..t.select.end].chars().count();
+                sel_start.get_or_insert(s0);
+                sel_end = Some(s1);
+                out.push_str(&edited);
+                cursor += edited.chars().count();
+            } else {
+                out.push_str(text);
+                cursor += text.chars().count();
+            }
+            out.push_str(ending);
+            cursor += ending.chars().count();
+        }
+
+        if !any_changed {
+            return false;
+        }
+        let (s0, s1) = (sel_start.unwrap_or(range_start), sel_end.unwrap_or(cursor));
+        let target = if reversed {
+            winc_core::Selection::new(s1, s0)
+        } else {
+            winc_core::Selection::new(s0, s1)
+        };
+        self.run_in_range(
+            winc_core::Selection::new(range_start, range_end),
+            winc_editor::Command::Paste(out),
+            |doc| doc.selection = target,
+        );
+        true
     }
 }
 
@@ -1465,14 +1524,8 @@ fn soft_break(doc: &winc_editor::Document, rope: &ropey::Rope, head: usize) -> b
         && last.after == winc_core::Selection::point(head)
         && change.start + change.inserted.chars().count() == head
         && change.start + breaks == rope.line_to_char(line)
-        && !crate::app::preview::line_text(rope, line - 1)
-            .trim()
-            .is_empty()
+        && !line_is_blank(rope, line - 1)
 }
-
-/// 退格时判断上下两项是否同一列表，向上读取的最多行数（200 行）：同列表回车续写时的回看上限，
-/// 足以越过一项的子项和续行。
-const LIST_LOOKBACK: usize = 200;
 
 /// 当前文档的行尾（`\n` 或 `\r\n`）：直接写入修改的文字不经过行尾转换。
 fn doc_line_ending(app: &App) -> String {

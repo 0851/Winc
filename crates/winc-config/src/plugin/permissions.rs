@@ -35,6 +35,7 @@ const LOOKUP_ENV: &[&str] = &[
     "GCONV_PATH",
     "NODE_OPTIONS",
     "NODE_PATH",
+    "VSCODE_INSPECTOR_OPTIONS",
     "PYTHONPATH",
     "PYTHONHOME",
     "PYTHONSTARTUP",
@@ -88,11 +89,19 @@ pub enum Permission {
         /// 参数开头须逐项相同的几项，可以引用 `${plugin:dir}`。
         args: Vec<String>,
     },
+    /// 启动此入口及其文档触发器的同意，仅由清单中的主进程派生。
+    CodeActivation(String),
 }
 
 impl Permission {
     /// 读取清单或状态文件中的权限条目。
     pub fn from_json(value: &Json) -> Option<Self> {
+        if value.get("kind").and_then(Json::as_str) == Some("codeActivation") {
+            return value
+                .get("signature")?
+                .as_str()
+                .map(|signature| Self::CodeActivation(signature.to_owned()));
+        }
         Self::parse(value).ok()
     }
 
@@ -187,6 +196,10 @@ impl Permission {
     /// 返回可写回状态文件的权限条目。
     pub fn to_json(&self) -> Json {
         match self {
+            Self::CodeActivation(signature) => Json::object([
+                ("kind", Json::String("codeActivation".into())),
+                ("signature", Json::String(signature.clone())),
+            ]),
             Self::WorkspaceFiles => Json::String("file".into()),
             Self::AllFiles => Json::object([
                 ("kind", Json::String("file".into())),
@@ -215,6 +228,7 @@ impl Permission {
     /// 返回确认框中权限的名称。
     pub fn label(&self) -> String {
         match self {
+            Self::CodeActivation(_) => t!("settings-plugin-permission-code-activation").to_owned(),
             Self::WorkspaceFiles => t!("settings-plugin-permission-workspace").to_owned(),
             Self::AllFiles => t!("settings-plugin-permission-all-files").to_owned(),
             Self::Edit => t!("settings-plugin-permission-edit").to_owned(),
@@ -239,7 +253,8 @@ impl Permission {
             | Self::Edit
             | Self::Keys
             | Self::Commands
-            | Self::Projects => self.label(),
+            | Self::Projects
+            | Self::CodeActivation(_) => self.label(),
             Self::Process => t!("settings-plugin-permission-any-program").to_owned(),
             Self::Program(name) => name.clone(),
             Self::Invocation { command, args } => {
@@ -278,14 +293,13 @@ pub(super) fn valid_name(name: &str) -> bool {
 
 /// 检查权限中的文字只引用 `${plugin:dir}`。
 fn plugin_dir_only(text: &str) -> Result<(), Issue> {
-    for (before, reference) in references(text) {
+    for (_, reference) in references(text) {
         match reference {
             None | Some(Reference::Context(ContextVariable::PluginDir)) => {}
-            Some(_) => {
-                let rest = &text[before.len()..];
-                let written = &rest[..rest.find('}').map_or(rest.len(), |end| end + 1)];
-                let reason = Reason::PermissionVariable(written.to_owned());
-                return Err(Issue::from(reason).marking(written));
+            Some(reference) => {
+                let written = super::variables::written(reference);
+                let reason = Reason::PermissionVariable(written.clone());
+                return Err(Issue::from(reason).marking(&written));
             }
         }
     }
@@ -471,4 +485,11 @@ fn covered(
             program == *name
         }
     })
+}
+
+#[cfg(test)]
+#[test]
+fn plugin_dir_only_reports_disallowed_variable_after_multibyte_prefix() {
+    let err = plugin_dir_only("中${plugin:dir}/${file:path}").unwrap_err();
+    assert!(matches!(err.reason, Reason::PermissionVariable(ref v) if v == "${file:path}"));
 }

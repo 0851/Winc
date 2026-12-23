@@ -5,8 +5,8 @@ use std::borrow::Cow;
 use cpui_render::Rect;
 
 use super::*;
-use crate::app::input::context_menu::{MenuButton, MenuTarget, menu_below};
-use crate::theme::{BUTTON, TAB_GAP};
+use crate::app::input::context_menu::{MenuButton, MenuIcon, MenuTarget, menu_below};
+use winc_theme::{BUTTON, TAB_GAP};
 
 /// 工具栏「更多」按钮在按钮区域中使用的序号，不与任何按钮的序号相同。
 pub(crate) const MORE_BUTTON: usize = usize::MAX;
@@ -153,10 +153,13 @@ impl App {
         }
     }
 
-    /// 「更多」菜单第 `slot` 项所指按钮是否有已读取的图标，可在菜单中显示。
-    pub(in crate::app) fn plugin_button_has_icon(&self, slot: usize) -> bool {
-        self.overflow_visible(slot)
-            .is_some_and(|button| button.pixels.is_some())
+    /// 内置图标按菜单的颜色直接描边，插件自带的 SVG 在蒙版就绪后显示。
+    pub(in crate::app) fn plugin_button_icon(&self, slot: usize) -> Option<MenuIcon> {
+        let button = self.overflow_visible(slot)?;
+        match button.builtin {
+            Some(icon) => Some(MenuIcon::Stroke(icon)),
+            None => button.pixels.as_ref().map(|_| MenuIcon::PluginButton(slot)),
+        }
     }
 
     /// 在 `slot`（菜单项的图标位）中居中绘制「更多」菜单第 `entry` 项所指按钮的图标，颜色与

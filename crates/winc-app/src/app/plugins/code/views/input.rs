@@ -540,7 +540,10 @@ impl App {
         let p = &mut m.port;
         let steps = [0.5, 0.67, 0.8, 1., 1.25, 1.5, 2.];
         p.zoom = match (pinch, up) {
-            (Some(delta), _) => (p.zoom * (1. + f64::from(delta))).clamp(0.5, 2.),
+            (Some(delta), _) if delta.is_finite() => {
+                (p.zoom * (1. + f64::from(delta))).clamp(0.5, 2.)
+            }
+            (Some(_), _) => return true,
             (_, Some(true)) => steps.into_iter().find(|&z| z > p.zoom).unwrap_or(2.),
             (_, Some(false)) => steps.into_iter().rev().find(|&z| z < p.zoom).unwrap_or(0.5),
             _ => 1.,

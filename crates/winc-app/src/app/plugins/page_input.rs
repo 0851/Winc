@@ -3,7 +3,7 @@
 
 mod controls;
 mod field;
-mod images;
+pub(super) mod images;
 mod scroll;
 mod selection;
 pub(crate) use selection::PageSelection;
@@ -18,7 +18,7 @@ use winit::keyboard::{Key, NamedKey};
 
 use super::pages::{PageAction, PageEvent, PageState, Reveal};
 use super::*;
-use crate::layout::page_column;
+use crate::plugin_page::page_column;
 
 /// 页面上命中范围的种类。
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -194,9 +194,29 @@ impl App {
         self.layout.editor.contains(x, y).then_some(doc.id)
     }
 
+    /// 返回页面 `doc` 当前所处的窗格及后台窗格标记；侧栏和面板中的页面两者均为 `None`。
+    pub(crate) fn page_layout_target(
+        &self,
+        doc: DocumentId,
+    ) -> (
+        Option<winc_editor::panes::PaneId>,
+        Option<winc_editor::panes::PaneId>,
+    ) {
+        let docked = self.plugin_page(doc).is_some_and(|p| p.sidebar || p.panel);
+        let pane = (!docked).then_some(self.editor.panes.focused);
+        let background = (!docked
+            && (self.panes.drawing_background || self.showing_background_pane()))
+        .then_some(self.editor.panes.focused);
+        (pane, background)
+    }
+
     /// 按滚动量 `dy`（逻辑像素，向下滚动为负）滚动页面 `doc` 的内容，限制在上次绘制得出的范围内。
     pub(in crate::app) fn scroll_page_by(&mut self, doc: DocumentId, dy: f32) {
-        let max = self.preview.pages.max_scroll(doc);
+        let (pane, background) = self.page_layout_target(doc);
+        let max = self
+            .preview
+            .pages
+            .max_scroll_for_pane(doc, pane, background);
         if let Some(page) = self.plugin_page_mut(doc) {
             page.view.scrolled = Some(std::time::Instant::now());
             page.scroll = (page.scroll - dy).clamp(0.0, max);
@@ -299,12 +319,13 @@ impl App {
                 self.ink_button(doc, view, b, Some(rect));
                 return;
             }
-            HitKind::Field(pane) => {
+            HitKind::Field(background) => {
+                let pane = background.or_else(|| self.page_layout_target(doc).0);
                 let (revision, view, ..) = hit.stamp;
                 let Some(paint) = self
                     .preview
                     .pages
-                    .text_layout(doc, pane, revision, view)
+                    .text_layout(doc, pane, background, revision, view)
                     .and_then(|layout| layout.wraps.get(&id))
                 else {
                     self.request_redraw();
@@ -475,7 +496,7 @@ impl App {
             Key::Named(NamedKey::ArrowLeft) => self.step_focused_page_tab(doc, true),
             Key::Named(NamedKey::ArrowRight) => self.step_focused_page_tab(doc, false),
             Key::Named(NamedKey::Enter) => {
-                self.click_focused_page_button(doc);
+                self.press_focused_page_node(doc, true);
             }
             _ if space => {
                 if self.press_focused_page_node(doc, false).is_none() {
@@ -522,10 +543,11 @@ impl App {
     /// 长列表和分段按钮只需让当前选项完整显示。
     fn reveal_page_focus(&mut self, doc: DocumentId, key: &str) {
         let area = self.page_area(doc);
+        let (pane, background) = self.page_layout_target(doc);
         let Some(page) = self.plugins.as_mut().and_then(|p| p.pages.get_mut(doc)) else {
             return;
         };
-        if let Some(layout) = self.preview.pages.current(doc)
+        if let Some(layout) = self.preview.pages.layout_for_pane(doc, pane, background)
             && layout
                 .wraps
                 .get(key)
@@ -538,11 +560,6 @@ impl App {
         } else {
             page.view.reveal = Some(Reveal::Node(key.to_owned()));
         }
-    }
-
-    /// 回车激活页面 `doc` 上的焦点节点，返回其焦点键。
-    pub(in crate::app) fn click_focused_page_button(&mut self, doc: DocumentId) -> Option<String> {
-        self.press_focused_page_node(doc, true)
     }
 
     fn press_focused_page_node(&mut self, doc: DocumentId, enter: bool) -> Option<String> {

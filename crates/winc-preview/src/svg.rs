@@ -471,13 +471,13 @@ impl Drawing {
         Self::parse_with_images(text, base, glyphs, true, BLACK, None)
     }
 
-    /// 解析只允许引用内嵌位图的 SVG 图标。
+    /// 解析 SVG 图标，允许有界的内嵌位图（最多 256×256 像素），禁止外部资源引用。
     ///
     /// # Errors
     ///
     /// XML 语法错误或根元素不是 `<svg>` 时返回原因。
     pub fn parse_icon(text: &str) -> Result<Drawing, String> {
-        Self::parse_with_images(text, None, None, false, BLACK, None)
+        Self::parse_with_images(text, None, None, false, BLACK, Some(64 * 1024))
     }
 
     /// 根元素继承的 `color` 取 `current`（RGBA），不指定目录时只允许内嵌位图。
@@ -485,7 +485,7 @@ impl Drawing {
     /// # Errors
     ///
     /// XML 语法错误或根元素不是 `<svg>` 时返回原因。
-    pub fn parse_tinted(
+    fn parse_tinted(
         text: &str,
         base: Option<&Path>,
         glyphs: Option<Arc<dyn Glyphs>>,

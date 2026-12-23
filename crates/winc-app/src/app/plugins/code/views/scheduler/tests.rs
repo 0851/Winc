@@ -4,6 +4,46 @@ use super::*;
 use annotations::{History, Operation};
 const PLUGIN: &str = "acme.a";
 
+const NODE: &str = r#"{"type":"documentView","id":"ink","height":320,"version":1,"formats":["rgbaBase64"],"features":["annotations"],"tools":[{"kind":"text"}]}"#;
+
+#[test]
+fn older_ink_confirmation_does_not_discard_a_new_version() {
+    let (mut app, doc) = page();
+    let view = app.views().unwrap().mounts[0].view;
+    app.views_mut().unwrap().mounts[0].shown = true;
+    app.page_dirty(PLUGIN, "list", doc, true, (Some(1), None), None);
+    let bar = &mut app.views_mut().unwrap().mounts[0]
+        .edit
+        .as_mut()
+        .unwrap()
+        .bar;
+    bar.dirty = true;
+    bar.busy = false;
+    bar.locked = false;
+    let revert = super::super::annotations::Button::Revert;
+    app.ink_button(doc, view, revert, None);
+    let old = app.notices.top().unwrap().action.clone().unwrap();
+    app.page_dirty(PLUGIN, "list", doc, true, (Some(2), None), None);
+    assert_eq!(
+        app.views().unwrap().mounts[0]
+            .edit
+            .as_ref()
+            .unwrap()
+            .history
+            .version,
+        2
+    );
+    app.perform_notice_action(old);
+    assert!(
+        app.views().unwrap().mounts[0]
+            .edit
+            .as_ref()
+            .unwrap()
+            .revert
+            .is_none()
+    );
+}
+
 fn page() -> (App, DocumentId) {
     let mut app = App::for_test(Editor::default(), Config::default());
     app.plugins = Some(Box::default());
@@ -13,7 +53,7 @@ fn page() -> (App, DocumentId) {
     let (doc, _) = app
         .open_page_tab(PLUGIN, "list", Some(&path), "ink")
         .unwrap();
-    let node = r#"{"type":"documentView","id":"ink","height":320,"version":1,"formats":["rgbaBase64"],"features":["annotations"],"tools":[{"kind":"text"}]}"#;
+    let node = NODE;
     app.code_message(
         PLUGIN,
         &format!(r#"{{"method":"winc/render","params":{{"page":"list","nodes":[{{"type":"input","id":"cell"}},{node}]}}}}"#),
@@ -125,33 +165,74 @@ fn saved_undo_stays_dirty_on_either_side_of_decode_completion() {
 }
 
 #[test]
-fn exit_after_edit_reply_before_decode_preserves_operation() {
-    let (mut app, doc) = page();
-    let e = app.views_mut().unwrap().mounts[0].edit.as_mut().unwrap();
-    let mut mark = e.bar.tools[0].mark();
-    mark.kind = "rectangle";
-    mark.rect = [10., 20., 30., 40.];
-    assert!(e.push(Operation {
-        kind: "add",
-        index: 0,
-        mark: Some(Arc::new(mark)),
-        delta: (0., 0.),
-    }));
-    app.mark_page_unsaved(doc);
-    let id = send(&mut app, 0);
-    let reply = r#"{"jsonrpc":"2.0","result":{"sequence":1,"version":1,
-        "dirty":true,"canUndo":true,"canRedo":false,"changes":[]}}"#;
-    assert!(app.view_reply(PLUGIN, id, Some(reply.into())));
-    app.plugins
-        .as_mut()
-        .unwrap()
-        .code
-        .running
-        .get_mut(PLUGIN)
-        .unwrap()
-        .phase = Phase::Draining;
-    app.code_fake_stop(PLUGIN);
-    finish(&mut app);
-    let p = app.plugin_page(doc).unwrap();
-    assert!(p.detached() && p.checkpoint.as_deref().unwrap().contains("rectangle"));
+fn exit_preserves_fields_and_annotations_on_either_side_of_decode() {
+    let accepted = |version| {
+        format!(
+            r#""result":{{"sequence":1,"version":{version},"dirty":true,"canUndo":true,"canRedo":false,"changes":[]}}"#
+        )
+    };
+    for (fields, delayed, response, pending) in [
+        (false, true, accepted(1), false),
+        (true, false, accepted(2), false),
+        (false, false, String::new(), true),
+        (
+            false,
+            true,
+            r#""error":{"code":-32005,"message":"busy"}"#.into(),
+            true,
+        ),
+        (true, true, r#""result":{}"#.into(), true),
+    ] {
+        let (mut app, doc) = page();
+        let version = u64::from(fields);
+        if fields {
+            app.page_dirty(
+                PLUGIN,
+                "list",
+                doc,
+                true,
+                (Some(version), Some(Arc::from("field=value"))),
+                None,
+            );
+        }
+        let e = app.views_mut().unwrap().mounts[0].edit.as_mut().unwrap();
+        let mut mark = e.bar.tools[0].mark();
+        mark.kind = "rectangle";
+        mark.rect = [10., 20., 30., 40.];
+        assert!(e.push(Operation {
+            kind: "add",
+            index: 0,
+            mark: Some(Arc::new(mark)),
+            delta: (0., 0.),
+        }));
+        app.mark_page_unsaved(doc);
+        let id = send(&mut app, version);
+        if !response.is_empty() {
+            app.code_message(
+                PLUGIN,
+                &format!(r#"{{"jsonrpc":"2.0","id":{id},{response}}}"#),
+            );
+            if !delayed {
+                finish(&mut app);
+            }
+        }
+        app.plugins
+            .as_mut()
+            .unwrap()
+            .code
+            .running
+            .get_mut(PLUGIN)
+            .unwrap()
+            .phase = Phase::Draining;
+        app.code_fake_stop(PLUGIN);
+        if delayed {
+            finish(&mut app);
+        }
+        let p = app.plugin_page(doc).unwrap();
+        let text = p.recovery_text().unwrap();
+        assert!(p.detached() && p.recoverable());
+        assert_eq!(text.starts_with("field=value\n"), fields);
+        assert_eq!(text.matches("rectangle").count(), 1);
+        assert_eq!(text.contains(r#""pending":true"#), pending);
+    }
 }

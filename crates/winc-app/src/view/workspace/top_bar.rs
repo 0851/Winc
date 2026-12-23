@@ -234,6 +234,18 @@ fn tab_labels(app: &App, frame: &mut Frame<'_>) -> Vec<TabLabel> {
 /// 标签放不下时，新建按钮和最右端「⌄」之间的间距（逻辑像素）。
 const TAB_LIST_GAP: f32 = 2.0;
 
+/// 标签栏左端「后退」「前进」按钮之间的间距，以及前进按钮到第一个标签的距离（逻辑像素）。
+const TAB_NAV_GAP: f32 = 2.0;
+const TAB_NAV_TAIL: f32 = 6.0;
+/// 「后退」「前进」按钮组在标签栏左端占用的宽度（逻辑像素）。
+const TAB_NAV_WIDTH: f32 = 2.0 * BUTTON + TAB_NAV_GAP + TAB_NAV_TAIL;
+
+/// 标签栏是否显示左端的「后退」「前进」按钮：未在设置中关闭且宽度足够不挤压标签与新建按钮。
+fn shows_tab_nav(app: &App) -> bool {
+    app.config.tab_bar_navigation != Some(false)
+        && app.layout.tabs.w >= TAB_NAV_WIDTH + TAB_WIDTH_MIN + BUTTON
+}
+
 /// 一个标签最宽多少（逻辑像素）。
 ///
 /// 显示完整文件名时是标签栏在标签放不下时露出标签的宽度（右端让出新建按钮和「⌄」）：一个标签
@@ -243,7 +255,12 @@ fn tab_width_limit(app: &App) -> f32 {
     if app.config.full_tab_names == Some(false) {
         return TAB_WIDTH_MAX;
     }
-    let view = app.layout.tabs.w - TAB_INSET - 2.0 * BUTTON - TAB_LIST_GAP - 6.0;
+    let nav = if shows_tab_nav(app) {
+        TAB_NAV_WIDTH
+    } else {
+        0.0
+    };
+    let view = app.layout.tabs.w - nav - TAB_INSET - 2.0 * BUTTON - TAB_LIST_GAP - 6.0;
     view.floor().max(TAB_WIDTH_MAX)
 }
 
@@ -253,16 +270,32 @@ fn tab_width_limit(app: &App) -> f32 {
 /// 放不下时可以横向滚动，被裁掉的一端渐隐，新建按钮和列出全部标签的「⌄」固定在右端。
 /// 同时更新 `app.tabs` 中的几何信息和各标签的命中区域。
 fn draw_tabs(app: &mut App, frame: &mut Frame<'_>) {
-    let area = app.layout.tabs;
-    // 终端面板铺满编辑区一栏时标签栏没有宽度：不留下新建按钮和「⌄」的位置，否则它们落在面板的
-    // 标签栏上，接走面板的点击。
-    if area.w <= 0.0 {
+    let full = app.layout.tabs;
+    // 终端面板铺满编辑区一栏时标签栏没有宽度：不留下导航、新建按钮和「⌄」的位置，否则它们
+    // 落在面板的标签栏上，接走面板的点击。
+    if full.w <= 0.0 {
         let tabs = &mut app.tabs;
-        (tabs.view, tabs.new_tab, tabs.list) = (Rect::default(), Rect::default(), None);
+        (tabs.nav, tabs.view, tabs.new_tab, tabs.list) =
+            (None, Rect::default(), Rect::default(), None);
         return;
     }
-    let top = area.y + (area.h - TAB_HEIGHT) / 2.0;
-    let button_y = area.y + (area.h - BUTTON) / 2.0;
+    let top = full.y + (full.h - TAB_HEIGHT) / 2.0;
+    let button_y = full.y + (full.h - BUTTON) / 2.0;
+    let nav = shows_tab_nav(app).then(|| {
+        let back = Rect::new(full.x, button_y, BUTTON, BUTTON);
+        let forward = Rect::new(back.right() + TAB_NAV_GAP, button_y, BUTTON, BUTTON);
+        [back, forward]
+    });
+    let area = if nav.is_some() {
+        Rect::new(
+            full.x + TAB_NAV_WIDTH,
+            full.y,
+            full.w - TAB_NAV_WIDTH,
+            full.h,
+        )
+    } else {
+        full
+    };
 
     app.note_opened_tabs();
     let p = &*app.palette;
@@ -322,6 +355,7 @@ fn draw_tabs(app: &mut App, frame: &mut Frame<'_>) {
     };
 
     let tabs = &mut app.tabs;
+    tabs.nav = nav;
     tabs.view = view;
     tabs.new_tab = new_tab;
     tabs.list = list;
@@ -507,6 +541,22 @@ fn draw_tabs(app: &mut App, frame: &mut Frame<'_>) {
         frame.with_opacity(rest, |frame| fade(app, frame, right, p.editor_bg, false));
     }
 
+    if let Some([back, forward]) = nav {
+        for (is_forward, button) in [(false, back), (true, forward)] {
+            let enabled = app.can_navigate_history(is_forward);
+            let hovered = enabled && app.pointer.hover == Hover::TabNav(is_forward);
+            draw_button(frame, p, button, full, hovered, false);
+            let color = if !enabled {
+                p.text_muted.alpha(0.35)
+            } else if hovered {
+                p.text
+            } else {
+                p.text_muted
+            };
+            icons::nav_arrow(frame, center(button), is_forward, color, full);
+        }
+    }
+
     draw_button(
         frame,
         p,
@@ -537,9 +587,7 @@ fn draw_tabs(app: &mut App, frame: &mut Frame<'_>) {
     }
     app.hits.tabs = hits;
     draw_preview_button(app, frame);
-    draw_browser_button(app, frame);
-    draw_run_button(app, frame);
-    crate::view::plugin_buttons::draw_placed_buttons(
+    crate::view::bar_buttons::draw_placed_buttons(
         app,
         frame,
         winc_config::plugin::ButtonLocation::TabBar,
@@ -577,54 +625,6 @@ fn draw_terminal_return(app: &App, frame: &mut Frame<'_>) {
     );
 }
 
-/// 绘制标签栏右端的「在浏览器中打开」按钮（`Layout::browser`）：出现、消失时随按钮宽度淡入
-/// 淡出并缩放，同预览切换。
-fn draw_browser_button(app: &App, frame: &mut Frame<'_>) {
-    let present = app.browser_page().is_some();
-    let fx = &app.motion.module_fx.browser;
-    let hovered = present && app.pointer.hover == Hover::Browser;
-    let p = &*app.palette;
-    let color = if hovered { p.text } else { p.text_muted };
-    let look = (fx.share(present), fx.opacity(present), hovered, color);
-    draw_tab_button(app, frame, app.layout.browser, look, icons::globe);
-}
-
-/// 绘制标签栏右端的「运行当前文件」按钮（`Layout::run_file`），图标与终端面板的运行按钮同色；
-/// 出现、消失的动画同「在浏览器中打开」。
-fn draw_run_button(app: &App, frame: &mut Frame<'_>) {
-    let present = app.may_run_active_file();
-    let fx = &app.motion.module_fx.run_file;
-    let hovered = present && app.pointer.hover == Hover::RunFile;
-    let look = (
-        fx.share(present),
-        fx.opacity(present),
-        hovered,
-        app.palette.git_added,
-    );
-    draw_tab_button(app, frame, app.layout.run_file, look, icons::play_scaled);
-}
-
-/// 绘制标签栏右端的单个按钮 `button`。`look` 是（出现的比例，不透明度，是否悬停，图标颜色），
-/// `icon` 按中心、缩放比例、颜色和裁剪范围绘制图标；按钮宽度为 0 时不绘制。
-fn draw_tab_button(
-    app: &App,
-    frame: &mut Frame<'_>,
-    button: Rect,
-    (share, opacity, hovered, color): (f32, f32, bool, Color),
-    icon: fn(&mut Frame<'_>, (f32, f32), f32, Color, Rect),
-) {
-    if button.w <= 0.0 {
-        return;
-    }
-    let p = &*app.palette;
-    // 底色与图标一同淡入淡出，宽度变化途中不显示随按钮移动的底色。
-    frame.with_opacity(opacity, |frame| {
-        draw_button(frame, p, button, app.layout.top_bar, hovered, false);
-        let clip = button.intersect(app.layout.top_bar);
-        icon(frame, center(button), 0.6 + 0.4 * share, color, clip);
-    });
-}
-
 /// 绘制标签栏右端的「源代码 / 分栏 / 预览」三段切换，当前模式的按钮显示按下底色和正文色图标。
 ///
 /// 在可预览与不可预览的文件之间切换时（`App::track_modules`），按钮按比例收窄或展开
@@ -649,7 +649,7 @@ fn draw_preview_button(app: &mut App, frame: &mut Frame<'_>) {
         let button = Rect::new(group.right(), group.y, width, group.h);
         icons::up_down(frame, center(button), p.text_muted, button);
     }
-    let segments = crate::layout::preview_segments(group);
+    let segments = winc_layout::preview_segments(group);
     // 分栏按钮的图标随分栏的方向画成左右或上下两半。
     let rows = app.split_position().vertical();
     let hover = app.pointer.hover;
@@ -690,7 +690,7 @@ fn draw_tab(
     let active = app.editor.active == Some(index);
     let hovered = matches!(app.pointer.hover, Hover::Tab(i, _) if i == index);
     // 多选里不是当前的标签：底色是当前标签的一半深，文字用当前标签的颜色。
-    let marked = !active && app.tabs_multi_selected() && app.tab_selection().contains(&doc.id);
+    let marked = !active && app.marked_tabs().contains(&doc.id);
     // 不在前台的窗格的当前标签：底色同样一半深，文字淡一些，看得出哪个窗格在前台。
     let behind = active && app.panes.drawing_background;
 

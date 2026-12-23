@@ -52,7 +52,7 @@ impl Book {
             let dimension = |field| {
                 item.get(field)?
                     .as_number()
-                    .filter(|&n| n > 0.0 && n <= SIDE)
+                    .filter(|&n| (1.0..=SIDE).contains(&n))
             };
             let page = Page {
                 width: dimension("width")?,

@@ -57,7 +57,9 @@ fn nothing_staged_stages_everything_and_commits_after_asking() {
     let (main, new) = (root.join("src/main.rs"), root.join("src/new.rs"));
     let status = app.git.status.clone().unwrap();
     assert_eq!(
-        app.git.commit.group_state(&status, CommitGroup::Changes),
+        app.git
+            .commit
+            .group_state_in(None, &status, CommitGroup::Changes),
         None
     );
     assert_eq!(app.commit_files(), [main.clone(), new.clone()]);

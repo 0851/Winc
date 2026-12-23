@@ -2,7 +2,7 @@
 
 use std::sync::{Arc, PoisonError};
 
-use crate::app::git::PushPreview;
+use crate::app::git::{PushPreview, PushRepoEntry};
 use winc_editor::git::Synced;
 use winc_i18n::t;
 
@@ -166,7 +166,7 @@ impl App {
             self.run_push(intent);
             return;
         }
-        self.preview_push(intent);
+        self.preview_push(intent, PushSource::Head);
     }
 
     /// 推送本地分支 `branch`：有上游时推到上游，没有时发布（见 `Git::push_branch`），确认与
@@ -192,43 +192,56 @@ impl App {
             true => PushIntent::Publish(remote),
             false => PushIntent::Push,
         };
-        let fallback = PushPreview::empty(intent, PushSource::Branch(name.clone()));
-        self.preview_push_with(fallback, move |git, root| {
-            PushPreview::read_branch(git, root, &name, publish)
-        });
+        self.preview_push(intent, PushSource::Branch(name));
     }
 
     /// 「推送到…」：不论 `git.confirmPush`，都打开推送对话框选远程和目标分支。
     pub(in crate::app) fn push_to(&mut self) {
         if let Some(intent) = self.push_intent() {
-            self.preview_push(intent);
+            self.preview_push(intent, PushSource::Head);
         }
     }
 
     /// 在后台读出 `intent` 会送出的提交，读到以后确认（[`App::take_push_preview`]）。
-    fn preview_push(&mut self, intent: PushIntent) {
-        let fallback = PushPreview::empty(intent.clone(), PushSource::Head);
-        self.preview_push_with(fallback, move |git, root| {
-            PushPreview::read(git, root, intent, PushSource::Head)
-        });
-    }
-
-    /// 在后台用 `read` 读出会送出的提交，读到以后确认（[`App::take_push_preview`]）；读不出时
-    /// 仍按 `fallback` 确认，只是不列出提交。
-    fn preview_push_with(
-        &mut self,
-        fallback: PushPreview,
-        read: impl FnOnce(&Git, &Path) -> Result<PushPreview, String> + Send + 'static,
-    ) {
-        // 先在后台读出会送出的提交，读到以后再问（[`App::take_push_preview`]）：确认框里列出它们，
-        // 推送之前看得到送出去的是什么。
-        let slot = Arc::clone(&self.git.push_preview);
+    ///
+    /// 多仓库工作区推送当前分支时，一并读出工作区内全部可推送仓库（含当前仓库）的待推提交，
+    /// 供「推送提交」对话框统一勾选与批量推送。
+    fn preview_push(&mut self, intent: PushIntent, source: PushSource) {
         let Some(root) = self.git.root.clone() else {
             return;
         };
+        let all_roots: Vec<(usize, PathBuf)> = if source == PushSource::Head
+            && intent != PushIntent::Sync
+            && self.git.repositories.len() >= 2
+        {
+            self.git.repositories.iter().cloned().enumerate().collect()
+        } else {
+            Vec::new()
+        };
+        self.git.push_preview = Arc::default();
+        let slot = Arc::clone(&self.git.push_preview);
         self.spawn_git(UserEvent::GitStatus, move |tool| {
-            let read = (tool.ok()).and_then(|git| read(&git, &root).ok());
-            *slot.lock().unwrap_or_else(PoisonError::into_inner) = Some(read.unwrap_or(fallback));
+            let preview = tool
+                .ok()
+                .map(|git| {
+                    let mut preview =
+                        PushPreview::read(&git, &root, intent.clone(), source.clone())
+                            .unwrap_or_else(|_| PushPreview::empty(intent.clone(), source.clone()));
+                    if !all_roots.is_empty() {
+                        let mut repos: Vec<PushRepoEntry> = all_roots
+                            .iter()
+                            .filter_map(|(i, repo)| PushRepoEntry::read(&git, repo, *i))
+                            .collect();
+                        if repos.len() >= 2 {
+                            // 有待推提交或待发布的仓库排在前面，已是最新排在后面（保持同组内原有顺序）。
+                            repos.sort_by_key(|repo| !repo.checked);
+                            preview.repos = repos;
+                        }
+                    }
+                    preview
+                })
+                .unwrap_or_else(|| PushPreview::empty(intent, source));
+            *slot.lock().unwrap_or_else(PoisonError::into_inner) = Some(preview);
         });
         // 没有事件循环（测试中）时后台的工作已经就地做完：直接取用。
         self.take_push_preview();
@@ -252,11 +265,9 @@ impl App {
             return;
         }
         let PushPreview {
-            intent,
-            subjects,
-            total,
-            ..
+            intent, commits, ..
         } = preview;
+        let (subjects, total) = (commits.subjects, commits.total);
         let (message, mut detail, button) = self.sync_prompt();
         for subject in &subjects {
             detail.push_str("\n· ");
@@ -299,20 +310,25 @@ impl App {
     /// 全部标签；勾选了「不再询问」（`never`）时写入配置。
     ///
     /// 推送当前分支、目标仍是打开时的 `defaults`、也不推送标签时与直接推送相同
-    /// （[`App::run_push`]）；发布到分支时把目标设为上游。
+    /// （[`App::run_push`]）。发布到分支时把目标设为上游。`expected` 指定强制推送时目标的预期提交号，
+    /// 不受「不再询问」影响，下次推送不会沿用。
     pub(in crate::app) fn submit_push(
         &mut self,
         intent: PushIntent,
         defaults: (String, String),
         (source, remote, target): (PushSource, String, String),
-        tags: bool,
-        never: bool,
+        (tags, never): (bool, bool),
+        expected: Option<String>,
     ) {
         if never {
             self.config.git_confirm_push = Some(false);
             self.save_config();
         }
-        if source == PushSource::Head && !tags && (&remote, &target) == (&defaults.0, &defaults.1) {
+        if source == PushSource::Head
+            && !tags
+            && expected.is_none()
+            && (&remote, &target) == (&defaults.0, &defaults.1)
+        {
             self.run_push(intent);
             return;
         }
@@ -332,8 +348,47 @@ impl App {
                 true => keep_changes(git, root, t!("git-op-pull"), |git| git.pull(root, rebase))?.1,
                 false => Then::Nothing,
             };
-            let summary = git.push_to(root, (&source.rev(), &remote, &target), tags, track)?;
+            let summary = git.push_to(
+                root,
+                (&source.rev(), &remote, &target),
+                tags,
+                track,
+                expected.as_deref(),
+            )?;
             Ok((summary, then))
+        });
+    }
+
+    /// 多仓库「推送提交」对话框按了主按钮：依次推送所有勾选的仓库，单个失败不中断其余仓库。
+    pub(in crate::app) fn submit_push_repos(
+        &mut self,
+        repos: Vec<PushRepoEntry>,
+        tags: bool,
+        forced: bool,
+    ) {
+        if repos.is_empty() {
+            return;
+        }
+        self.git_operate(t!("git-op-push").into(), move |git, _| {
+            let mut failed = Vec::new();
+            for repo in &repos {
+                let track = repo.publish && !repo.target.starts_with("refs/");
+                let expected = forced.then_some(repo.commits.expected.as_deref()).flatten();
+                if let Err(error) = git.push_to(
+                    &repo.root,
+                    ("HEAD", &repo.remote, &repo.target),
+                    tags,
+                    track,
+                    expected,
+                ) {
+                    failed.push(format!("{}: {error}", repo.name));
+                }
+            }
+            if !failed.is_empty() {
+                let failed = failed.join(t!("common-list-separator"));
+                return Err(t!("git-push-others-failed", failed = failed));
+            }
+            Ok(String::new())
         });
     }
 
@@ -715,11 +770,11 @@ impl App {
         let Some(status) = self.git.status.as_ref() else {
             return;
         };
-        let staging = self.git.commit.staging();
+        let root = self.git.root.as_deref();
         let paths: Vec<PathBuf> = status
             .entries
             .iter()
-            .filter(|e| group.holds(e, staging))
+            .filter(|e| self.git.commit.group_holds(root, group, e))
             .map(|e| e.path.clone())
             .collect();
         if !paths.is_empty() {
@@ -868,49 +923,82 @@ impl App {
             return;
         };
         let sort = |status: &Status| {
-            let (mut restore, mut added, mut trash) = (Vec::new(), Vec::new(), Vec::new());
+            let (mut restore, mut submodules, mut added, mut trash) =
+                (Vec::new(), Vec::new(), Vec::new(), Vec::new());
             for entry in status.entries.iter().filter(|e| paths.contains(&e.path)) {
                 if entry.untracked() {
                     trash.push(entry.path.clone());
                 } else if to == RollbackTo::Index {
-                    restore.push(entry.path.clone());
+                    if entry.is_submodule {
+                        submodules.push(entry.path.clone());
+                    } else {
+                        restore.push(entry.path.clone());
+                    }
                 } else if entry.staged == Some(winc_editor::git::Change::Added) {
                     added.push(entry.path.clone());
                     trash.push(entry.path.clone());
                 } else {
                     restore.push(entry.path.clone());
                     restore.extend(entry.from.clone());
-                }
-            }
-            (restore, added, trash)
-        };
-        let Some((restore, added, trash)) = self.status_in(&root, sort) else {
-            return;
-        };
-        let current = self.git.root.as_deref() == Some(root.as_path());
-        let count = paths.len() + partial.len();
-        // 本机的文件在界面线程上移到废纸篓（和文件树的删除同一个入口）；远端主机上的文件在后台
-        // 直接删除，删完后再刷新一次状态。git 在后台。
-        if let Some(first) = trash.first().cloned() {
-            let (to_trash, remote) = (self.trash, winc_backend::is_remote(&first));
-            let remove = move || crate::system::trash_many(trash, to_trash);
-            self.file_work(&first, remove, move |app, results| {
-                for (path, result) in results {
-                    if let Err(e) = result {
-                        let (name, error) = (winc_editor::display_name(&path), e.to_string());
-                        app.notify(
-                            NoticeKind::Error,
-                            t!("git-rollback-file-failed", name = name, error = error),
-                        );
+                    if entry.is_submodule {
+                        submodules.push(entry.path.clone());
                     }
                 }
-                if remote {
-                    app.git_refresh();
-                    app.git_read_summaries();
-                }
-            });
+            }
+            (restore, submodules, added, trash)
+        };
+        let Some((restore, submodules, added, trash)) = self.status_in(&root, sort) else {
+            return;
+        };
+        // 先等待本机正在进行的后台保存完成，避免回滚或移入废纸篓期间旧的保存晚一步把文件重新写出。
+        if !winc_backend::is_remote(&root) {
+            self.wait_for_saves();
         }
-        if restore.is_empty() && added.is_empty() && partial.is_empty() {
+        let current = self.git.root.as_deref() == Some(root.as_path());
+        let count = paths.len() + partial.len();
+        let only_trash =
+            restore.is_empty() && submodules.is_empty() && added.is_empty() && partial.is_empty();
+        self.git.commit.busy |= current && !only_trash;
+        // 未跟踪和新加入的文件在后台移到废纸篓（和文件树的删除同一个入口），远端主机上的直接删除。
+        // git 在删完之后执行：工作区里仍有文件时 `git rm --cached` 可能拒绝移除新加入的文件。
+        if !trash.is_empty() {
+            let (changes, mut trash) = (Some(trash.clone()), trash);
+            let to_trash = self.trash;
+            let remove = move || {
+                trash.retain(|path| !crate::system::is_gone(path));
+                crate::system::trash_many(trash, to_trash)
+            };
+            self.file_work_in_background(changes, remove, move |app, results| {
+                let failed: Vec<_> = (results.into_iter())
+                    .filter_map(|(path, result)| result.err().map(|e| (path, e)))
+                    .collect();
+                app.notify_delete_failed(&failed, |name, error| {
+                    t!("git-rollback-file-failed", name = name, error = error)
+                });
+                app.rollback_in_git(root, to, restore, submodules, added, partial, count);
+            });
+        } else {
+            self.rollback_in_git(root, to, restore, submodules, added, partial, count);
+        }
+    }
+
+    /// 在仓库 `root` 中把 `restore` 回滚到 `to`，把 `added` 从暂存区移除，把 `partial` 改为放弃
+    /// 勾上的改动之后的内容（见 [`App::rollback_files`]）。普通文件与子模块分开处理，子模块的
+    /// 工作区最后用 `git submodule update` 更新。各项都为空时只提示完成并刷新状态。
+    /// `count` 是回滚的文件数。
+    #[allow(clippy::too_many_arguments)]
+    fn rollback_in_git(
+        &mut self,
+        root: PathBuf,
+        to: RollbackTo,
+        restore: Vec<PathBuf>,
+        submodules: Vec<PathBuf>,
+        added: Vec<PathBuf>,
+        partial: Vec<(PathBuf, Vec<Skip>)>,
+        count: usize,
+    ) {
+        let current = self.git.root.as_deref() == Some(root.as_path());
+        if restore.is_empty() && submodules.is_empty() && added.is_empty() && partial.is_empty() {
             self.flash(t!("git-rollback-done", count = count));
             match current {
                 true => self.git_refresh(),
@@ -920,7 +1008,6 @@ impl App {
         }
         let sender = self.git.commit.results.0.clone();
         let indent_heuristic = self.editor.diff_indent_heuristic;
-        self.git.commit.busy |= current;
         let unchecked: Vec<PathBuf> = partial.iter().map(|(path, _)| path.clone()).collect();
         self.spawn_git(UserEvent::GitCommit, move |tool| {
             let result = tool.as_ref().map_err(unusable).and_then(|git| {
@@ -928,6 +1015,7 @@ impl App {
                     RollbackTo::Head => git.rollback(&root, &restore, &added)?,
                     RollbackTo::Index => git.discard_unstaged(&root, &restore)?,
                 }
+                git.update_submodules(&root, &submodules)?;
                 for (path, skipped) in &partial {
                     let content = discarded_content(git, &root, path, skipped, indent_heuristic)?;
                     // 留下的改动只在这个文件里：写入中途失败时不能只剩部分内容。
@@ -1011,8 +1099,16 @@ impl App {
                                     (_, intent) => self.run_push_with(intent, others),
                                 }
                             }
-                            // 勾上的都提交了；取消勾选的各处改动还在工作区里，下次重新勾选。
-                            self.git.commit.reset_checks();
+                            // 勾上的都提交了：清理本次提交的路径，保留其他变更列表的未勾选状态。
+                            let committed = std::mem::take(&mut self.git.commit.committed_paths);
+                            if !self.git.commit.staging() {
+                                if self.git.commit.prune_changelist_paths(&root, &committed) {
+                                    self.persist_changelists(&root);
+                                }
+                                self.git.commit.restore_picks_for(&root);
+                            } else {
+                                self.git.commit.reset_checks();
+                            }
                             self.git.commit.amend = false;
                             self.finish_commit_into(&message);
                             self.git.commit.no_verify = false;
@@ -1030,6 +1126,7 @@ impl App {
                                 Some((short, Instant::now() + COMMITTED_SHOWN));
                         }
                         Err(e) => {
+                            self.git.commit.committed_paths.clear();
                             self.git.commit.drop_push_intent();
                             self.git.commit.committed_with.clear();
                             self.git.commit.others_left = 0;
@@ -1134,11 +1231,15 @@ impl App {
         self.git.commit.peek_request = old.peek_request;
         self.git.commit.flat = old.flat;
         self.git.commit.sort = old.sort;
+        self.git.commit.compact = old.compact;
         self.git.commit.staging = old.staging;
+        self.git.commit.changelists = old.changelists;
+        self.git.commit.seen_tracked = old.seen_tracked;
         self.git.commit.other_checked = old.other_checked;
         self.git.commit.other_skipped = old.other_skipped;
         self.git.commit.other_heads = old.other_heads;
         self.git.commit.other_folds = old.other_folds;
+        self.git.commit.other_collapsed_dirs = old.other_collapsed_dirs;
         // 写入其他仓库暂存区的操作按仓库的路径进行，与当前是哪个仓库无关：换仓库时继续做完，
         // 界面上已经按做完的结果显示了。
         self.git.commit.other_stage_queue = old.other_stage_queue;
@@ -1195,13 +1296,7 @@ fn rollback_message(paths: &[PathBuf]) -> String {
 fn push_others(git: &Git, others: &[PathBuf]) -> Result<(), String> {
     let mut failed = Vec::new();
     for other in others {
-        let upstream = [
-            "rev-parse",
-            "--abbrev-ref",
-            "--symbolic-full-name",
-            "@{upstream}",
-        ];
-        let tracked = git.operate(other, &upstream).is_ok();
+        let tracked = crate::app::git::repo_has_upstream(git, other);
         if let Err(error) = git.push(other, tracked) {
             failed.push(format!("{}: {error}", winc_editor::display_name(other)));
         }

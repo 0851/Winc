@@ -33,7 +33,7 @@ struct Boundary {
 /// 一行放不下时在最近的可折行处折行，整个词移到下一行；一个词比一行还宽时从放不下的字素处
 /// 折行。哪里可以折行与编辑区相同（[`winc_core::wrap::can_break`]）：`，。）` 不放在行首，`（`
 /// 不留在行末。有焦点时输入法组字中的文字插在光标处一起折行。
-pub(super) fn wrap_area_field(
+fn wrap_area_field(
     app: &App,
     frame: &mut Frame<'_>,
     width: f32,
@@ -292,8 +292,8 @@ pub(super) fn draw_area_field(
         let baseline = ui_baseline(app, band(0), font.size);
         frame.text(font, (area.x, baseline), placeholder, p.text_dim, area);
         // 光标与输入文字后的位置相同，位于文字起点，不向左越出文字区域。
-        if focused && app.blink.visible {
-            draw_field_caret(frame, p, area.x, band(0), area.inset(-3.0, 0.0));
+        if focused {
+            draw_field_caret(app, frame, p, area.x, band(0), area.inset(-3.0, 0.0));
         }
         return focused.then(|| Rect::new(area.x, area.y + 2.0, 2.0, 16.0));
     }
@@ -387,8 +387,8 @@ pub(super) fn draw_area_field(
         }
     }
 
-    if let Some((row, x)) = caret.filter(|_| focused && app.blink.visible && from == to) {
-        draw_field_caret(frame, p, area.x + x, band(row), area.inset(-3.0, 0.0));
+    if let Some((row, x)) = caret.filter(|_| focused && from == to) {
+        draw_field_caret(app, frame, p, area.x + x, band(row), area.inset(-3.0, 0.0));
     }
     let (row, x) = caret.unwrap_or(pre_end);
     focused.then(|| Rect::new(area.x + x, band(row).y + 2.0, 2.0, 16.0))
@@ -400,14 +400,13 @@ const CARET_W: f32 = 1.5;
 /// 绘制输入光标：在 `row` 内垂直居中，不超出 `clip`。
 ///
 /// `x` 是字素边界的横坐标，光标以该边界为中线：两侧的字形都不被光标遮住。
-fn draw_field_caret(frame: &mut Frame<'_>, p: &Palette, x: f32, row: Rect, clip: Rect) {
+fn draw_field_caret(app: &App, frame: &mut Frame<'_>, p: &Palette, x: f32, row: Rect, clip: Rect) {
     let x = (x - CARET_W / 2.0).min(clip.right() - CARET_W);
-    frame.rect_clipped(
-        Rect::new(x, row.y + (row.h - 16.0) / 2.0, CARET_W, 16.0),
-        0.0,
-        p.caret,
-        clip,
-    );
+    let rect = Rect::new(x, row.y + (row.h - 16.0) / 2.0, CARET_W, 16.0);
+    app.note_blink_rect(rect.intersect(clip));
+    if app.blink.visible {
+        frame.rect_clipped(rect, 0.0, p.caret, clip);
+    }
 }
 
 /// 遮盖输入框中一个圆点占的宽度（逻辑像素）。
@@ -552,8 +551,8 @@ fn draw_single_line_field(
         ui_text(frame, app, area.x, area, &shown, p.text_dim, area);
 
         // 没有文本时，光标绘制在占位文本左侧，不覆盖占位文本的第一个字符。
-        if focused && app.blink.visible {
-            draw_field_caret(frame, p, area.x - 3.0, area, area.inset(-3.0, 0.0));
+        if focused {
+            draw_field_caret(app, frame, p, area.x - 3.0, area, area.inset(-3.0, 0.0));
         }
 
         return focused.then(|| caret_rect(area.x));
@@ -627,8 +626,8 @@ fn draw_single_line_field(
     }
 
     // 有选区时不显示光标，选区本身已指示位置。
-    if let Some(caret) = caret.filter(|_| focused && app.blink.visible && from == to) {
-        draw_field_caret(frame, p, caret, area, area.inset(-3.0, 0.0));
+    if let Some(caret) = caret.filter(|_| focused && from == to) {
+        draw_field_caret(app, frame, p, caret, area, area.inset(-3.0, 0.0));
     }
 
     focused.then(|| caret_rect(caret.unwrap_or(x)))

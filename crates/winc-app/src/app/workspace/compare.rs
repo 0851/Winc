@@ -41,6 +41,11 @@ struct Compared {
 /// 两个文件的比较的后台结果通道：发送端交给工作线程，接收端由界面线程轮询。
 pub(crate) struct FileCompares {
     results: (mpsc::Sender<Compared>, mpsc::Receiver<Compared>),
+    /// 关闭源文档后重新读取的文本。
+    pub(in crate::app) closed: (
+        mpsc::Sender<crate::app::diff::ClosedCompareSide>,
+        mpsc::Receiver<crate::app::diff::ClosedCompareSide>,
+    ),
     /// 比较标签中复制改动的状态。
     pub(in crate::app) transfers: crate::app::diff::Transfers,
 }
@@ -49,6 +54,7 @@ impl Default for FileCompares {
     fn default() -> Self {
         Self {
             results: mpsc::channel(),
+            closed: mpsc::channel(),
             transfers: Default::default(),
         }
     }
@@ -92,20 +98,6 @@ pub(in crate::app) fn read_for_compare(
 
 /// 已打开的文档：（标识，版本号），以及它的内容。
 pub(in crate::app) type OpenedText = ((DocumentId, u64), Rope);
-
-/// 返回比较 `left` 与 `right` 的差异，两栏的标题为 `titles`；读取失败时返回
-/// 提示文字。
-///
-/// `opened` 是已打开的文档的标识、版本和内容，比较它们而不读文件；其余一侧读取对应文件，
-/// 调用条件同 [`read_for_compare`]。
-pub(in crate::app) fn compare_view(
-    paths: [PathBuf; 2],
-    titles: [String; 2],
-    opened: [Option<OpenedText>; 2],
-    indent_heuristic: bool,
-) -> Result<DiffView, String> {
-    compare_view_cancellable(paths, titles, opened, None, indent_heuristic)
-}
 
 /// 比较两侧文件，在读取之间及计算差异前检查请求是否已取消。
 ///
@@ -168,8 +160,18 @@ impl App {
 
     /// 标签 `id` 的菜单中比较的几项：与当前标签比较（只有一个标签时没有；`id` 就是当前标签时不可用），
     /// 以及「与其他标签比较」子菜单，列出 `id` 和当前标签以外能比较的标签（没有时不出现）。
-    pub(in crate::app) fn compare_tab_entries(&self, id: DocumentId) -> Vec<MenuEntry> {
+    ///
+    /// `targets` 是菜单作用的标签的下标，正好是两个能比较的标签时，只有比较这两个标签的一项。
+    pub(in crate::app) fn compare_tab_entries(
+        &self,
+        id: DocumentId,
+        targets: &[usize],
+    ) -> Vec<MenuEntry> {
         let docs = self.editor.tabs();
+        if targets.len() == 2 && targets.iter().all(|&i| comparable(&docs[i])) {
+            let compare = MenuEntry::Item(MenuCommand::CompareFiles, true);
+            return vec![MenuEntry::Separator, compare];
+        }
         let active = self
             .editor
             .active()
@@ -280,7 +282,7 @@ impl App {
         let indent_heuristic = self.editor.diff_indent_heuristic;
         self.spawn_then(UserEvent::FilesCompared, move || {
             for (left, right, titles, paths, opened) in titled {
-                let view = compare_view(paths, titles, opened, indent_heuristic);
+                let view = compare_view_cancellable(paths, titles, opened, None, indent_heuristic);
                 let names = [&left, &right].map(|path| display_name(path).into_owned());
                 let compared = Compared {
                     origin,
@@ -299,6 +301,7 @@ impl App {
     /// 文件树中的两个文件内容相同或读取失败时只显示提示，不打开标签；命令行上的 `--diff` 内容
     /// 相同时同样打开标签，另作提示，读取失败时说明原因。
     pub(in crate::app) fn poll_file_compares(&mut self) {
+        self.poll_closed_compare_sides();
         while let Ok(compared) = self.disk.compares.results.1.try_recv() {
             let Compared {
                 origin,

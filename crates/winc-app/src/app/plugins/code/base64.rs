@@ -1,4 +1,21 @@
-//! 标准 base64 的解码，插件消息中的二进制内容（文件、图片）共用。
+//! 标准 base64 的编码与解码，插件消息中的二进制内容（文件、图片）共用。
+
+/// 返回 `bytes` 的标准 base64 编码，补齐 `=`。
+pub(in crate::app::plugins) fn encode(bytes: &[u8]) -> String {
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let group = (chunk.iter().enumerate())
+            .fold(0u32, |acc, (i, &b)| acc | u32::from(b) << (16 - 8 * i));
+        for i in 0..4 {
+            out.push(match i <= chunk.len() {
+                true => char::from(ALPHABET[(group >> (18 - 6 * i) & 0x3f) as usize]),
+                false => '=',
+            });
+        }
+    }
+    out
+}
 
 /// 解码标准 base64，允许末尾的 `=` 补齐。出现其他字符、`=` 之后还有内容或长度不对时返回
 /// `None`。

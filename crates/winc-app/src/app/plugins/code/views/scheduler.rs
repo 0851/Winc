@@ -178,8 +178,7 @@ impl Mount {
         match kind {
             Kind::Vector(index) => {
                 self.raster.unsupported.insert(index);
-                if !self.spec.raster {
-                    self.failed = true;
+                if !self.spec.raster && self.raster.unsupported.len() == 1 {
                     app.notify(NoticeKind::Error, t!("plugin-vector-unsupported"));
                 }
             }
@@ -445,11 +444,12 @@ impl Views {
         let need = room
             .then(|| {
                 m.raster.wanted.iter().find(|d| {
-                    !self.jobs.iter().filter(|j| !j.cancelled).any(|j| {
-                        matches!(j.kind,Kind::Tile(t) if t.tile==d.tile)
-                            || j.view == m.view
-                                && matches!(j.kind,Kind::Vector(i) if i==d.tile.index)
-                    })
+                    (m.spec.raster || !m.raster.unsupported.contains(&d.tile.index))
+                        && !self.jobs.iter().filter(|j| !j.cancelled).any(|j| {
+                            matches!(j.kind,Kind::Tile(t) if t.tile==d.tile)
+                                || j.view == m.view
+                                    && matches!(j.kind,Kind::Vector(i) if i==d.tile.index)
+                        })
                 })
             })
             .flatten();
@@ -528,7 +528,7 @@ impl Views {
         } else if file.is_some() || matches!(kind, Kind::Tile(_)) && m.spec.file {
             let bytes = match kind {
                 Kind::Tile(d) => d.tile.bytes(),
-                _ => FILE,
+                _ => wire::input_size(page.and_then(|p| p.disk.as_ref())),
             };
             let input = if let Some(file) = file {
                 let Ok(bound) = plugins.code.source.capture().bind(Some(file)) else {
@@ -538,9 +538,22 @@ impl Views {
                     job.until += wire::allowance(bytes);
                 }
                 job.source = Some((file.clone(), bound.clone()));
+                let grants = plugins
+                    .active
+                    .code
+                    .get(m.plugin.as_ref())
+                    .map_or(&[][..], |c| &c.grants);
+                let root = (!grants.contains(&Permission::AllFiles))
+                    .then(|| {
+                        crate::app::plugins::file_pages::editor_workspace_root_for(
+                            &app.editor,
+                            file,
+                        )
+                    })
+                    .flatten();
                 Some(wire::Input {
                     path: file.clone(),
-                    root: None,
+                    root,
                     bound,
                     deadline: job.until,
                     alive: Arc::downgrade(&m.alive),
@@ -553,7 +566,7 @@ impl Views {
             };
             let remote = input.as_ref().is_some_and(|i| i.bound.session.is_some());
             if !self.worker(app.link.proxy.clone(), job.token, remote, move || {
-                Lease::reserved(input, reservation).map(Done::Prepared)
+                Lease::reserved(input, reservation).ok().map(Done::Prepared)
             }) {
                 return true;
             }
@@ -589,21 +602,23 @@ impl Views {
         {
             let doc = m.doc;
             app.mark_page_unsaved(doc);
-            if let Done::Decoded(Answer::Edited(change)) = done {
-                e.complete_edit(seq, Some(change.history));
-                e.history.dirty = true;
-                e.record(change.record);
-            } else {
-                e.complete_edit(seq, None);
-                e.incomplete = true;
+            match done {
+                Done::Decoded(Answer::Edited(change)) => {
+                    e.complete_edit(seq, Some(change.history));
+                    e.history.dirty = true;
+                    e.record(change.record);
+                }
+                Done::Decoded(Answer::Rejected(_)) if !e.retrying => {
+                    e.complete_edit(seq, None);
+                }
+                // 忙碌、解码失败和重试结果不明时，保留原操作及其后的撤销记录。
+                // 已经脱离进程的页面在退出时已保存这份待确认的快照。
+                _ => return,
             }
             if let Some(page) = app.plugin_page_mut(doc)
-                && let Some(ink) = self.recovery(doc)
+                && let pages::Editing::Detached(ink) = &mut page.editing
             {
-                page.checkpoint = Some(match page.checkpoint.take() {
-                    Some(old) if page.fields_dirty => format!("{old}\n{ink}").into(),
-                    _ => ink,
-                });
+                *ink = self.recovery(doc);
             }
             return;
         }
@@ -681,15 +696,7 @@ impl Views {
                                         let Ok(mut current) = disk.try_lock() else {
                                             return false;
                                         };
-                                        if current.is_some()
-                                            && !clean
-                                            && !reverting
-                                            && *current != job.version
-                                        {
-                                            return false;
-                                        }
-                                        *current = job.version;
-                                        true
+                                        current.record_read(job.version, clean || reverting)
                                     })
                             });
                         if !valid {

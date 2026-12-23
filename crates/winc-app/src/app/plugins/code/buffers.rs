@@ -15,11 +15,12 @@ use winc_editor::shell::PLUGIN_TEXT_LIMIT;
 pub(super) use changes::Changes;
 use write::Kind;
 pub(super) use write::Writing;
+pub(in crate::app::plugins::code) use write::unify;
 
 use super::editor::text_document;
 use super::host::{self, HostRequest};
 use super::messages::{self, Reason, Request};
-use super::place::{FileRef, file_fields};
+use super::place::{FileRef, file_fields, shown};
 use super::*;
 
 /// 文件不是可以编辑的文本文件时返回的错误码。
@@ -138,7 +139,7 @@ impl BufferRequest {
 
 /// 没有记录改动的文件时的说明。
 fn no_baseline(path: &std::path::Path) -> (i32, String) {
-    let target = write::shown(path);
+    let target = shown(path);
     (
         NO_BASELINE,
         t!("plugin-log-code-no-baseline", target = target),
@@ -151,6 +152,24 @@ fn empty() -> Json {
 }
 
 impl App {
+    /// 本窗口文件页面标签正在打开或另存为的文件。
+    pub(crate) fn open_page_files(&self) -> impl Iterator<Item = &std::path::Path> {
+        self.plugins.as_ref().into_iter().flat_map(|p| {
+            let open = p.pages.iter().filter_map(|open| open.file.as_deref());
+            let saving = p.code.saving.iter().filter_map(|s| s.destination());
+            open.chain(saving)
+        })
+    }
+
+    /// 文件 `file` 在本窗口中已由文件页面打开或正作为文件页面的保存目标。
+    pub(in crate::app::plugins) fn has_open_file_page(&self, file: &std::path::Path) -> bool {
+        self.file_page_tab(file).is_some()
+            || self.plugins.as_ref().is_some_and(|p| {
+                p.code.saving.iter().any(|s| s.destination() == Some(file))
+                    || host::protected(self, file, None).is_err()
+            })
+    }
+
     /// 经已打开的文本文档判断请求是否要检查文件权限，返回该文档。
     pub(super) fn buffer_target(&self, request: &BufferRequest) -> Option<DocumentId> {
         match request {
@@ -173,6 +192,17 @@ impl App {
             .is_some_and(|code| code.grants.contains(&Permission::Edit))
     }
 
+    /// 远端（SSH/WSL）文件且插件有文件权限时交由宿主写入。
+    fn code_remote_file_write(&self, plugin: &str, file: &FileRef) -> bool {
+        self.code_reach(file)
+            .is_ok_and(|p| winc_backend::is_remote(&p))
+            && (self.contributions().and_then(|all| all.code.get(plugin))).is_some_and(|code| {
+                code.grants
+                    .iter()
+                    .any(|g| matches!(g, Permission::WorkspaceFiles | Permission::AllFiles))
+            })
+    }
+
     /// 本窗口的工作区目录下 `file` 对应的文档路径，也用作基线的键。
     fn change_key(&self, file: &FileRef) -> Option<PathBuf> {
         let path = self.code_reach(file).ok()?;
@@ -193,7 +223,9 @@ impl App {
             BufferRequest::ReadUnsaved(file) => {
                 self.code_read_unsaved(plugin, id, method, file, received, receipt);
             }
-            BufferRequest::Write { file, text } if !self.code_may_edit(plugin) => {
+            BufferRequest::Write { file, text }
+                if !self.code_may_edit(plugin) || self.code_remote_file_write(plugin, &file) =>
+            {
                 let write = HostRequest::Write(file, text.into_bytes(), None, None);
                 self.code_host(plugin, id, method, write, received, receipt);
             }
@@ -212,19 +244,7 @@ impl App {
                 self.code_queue(plugin, (id, method), Kind::Reject(paths), receipt);
             }
             BufferRequest::Keep(paths) => {
-                let paths = paths.map(|paths| {
-                    (paths.iter())
-                        .filter_map(|file| self.change_key(file))
-                        .collect::<Vec<_>>()
-                });
-                if let Some(changes) = self
-                    .plugins
-                    .as_mut()
-                    .and_then(|p| p.code.changes.get_mut(plugin))
-                {
-                    changes.forget(paths.as_deref());
-                }
-                self.code_answer(plugin, id, method, Ok(empty()));
+                self.code_queue(plugin, (id, method), Kind::Keep(paths), receipt);
             }
         }
     }
@@ -248,36 +268,92 @@ impl App {
             return self.code_host(plugin, id, method, read, received, receipt);
         };
         let content = doc.text();
-        let size = content.byte_len(0, content.end_pos());
-        let text =
-            (size <= PLUGIN_TEXT_LIMIT as u64).then(|| content.substring(0, content.end_pos()));
-        self.code_reply_text(plugin, (id, method), text.map(Some), receipt);
+        let result = editor::snapshot_bytes(content, true)
+            .and_then(|bytes| Ok((editor::snapshot(content)?, bytes)));
+        match result {
+            Ok((snapshot, bytes)) => {
+                self.code_reply_text(plugin, (id, method), bytes, receipt, move || {
+                    Some(editor::full_text(&snapshot))
+                })
+            }
+            Err(error) => self.code_answer(plugin, id, method, Err((error.code(), error.text()))),
+        }
     }
 
-    /// 回复 `{text}`：`text` 为 `Some(None)` 时是 `null`，为 `None` 时文字过大。
+    /// 回复缓冲内容或基线前检查写入队列空位，避免背压下触发传输失败。
+    pub(super) fn buffer_reply_ready(
+        &self,
+        plugin: &str,
+        id: &Json,
+        request: &BufferRequest,
+    ) -> bool {
+        let Some(process) = self
+            .plugins
+            .as_ref()
+            .and_then(|p| p.code.running.get(plugin))
+        else {
+            return false;
+        };
+        let bytes = match request {
+            BufferRequest::ReadUnsaved(file) => {
+                let Some(doc) = self
+                    .open_text_of(file)
+                    .and_then(|doc_id| self.editor.document(doc_id))
+                else {
+                    return true;
+                };
+                match editor::snapshot_bytes(doc.text(), true) {
+                    Ok(bytes) => bytes,
+                    Err(_) => return true,
+                }
+            }
+            BufferRequest::Baseline(file) => {
+                let Some(key) = self.change_key(file) else {
+                    return true;
+                };
+                let Some(baseline) = self
+                    .plugins
+                    .as_ref()
+                    .and_then(|p| p.code.changes.get(plugin))
+                    .and_then(|changes| changes.get(&key))
+                else {
+                    return true;
+                };
+                baseline.text.as_deref().map_or(0, String::capacity)
+            }
+            _ => return true,
+        };
+        let size = id.as_str().map_or(0, str::len) + 1024 + bytes;
+        if size > Peer::<messages::Parsed>::OUTBOX_LIMITS.1 {
+            return true;
+        }
+        process.ready(size)
+    }
+
+    /// 队列按快照大小计费，只有写入线程需要独占的字符串。
     fn code_reply_text(
         &mut self,
         plugin: &str,
         (id, method): (Json, &'static str),
-        text: Option<Option<String>>,
+        bytes: usize,
         receipt: &workspace::Receipt,
+        text: impl FnOnce() -> Option<String> + Send + 'static,
     ) {
-        let overhead = id.as_str().map_or(0, str::len) + 1024;
-        let size = overhead
-            + text
-                .as_ref()
-                .and_then(Option::as_ref)
-                .map_or(0, String::len);
-        let Some(text) = text.filter(|_| size <= Peer::<messages::Parsed>::OUTBOX_LIMITS.1) else {
-            let text = t!("plugin-log-code-document-too-large").to_owned();
-            return self.code_answer(plugin, id, method, Err((host::TOO_LARGE, text)));
-        };
+        let size = id.as_str().map_or(0, str::len) + 1024 + bytes;
+        if size > Peer::<messages::Parsed>::OUTBOX_LIMITS.1 {
+            return self.code_answer(
+                plugin,
+                id,
+                method,
+                Err((host::TOO_LARGE, editor::Failure::TooLarge.text())),
+            );
+        }
         self.code_read(plugin, size);
         let receipt = receipt.clone();
         let process = (self.plugins.as_mut()).and_then(|p| p.code.running.get_mut(plugin));
         if let Some(process) = process {
             process.send_with(size, Instant::now(), move || {
-                let text = text.map_or(Json::Null, Json::String);
+                let text = text().map_or(Json::Null, Json::String);
                 let body = messages::response(id.clone(), Json::object([("text", text)]));
                 host::session_response(&receipt, id, method, body)
             });
@@ -304,7 +380,10 @@ impl App {
         match baseline {
             Some(baseline) => {
                 let text = baseline.text.clone();
-                self.code_reply_text(plugin, (id, method), Some(text), receipt);
+                let bytes = text.as_deref().map_or(0, String::capacity);
+                self.code_reply_text(plugin, (id, method), bytes, receipt, move || {
+                    text.map(Arc::unwrap_or_clone)
+                });
             }
             None => self.code_answer(plugin, id, method, Err(no_baseline(&key))),
         }

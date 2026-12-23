@@ -58,7 +58,7 @@ pub(in crate::app::plugins::code) fn input_size(
     disk.and_then(|d| {
         d.try_lock()
             .ok()?
-            .as_ref()
+            .metadata()
             .map(|v| v.len.min(FILE as u64) as usize)
     })
     .unwrap_or(FILE)
@@ -80,15 +80,15 @@ pub(in crate::app::plugins::code) struct Lease {
 
 impl Lease {
     /// 在私有目录中准备输入快照或空的输出文件。
-    fn new(input: Option<Input>, limit: usize) -> Option<Self> {
+    fn new(input: Option<Input>, limit: usize) -> io::Result<Self> {
         let mut builder = tempfile::Builder::new();
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
             builder.permissions(PermissionsExt::from_mode(0o700));
         }
-        let dir = builder.prefix("winc-view-").tempdir().ok()?;
-        let mut file = NamedTempFile::new_in(dir.path()).ok()?;
+        let dir = builder.prefix("winc-view-").tempdir()?;
+        let mut file = NamedTempFile::new_in(dir.path())?;
         let mut version = None;
         let bytes = if let Some(input) = input {
             fs::FileAccess {
@@ -98,17 +98,21 @@ impl Lease {
                 deadline: input.deadline,
                 cancelled: &|| !input.bound.valid() || input.alive.strong_count() == 0,
             }
-            .read_into_checked(&input.path, &mut file, &mut version)
-            .ok()?;
-            let count = usize::try_from(version?.len).ok()?;
-            if count > FILE || file.as_file().metadata().ok()?.len() != count as u64 {
-                return None;
+            .read_into_checked(&input.path, &mut file, &mut version)?;
+            let count = usize::try_from(
+                version
+                    .ok_or_else(|| io::Error::from(io::ErrorKind::UnexpectedEof))?
+                    .len,
+            )
+            .map_err(|_| io::Error::from(io::ErrorKind::FileTooLarge))?;
+            if count > FILE || file.as_file().metadata()?.len() != count as u64 {
+                return Err(io::ErrorKind::AlreadyExists.into());
             }
             count
         } else {
             0
         };
-        Some(Self {
+        Ok(Self {
             file,
             _dir: dir,
             version,
@@ -117,16 +121,29 @@ impl Lease {
         })
     }
 
-    pub fn reserved(input: Option<Input>, mut reservation: Reservation) -> Option<Self> {
-        let mut lease = Self::new(input, reservation.1)?;
+    pub fn reserved(input: Option<Input>, mut reservation: Reservation) -> io::Result<Self> {
+        let mut lease = Self::new(input, FILE)?;
         if lease.version.is_some() {
-            reservation
-                .0
-                .fetch_sub(reservation.1 - lease.bytes, Ordering::Relaxed);
-            reservation.1 = lease.bytes;
+            match lease.bytes.cmp(&reservation.1) {
+                std::cmp::Ordering::Less => {
+                    reservation
+                        .0
+                        .fetch_sub(reservation.1 - lease.bytes, Ordering::Relaxed);
+                    reservation.1 = lease.bytes;
+                }
+                std::cmp::Ordering::Greater => {
+                    let extra = lease.bytes - reservation.1;
+                    if reservation.0.fetch_add(extra, Ordering::Relaxed) + extra > 512 << 20 {
+                        reservation.0.fetch_sub(extra, Ordering::Relaxed);
+                        return Err(io::ErrorKind::WouldBlock.into());
+                    }
+                    reservation.1 = lease.bytes;
+                }
+                std::cmp::Ordering::Equal => {}
+            }
         }
         lease.reservation = Some(reservation);
-        Some(lease)
+        Ok(lease)
     }
 
     pub fn json(&self, token: u64, input: bool) -> Option<Json> {

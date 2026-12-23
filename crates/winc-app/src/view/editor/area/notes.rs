@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::app::plugins::code::{Note, NoteKey};
-use crate::icons::LineIcon;
+use crate::icons::Icon;
 use crate::view::plugin_page::tone_color;
 
 /// 文字与行尾之间、各段文字之间的距离（单元格）。
@@ -23,7 +23,7 @@ impl Screen<'_> {
 
     /// 行 `row` 的行号栏中绘制的插件图标，多个时取第一个。隐藏行号时没有，书签、快速修复灯泡
     /// 和 `.http` 请求的发送按钮占用同一位置时也没有。
-    pub(super) fn note_icon(&self, row: &Row<'_>) -> Option<(NoteKey, &Note, LineIcon)> {
+    pub(super) fn note_icon(&self, row: &Row<'_>) -> Option<(NoteKey, &Note, Icon)> {
         let line = row.line;
         if !self.app.line_numbers_shown()
             || self.doc.bookmarks().contains(line)
@@ -40,7 +40,7 @@ impl Screen<'_> {
         &self,
         frame: &mut Frame<'_>,
         row: &Row<'_>,
-        (key, note, icon): (NoteKey, &Note, LineIcon),
+        (key, note, icon): (NoteKey, &Note, Icon),
         hits: &mut NoteHits,
     ) {
         let button = Rect::new(
@@ -55,7 +55,7 @@ impl Screen<'_> {
             frame.rect_clipped(back, RADIUS_ROW, self.app.palette.hover, self.gutter);
         }
         let center = (button.x + button.w / 2.0, button.y + button.h / 2.0);
-        icons::menu(frame, icon, center, self.note_color(note, lit), self.gutter);
+        icons::stroke(frame, icon, center, self.note_color(note, lit), self.gutter);
         if note.responds() {
             hits.push((button, key));
         }

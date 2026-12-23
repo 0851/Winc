@@ -106,13 +106,44 @@ fn plugin_context_uses_clicked_file_folder_and_tab() {
 }
 
 #[test]
+fn plugin_position_variables_count_characters_from_the_line_start() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = winc_config::files::canonicalize(dir.path()).unwrap();
+    let file = root.join("wide.txt");
+    winc_backend::fs::write(&file, "a界b\n😀xy\n".as_bytes()).unwrap();
+    let mut editor = winc_editor::Editor::default();
+    editor.workspace = Some(winc_editor::Workspace::open(&root).unwrap());
+    editor.open(&file);
+    let mut app = App::for_test(editor, Config::default());
+
+    let positions = |app: &App| {
+        let context = app.plugin_command_context_at(PluginTarget::File(&file));
+        [
+            ContextVariable::FileLine,
+            ContextVariable::FileColumn,
+            ContextVariable::SelectionStartLine,
+            ContextVariable::SelectionStartColumn,
+            ContextVariable::SelectionEndLine,
+            ContextVariable::SelectionEndColumn,
+        ]
+        .map(|variable| context.value(variable).unwrap())
+    };
+    // 光标在 `b` 之前，选区延伸到 `y` 之前。字节或 UTF-16 码元的列号在这两处都与字符不同。
+    app.editor.active_mut().unwrap().selection = winc_core::Selection::new(6, 2);
+    assert_eq!(positions(&app), ["1", "3", "1", "3", "2", "3"]);
+    app.editor.active_mut().unwrap().selection = winc_core::Selection::point(6);
+    assert_eq!(positions(&app), ["2", "3", "2", "3", "2", "3"]);
+
+    let context = app.plugin_command_context_at(PluginTarget::Folder(&root));
+    assert_eq!(context.value(ContextVariable::FileColumn), None);
+}
+
+#[test]
 fn plugin_selection_text_uses_shell_argument_rules() {
     let run = RunConfig {
         command: "echo ${selection:text}".to_owned(),
         name: "Selection".to_owned(),
-        args: Vec::new(),
-        cwd: None,
-        env: Vec::new(),
+        ..RunConfig::default()
     };
     let resolve = |kind, value: &str| {
         variables::resolve(
@@ -175,8 +206,7 @@ fn powershell_refuses_values_that_native_programs_would_split() {
         command: "tool".to_owned(),
         name: "Selection".to_owned(),
         args: vec!["--text".into(), "${selection:text}".into()],
-        cwd: None,
-        env: Vec::new(),
+        ..RunConfig::default()
     };
     let resolve = |value: &str, spawned| {
         variables::resolve(
@@ -224,9 +254,7 @@ fn cmd_plugin_runs_quote_the_program_and_skip_the_current_folder() {
     let run = RunConfig {
         command: windows::direct("cmd,/zig", ShellKind::Cmd).unwrap(),
         name: "Zig".to_owned(),
-        args: Vec::new(),
-        cwd: None,
-        env: Vec::new(),
+        ..RunConfig::default()
     };
     let root = Path::new(r"C:\code\project");
     let (launch, env) = run_launch_mode(
@@ -250,12 +278,11 @@ fn secret_values_stay_out_of_launch_arguments() {
     let run = RunConfig {
         name: "Deploy".to_owned(),
         command: "deploy".to_owned(),
-        args: Vec::new(),
-        cwd: None,
         env: vec![
             ("MODE".to_owned(), "fast".to_owned()),
             ("TOKEN".to_owned(), secret.to_owned()),
         ],
+        ..RunConfig::default()
     };
     let hidden = |args: &[Vec<u8>]| !args.iter().any(|a| a.windows(6).any(|w| w == b"s3cret"));
     let root = Path::new("/p");

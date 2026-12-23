@@ -139,7 +139,7 @@ impl Toolbar {
             Button::Undo => self.undo,
             Button::Redo => self.redo,
             Button::Save | Button::Revert => !self.busy && self.dirty,
-            Button::Tool(_) => true,
+            Button::Tool(i) => i < self.tools.len(),
             _ => !matches!(self.tools[self.active].kind, "select" | "eraser"),
         }
     }
@@ -251,7 +251,7 @@ pub(super) struct Caption {
     pub index: usize,
     pub mark: Mark,
     pub input: pages::PageField,
-    pub paint: crate::layout::FieldPaint,
+    pub paint: crate::plugin_page::FieldPaint,
 }
 
 pub(super) struct EditorState {
@@ -341,6 +341,7 @@ impl EditorState {
             return false;
         }
         if version > self.history.version {
+            self.bar.confirm = None;
             self.history.version = version;
             self.layers.clear();
             self.missing.clear();
@@ -355,6 +356,9 @@ impl EditorState {
         self.seq = seq;
         self.queue.pop_front();
         if let Some(history) = history {
+            if history.version != self.history.version {
+                self.bar.confirm = None;
+            }
             self.history = history;
             if self.published.is_some_and(|v| history.version > v) {
                 self.history.dirty = true;
@@ -433,8 +437,10 @@ impl EditorState {
     pub fn change(&mut self, b: Button) {
         self.bar.confirm = None;
         if let Button::Tool(i) = b {
-            self.bar.active = i;
-            self.selected = None;
+            if i < self.bar.tools.len() {
+                self.bar.active = i;
+                self.selected = None;
+            }
             return;
         }
         let tool = &mut Arc::make_mut(&mut self.bar.tools)[self.bar.active];

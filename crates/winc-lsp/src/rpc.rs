@@ -180,6 +180,28 @@ struct Log {
     stdout_closed: bool,
 }
 
+/// 供外部在终止子进程后短时间等待其监控线程完成 `wait()` 回收。
+#[derive(Clone, Default)]
+pub struct ExitHandle(Arc<(Mutex<bool>, Condvar)>);
+
+impl ExitHandle {
+    /// 最多等待 `timeout` 直到进程退出并被回收，已退出时返回 `true`。
+    pub fn wait(&self, timeout: Duration) -> bool {
+        let (done, cvar) = &*self.0;
+        let guard = lock(done);
+        let (guard, _) = cvar
+            .wait_timeout_while(guard, timeout, |exited| !*exited)
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        *guard
+    }
+
+    fn signal(&self) {
+        let (done, cvar) = &*self.0;
+        *lock(done) = true;
+        cvar.notify_all();
+    }
+}
+
 /// 句柄与后台线程共用的状态。
 struct Shared<M> {
     /// 已到达的条目。
@@ -189,6 +211,8 @@ struct Shared<M> {
     log: Mutex<Log>,
     /// 标准错误读完时通知。
     log_closed: Condvar,
+    /// 子进程完全回收后通知等待方。
+    exit: ExitHandle,
     /// 句柄已释放，后台线程应尽快结束且不再唤醒调用方。
     stopping: AtomicBool,
     /// 已检测到退出或传输中断，停止写入，仍可接收剩余的输出。
@@ -205,11 +229,18 @@ struct Shared<M> {
 }
 
 impl<M> Shared<M> {
+    /// 通知监控线程立即重新检查状态（避免丢失唤醒）。
+    fn wake_monitor(&self) {
+        let _log = lock(&self.log);
+        self.log_closed.notify_all();
+    }
+
     /// 即使调用方正在等待先前消息，也要单独通知其停止写入。
     fn end(&self) {
         if !self.ended.swap(true, Ordering::AcqRel) && !self.stopping.load(Ordering::Acquire) {
             (self.wake)();
         }
+        self.wake_monitor();
     }
 }
 
@@ -293,23 +324,6 @@ pub struct Peer<M = String> {
     shared: Arc<Shared<M>>,
 }
 
-impl Peer {
-    /// 按 `launch` 启动进程，接收的单条正文上限为 `max_message` 字节，正文原样取出。
-    ///
-    /// `wake` 在后台线程中调用，收件箱非空时合并唤醒，检测到退出时单独唤醒。
-    ///
-    /// # Errors
-    ///
-    /// 进程无法启动或后台线程无法创建时返回错误。
-    pub fn start(
-        launch: Launch,
-        max_message: u64,
-        wake: impl Fn() + Send + Sync + 'static,
-    ) -> io::Result<Self> {
-        Self::start_with(launch, max_message, |body| body, wake)
-    }
-}
-
 impl<M: Body + Send + 'static> Peer<M> {
     /// 收件箱的条目数与字节数上限。
     pub const INBOX_LIMITS: (usize, usize) = (MAX_ITEMS, MAX_BYTES);
@@ -320,7 +334,10 @@ impl<M: Body + Send + 'static> Peer<M> {
     /// 进程退出后等待输出结束的时限。
     pub const DRAIN_TIMEOUT: Duration = DRAIN_WAIT;
 
-    /// 同 [`Peer::start`]，每条正文在读取线程中经 `decode` 转换后入队。
+    /// 按 `launch` 启动进程，接收的单条正文上限为 `max_message` 字节，每条正文在读取线程中经
+    /// `decode` 转换后入队。
+    ///
+    /// `wake` 在后台线程中调用，收件箱非空时合并唤醒，检测到退出时单独唤醒。
     ///
     /// # Errors
     ///
@@ -347,6 +364,7 @@ impl<M: Body + Send + 'static> Peer<M> {
             received: AtomicU64::new(0),
             log: Mutex::default(),
             log_closed: Condvar::new(),
+            exit: ExitHandle::default(),
             stopping: AtomicBool::new(false),
             ended: AtomicBool::new(false),
             exit_queued: AtomicBool::new(false),
@@ -435,11 +453,19 @@ impl<M: Body + Send + 'static> Peer<M> {
                     let _ = control.wait();
                 }
                 let workers = [read_thread, log_thread, write_thread];
+                let deadline = Instant::now() + Duration::from_secs(2);
                 #[cfg(windows)]
-                cancel_io(&workers);
-                for worker in workers {
-                    let _ = worker.join();
+                cancel_io(&workers, deadline);
+                #[cfg(not(windows))]
+                while Instant::now() < deadline && workers.iter().any(|w| !w.is_finished()) {
+                    std::thread::sleep(EXIT_POLL);
                 }
+                for worker in workers {
+                    if worker.is_finished() {
+                        let _ = worker.join();
+                    }
+                }
+                shared.exit.signal();
             })?;
         Ok(peer)
     }
@@ -450,7 +476,7 @@ impl<M: Body + Send + 'static> Peer<M> {
     }
 
     /// 写入线程尚未释放的字节数。
-    pub fn writing_bytes(&self) -> usize {
+    fn writing_bytes(&self) -> usize {
         self.shared.writing.load(Ordering::Relaxed)
     }
 
@@ -487,7 +513,7 @@ impl<M: Body + Send + 'static> Peer<M> {
         if !self.can_send(bytes) {
             return false;
         }
-        self.shared.slots.fetch_add(1, Ordering::Relaxed);
+        let was_empty = self.shared.slots.fetch_add(1, Ordering::Relaxed) == 0;
         writing.fetch_add(bytes, Ordering::Relaxed);
         if queue
             .try_send(Output {
@@ -500,28 +526,29 @@ impl<M: Body + Send + 'static> Peer<M> {
             writing.fetch_sub(bytes, Ordering::Relaxed);
             return false;
         }
+        if was_empty {
+            self.shared.wake_monitor();
+        }
         true
     }
 
-    /// 取出已到达的至多 `limit` 个条目追加到 `out`，不等待。返回是否还有剩余。
-    pub fn drain(&self, limit: usize, out: &mut Vec<Incoming<M>>) -> bool {
+    /// 非阻塞地取出下一项。第二个返回值表示还有剩余或锁正忙，调用方需要继续读取。
+    pub fn try_recv(&self) -> (Option<Incoming<M>>, bool) {
         let Ok(mut inbox) = self.shared.inbox.try_lock() else {
-            return true;
+            return (None, true);
         };
-        for _ in 0..limit.min(inbox.items.len()) {
-            if let Some(item) = inbox.items.pop_front() {
-                inbox.bytes -= item.size();
-                out.push(item);
-            }
+        let item = inbox.items.pop_front();
+        if let Some(item) = &item {
+            inbox.bytes -= item.size();
         }
-        let more = !inbox.items.is_empty();
-        inbox.waking = more;
-        more
+        inbox.waking = !inbox.items.is_empty();
+        (item, inbox.waking)
     }
 
     /// 关闭进程的标准输入，使其可以自行退出。此前排入的消息仍会写完。
     pub fn close(&self) {
         lock(&self.shared.send).take();
+        self.shared.wake_monitor();
     }
 
     /// 返回目前保留的标准错误末尾。无效的 UTF-8 字节以替代字符显示。
@@ -541,6 +568,11 @@ impl<M> Drop for Peer<M> {
 }
 
 impl<M> Peer<M> {
+    /// 返回用于在终止进程后等待其回收完成的句柄。
+    pub fn exit_handle(&self) -> ExitHandle {
+        self.shared.exit.clone()
+    }
+
     /// 立即发出终止信号，后台线程负责等待并回收子进程。
     pub fn terminate(&self) {
         if self.shared.stopping.swap(true, Ordering::AcqRel) {
@@ -550,7 +582,7 @@ impl<M> Peer<M> {
         if let Some(control) = lock(&self.shared.control).as_mut() {
             control.kill();
         }
-        self.shared.log_closed.notify_all();
+        self.shared.wake_monitor();
     }
 }
 
@@ -599,11 +631,19 @@ fn read_frames<M: Body>(
     }
 }
 
+/// 空闲时兜底检查子进程退出的间隔（1 秒），避免孙进程持有管道时永久挂起。
+#[cfg(not(test))]
+const IDLE_EXIT_POLL: Duration = Duration::from_secs(1);
+#[cfg(test)]
+const IDLE_EXIT_POLL: Duration = Duration::from_millis(50);
+
 /// 独立检查进程退出，终止遗留的子进程，给两个管道共用一段收尾时间。
+/// 空闲且无待写消息时按 [`IDLE_EXIT_POLL`] 低频唤醒检查子进程退出。
 fn finish<M>(shared: &Shared<M>) -> Ended {
     let mut eof = None;
     let mut writing = None;
     let mut progress = 0;
+    let mut saw_stderr_closed = false;
     let exit = loop {
         let status = {
             let mut guard = lock(&shared.control);
@@ -622,21 +662,53 @@ fn finish<M>(shared: &Shared<M>) -> Ended {
             }
             Ok(None) => {
                 let current = shared.progress.load(Ordering::Relaxed);
-                if shared.slots.load(Ordering::Acquire) == 0 || current != progress {
+                let busy = shared.slots.load(Ordering::Acquire) != 0;
+                if !busy || current != progress {
                     writing = None;
                     progress = current;
                 }
-                if shared.slots.load(Ordering::Acquire) != 0
-                    && writing.get_or_insert_with(Instant::now).elapsed() >= WRITE_TIMEOUT
-                {
+                let write_wait = if busy {
+                    let started = *writing.get_or_insert_with(Instant::now);
+                    let left = WRITE_TIMEOUT.saturating_sub(started.elapsed());
+                    if left.is_zero() {
+                        break None;
+                    }
+                    Some(left)
+                } else {
+                    None
+                };
+                let log = lock(&shared.log);
+                if shared.stopping.load(Ordering::Relaxed) || shared.ended.load(Ordering::Acquire) {
                     break None;
                 }
-                if lock(&shared.log).stdout_closed
-                    && eof.get_or_insert_with(Instant::now).elapsed() >= EXIT_POLL
-                {
-                    break None;
+                if log.closed && !saw_stderr_closed {
+                    saw_stderr_closed = true;
+                    continue;
                 }
-                std::thread::sleep(EXIT_POLL);
+                let eof_wait = if log.stdout_closed {
+                    let started = *eof.get_or_insert_with(Instant::now);
+                    let left = EXIT_POLL.saturating_sub(started.elapsed());
+                    if left.is_zero() {
+                        break None;
+                    }
+                    Some(left)
+                } else {
+                    None
+                };
+                let wait = match (write_wait, eof_wait) {
+                    (Some(a), Some(b)) => Some(a.min(b)),
+                    (a, b) => a.or(b),
+                };
+                // 再次确认 slots 未在读 log 锁之前刚从 0 变成 1，防止丢失唤醒。
+                if wait.is_none() && shared.slots.load(Ordering::Acquire) != 0 {
+                    continue;
+                }
+                let timeout = wait.unwrap_or(IDLE_EXIT_POLL);
+                let _log = shared
+                    .log_closed
+                    .wait_timeout(log, timeout)
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .0;
             }
             Err(_) => break None,
         }
@@ -680,11 +752,11 @@ impl<R: io::Read> io::Read for PipeReader<'_, R> {
 /// 线程可能刚通过停止检查，须覆盖检查后才开始的同步读写。
 #[cfg(windows)]
 #[allow(unsafe_code, reason = "取消指定工作线程的同步管道读写")]
-fn cancel_io(workers: &[std::thread::JoinHandle<()>]) {
+fn cancel_io(workers: &[std::thread::JoinHandle<()>], deadline: Instant) {
     use std::os::windows::io::AsRawHandle;
     use windows_sys::Win32::System::IO::CancelSynchronousIo;
 
-    while workers.iter().any(|worker| !worker.is_finished()) {
+    while Instant::now() < deadline && workers.iter().any(|worker| !worker.is_finished()) {
         for worker in workers.iter().filter(|worker| !worker.is_finished()) {
             // SAFETY: 线程句柄由监控线程持有，取消操作不转移所有权。
             unsafe { CancelSynchronousIo(worker.as_raw_handle()) };
@@ -693,8 +765,11 @@ fn cancel_io(workers: &[std::thread::JoinHandle<()>]) {
     }
 }
 
-/// 由退出状态的描述得出结束的方式：`exit status: 1` 为退出码，`signal: 15 (SIGTERM)` 为信号。
+/// 优先使用退出码；旧控制器只提供描述时，从描述中提取退出码或信号。
 fn ended(exit: &Exit) -> Ended {
+    if let Some(code) = exit.code {
+        return Ended::Code(code);
+    }
     if exit.success {
         return Ended::Code(0);
     }
@@ -709,4 +784,14 @@ fn ended(exit: &Exit) -> Ended {
     (exit.text.rsplit(':').next())
         .and_then(number)
         .map_or(Ended::Unknown, Ended::Code)
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn grandchild_holding_pipes_does_not_hang_exit_detection() {
+    let mut command = std::process::Command::new("sh");
+    command.args(["-c", "sleep 30 & exit 0"]);
+    let peer = Peer::start_with(Launch::Command(command), 1 << 20, |s| s, || {}).unwrap();
+    let exit = peer.exit_handle();
+    assert!(exit.wait(Duration::from_secs(5)));
 }

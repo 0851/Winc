@@ -102,4 +102,24 @@ impl Checks {
         self.included.clear();
         self.skipped.clear();
     }
+
+    /// 从持久化状态恢复当前仓库的勾选记录（`unchecked` 为取消勾选的已跟踪文件相对路径，
+    /// `checked_untracked` 为勾上的未跟踪文件相对路径）。
+    pub(in crate::app::git) fn load_persisted(
+        &mut self,
+        root: &Path,
+        unchecked: &[PathBuf],
+        checked_untracked: &[PathBuf],
+    ) {
+        self.version += 1;
+        self.excluded.clear();
+        self.included.clear();
+        self.skipped.clear();
+        for rel in unchecked {
+            self.excluded.insert(root.join(rel));
+        }
+        for rel in checked_untracked {
+            self.included.insert(root.join(rel));
+        }
+    }
 }

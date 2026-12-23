@@ -230,6 +230,19 @@ fn other_encodings_open_edit_and_save_back() {
 }
 
 #[test]
+fn switching_to_utf16_uses_a_bom() {
+    let dir = scratch("utf16-selection");
+    let path = dir.join("text.txt");
+    fs::write(&path, "Hello 中文\n").unwrap();
+    let mut doc = Document::open(DocumentId(1), path.clone()).unwrap();
+    assert!(doc.set_save_encoding(Encoding::Utf16Le));
+    doc.save().unwrap();
+    let bytes = fs::read(&path).unwrap();
+    assert!(bytes.starts_with(&[0xff, 0xfe]));
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
 fn a_file_deleted_on_disk_is_not_saved_quietly() {
     let dir = scratch("deleted");
     let path = dir.join("a.txt");
@@ -848,4 +861,31 @@ fn linked_edit_mirrors_and_undoes_together() {
     doc.execute(Command::Undo, 10, 4);
     doc.execute(Command::Undo, 10, 4);
     assert_eq!(doc.text().rope().unwrap().to_string(), "<div>a</div>\n");
+}
+
+/// 文件标签读入后原地恢复为插件页面时，此前移入文档的书签、断点和折叠块仍保留在编辑器状态中。
+#[test]
+fn restore_page_after_load_preserves_adopted_bookmarks_breakpoints_and_folds() {
+    let dir = scratch("restore-page-annotations");
+    let raw = dir.join("main.rs");
+    fs::write(&raw, "fn f() {\n    let a = 1;\n    let b = 2;\n}\n").unwrap();
+
+    let mut editor = crate::Editor::default();
+    let path = editor.document_path(&raw);
+    let mut marks = crate::Bookmarks::from_lines(vec![1]);
+    marks.set_breakpoints(vec![2]);
+    let folds = vec![(0, 2)];
+    editor.bookmarks.insert(path.clone(), marks.clone());
+    editor.folds.insert(path.clone(), folds.clone());
+
+    let index = editor.open(&path);
+    assert!(editor.bookmarks.is_empty() && editor.folds.is_empty());
+    assert_eq!(editor.documents[index].bookmarks(), &marks);
+    assert_eq!(editor.documents[index].folded(), folds);
+
+    assert!(editor.restore_page(index, "插件页面"));
+    assert_eq!(editor.all_bookmarks().get(&path), Some(&marks));
+    assert_eq!(editor.all_folds().get(&path), Some(&folds));
+
+    fs::remove_dir_all(&dir).unwrap();
 }

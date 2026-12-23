@@ -8,7 +8,7 @@ impl App {
     /// 用状态文件里记下的大小，没有记录的保持原样。
     pub(crate) fn restore_panel_sizes(&mut self) {
         if let Some(width) = self.state.panel_width {
-            self.panels.sidebar.width = width.max(crate::theme::MIN_PANEL_WIDTH);
+            self.panels.sidebar.width = width.max(winc_theme::MIN_PANEL_WIDTH);
         }
         let sizes = self.state.panel_sizes;
         let restore = |size: &mut f32, saved: f32| {

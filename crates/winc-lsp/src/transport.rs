@@ -57,11 +57,7 @@ pub(crate) fn read(reader: &mut impl BufRead, body: &mut Vec<u8>) -> io::Result<
 /// # Errors
 ///
 /// 读取失败、报头无效或帧未读完时返回错误。
-pub(crate) fn read_limited(
-    reader: &mut impl BufRead,
-    body: &mut Vec<u8>,
-    max: u64,
-) -> io::Result<Frame> {
+fn read_limited(reader: &mut impl BufRead, body: &mut Vec<u8>, max: u64) -> io::Result<Frame> {
     read_with_overflow(reader, body, max, |_, _| Ok(()))
 }
 
@@ -98,6 +94,17 @@ pub(crate) fn read_with_overflow(
             .filter(|line| line.is_ascii())
             .and_then(|line| line.strip_suffix("\r\n"))
             .and_then(|line| line.split_once(':'))
+            .filter(|(name, _)| {
+                if started {
+                    !name.is_empty()
+                        && name
+                            .bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+                } else {
+                    name.eq_ignore_ascii_case("Content-Length")
+                        || name.eq_ignore_ascii_case("Content-Type")
+                }
+            })
         else {
             if started || !header.ends_with(b"\n") {
                 return Err(invalid("Invalid language server header"));
@@ -183,17 +190,8 @@ pub(crate) fn retain_tail(log: &mut VecDeque<u8>, chunk: &[u8]) {
 /// # Errors
 ///
 /// 进程缺少某个管道时返回错误。
-pub(crate) fn local(mut process: Process) -> io::Result<Spawned> {
-    let missing = |name: &str| io::Error::other(format!("Missing server {name}"));
-    let stdin = process.0.stdin.take().ok_or_else(|| missing("stdin"))?;
-    let stdout = process.0.stdout.take().ok_or_else(|| missing("stdout"))?;
-    let stderr = process.0.stderr.take().ok_or_else(|| missing("stderr"))?;
-    Ok(Spawned {
-        stdin: Box::new(stdin),
-        stdout: Box::new(stdout),
-        stderr: Box::new(stderr),
-        control: Box::new(process),
-    })
+pub(crate) fn local(process: Process) -> io::Result<Spawned> {
+    process.piped()
 }
 
 /// 客户端连接服务器所需的设置。
@@ -334,9 +332,9 @@ pub(crate) struct Process(
     pub Child,
     /// 是否已经终止过。整组终止后不会再有进程加入，再次发信号只会作用于复用了组号的进程。
     bool,
-    /// 服务器所在的作业对象。
+    /// 服务器所在的作业对象；系统拒绝嵌套作业时为 `None`，此时只终止服务器进程本身。
     #[cfg(windows)]
-    std::os::windows::io::OwnedHandle,
+    Option<std::os::windows::io::OwnedHandle>,
 );
 
 impl Process {
@@ -446,7 +444,13 @@ impl Process {
                 | windows_sys::Win32::System::Threading::CREATE_SUSPENDED
                 | windows_sys::Win32::System::Threading::CREATE_NO_WINDOW,
         );
-        let child = command.stdin(stdin).stdout(stdout).stderr(stderr).spawn()?;
+        let result = command.stdin(stdin).stdout(stdout).stderr(stderr).spawn();
+        #[cfg(windows)]
+        std::os::windows::process::CommandExt::creation_flags(
+            command,
+            windows_sys::Win32::System::Threading::CREATE_NO_WINDOW,
+        );
+        let child = result?;
         #[cfg(windows)]
         let job = match job_for(&child) {
             Ok(job) => job,
@@ -465,6 +469,24 @@ impl Process {
         ))
     }
 
+    /// 取出三个管道，与进程一起作为已启动的服务器。
+    ///
+    /// # Errors
+    ///
+    /// 进程缺少某个管道时返回错误。
+    pub fn piped(mut self) -> io::Result<Spawned> {
+        let missing = |name: &str| io::Error::other(format!("Missing server {name}"));
+        let stdin = self.0.stdin.take().ok_or_else(|| missing("stdin"))?;
+        let stdout = self.0.stdout.take().ok_or_else(|| missing("stdout"))?;
+        let stderr = self.0.stderr.take().ok_or_else(|| missing("stderr"))?;
+        Ok(Spawned {
+            stdin: Box::new(stdin),
+            stdout: Box::new(stdout),
+            stderr: Box::new(stderr),
+            control: Box::new(self),
+        })
+    }
+
     /// 终止服务器及其派生的进程。服务器已退出时，只结束仍在运行的派生进程。
     ///
     /// 只在首次调用时生效。
@@ -473,25 +495,25 @@ impl Process {
         if std::mem::replace(&mut self.1, true) {
             return;
         }
+        #[cfg(not(unix))]
         let reaped = matches!(self.0.try_wait(), Ok(Some(_)));
         #[cfg(unix)]
         if let Ok(group) = libc::pid_t::try_from(self.0.id())
-            && may_signal_group(group, reaped)
+            && exited_without_reaping(self.0.id(), libc::WNOHANG).is_ok()
         {
             // SAFETY: 负的进程号指定该进程组。`kill` 只发送信号，不访问内存，失败时返回 -1。
             unsafe { libc::kill(-group, libc::SIGKILL) };
+            let _ = self.0.kill();
         }
         #[cfg(windows)]
-        {
+        if let Some(job) = &self.2 {
             use std::os::windows::io::AsRawHandle;
             // SAFETY: 作业句柄由当前对象持有，调用期间有效。
             unsafe {
-                windows_sys::Win32::System::JobObjects::TerminateJobObject(
-                    self.2.as_raw_handle(),
-                    1,
-                )
+                windows_sys::Win32::System::JobObjects::TerminateJobObject(job.as_raw_handle(), 1)
             };
         }
+        #[cfg(not(unix))]
         if !reaped {
             let _ = self.0.kill();
         }
@@ -504,10 +526,22 @@ impl Control for Process {
     }
 
     fn try_wait(&mut self) -> io::Result<Option<Exit>> {
+        #[cfg(unix)]
+        if !self.1 {
+            if !exited_without_reaping(self.0.id(), libc::WNOHANG)? {
+                return Ok(None);
+            }
+            self.kill();
+        }
         Ok(self.0.try_wait()?.map(Exit::from))
     }
 
     fn wait(&mut self) -> io::Result<Exit> {
+        #[cfg(unix)]
+        if !self.1 {
+            exited_without_reaping(self.0.id(), 0)?;
+            self.kill();
+        }
         Ok(self.0.wait()?.into())
     }
 
@@ -524,101 +558,111 @@ impl Drop for Process {
     }
 }
 
-/// 是否可以向组号为 `group` 的进程组发信号，`reaped` 为组长是否已被回收。
-///
-/// 进程组存在期间，组号不会分配给新进程。组长已回收后，只有查询确认该号码没有对应的进程，
-/// 组号才仍属于原进程组或已无人使用；号码对应的进程存在或因权限等原因无法查询时，
-/// 组号可能已被复用，不发信号。
+/// 观察退出但保留组长的进程号，直到清理进程组后再由 `Child` 回收。
 #[cfg(unix)]
-#[allow(unsafe_code, reason = "查询组长的进程号是否已被复用")]
-fn may_signal_group(group: libc::pid_t, reaped: bool) -> bool {
-    // SAFETY: `getpgid` 只查询，不访问内存；失败时返回 -1 并设置 `errno`。
-    !reaped
-        || (unsafe { libc::getpgid(group) } == -1
-            && io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH))
+#[allow(unsafe_code, reason = "观察退出但不回收子进程")]
+fn exited_without_reaping(pid: u32, flags: libc::c_int) -> io::Result<bool> {
+    loop {
+        let mut info = std::mem::MaybeUninit::<libc::siginfo_t>::zeroed();
+        // SAFETY: info 是可写的 siginfo_t，WNOWAIT 保留子进程身份。
+        if unsafe {
+            libc::waitid(
+                libc::P_PID,
+                pid,
+                info.as_mut_ptr(),
+                libc::WEXITED | libc::WNOWAIT | flags,
+            )
+        } == 0
+        {
+            // SAFETY: waitid 成功，非阻塞且没有可用状态时字段为零。
+            return Ok(unsafe { info.assume_init_ref().si_pid() } != 0);
+        }
+        let error = io::Error::last_os_error();
+        if error.kind() != io::ErrorKind::Interrupted {
+            return Err(error);
+        }
+    }
 }
 
-/// 在挂起的进程加入作业后恢复初始线程。
+/// 尝试将挂起的进程放入随关闭终止的作业对象，随后恢复进程执行；嵌套作业受限时退回无作业运行。
 #[cfg(windows)]
 #[allow(unsafe_code, reason = "调用 Windows API 建立作业对象并放入服务器进程")]
-fn job_for(child: &Child) -> io::Result<std::os::windows::io::OwnedHandle> {
+fn job_for(child: &Child) -> io::Result<Option<std::os::windows::io::OwnedHandle>> {
     use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
-    use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
-    use windows_sys::Win32::System::Diagnostics::ToolHelp::{
-        CreateToolhelp32Snapshot, TH32CS_SNAPTHREAD, THREADENTRY32, Thread32First, Thread32Next,
-    };
     use windows_sys::Win32::System::JobObjects::{
         AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
         JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
         SetInformationJobObject,
     };
-    use windows_sys::Win32::System::Threading::{
-        GetProcessIdOfThread, OpenThread, ResumeThread, THREAD_QUERY_LIMITED_INFORMATION,
-        THREAD_SUSPEND_RESUME,
-    };
 
-    // SAFETY: 两个参数均可为空，表示默认的安全属性且不命名；失败时返回空句柄。
-    let raw = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
-    if raw.is_null() {
-        return Err(io::Error::last_os_error());
-    }
-    // SAFETY: `raw` 是刚建立、未交给他处的有效句柄，此后由 `OwnedHandle` 负责关闭。
-    let job = unsafe { OwnedHandle::from_raw_handle(raw) };
-    // SAFETY: 全零是该结构的合法值，表示没有任何限制。
-    let mut limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = unsafe { std::mem::zeroed() };
-    limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-    let size = u32::try_from(std::mem::size_of_val(&limits)).map_err(io::Error::other)?;
-    // SAFETY: 指针指向大小为 `size` 的有效结构，调用期间不被修改。
-    let set = unsafe {
-        SetInformationJobObject(
-            job.as_raw_handle(),
-            JobObjectExtendedLimitInformation,
-            std::ptr::from_ref(&limits).cast(),
-            size,
-        )
-    };
-    // SAFETY: 作业句柄由 `job` 持有，进程句柄由 `child` 持有，调用期间都有效。
-    let assigned = set != 0
-        && unsafe { AssignProcessToJobObject(job.as_raw_handle(), child.as_raw_handle()) } != 0;
-    if !assigned {
-        return Err(io::Error::last_os_error());
-    }
-    // SAFETY: 只查询线程列表，失败时返回无效句柄。
-    let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0) };
-    if snapshot == INVALID_HANDLE_VALUE {
-        return Err(io::Error::last_os_error());
-    }
-    // SAFETY: 快照句柄有效且仅由此处接管。
-    let snapshot = unsafe { OwnedHandle::from_raw_handle(snapshot) };
-    // SAFETY: 线程记录仅含整数，读取前填写结构大小。
-    let mut entry: THREADENTRY32 = unsafe { std::mem::zeroed() };
-    entry.dwSize = u32::try_from(std::mem::size_of_val(&entry)).map_err(io::Error::other)?;
-    // SAFETY: 快照在遍历期间有效，记录可写。
-    let mut found = unsafe { Thread32First(snapshot.as_raw_handle(), &mut entry) };
-    while found != 0 && entry.th32OwnerProcessID != child.id() {
-        // SAFETY: 沿用同一快照和记录。
-        found = unsafe { Thread32Next(snapshot.as_raw_handle(), &mut entry) };
-    }
-    if found == 0 {
-        return Err(io::Error::last_os_error());
-    }
-    let access = THREAD_SUSPEND_RESUME | THREAD_QUERY_LIMITED_INFORMATION;
-    // SAFETY: 按快照中的线程号打开，失败时返回空句柄。
-    let thread = unsafe { OpenThread(access, 0, entry.th32ThreadID) };
-    if thread.is_null() {
-        return Err(io::Error::last_os_error());
-    }
-    // SAFETY: 线程句柄有效且仅由此处接管。
-    let thread = unsafe { OwnedHandle::from_raw_handle(thread) };
-    // SAFETY: 持有进程和线程句柄，恢复前再次核对线程所属的进程。
-    if unsafe { GetProcessIdOfThread(thread.as_raw_handle()) } != child.id() {
-        return Err(io::ErrorKind::NotFound.into());
-    }
-    // SAFETY: 句柄指向已加入作业的子进程的线程，具有恢复权限。
-    if unsafe { ResumeThread(thread.as_raw_handle()) } != 1 {
-        return Err(io::Error::last_os_error());
-    }
+    let job = (|| {
+        // SAFETY: 两个参数均可为空，表示默认的安全属性且不命名；失败时返回空句柄。
+        let raw = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
+        if raw.is_null() {
+            return None;
+        }
+        // SAFETY: `raw` 是刚建立、未交给他处的有效句柄，此后由 `OwnedHandle` 负责关闭。
+        let job = unsafe { OwnedHandle::from_raw_handle(raw) };
+        // SAFETY: 全零是该结构的合法值，表示没有任何限制。
+        let mut limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = unsafe { std::mem::zeroed() };
+        limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        let size = u32::try_from(std::mem::size_of_val(&limits)).ok()?;
+        // SAFETY: 指针指向大小为 `size` 的有效结构，调用期间不被修改。
+        let set = unsafe {
+            SetInformationJobObject(
+                job.as_raw_handle(),
+                JobObjectExtendedLimitInformation,
+                std::ptr::from_ref(&limits).cast(),
+                size,
+            )
+        };
+        // SAFETY: 作业句柄由 `job` 持有，进程句柄由 `child` 持有，调用期间都有效。
+        let assigned = set != 0
+            && unsafe { AssignProcessToJobObject(job.as_raw_handle(), child.as_raw_handle()) } != 0;
+        assigned.then_some(job)
+    })();
+    resume_process(child)?;
     Ok(job)
+}
+
+/// 按需解析 `ntdll.dll` 中的 `NtResumeProcess`，恢复挂起的子进程。
+#[cfg(windows)]
+#[allow(
+    unsafe_code,
+    reason = "按需解析 ntdll!NtResumeProcess 恢复挂起的服务器进程"
+)]
+fn resume_process(child: &Child) -> io::Result<()> {
+    use std::os::windows::io::AsRawHandle;
+    use std::sync::OnceLock;
+    use windows_sys::Win32::Foundation::{HANDLE, NTSTATUS, RtlNtStatusToDosError};
+    use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
+
+    type NtResumeProcess = unsafe extern "system" fn(HANDLE) -> NTSTATUS;
+    static RESUME: OnceLock<Option<NtResumeProcess>> = OnceLock::new();
+    let resume = (*RESUME.get_or_init(|| {
+        let name: Vec<u16> = "ntdll.dll\0".encode_utf16().collect();
+        // SAFETY: `ntdll.dll` 随进程加载且常驻；两个名字均以 NUL 结尾，签名与 `NtResumeProcess` 一致。
+        unsafe {
+            let module = GetModuleHandleW(name.as_ptr());
+            if module.is_null() {
+                return None;
+            }
+            let address = GetProcAddress(module, c"NtResumeProcess".as_ptr().cast())?;
+            Some(std::mem::transmute::<
+                unsafe extern "system" fn() -> isize,
+                NtResumeProcess,
+            >(address))
+        }
+    }))
+    .ok_or_else(|| io::Error::new(io::ErrorKind::Unsupported, "NtResumeProcess unavailable"))?;
+    // SAFETY: 句柄属于刚创建的挂起子进程，调用期间一直有效。
+    let status = unsafe { resume(child.as_raw_handle()) };
+    if status >= 0 {
+        return Ok(());
+    }
+    // SAFETY: `status` 是系统调用返回的 `NTSTATUS`。
+    let error = unsafe { RtlNtStatusToDosError(status) };
+    Err(io::Error::from_raw_os_error(error as i32))
 }
 
 #[cfg(test)]

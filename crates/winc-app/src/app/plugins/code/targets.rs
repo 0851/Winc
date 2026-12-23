@@ -63,23 +63,31 @@ impl CodeSource {
     }
 }
 
-/// 返回页面标签 `page` 的 `winc/pageOpened` 参数：[`page_fields`] 以及最近记下的内容尺寸
-/// `width` 与 `height`。
-pub(in crate::app::plugins) fn opened_params(page: &PluginPage) -> Json {
-    let mut fields = page_fields(page);
+/// 返回页面标签 `page` 的 `winc/pageOpened` 参数，按 `grants` 和 `roots` 脱敏预览源文档路径，
+/// 并附上最近记下的内容尺寸 `width` 与 `height`。
+pub(in crate::app::plugins) fn opened_params_for(
+    page: &PluginPage,
+    grants: &[Permission],
+    roots: (Option<&Path>, Option<&Path>),
+) -> Json {
+    let mut fields = page_fields_for(page, grants, roots);
     fields.extend(page.size.fields());
     Json::object(fields)
 }
 
-/// 页面标签 `page` 的标识和标签编号，文件页面另有文件的 `path` 与 `remote`（见
-/// [`file_fields`]）。
-fn page_fields(page: &PluginPage) -> Vec<(&'static str, Json)> {
+/// 页面标签 `page` 的标识和标签编号，文件页面另有文件的 `path` 与 `remote`（见 [`file_fields`]）。
+fn page_fields_for(
+    page: &PluginPage,
+    grants: &[Permission],
+    roots: (Option<&Path>, Option<&Path>),
+) -> Vec<(&'static str, Json)> {
     let mut fields = vec![
         ("page", Json::String(page.page.clone())),
         ("tab", Json::Number(page.doc.0 as f64)),
     ];
     if let Some(source) = &page.preview {
-        let (path, remote) = file_fields(source.path.as_deref());
+        let visible = scope::path_visible(grants, roots, source.path.as_deref());
+        let (path, remote) = file_fields(visible);
         fields.extend([
             ("path", path),
             ("remote", remote),
@@ -99,11 +107,18 @@ fn page_fields(page: &PluginPage) -> Vec<(&'static str, Json)> {
     fields
 }
 
+/// 返回页面标签 `page` 的 `winc/pageOpened` 参数：页面标识、标签编号，文件页面另有文件的
+/// `path` 与 `remote`（见 [`file_fields`]）。
+pub(in crate::app::plugins) fn opened_params(page: &PluginPage) -> Json {
+    opened_params_for(page, &[Permission::AllFiles], (None, None))
+}
+
 /// 标签作为动作目标或焦点时共用的页面字段。
 pub(super) fn page_target(page: &PluginPage) -> BTreeMap<String, Json> {
-    let mut fields: BTreeMap<String, Json> = (page_fields(page).into_iter())
-        .map(|(key, value)| (key.to_owned(), value))
-        .collect();
+    let mut fields: BTreeMap<String, Json> =
+        (page_fields_for(page, &[Permission::AllFiles], (None, None)).into_iter())
+            .map(|(key, value)| (key.to_owned(), value))
+            .collect();
     fields.insert("plugin".into(), Json::String(page.plugin.clone()));
     fields
 }
@@ -186,20 +201,68 @@ impl App {
                 if page.is_some_and(PluginPage::detached) {
                     return false;
                 }
-                let context = self.code_context(source, at);
+                let omitted = self.action_path_omitted(plugin, at);
+                let context = self.code_context_for(plugin, source, at);
                 let doc = page.map(|p| p.doc);
                 self.run_code_action(plugin, action, context, doc);
+                if omitted {
+                    let message = t!("plugin-log-code-path-omitted");
+                    self.code_log(plugin, &stamped(message));
+                }
             }
         }
         true
     }
 
-    /// 返回 `winc/action` 的 `context`：来源、对象的种类，以及对象的 `path` 与 `remote`（见
-    /// [`file_fields`]）。多个文件时为两个等长的列表 `paths` 与 `remote`。
-    ///
-    /// 没有文件的对象不带这两项，既不是本机绝对路径也不在远端的路径被略去。Git 菜单的对象另带
-    /// 仓库和对象的字段（见 [`git_fields`]）。
-    pub(in crate::app) fn code_context(&self, source: CodeSource, at: PluginTarget<'_>) -> Json {
+    fn action_path_omitted(&self, plugin: &str, at: PluginTarget<'_>) -> bool {
+        let grants = self
+            .contributions()
+            .and_then(|all| all.code.get(plugin))
+            .map_or(&[][..], |c| &c.grants);
+        let roots = self.workspace_roots();
+        let (raw, page_id) = match at {
+            PluginTarget::Active => {
+                let doc = self.editor.active();
+                let path = doc
+                    .filter(|d| !d.is_new_file() && !d.is_pending())
+                    .and_then(|d| d.path.as_deref());
+                (path, doc.map(|d| d.id))
+            }
+            PluginTarget::Tab(id) => {
+                let path = self
+                    .editor
+                    .document(id)
+                    .filter(|d| !d.is_new_file())
+                    .and_then(|_| self.document_file_target(id));
+                (path, Some(id))
+            }
+            _ => return false,
+        };
+        if let Some(page) = page_id.and_then(|id| self.plugin_page(id)) {
+            return page.plugin != plugin
+                && page.preview.is_none()
+                && page
+                    .file
+                    .as_deref()
+                    .filter(|path| locatable(path))
+                    .is_some_and(|path| scope::path_visible(grants, roots, Some(path)).is_none());
+        }
+        raw.filter(|path| locatable(path))
+            .is_some_and(|path| scope::path_visible(grants, roots, Some(path)).is_none())
+    }
+
+    /// 返回面向指定 `plugin` 的 `winc/action` 上下文：对 `Active`/`Tab` 目标按插件文件权限脱敏越界路径。
+    pub(in crate::app) fn code_context_for(
+        &self,
+        plugin: &str,
+        source: CodeSource,
+        at: PluginTarget<'_>,
+    ) -> Json {
+        let grants = self
+            .contributions()
+            .and_then(|all| all.code.get(plugin))
+            .map_or(&[][..], |c| &c.grants);
+        let roots = self.workspace_roots();
         let target = match at {
             PluginTarget::Active => self.editor.active().map(|doc| ("editor", doc.id)),
             PluginTarget::Tab(id) => Some(("tab", id)),
@@ -208,7 +271,18 @@ impl App {
         if let Some((kind, id)) = target
             && let Some(page) = self.plugin_page(id)
         {
-            let mut fields = page_target(page);
+            let Json::Object(mut fields) = opened_params_for(page, grants, roots) else {
+                return Json::Object(BTreeMap::new());
+            };
+            fields.insert("plugin".into(), Json::String(page.plugin.clone()));
+            if page.plugin != plugin
+                && page.preview.is_none()
+                && page.file.is_some()
+                && scope::path_visible(grants, roots, page.file.as_deref()).is_none()
+            {
+                fields.insert("path".into(), Json::Null);
+                fields.insert("remote".into(), Json::Null);
+            }
             fields.insert("source".into(), Json::String(source.name().into()));
             fields.insert("target".into(), Json::String(kind.into()));
             return Json::Object(fields);
@@ -226,6 +300,10 @@ impl App {
             }
             PluginTarget::Multiple(_) => ("files", None),
             PluginTarget::Git(git) => (git.location().name(), git.file()),
+        };
+        let path = match at {
+            PluginTarget::Active | PluginTarget::Tab(_) => scope::path_visible(grants, roots, path),
+            _ => path,
         };
         let mut fields = vec![
             ("source", Json::String(source.name().to_owned())),
@@ -346,7 +424,14 @@ impl App {
         if page.detached() {
             return;
         }
-        let (plugin, params) = (page.plugin.clone(), opened_params(page));
+        let (plugin, params) = {
+            let grants = self
+                .contributions()
+                .and_then(|all| all.code.get(&page.plugin))
+                .map_or(&[][..], |c| &c.grants);
+            let roots = self.workspace_roots();
+            (page.plugin.clone(), opened_params_for(page, grants, roots))
+        };
         if let Some(process) = self
             .plugins
             .as_mut()
@@ -549,6 +634,22 @@ impl App {
         plugin: &str,
         action: CodeProcessAction,
     ) {
+        if self.is_settings_window() {
+            match action {
+                CodeProcessAction::Restart => self
+                    .link
+                    .shared
+                    .request(crate::winc::Request::RestartCodePlugin(plugin.to_owned())),
+                CodeProcessAction::ShowLog => {
+                    let fallback = self.plugin_runtime.command_runs.logs.text(plugin);
+                    self.hand_to_editor(crate::winc::EditorRequest::ShowPluginLog(
+                        plugin.to_owned(),
+                        fallback,
+                    ));
+                }
+            }
+            return;
+        }
         match action {
             CodeProcessAction::Restart => self.code_restart(plugin),
             CodeProcessAction::ShowLog => self.show_plugin_log(plugin),
@@ -558,7 +659,7 @@ impl App {
     /// 停止插件 `plugin` 正在运行的进程并重新启动，不理会近期意外退出的次数。
     ///
     /// 插件的页面回到启动中的状态。无法启动时页面显示原因，没有页面时显示通知。
-    pub(in crate::app) fn code_restart(&mut self, plugin: &str) {
+    pub(crate) fn code_restart(&mut self, plugin: &str) {
         let id = plugin.to_owned();
         let generation = self
             .plugins

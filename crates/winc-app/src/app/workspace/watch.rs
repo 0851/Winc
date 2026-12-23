@@ -165,7 +165,7 @@ impl App {
         // 远端的监视随连接中断而结束：连接恢复后重新启动。
         let reachable = match winc_backend::locate(&root) {
             Some(at) => winc_backend::remote::is_connected(&at.target),
-            None => winc_editor::wsl::reachable(&root),
+            None => true,
         };
         if reachable {
             self.disk.watcher = None;
@@ -263,7 +263,8 @@ impl App {
             .as_ref()
             .map(Watcher::take_with_root_entries)
         {
-            self.apply_workspace_changes(changes, root_changed);
+            let origin = self.disk.watcher.as_ref().map(|w| w.root().to_path_buf());
+            self.apply_workspace_changes(changes, root_changed, origin.as_deref());
         }
         let limited: Vec<PathBuf> = (self.disk.extra_watchers.iter())
             .filter(|watcher| watcher.take_limit())
@@ -276,9 +277,14 @@ impl App {
                 winc_i18n::t!("workspace-watch-limit", name = name),
             );
         }
-        let extra: Vec<Changes> = self.disk.extra_watchers.iter().map(Watcher::take).collect();
-        for changes in extra {
-            self.apply_changes(changes);
+        let extra: Vec<(PathBuf, Changes)> = self
+            .disk
+            .extra_watchers
+            .iter()
+            .map(|watcher| (watcher.root().to_path_buf(), watcher.take()))
+            .collect();
+        for (origin, changes) in extra {
+            self.apply_workspace_changes(changes, false, Some(&origin));
         }
         None
     }
@@ -322,21 +328,48 @@ impl App {
     /// - 已打开的文档：从磁盘重新读取；有未保存修改的文档提示冲突。
     /// - 全局搜索结果：重新搜索变化涉及的文件。
     pub(in crate::app) fn apply_changes(&mut self, changes: Changes) {
-        self.apply_workspace_changes(changes, false);
+        self.apply_workspace_changes(changes, false, None);
     }
 
-    fn apply_workspace_changes(&mut self, changes: Changes, root_changed: bool) {
+    fn apply_workspace_changes(
+        &mut self,
+        changes: Changes,
+        root_changed: bool,
+        origin: Option<&Path>,
+    ) {
+        let root_rescan = changes.rescan
+            && origin.is_none_or(|dir| {
+                self.editor
+                    .root()
+                    .is_some_and(|root| root.starts_with(dir) || dir.starts_with(root))
+            });
         let git_hosts = changes.git && self.plugin_tracks_git_hosts();
         self.plugin_root_changed(
-            root_changed || changes.rescan || changes.repository || git_hosts,
+            root_changed || root_rescan || changes.repository || git_hosts,
             &changes.paths,
         );
         if changes.is_empty() {
             return;
         }
 
-        if let Some(ws) = &self.editor.workspace {
-            let scan = ws.scan((!changes.rescan).then_some(changes.paths.as_slice()));
+        // 监视通知丢失时 paths 可能为空。先登记规则，随后只扫描一次目录。
+        let mut relisted = changes.rescan && self.refresh_exclude();
+        if !changes.rescan {
+            for path in changes
+                .paths
+                .iter()
+                .filter(|p| p.ends_with(".winc/config.json"))
+            {
+                relisted |= self.project_config_changed(path);
+            }
+        }
+
+        if !relisted && let Some(ws) = &self.editor.workspace {
+            let scan = if changes.rescan {
+                ws.scan_under(origin)
+            } else {
+                ws.scan(Some(changes.paths.as_slice()))
+            };
             if !scan.dirs().is_empty() {
                 self.spawn_scan(scan, None);
             }
@@ -348,7 +381,7 @@ impl App {
         }
         if self.plugins_enabled()
             && self.editor.root().is_some_and(|root| {
-                changes.rescan
+                root_rescan
                     || changes
                         .paths
                         .contains(&winc_config::project_config_path(root))
@@ -356,18 +389,36 @@ impl App {
         {
             self.load_project_plugins();
         }
-        self.snippet_paths_changed(changes.rescan, &changes.paths);
+        self.snippet_paths_changed(root_rescan, &changes.paths);
         self.code_files_changed(changes.rescan, &changes.paths);
-        self.sync_documents(|path| changes.rescan || changes.paths.iter().any(|p| p == path));
+        let icon_changed = self.editor.root().is_some_and(|root| {
+            root_rescan
+                || changes
+                    .paths
+                    .iter()
+                    .any(|path| project_icon::is_icon_path(root, path))
+        });
+        if icon_changed {
+            self.reload_project_icon();
+        }
+        self.sync_documents(|path| {
+            (changes.rescan && origin.is_none_or(|dir| path.starts_with(dir)))
+                || changes.paths.iter().any(|p| p == path)
+        });
+        self.git_paths_changed(&changes, origin);
         // 全局搜索只重搜变化涉及的文件：打开的目录较大（例如整个主目录）时，其他程序持续写入，
         // 每次都全部重搜的开销过大。只有系统报告丢失通知（`rescan`）时才全部重搜。
-        if changes.rescan {
-            self.files_changed_under_results();
-        } else {
-            self.results_touched(&changes.paths);
+        if !relisted {
+            if changes.rescan {
+                self.files_changed_under_results();
+            } else {
+                self.results_touched(&changes.paths);
+            }
+            let eager = self.overlays.picker.open || self.panels.tree.filter.is_some();
+            if self.overlays.picker.index.apply_when(changes, eager) {
+                self.overlays.picker.stale = true;
+            }
         }
-        self.git_paths_changed(&changes);
-        self.overlays.picker.index.apply(changes);
 
         self.relayout();
         self.clamp_scroll();
@@ -401,10 +452,8 @@ impl App {
             // 各文档的文件信息一次取回：远端路径由一次请求完成。
             let paths: Vec<&Path> = checks.iter().map(|(_, _, path)| path.as_path()).collect();
             let found = winc_backend::fs::metadata_many(&paths);
-            for ((id, ticket, path), metadata) in checks.iter().zip(found) {
-                let checked = metadata.map_err(|error| {
-                    winc_backend::fs::is_absent(&error) && winc_editor::wsl::reachable(path)
-                });
+            for ((id, ticket, _path), metadata) in checks.iter().zip(found) {
+                let checked = metadata.map_err(|error| winc_backend::fs::is_absent(&error));
                 let _ = sender.send((*id, *ticket, DiskBack::Checked(checked)));
             }
         });
@@ -645,7 +694,10 @@ impl App {
                         report.follow |= active == Some(id);
                     }
                 }
-                _ => {}
+                Ok(DiskChange::Unchanged | DiskChange::Conflict) => {}
+                Err(error) => {
+                    report.failed.push(format!("{}: {error}", doc.name()));
+                }
             }
         }
 
@@ -685,7 +737,12 @@ impl App {
             self.relayout();
             self.ensure_caret_visible();
         }
-        if !report.conflicts.is_empty() {
+        if !report.failed.is_empty() {
+            let messages = report
+                .failed
+                .join(winc_i18n::t!("workspace-list-separator"));
+            self.notify(NoticeKind::Error, messages);
+        } else if !report.conflicts.is_empty() {
             let names: Vec<String> = report
                 .conflicts
                 .iter()
@@ -710,6 +767,8 @@ impl App {
 struct DiskReport {
     /// 重新加载了的文档名。
     reloaded: Vec<String>,
+    /// 重读失败的文档及原因。
+    failed: Vec<String>,
     /// 标记为冲突的非当前文档名。
     conflicts: Vec<String>,
     /// 有文档标记为冲突（包括当前文档）。

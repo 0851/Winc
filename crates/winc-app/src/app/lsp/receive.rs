@@ -30,11 +30,17 @@ impl App {
         for delivery in mail {
             match delivery {
                 Delivery::Changed(key) => {
-                    redraw |= active.is_some_and(|id| self.lsp.uses(id, &key));
+                    let resolved = self.resolve_waiting_lsp_origins(&key);
+                    redraw |= resolved || active.is_some_and(|id| self.lsp.uses(id, &key));
+                    if resolved {
+                        self.sync_lsp_documents();
+                    }
+                    self.workspace_symbols_server_changed(&key);
                 }
                 Delivery::Detached { key, restart } => {
                     exited = true;
                     redraw |= active.is_some_and(|id| self.lsp.uses(id, &key));
+                    self.workspace_symbols_detached(&key);
                     self.lsp.server_stopped(&key, restart);
                     if let Some(server) = hub.borrow().get(&key)
                         && server.failed_start.is_some()
@@ -75,6 +81,19 @@ impl App {
                         }
                     }
                 }
+                Delivery::InactiveRegions(key, id, regions) => {
+                    if let Some(session) = self.lsp.sessions.get_mut(&key)
+                        && let Some(sent) = session.documents.get_mut(&id)
+                        && sent.uri == regions.uri
+                        && !sent.version_stale(regions.version)
+                        && !regressed(sent.inactive_version, regions.version)
+                        && let Some(doc) = self.editor.document_mut(id)
+                        && doc.set_inactive_regions(sent.server, sent.revision, regions.regions)
+                    {
+                        sent.inactive_version = regions.version.or(sent.inactive_version);
+                        redraw |= visible.contains(&id);
+                    }
+                }
                 Delivery::Response {
                     key,
                     wake,
@@ -83,6 +102,10 @@ impl App {
                     revision,
                     result,
                 } => {
+                    if self.lsp.workspace_symbols.owns(wake, id) {
+                        self.workspace_symbols_answered(wake, id, result);
+                        continue;
+                    }
                     let Some(session) = self.lsp.sessions.get_mut(&key) else {
                         continue;
                     };
@@ -159,6 +182,11 @@ impl App {
     }
 }
 
+/// 同一类通知的版本是否早于最近采用的版本。未带版本的通知不参与比较。
+fn regressed(last: Option<i32>, version: Option<i32>) -> bool {
+    matches!((last, version), (Some(last), Some(v)) if v < last)
+}
+
 /// 采用未早于已接受诊断版本的诊断，返回诊断已更新的已打开文档，以及诊断是否应进入问题缓存。
 ///
 /// 乱序到达的旧诊断版本，或文档在已发送版本之后已经修改的诊断整条忽略。部分接收 `didChange` 的
@@ -173,10 +201,7 @@ pub(super) fn take_diagnostics(
     else {
         return (None, true);
     };
-    if matches!(
-        (sent.diagnostic_version, diagnostics.version),
-        (Some(last), Some(v)) if v < last
-    ) {
+    if regressed(sent.diagnostic_version, diagnostics.version) {
         return (None, false);
     }
     let Some(doc) = editor.document_mut(id) else {

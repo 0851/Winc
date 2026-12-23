@@ -6,6 +6,7 @@ use super::*;
 pub(super) struct Loaded {
     pub(super) text: Content,
     pub(super) encoding: Encoding,
+    pub(super) utf16_bom: bool,
     pub(super) line_ending: LineEnding,
     pub(super) mtime: Option<Stamp>,
     pub(super) len: u64,

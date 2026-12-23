@@ -37,25 +37,38 @@ fn builtin(file: &Path) -> &'static str {
 impl App {
     /// 菜单 `target` 所指的文件（编辑器中的文档路径）和它当前的打开方式：文件树中右键点击的
     /// 单个文件，或者文本标签和文件页面标签所示的文件。
-    fn open_with_file(&self, target: &MenuTarget) -> Option<(PathBuf, Shown)> {
+    fn open_with_file(&self, target: &MenuTarget) -> Option<(PathBuf, PathBuf, Shown)> {
         match target {
             MenuTarget::Tree(Some(path)) => {
                 let workspace = self.editor.workspace.as_ref()?;
                 if workspace.multi_selected() || self.is_folder(path) {
                     return None;
                 }
-                Some((self.editor.document_path(path), Shown::Tree))
+                Some((path.clone(), self.editor.document_path(path), Shown::Tree))
             }
             MenuTarget::Tab(id) => {
                 if let Some(open) = self.plugin_page(*id) {
                     let page = (open.plugin.clone(), open.page.clone());
-                    return Some((open.file.clone()?, Shown::Page(page)));
+                    let file = open.file.clone()?;
+                    return Some((file.clone(), file, Shown::Page(page)));
                 }
                 let doc = self.editor.document(*id).filter(|doc| doc.diff.is_none())?;
-                Some((doc.path.clone()?, Shown::Text))
+                let file = doc.path.clone()?;
+                let raw = doc.opened_path.clone().unwrap_or_else(|| file.clone());
+                Some((raw, file, Shown::Text))
             }
             _ => None,
         }
+    }
+
+    fn open_with_pages(&self, raw: &Path, file: &Path) -> Vec<(String, String, String)> {
+        if self.is_protected_config_or_manifest(raw) || self.is_protected_config_or_manifest(file) {
+            return Vec::new();
+        }
+        self.file_pages_for(file)
+            .into_iter()
+            .filter(|(plugin, _, _)| !self.blocks_workspace_escape(plugin, raw, file))
+            .collect()
     }
 
     /// 菜单 `target` 所指的文件由插件页面打开时，在菜单 `items` 中「用默认应用打开」之前加入
@@ -69,8 +82,8 @@ impl App {
         if self.contributions()?.opens.is_empty() {
             return None;
         }
-        let (file, shown) = self.open_with_file(target)?;
-        let pages = self.file_pages_for(&file);
+        let (raw, file, shown) = self.open_with_file(target)?;
+        let pages = self.open_with_pages(&raw, &file);
         if pages.is_empty() {
             return None;
         }
@@ -150,7 +163,7 @@ impl App {
         index: usize,
         menu: &Providers,
     ) {
-        let Some((file, _)) = self.open_with_file(target) else {
+        let Some((raw, file, _)) = self.open_with_file(target) else {
             return;
         };
         if file != menu.file {
@@ -158,7 +171,7 @@ impl App {
         }
         let count = menu.pages.len() + 1;
         let at = index % count;
-        let current = self.file_pages_for(&file);
+        let current = self.open_with_pages(&raw, &file);
         let chosen = if at == 0 {
             None
         } else {
@@ -187,13 +200,43 @@ impl App {
     /// 文件树中的文件在新标签中打开。标签换成新的打开方式，新标签留在原位置，原标签关闭。文本
     /// 标签有未保存的修改时保留它，新标签开在最后。
     pub(in crate::app) fn run_open_with(&mut self, target: &MenuTarget, index: usize) {
-        let Some((file, shown)) = self.open_with_file(target) else {
+        self.flush_page_inputs();
+        let Some((raw, file, shown)) = self.open_with_file(target) else {
             return;
         };
+        if index > 0
+            && (self.is_protected_config_or_manifest(&raw)
+                || self.is_protected_config_or_manifest(&file))
+        {
+            return;
+        }
         let old = match target {
             MenuTarget::Tab(id) => Some(*id),
             _ => None,
         };
+        if let Some(old_id) = old {
+            let can_replace = self.can_replace_in_place(old_id);
+            if (matches!(shown, Shown::Page(_)) || self.editor.panes.elsewhere(old_id))
+                && !can_replace
+            {
+                return;
+            }
+            if matches!(shown, Shown::Page(_)) && self.page_messages_pending(old_id) {
+                let pane = self.editor.panes.focused;
+                let owner = self.plugin_page(old_id).map(|p| p.plugin.clone());
+                self.after_page_messages(owner.as_deref(), Some(old_id), move |app| {
+                    if app.editor.panes.focused == pane && app.can_replace_in_place(old_id) {
+                        app.run_open_with(&MenuTarget::Tab(old_id), index);
+                    }
+                });
+                return;
+            }
+            if can_replace && self.editor.panes.elsewhere(old_id) {
+                self.leave_other_panes(&[old_id]);
+                self.forget_closed_panes();
+                self.relayout();
+            }
+        }
         if index == 0 {
             self.open_text_path(&file);
             if let (Some(old), Shown::Page(_)) = (old, shown)
@@ -203,16 +246,14 @@ impl App {
             }
             return;
         }
-        let Some((plugin, page, _)) = self.file_pages_for(&file).into_iter().nth(index - 1) else {
+        let Some((plugin, page, _)) = self.open_with_pages(&raw, &file).into_iter().nth(index - 1)
+        else {
             return;
         };
         if let Some((doc, _)) = self.show_file_page(&plugin, &page, &file, OpenOrigin::User)
             && let Some(old) = old
         {
             self.put_in_place(old, doc);
-            if let Some(index) = self.editor.index_of(doc) {
-                self.activate_tab(index);
-            }
         }
         self.request_redraw();
     }

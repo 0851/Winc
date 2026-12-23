@@ -1,10 +1,48 @@
 //! 插件写入过的文件的基线：首次写入前的文字，或文件原本不存在。
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use sha2::{Digest, Sha256};
+use winc_editor::{Document, DocumentId};
+
+/// 上一次成功写入的版本。只保留摘要，避免每个文件再持有一份全文。
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Saved {
+    doc: DocumentId,
+    revision: u64,
+    pub(super) encoding: winc_editor::Encoding,
+    text_digest: [u8; 32],
+    pub(super) digest: [u8; 32],
+}
+
+fn digest_text(rope: &ropey::Rope) -> [u8; 32] {
+    let mut hash = Sha256::new();
+    for chunk in rope.chunks() {
+        hash.update(chunk.as_bytes());
+    }
+    hash.finalize().into()
+}
+
+impl Saved {
+    pub(super) fn new(doc: &Document, text_digest: [u8; 32], digest: [u8; 32]) -> Self {
+        Self {
+            doc: doc.id,
+            revision: doc.revision,
+            encoding: doc.encoding,
+            text_digest,
+            digest,
+        }
+    }
+
+    pub(super) fn matches(self, version: (DocumentId, u64), text: &ropey::Rope) -> bool {
+        (self.doc, self.revision) == version || digest_text(text) == self.text_digest
+    }
+}
 
 /// 同时记录的文件数的上限。
 pub(super) const MAX_FILES: usize = 1024;
-/// 各基线的文字合计的字节数上限（128 MiB）。
+/// 各基线的文字与转义原貌合计的字节数上限（128 MiB）。
 pub(super) const MAX_BYTES: usize = 128 << 20;
 
 /// 一个文件的基线。
@@ -13,30 +51,20 @@ pub(super) struct Baseline {
     /// 文档路径。
     pub(super) path: PathBuf,
     /// 首次写入前的文字，文件原本不存在时为 `None`。
-    pub(super) text: Option<String>,
+    pub(super) text: Option<Arc<String>>,
+    /// 首次写入前的编码、换行风格和 Unicode 转义原貌。
+    pub(super) format: Option<winc_editor::SaveFormat>,
+    pub(super) saved: Saved,
 }
 
 /// 一个插件在本窗口中写入过、尚未保留或撤销的文件，按首次写入的先后排列。
 #[derive(Debug, Default)]
 pub(in crate::app::plugins::code) struct Changes {
-    /// 记录基线时的工作区目录，工作区换掉之后记录作废。
-    root: PathBuf,
     files: Vec<Baseline>,
     bytes: usize,
 }
 
 impl Changes {
-    /// 记录属于工作区 `root`：与此前不同时先清空。
-    pub(super) fn within(&mut self, root: &Path) -> &mut Self {
-        if self.root != root {
-            *self = Self {
-                root: root.to_owned(),
-                ..Self::default()
-            };
-        }
-        self
-    }
-
     /// 文件 `path` 的基线。
     pub(super) fn get(&self, path: &Path) -> Option<&Baseline> {
         self.files.iter().find(|baseline| baseline.path == path)
@@ -47,20 +75,37 @@ impl Changes {
         &self.files
     }
 
-    /// 能否再记录一个文字为 `size` 字节的基线。
-    pub(super) fn fits(&self, size: usize) -> bool {
-        self.files.len() < MAX_FILES && self.bytes + size <= MAX_BYTES
+    fn cost(text: Option<&String>, format: Option<&winc_editor::SaveFormat>) -> usize {
+        text.map_or(0, String::capacity) + format.map_or(0, winc_editor::SaveFormat::retained_bytes)
+    }
+
+    /// 首次写入前也要检查单个文件的恢复成本。
+    pub(super) fn fits(
+        &self,
+        text: Option<&String>,
+        format: Option<&winc_editor::SaveFormat>,
+    ) -> bool {
+        self.files.len() < MAX_FILES && self.bytes + Self::cost(text, format) <= MAX_BYTES
     }
 
     /// 记录文件 `path` 的基线，已有时保留原来的。
-    pub(super) fn record(&mut self, path: &Path, text: Option<String>) {
-        if self.get(path).is_some() {
+    pub(super) fn record(
+        &mut self,
+        path: &Path,
+        text: Option<String>,
+        format: Option<winc_editor::SaveFormat>,
+        saved: Saved,
+    ) {
+        if let Some(baseline) = self.files.iter_mut().find(|b| b.path == path) {
+            baseline.saved = saved;
             return;
         }
-        self.bytes += text.as_ref().map_or(0, String::len);
+        self.bytes += Self::cost(text.as_ref(), format.as_ref());
         self.files.push(Baseline {
             path: path.to_owned(),
-            text,
+            text: text.map(Arc::new),
+            format,
+            saved,
         });
     }
 
@@ -69,7 +114,7 @@ impl Changes {
         self.files
             .retain(|baseline| paths.is_some_and(|paths| !paths.contains(&baseline.path)));
         self.bytes = (self.files.iter())
-            .map(|b| b.text.as_ref().map_or(0, String::len))
+            .map(|b| Self::cost(b.text.as_deref(), b.format.as_ref()))
             .sum();
     }
 }

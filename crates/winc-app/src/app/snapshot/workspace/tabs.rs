@@ -59,3 +59,131 @@ fn closing_a_tab_discards_edits_only_when_enabled() {
     assert!(app.closing.prompt.is_some() && !app.closing.quit_requested);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// 多选跨过固定分界时，标签栏内只调整同一组，固定的预览文件不再被下一个预览替换。
+#[test]
+fn pinned_previews_survive_mixed_tab_drags() {
+    use winc_keymap::Action;
+    let dir = sample_folder("pin-preview");
+    let mut app = app_with(&dir, false);
+    app.config.preview_on_click = Some(true);
+    app.preview_path(&dir.join("a.txt"));
+    let pin = app.editor.active().unwrap().id;
+    assert!(app.run_action(Action::TogglePinTab));
+    app.preview_path(&dir.join("short.rs"));
+    app.open_path(&dir.join("Cargo.toml"));
+    app.open_path(&dir.join("Dockerfile"));
+    let ids = |app: &App| app.editor.tabs().iter().map(|d| d.id).collect::<Vec<_>>();
+    let before = ids(&app);
+    assert_eq!(before[0], pin);
+    app.activate_tab(0);
+    app.select_tab_range(2);
+    paint(&mut app);
+    let (x, y) = tab_point(&app, 1);
+    app.on_mouse_move(x, y);
+    app.on_mouse_down(MouseButton::Left);
+    app.on_mouse_move(app.layout.tabs.right() - 1.0, y);
+    app.on_mouse_up(MouseButton::Left);
+    assert_eq!(ids(&app), [pin, before[3], before[1], before[2]]);
+    app.run_action(Action::CloseAllTabs);
+    assert_eq!(ids(&app), [pin]);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn each_pane_reuses_its_own_preview_tab() {
+    use winc_editor::panes::Axis;
+    let dir = sample_folder("preview-per-pane");
+    let mut app = app_with(&dir.join("short.rs"), false);
+    app.config.preview_on_click = Some(true);
+    let left = app.editor.panes.focused;
+    app.split_editor(Axis::Row);
+    let right = app.editor.panes.focused;
+    app.focus_pane(left);
+    app.preview_path(&dir.join("a.txt"));
+    app.focus_pane(right);
+    app.preview_path(&dir.join("Dockerfile"));
+    assert_eq!(app.editor.active().unwrap().name(), "Dockerfile");
+    assert_eq!(app.preview_index(), app.editor.active);
+    app.focus_pane(left);
+    assert_eq!(app.editor.active().unwrap().name(), "a.txt");
+    assert_eq!(app.preview_index(), app.editor.active);
+    app.preview_path(&dir.join("Cargo.toml"));
+    let names: Vec<_> = app
+        .editor
+        .tabs()
+        .iter()
+        .map(|d| d.name().into_owned())
+        .collect();
+    assert_eq!(names, ["short.rs", "Cargo.toml"]);
+    app.settings_toggle(Setting::PreviewOnClick);
+    app.settings_toggle(Setting::PreviewOnClick);
+    assert!(app.preview_index().is_none());
+    app.focus_pane(right);
+    assert_eq!(app.editor.active().unwrap().name(), "Dockerfile");
+    assert!(app.preview_index().is_none());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn related_file_results_require_the_original_pane_and_document() {
+    use crate::app::workspace::related::RelatedSearch;
+    use std::sync::mpsc;
+    use winc_editor::panes::Axis;
+    let dir = sample_folder("related-file-source");
+    let path = dir.join("short.css");
+    std::fs::write(&path, "").unwrap();
+    let source = dir.join("short.rs");
+    let mut app = app_with(&source, false);
+    let pane = app.editor.panes.focused;
+    let doc = app.editor.active().unwrap().id;
+    let pending = |app: &mut App| {
+        let (sender, result) = mpsc::channel();
+        app.disk.related = Some(RelatedSearch {
+            pane,
+            doc,
+            path: source.clone(),
+            result,
+        });
+        sender
+    };
+    let sender = pending(&mut app);
+    app.poll_related_file();
+    app.split_editor(Axis::Row);
+    // 右窗格也显示同一文档，来源仍须匹配窗格。
+    sender.send(Some(path.clone())).unwrap();
+    app.poll_related_file();
+    assert_eq!(app.editor.active().unwrap().id, doc);
+
+    app.focus_pane(pane);
+    let sender = pending(&mut app);
+    app.open_path(&dir.join("Dockerfile"));
+    sender.send(Some(path.clone())).unwrap();
+    app.poll_related_file();
+    assert_eq!(app.editor.active().unwrap().name(), "Dockerfile");
+
+    app.open_path(&source);
+    let superseded = pending(&mut app);
+    app.go_to_related_file();
+    assert_eq!(app.editor.active().unwrap().name(), "short.css");
+    assert!(superseded.send(Some(path)).is_err());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// 启用预览标签时，文件树中按空格依次打开的文件共用预览标签，焦点留在文件树。
+#[test]
+fn preview_selected_reuses_the_preview_tab() {
+    let dir = sample_folder("tree-space-preview");
+    let mut app = app_with(&dir, true);
+    app.config.preview_on_click = Some(true);
+    app.focus = Focus::Tree;
+    for name in ["a.txt", "Cargo.toml"] {
+        let row = row_of(&app, name);
+        app.editor.workspace.as_mut().unwrap().select(Some(row));
+        assert!(app.run_action(winc_keymap::Action::PreviewSelected));
+    }
+    assert_eq!(app.editor.tab_count(), 1);
+    assert_eq!(app.preview_index(), app.editor.active);
+    assert_eq!(app.focus, Focus::Tree);
+    std::fs::remove_dir_all(dir).unwrap();
+}

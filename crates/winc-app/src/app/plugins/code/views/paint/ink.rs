@@ -13,7 +13,18 @@ struct Entry {
     hidden: Arc<[Arc<str>]>,
     retries: u8,
     image: Arc<Image>,
+    fallback: Option<Arc<Image>>,
     used: u64,
+}
+
+impl Entry {
+    fn ready_image(&self) -> Option<&Arc<Image>> {
+        if matches!(self.image.get(), Some(Some(_))) {
+            Some(&self.image)
+        } else {
+            self.fallback.as_ref()
+        }
+    }
 }
 
 #[derive(Default)]
@@ -105,26 +116,56 @@ impl Grid {
                 let [_, _, width, height] = tile.rect;
                 let key = (tile, scale.to_bits());
                 let mut retries = 0;
+                let mut drew_fallback = false;
                 if let Some(entry) = self.items.get_mut(&key)
-                    && entry.layer.as_ptr() == Arc::as_ptr(layer)
+                    && entry
+                        .layer
+                        .upgrade()
+                        .is_some_and(|old| Arc::ptr_eq(&old, layer))
                     && entry.hidden.iter().eq(hidden(edit))
                 {
                     entry.used = self.frame;
                     if let Some(Some(bytes)) = entry.image.get() {
                         canvas.frame.pixels_scaled(dst, width, height, bytes, clip);
+                        entry.fallback = None;
+                    } else if let Some(Some(bytes)) =
+                        entry.fallback.as_ref().and_then(|img| img.get())
+                    {
+                        canvas.frame.pixels_scaled(dst, width, height, bytes, clip);
+                        drew_fallback = true;
                     }
                     if !matches!(entry.image.get(), Some(None))
                         || entry.retries >= 2
                         || !tasks.available()
                     {
+                        if matches!(entry.image.get(), Some(None)) && entry.retries >= 2 {
+                            entry.fallback = None;
+                        }
                         continue;
                     }
                     retries = entry.retries + 1;
                 }
-                if self.items.remove(&key).is_some() {
-                    self.bytes -= tile.bytes()
+                let prev_ready = self.items.get(&key).and_then(Entry::ready_image).cloned();
+                if !drew_fallback
+                    && let Some(Some(bytes)) = prev_ready.as_ref().and_then(|img| img.get())
+                {
+                    canvas.frame.pixels_scaled(dst, width, height, bytes, clip);
                 }
-                if !tasks.available() || !self.room(tile.bytes()) {
+                if !tasks.available() {
+                    if let Some(entry) = self.items.get_mut(&key) {
+                        entry.used = self.frame;
+                    }
+                    continue;
+                }
+                let removed = self.items.remove(&key);
+                if removed.is_some() {
+                    self.bytes -= tile.bytes();
+                }
+                if !self.room(tile.bytes()) {
+                    if let Some(old) = removed {
+                        self.bytes += tile.bytes();
+                        self.items.insert(key, old);
+                    }
                     continue;
                 }
                 let entry = Entry {
@@ -132,6 +173,7 @@ impl Grid {
                     hidden: hidden(edit).cloned().collect(),
                     retries,
                     image: Arc::new(OnceLock::new()),
+                    fallback: prev_ready,
                     used: self.frame,
                 };
                 let result = entry.image.clone();

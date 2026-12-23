@@ -537,6 +537,7 @@ fn decode(
     };
     let builtin = bit("defaultLibrary");
     let readonly = bit("readonly");
+    let inactive = bit("inactive");
     let mut line = 0_usize;
     let mut col = 0_usize;
     let mut out: Vec<LineToken> = Vec::with_capacity(raw.len() / 5);
@@ -555,7 +556,13 @@ fn decode(
         let Some(mut kind) = kinds.get(*kind as usize).copied().flatten() else {
             continue;
         };
-        if bits & builtin != 0 || (bits & readonly != 0 && kind == TokenKind::Variable) {
+        // 条件编译中未启用的代码按注释着色。标准库来源不改变函数、命名空间等类别。
+        if bits & inactive != 0 {
+            kind = TokenKind::Comment;
+        } else if bits & readonly != 0 && matches!(kind, TokenKind::Variable | TokenKind::Property)
+        {
+            kind = TokenKind::Constant;
+        } else if bits & builtin != 0 && matches!(kind, TokenKind::Type | TokenKind::Variable) {
             kind = TokenKind::Builtin;
         }
         let Some(start) = encoding.offset(
@@ -605,25 +612,31 @@ fn decode(
     })
 }
 
-/// 将服务器的标记类别映射到现有主题槽位，包括标准类别和常用扩展类别中含义明确的几种。
+/// 将服务器的标记类别映射到主题槽位，包括标准类别和常用扩展类别中含义明确的几种。
 ///
-/// 类型别名、联合、概念和内置类型按类型着色。`operator` 保留词法着色，与括号等标点一样按
-/// 正文颜色绘制。其余扩展类别没有对应的槽位，同样保留词法着色：`bracket` 与词法着色中的其他
-/// 括号一致，`label`、`unknown` 没有固定的含义。
+/// 类型别名、联合和概念按类型着色；内置类型归内建槽位；其余无固定含义的扩展类别保留词法着色。
 pub(in crate::app) fn token_kind(name: &str) -> Option<TokenKind> {
     use TokenKind as K;
     Some(match name {
-        "namespace" | "type" | "class" | "enum" | "interface" | "struct" | "typeParameter"
-        | "typeAlias" | "typedef" | "union" | "concept" | "builtinType" => K::Type,
-        "parameter" | "variable" => K::Variable,
-        "property" | "event" => K::Property,
-        "enumMember" => K::Builtin,
-        "function" | "method" | "macro" => K::Function,
-        "keyword" | "modifier" => K::Keyword,
+        "namespace" | "module" => K::Namespace,
+        "type" | "class" | "enum" | "interface" | "struct" | "typeParameter" | "typeAlias"
+        | "typedef" | "union" | "concept" => K::Type,
+        "builtinType" | "primitive" => K::Builtin,
+        "parameter" | "templateParameter" | "macroParameter" => K::Parameter,
+        "variable" => K::Variable,
+        "property" | "event" | "field" => K::Property,
+        "enumMember" => K::Constant,
+        "function" | "method" | "member" => K::Function,
+        "macro" => K::Macro,
+        "keyword" | "modifier" | "selfParameter" | "clsParameter" => K::Keyword,
         "comment" => K::Comment,
-        "string" | "regexp" => K::String,
+        "string" | "regexp" | "character" | "header" | "formatSpecifier" => K::String,
+        "escape" => K::Escape,
         "number" => K::Number,
-        "decorator" => K::Decorator,
+        "operator" => K::Operator,
+        "decorator" | "directive" => K::Decorator,
+        "attribute" => K::Attribute,
+        "label" => K::Tag,
         _ => return None,
     })
 }

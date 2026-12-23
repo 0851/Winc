@@ -12,6 +12,51 @@ mod staging;
 mod stash;
 mod sync;
 
+#[test]
+fn focus_changes_opens_the_list_and_keeps_preview_navigation_there() {
+    use winc_keymap::{Custom, KeyCode, Mods, Preset, Stroke, install};
+
+    let Some((mut app, root)) = git_app("git-focus-changes", false) else {
+        return;
+    };
+    assert!(app.run_action(Action::ShowCommit));
+    app.edit_field(|field| field.insert("Draft message"));
+
+    let [first, second] = app.commit_files().try_into().unwrap();
+    app.open_path(&first);
+    assert!(app.run_action(Action::GitShowChanges));
+    app.set_sidebar(false);
+    install(Preset::Idea, &Custom::default());
+    let key = Stroke {
+        key: KeyCode::Char('0'),
+        mods: if cfg!(target_os = "macos") {
+            Mods::META
+        } else {
+            Mods::ALT
+        },
+    };
+    assert!(app.on_shortcut(key));
+    assert!(app.commit_shown());
+    assert_eq!(app.focus, Focus::CommitList);
+    assert_eq!(app.git.commit.selected.as_ref(), Some(&first));
+
+    app.commit_list_key(&Key::Named(NamedKey::ArrowDown));
+    assert_eq!(app.focus, Focus::CommitList);
+    // 未跟踪的文件在预览标签中打开文件本身。
+    let doc = app.editor.active().unwrap();
+    assert!(doc.diff.is_none());
+    assert_eq!(doc.path.as_deref(), Some(second.as_path()));
+    assert_eq!(app.preview_index(), app.editor.active);
+
+    app.commit_list_key(&Key::Named(NamedKey::Tab));
+    assert_eq!(app.focus, Focus::CommitMessage);
+    assert_eq!(app.git.commit.message.text(), "Draft message");
+    assert!(app.commit_message_key(&Key::Named(NamedKey::Tab), false, false));
+    assert_eq!(app.focus, Focus::CommitList);
+    assert_eq!(app.git.commit.selected.as_ref(), Some(&second));
+    std::fs::remove_dir_all(root).unwrap();
+}
+
 /// 截图：提交视图，深浅两套配色。
 #[test]
 #[ignore]
@@ -49,7 +94,7 @@ fn shoot_commit_view() {
         app.on_mouse_move(log.x + 4.0, log.y + 4.0);
         app.overlays.tooltip.since = Some(
             std::time::Instant::now()
-                - crate::theme::TOOLTIP_DELAY
+                - winc_theme::TOOLTIP_DELAY
                 - crate::app::animation::TOOLTIP_FADE,
         );
         shoot(&mut app, if dark { "commit-dark" } else { "commit-light" });

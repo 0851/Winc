@@ -2,7 +2,7 @@
 //! 变化时发出 `winc/pageResized`。
 
 use super::*;
-use crate::layout::page_column;
+use crate::plugin_page::page_column;
 
 /// 尺寸持续变化时两次 `winc/pageResized` 之间的最短间隔（100 毫秒）。
 const RESIZE_GAP: Duration = Duration::from_millis(100);

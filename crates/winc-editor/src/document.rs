@@ -5,7 +5,7 @@
 //! 换行风格、BOM）和检查外部修改。
 
 use std::borrow::Cow;
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::io::{self, BufReader, Read, Write};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
@@ -16,7 +16,7 @@ use winc_backend::fs::Stamp;
 use ropey::Rope;
 use winc_core::edit::{EditKind, Transaction};
 use winc_core::selection::merge;
-use winc_core::text::{Aligned, CellLayout, CellRule, ColumnWidths, Columns};
+use winc_core::text::{Aligned, CellLayout, CellRule, ColumnWidths, Columns, Fields};
 use winc_core::transform::{JsonError, JsonLayout};
 use winc_core::{History, Indent, LineEnding, Lines, Selection, diff, indent, transform};
 use winc_i18n::t;
@@ -28,7 +28,7 @@ use crate::editing::cursors::others;
 use crate::editing::folding::{Folds, LineWindow, Tracked, WindowKey, WrapCancel, WrapKey};
 use crate::editing::long_lines::WholeLines;
 use crate::editing::modal::Marks;
-use crate::editing::scopes::{self, FoldRange, Scope, ScopeMemo};
+use crate::editing::scopes::{self, FoldRange, ImportRule, Scope, ScopeMemo};
 use crate::navigation::bookmarks::Bookmarks;
 use content::Content;
 use editorconfig::FileConfig;
@@ -68,6 +68,30 @@ mod tests;
 
 use disk::load;
 pub(crate) use winc_config::files::sync_dir;
+
+/// 保存和撤销写入时保留的文档格式。
+#[derive(Debug, Clone)]
+pub struct SaveFormat {
+    pub(crate) encoding: Encoding,
+    line_ending: LineEnding,
+    utf16_bom: bool,
+    chosen: Option<Encoding>,
+    escape_origin: Option<Arc<charset::EscapeOrigin>>,
+}
+
+impl SaveFormat {
+    /// 即使关闭文档，恢复基线也会继续持有转义原貌。
+    pub fn retained_bytes(&self) -> usize {
+        self.escape_origin
+            .as_ref()
+            .map_or(0, |origin| origin.retained_bytes())
+    }
+
+    /// 返回保存所用的编码。
+    pub fn encoding(&self) -> Encoding {
+        self.encoding
+    }
+}
 
 /// 文档的标识，在同一个 [`crate::Editor`] 内唯一。
 ///
@@ -406,8 +430,8 @@ pub enum DiskChange {
 /// 按（版本、Tab 宽度）缓存的列对齐结果；`None` 表示不对齐。
 type ColumnsCache = ((u64, usize), Option<Arc<Columns>>);
 
-/// 按（版本、Tab 宽度）缓存的整个文件可折叠的块，共享给每次折叠命令，不必复制。
-type FoldCache = ((u64, usize), Rc<[FoldRange]>);
+/// 按（版本、词法版本、Tab 宽度）缓存的整个文件可折叠的块，共享给每次折叠命令，不必复制。
+type FoldCache = ((u64, u64, usize), Rc<[FoldRange]>);
 
 /// 按列对齐 CSV、TSV 的文件大小上限（字节，2 MiB）。
 ///
@@ -491,6 +515,8 @@ pub struct Document {
     pub line_ending: LineEnding,
     /// 文件的编码；保存时按它写回。
     pub encoding: Encoding,
+    /// UTF-16 文件是否原本带有字节顺序标记。
+    pub(crate) utf16_bom: bool,
     /// 从文件内容检测出的缩进；无法检测（新文件、没有缩进）时为 `None`，此时使用语言的默认值。
     pub detected_indent: Option<Indent>,
     /// `.editorconfig` 对该文件的设置，优先于检测出的缩进。
@@ -596,16 +622,22 @@ pub struct Document {
     columns: Option<ColumnsCache>,
     /// 上一次测量列宽时的文字和各列宽度；文字变化时只重新测量改动的行。
     column_widths: Option<(ropey::Rope, ColumnWidths)>,
-    /// 整个文件可折叠的块，按（版本、Tab 宽度）缓存。
+    /// 表格中从引号内开始的各行，见 [`Document::open_field`]。
+    open_lines: RefCell<Option<columns::OpenLines>>,
+    /// 整个文件可折叠的块，按（版本、词法版本、Tab 宽度）缓存。
     pub(crate) fold_cache: Option<FoldCache>,
+    /// 当前语言的导入折叠规则和它按版本缓存的查询结果。
+    pub(crate) import_rule: Option<ImportRule>,
     /// 粘滞滚动上一次向上查找的结果，键为（版本、Tab 宽度）；键不变时下一次直接复用。
     sticky_memo: ScopeMemo,
-    /// 大文件需要的后台断行设置；`None` 表示当前的断行结果可用或不需要换行。
+    /// 后台断行需要的设置；`None` 表示当前的断行结果可用或不需要换行。
     pub(crate) wrap_wanted: Option<WrapKey>,
     /// 已交给后台、尚未收到结果的断行设置。
     pub(crate) wrap_pending: Option<WrapKey>,
     /// 当前后台断行任务的取消令牌，被替换或文档释放时自动取消任务。
     pub(crate) wrap_cancel: Option<WrapCancel>,
+    /// 影响断行结果但未递增 `revision` 的布局变化计数（如切换整行显示、后台断行期间内联提示变化）。
+    pub(crate) wrap_epoch: u64,
     /// 最近使用的长行行内窗口（见 [`Document::line_window`]），最近使用的排在最后。
     pub(crate) windows: Mutex<Vec<(WindowKey, Arc<LineWindow>)>>,
     /// 显示整行的行及其列索引，见 [`Document::shows_whole_line`]。
@@ -675,6 +707,7 @@ impl Document {
             brackets: None,
             line_ending: LineEnding::default(),
             encoding: Encoding::Utf8,
+            utf16_bom: false,
             detected_indent: None,
             editorconfig: FileConfig::default(),
             indent_override: None,
@@ -722,11 +755,14 @@ impl Document {
             delimiter_memo: Cell::new(None),
             columns: None,
             column_widths: None,
+            open_lines: RefCell::new(None),
             fold_cache: None,
+            import_rule: None,
             sticky_memo: ScopeMemo::default(),
             wrap_wanted: None,
             wrap_pending: None,
             wrap_cancel: None,
+            wrap_epoch: 0,
             windows: Mutex::new(Vec::new()),
             whole: WholeLines::default(),
             edits: EditLog::default(),
@@ -921,6 +957,11 @@ impl Document {
         &self.text
     }
 
+    /// 按 Unicode 转义显示时各行原来的写法，供后台任务按保存规则还原文件字节。
+    pub fn escape_origin(&self) -> Option<std::sync::Arc<charset::EscapeOrigin>> {
+        self.escape_origin.clone()
+    }
+
     /// 是否按大文件方式打开（原文留在磁盘上）。
     pub fn is_large(&self) -> bool {
         self.text.is_large()
@@ -1055,7 +1096,9 @@ impl Document {
         let whole_file = match command {
             Command::TrimTrailingWhitespace => true,
             &Command::UnescapeUnicode { whole } | &Command::EscapeUnicode { whole } => whole,
-            Command::SortLines { .. } => {
+            Command::SortLines { .. }
+            | Command::RemoveDuplicateLines
+            | Command::RemoveBlankLines => {
                 winc_core::transform::sorts_whole_file(&self.text, self.selection)
             }
             _ => false,
@@ -1335,17 +1378,9 @@ impl Document {
 }
 
 /// 行首是否处于跨行结构中。
-pub(crate) fn starts_quoted(highlighter: &mut Highlighter, text: &Content, line: usize) -> bool {
+pub(crate) fn starts_quoted(highlighter: &mut Highlighter, text: &impl Lines, line: usize) -> bool {
     if highlighter.known_quoted(line).is_none() {
         highlighter.prepare(text, line);
-    }
-    highlighter.known_quoted(line).unwrap_or(false)
-}
-
-/// 同 [`starts_quoted`]，文本为整体载入内存的 `rope`。
-pub(crate) fn rope_starts_quoted(highlighter: &mut Highlighter, rope: &Rope, line: usize) -> bool {
-    if highlighter.known_quoted(line).is_none() {
-        highlighter.prepare(rope, line);
     }
     highlighter.known_quoted(line).unwrap_or(false)
 }

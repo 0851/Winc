@@ -22,8 +22,11 @@ pub(super) fn params<const N: usize>(pairs: [(&str, &str); N]) -> Json {
 }
 
 mod broadcast;
+mod launch;
 pub(super) use broadcast::{Broadcast, Parked};
 use broadcast::{Operation, Work};
+use launch::Launching;
+pub(crate) use launch::{launching_plugins, wait_plugin_launches};
 
 #[cfg(test)]
 mod tests;
@@ -48,18 +51,27 @@ fn expand(word: &str, folder: &Path) -> String {
     word.replace("${plugin:dir}", &folder.to_string_lossy())
 }
 
-/// 返回程序 `program` 的路径：写成路径的原样使用，其余在用户 shell 的 `PATH` 中查找。
+/// 返回程序 `program` 的路径：相对路径按 `folder` 解析，其余在用户 shell 的 `PATH` 中查找。
 pub(super) fn program_path(
     shell: &winc_editor::shell::Shell,
+    folder: Option<&Path>,
     program: &str,
 ) -> Result<PathBuf, String> {
     #[cfg(windows)]
     let name = winc_config::plugin::windows_program(program);
     #[cfg(windows)]
     let program = name.as_ref();
-    let names_path = program.contains('/') || (cfg!(windows) && program.contains(['\\', ':']));
-    if names_path {
-        return Ok(PathBuf::from(program));
+    if program.contains('/') || (cfg!(windows) && program.contains(['\\', ':'])) {
+        let path = PathBuf::from(program);
+        let rooted = path.is_absolute()
+            || matches!(
+                path.components().next(),
+                Some(std::path::Component::Prefix(_) | std::path::Component::RootDir)
+            );
+        if !rooted && let Some(base) = folder {
+            return Ok(base.join(path));
+        }
+        return Ok(path);
     }
     let found = if cfg!(windows) {
         shell.find_exact(program)
@@ -69,55 +81,16 @@ pub(super) fn program_path(
     found.ok_or_else(|| t!("settings-plugin-code-program-missing", program = program))
 }
 
-/// 仅登记已进入创建阶段且尚未移交或释放句柄的启动任务。
-struct Launching {
-    window: Option<crate::winc::WindowKey>,
-    plugin: String,
-    generation: u64,
-}
-
-static LAUNCHES: std::sync::Mutex<Vec<Launching>> = std::sync::Mutex::new(Vec::new());
-static RELEASED: std::sync::Condvar = std::sync::Condvar::new();
-
-impl Launching {
-    /// 仅后台线程等待同一窗口、同一插件的上一次启动结束。
-    fn enter(self) -> impl Drop {
-        use std::sync::PoisonError;
-
-        struct Guard(Option<crate::winc::WindowKey>, u64);
-        impl Drop for Guard {
-            fn drop(&mut self) {
-                let mut active = LAUNCHES.lock().unwrap_or_else(PoisonError::into_inner);
-                active.retain(|run| (run.window, run.generation) != (self.0, self.1));
-                RELEASED.notify_all();
-            }
-        }
-        let active = LAUNCHES.lock().unwrap_or_else(PoisonError::into_inner);
-        let mut active = RELEASED
-            .wait_while(active, |runs| {
-                runs.iter()
-                    .any(|run| run.window == self.window && run.plugin == self.plugin)
-            })
-            .unwrap_or_else(PoisonError::into_inner);
-        let guard = Guard(self.window, self.generation);
-        active.push(self);
-        guard
-    }
-}
-
-/// 所有窗口撤销启动请求后，检查已通过取消检查的启动任务是否已释放句柄。
-pub(crate) fn launching_plugins() -> bool {
-    !LAUNCHES.try_lock().is_ok_and(|active| active.is_empty())
-}
-
 /// 在后台等待环境并展开程序和参数。
 fn launch_command(
     shell: &winc_editor::shell::Shell,
     launch: &CodeLaunch,
-) -> Result<std::process::Command, String> {
-    let (program, args) = (launch.words.split_first())
-        .ok_or_else(|| t!("settings-plugin-code-program-missing", program = ""))?;
-    let path = program_path(shell, &expand(program, &launch.folder))?;
+) -> Result<std::process::Command, LaunchFailure> {
+    let (program, args) = launch.words.split_first().ok_or_else(|| {
+        LaunchFailure::Missing(t!("settings-plugin-code-program-missing", program = ""))
+    })?;
+    let prog = expand(program, &launch.folder);
+    let path = program_path(shell, Some(&launch.folder), &prog).map_err(LaunchFailure::Missing)?;
     let mut command = shell.command(&path);
     command
         .args(args.iter().map(|arg| expand(arg, &launch.folder)))
@@ -141,6 +114,8 @@ impl Process {
     fn flush_startup(
         &mut self,
         pages: &super::super::pages::PluginPages,
+        grants: &[Permission],
+        roots: (Option<&Path>, Option<&Path>),
         now: Instant,
     ) -> Option<Instant> {
         for _ in 0..BATCH {
@@ -149,15 +124,18 @@ impl Process {
                     self.reopen.pop_front();
                     continue;
                 };
-                messages::notification("winc/pageOpened", targets::opened_params(page))
+                messages::notification(
+                    "winc/pageOpened",
+                    targets::opened_params_for(page, grants, roots),
+                )
             } else {
                 let bytes = self.queue.front()?.bytes;
-                if !self.ready(bytes) {
+                if !self.can_write(bytes) {
                     return Some(now + documents::RETRY);
                 }
                 let message = self.queue.pop_front()?;
                 self.queued_bytes -= bytes;
-                if !self.write(bytes, now, message.encode) {
+                if !self.write(bytes, message.encode) {
                     self.observe_exit();
                     if self.phase != Phase::Draining {
                         self.phase = Phase::Failed;
@@ -167,14 +145,22 @@ impl Process {
                 continue;
             };
             let bytes = body.len();
-            if !self.enqueue(bytes, now, move || body) {
+            if !self.can_write(bytes) {
                 return Some(now + documents::RETRY);
             }
+            if !self.write(bytes, move || body) {
+                self.observe_exit();
+                if self.phase != Phase::Draining {
+                    self.phase = Phase::Failed;
+                }
+                return None;
+            }
+            self.activity = now;
             if let Some(doc) = self.reopen.pop_front() {
                 self.opened.insert(doc);
             }
         }
-        Some(now)
+        (!self.reopen.is_empty() || !self.queue.is_empty()).then_some(now)
     }
 }
 
@@ -194,6 +180,9 @@ impl App {
     ) -> Result<bool, String> {
         let name = self.plugin_display_name(plugin);
         let unavailable = || t!("settings-plugin-code-unavailable", name = name.as_str());
+        if self.link.shared.is_plugin_fs_locked(plugin) {
+            return Err(unavailable());
+        }
         let launch = (self.contributions())
             .and_then(|all| all.code.get(plugin))
             .map(|code| code.launch.clone())
@@ -218,6 +207,7 @@ impl App {
         let crashes = &mut plugins.code.crashes;
         if force {
             crashes.retain(|(id, _)| id != plugin);
+            plugins.code.missing_programs.remove(plugin);
         } else if crashes
             .iter()
             .filter(|(id, at)| id == plugin && now.saturating_duration_since(*at) < EXIT_WINDOW)
@@ -226,7 +216,7 @@ impl App {
         {
             return Err(t!("settings-plugin-code-loop", name = name));
         }
-        let generation = self.plugin_command_runs.running.next_run();
+        let generation = self.plugin_runtime.command_runs.running.next_run();
         let command = launch.words.join(" ");
         let pending = Arc::new(std::sync::OnceLock::new());
         let weak = Arc::downgrade(&pending);
@@ -234,33 +224,47 @@ impl App {
         process.generation = generation;
         process.launch = Some(pending);
         process.command.clone_from(&command);
-        let mut old = Vec::new();
-        for page in plugins.pages.of_plugin_mut(plugin) {
-            self.preview.pages.forget(page.doc);
+        let mut reopen = Vec::new();
+        let mut titles = Vec::new();
+        let active = self.plugins.as_ref().map(|p| &p.active);
+        for page in self.plugins.as_ref().into_iter().flat_map(|p| {
+            p.pages
+                .iter()
+                .filter(|p| !p.detached() && p.plugin == plugin)
+        }) {
+            let title = page.file.as_deref().map_or_else(
+                || {
+                    let target = CodeTarget::Page {
+                        plugin: plugin.into(),
+                        page: page.page.clone(),
+                    };
+                    active
+                        .map(|a| a.code_title(&target))
+                        .unwrap_or("")
+                        .to_owned()
+                },
+                |file| winc_editor::display_name(file).into_owned(),
+            );
+            titles.push((page.doc, title));
+            reopen.push(page.doc);
+        }
+        self.reset_plugin_pages(plugin, |page| {
             page.view.near_end = None;
             page.view.reveal = None;
             page.size = SentSize::default();
-            old.push(std::mem::replace(&mut page.state, PageState::Starting));
-            if let Some(at) = self.editor.page_index(page.doc) {
-                let title = page.file.as_deref().map_or_else(
-                    || {
-                        plugins
-                            .active
-                            .code_title(&CodeTarget::Page {
-                                plugin: plugin.into(),
-                                page: page.page.clone(),
-                            })
-                            .to_owned()
-                    },
-                    |file| winc_editor::display_name(file).into_owned(),
-                );
+            PageState::Starting
+        });
+        for (doc, title) in titles {
+            if let Some(at) = self.editor.page_index(doc) {
                 self.editor.documents[at].title = Some(title);
             }
-            process.reopen.push_back(page.doc);
         }
-        plugins.pages.release_states(plugin, old);
+        process.reopen.extend(reopen);
         let folders = (self.editor.workspace.as_ref())
             .map_or_else(Vec::new, |ws| ws.extra_folders().to_vec());
+        let Some(plugins) = self.plugins.as_mut() else {
+            return Err(unavailable());
+        };
         plugins
             .code
             .begin((self.editor.root(), folders), plugin, process);
@@ -298,10 +302,17 @@ impl App {
                         move |body| messages::decode_with_icons(body, &source, &icons),
                         wake,
                     )
-                    .map_err(|error| error.to_string())
+                    .map_err(|error| match error.kind() {
+                        std::io::ErrorKind::NotFound => LaunchFailure::Missing(error.to_string()),
+                        _ => LaunchFailure::Other(error.to_string()),
+                    })
                 });
                 if let Some(slot) = weak.upgrade() {
                     let _ = slot.set(result);
+                } else if let Ok(peer) = result {
+                    let handle = peer.exit_handle();
+                    drop(peer);
+                    handle.wait(Duration::from_secs(2));
                 }
             }
             drop(guard);
@@ -329,29 +340,19 @@ impl App {
 
     /// 把插件 `plugin` 的全部页面显示为已停止，说明为 `message`。
     pub(in crate::app) fn code_fail_pages(&mut self, plugin: &str, message: &str) {
-        let Some(plugins) = self.plugins.as_mut() else {
-            return;
-        };
-        if plugins
-            .code
-            .running
-            .get(plugin)
+        if self
+            .plugins
+            .as_ref()
+            .and_then(|p| p.code.running.get(plugin))
             .is_some_and(|p| p.phase == Phase::Draining)
         {
             return;
         }
-        let mut old = Vec::new();
         let message = Arc::<str>::from(message);
-        for page in plugins.pages.of_plugin_mut(plugin) {
-            plugins.timers.take_players(page.doc);
-            self.preview.pages.forget(page.doc);
-            old.push(std::mem::replace(
-                &mut page.state,
-                PageState::Failed(message.clone()),
-            ));
-        }
-        if !old.is_empty() {
-            plugins.pages.release_states(plugin, old);
+        if !self
+            .reset_plugin_pages(plugin, |_| PageState::Failed(message.clone()))
+            .is_empty()
+        {
             self.request_redraw();
         }
     }
@@ -420,7 +421,10 @@ impl App {
         let Some(process) = plugins.code.running.get_mut(&plugin) else {
             return;
         };
-        let failed = result.is_err();
+        let failed = matches!(result, Err(LaunchFailure::Other(_)));
+        if matches!(result, Err(LaunchFailure::Missing(_))) {
+            plugins.code.missing_programs.insert(plugin.clone());
+        }
         let message = match (result, settings) {
             (Ok(peer), Some(settings)) => {
                 let hello = Json::object([
@@ -450,7 +454,15 @@ impl App {
                 process.phase = Phase::Running;
                 process.settings = settings;
                 process.activity = now;
-                process.flush_startup(&plugins.pages, now);
+                plugins.code.missing_programs.remove(&plugin);
+                let grants = plugins
+                    .active
+                    .code
+                    .get(&plugin)
+                    .map_or(&[][..], |c| &c.grants);
+                let roots = super::super::file_pages::editor_roots(&self.editor);
+                process.flush_startup(&plugins.pages, grants, roots, now);
+                process.flush_outgoing();
 
                 if self.plugins.as_ref().is_some_and(|p| {
                     p.active.code.get(&plugin).is_some_and(|c| {
@@ -468,7 +480,7 @@ impl App {
             (Ok(_), None) => {
                 t!("settings-plugin-code-unavailable", name = name)
             }
-            (Err(reason), _) => {
+            (Err(LaunchFailure::Missing(reason) | LaunchFailure::Other(reason)), _) => {
                 t!(
                     "settings-plugin-code-start-failed",
                     name = name,
@@ -485,6 +497,7 @@ impl App {
     /// [`BATCH`] 条，还有剩余时再唤醒一次。有消息在等待读取全文时不取新消息，等待结束后由
     /// [`App::code_tick`] 接着处理。
     pub(in crate::app) fn code_wake(&mut self, plugin: &str) {
+        self.take_page_files(plugin);
         self.drain_code(plugin, &mut Work::default());
     }
 
@@ -507,6 +520,7 @@ impl App {
             return;
         };
         process.observe_exit();
+        let generation = process.generation;
         if process.running() {
             self.publish_marks(plugin);
             self.code_take_replies(plugin);
@@ -514,18 +528,13 @@ impl App {
             self.code_take_openings(plugin);
             self.code_take_writes(plugin);
         }
-        let mut items = Vec::new();
-        let process = (self.plugins.as_ref()).and_then(|p| p.code.running.get(plugin));
-        let Some(process) = process
-            .filter(|p| p.building.is_none() && p.broadcast.is_none() && p.backlog.is_empty())
-        else {
-            return;
-        };
-        let generation = process.generation;
-        let mut more = false;
+        let mut more = true;
         // 连续的标准错误行合成一次写入记录。
         let mut stderr = String::new();
         for _ in 0..BATCH {
+            if !more {
+                break;
+            }
             let Some(process) = self
                 .plugins
                 .as_ref()
@@ -542,8 +551,9 @@ impl App {
                 break;
             }
             let Some(peer) = &process.peer else { break };
-            more = peer.drain(1, &mut items);
-            let Some(item) = items.pop() else { break };
+            let item;
+            (item, more) = peer.try_recv();
+            let Some(item) = item else { break };
             if !matches!(&item, Incoming::Message(parsed) if matches!(parsed.inbound, Inbound::Update { .. }))
             {
                 self.finish_updates(&mut work.changed);
@@ -680,8 +690,12 @@ impl App {
             {
                 return self.code_answer(plugin, id.clone(), method, Err(host::lost()));
             }
-            if let Request::GetEditor { text } = request
-                && !self.editor_ready(plugin, *text, id)
+            let waiting_outbox = match request {
+                Request::GetEditor { text } => !self.editor_ready(plugin, *text, id),
+                Request::Buffers(req) => !self.buffer_reply_ready(plugin, id, req),
+                _ => false,
+            };
+            if waiting_outbox
                 && let Some(process) = self
                     .plugins
                     .as_mut()
@@ -699,6 +713,14 @@ impl App {
                 _ => None,
             };
             if let Some(document) = target {
+                let user_read = matches!(
+                    request,
+                    Request::Buffers(buffers::BufferRequest::ReadUnsaved(_))
+                ) && self
+                    .editor
+                    .document(document)
+                    .and_then(|doc| doc.path.as_deref())
+                    .is_some_and(|path| self.code_user_file(plugin, path));
                 let Some(plugins) = self.plugins.as_mut() else {
                     return;
                 };
@@ -714,27 +736,27 @@ impl App {
                     let Ok(bound) = parsed.receipt.bind(doc.path.as_deref()) else {
                         return self.code_answer(plugin, id.clone(), method, Err(host::lost()));
                     };
-                    match scope::Check::permitted(
-                        &mut parsed.check,
-                        grants,
-                        self.editor.root(),
-                        doc,
-                        &bound,
-                    ) {
-                        None => {
-                            process.read_ready = process.read_ready.max(now + documents::RETRY);
-                            process.backlog.push_back(parsed);
-                            return;
+                    if user_read {
+                        parsed.receipt = bound;
+                    } else {
+                        let roots = super::super::file_pages::editor_roots(&self.editor);
+                        match scope::Check::permitted(&mut parsed.check, grants, roots, doc, &bound)
+                        {
+                            None => {
+                                process.read_ready = process.read_ready.max(now + documents::RETRY);
+                                process.backlog.push_back(parsed);
+                                return;
+                            }
+                            Some(false) => {
+                                return self.code_answer(
+                                    plugin,
+                                    id.clone(),
+                                    method,
+                                    Err(host::denied()),
+                                );
+                            }
+                            Some(true) => parsed.receipt = bound,
                         }
-                        Some(false) => {
-                            return self.code_answer(
-                                plugin,
-                                id.clone(),
-                                method,
-                                Err(host::denied()),
-                            );
-                        }
-                        Some(true) => parsed.receipt = bound,
                     }
                 }
             }
@@ -753,18 +775,11 @@ impl App {
                 | Inbound::SetInput { .. }
                 | Inbound::Dirty { .. }
         ) {
-            if let Inbound::Update {
-                page,
-                tab,
-                id,
-                node: None,
-                ..
-            } = &inbound
-                && let Some(plugins) = self.plugins.as_mut()
-            {
-                plugins.pages.remap_selection(plugin, page, *tab, id);
+            if matches!(inbound, Inbound::Update { node: None, .. }) {
+                self.flush_page_fields();
+            } else {
+                self.flush_page_inputs();
             }
-            self.flush_page_inputs();
             if self
                 .plugins
                 .as_ref()
@@ -814,6 +829,7 @@ impl App {
                 node,
                 wide,
             } => {
+                let removal = node.is_none();
                 self.broadcast(
                     plugin,
                     page,
@@ -822,6 +838,9 @@ impl App {
                     bytes,
                     work,
                 );
+                if removal {
+                    self.flush_page_inputs();
+                }
             }
             Inbound::PutImage { key, blob } => self.code_put_image(plugin, &key, blob),
             Inbound::Notify { message, error } => self.code_notify(plugin, &message, error),
@@ -981,6 +1000,7 @@ impl App {
                     .filter_map(|doc| files.contains(doc.path.as_deref()?).then_some(doc.id)),
             );
         }
+        process.activity = now;
         process.interaction = Some(now);
         process.edit_grant = Some((now, documents));
     }
@@ -1215,7 +1235,17 @@ impl App {
             .into_iter()
             .chain(self.code_language_tick(now))
             .min();
-        if self.plugins.is_none() || self.window.hidden {
+        if self.plugins.is_none() {
+            if !self.window.hidden && self.has_queued_page_closes() {
+                self.resume_page_close();
+                if self.has_queued_page_closes() {
+                    let retry = now + Duration::from_millis(50);
+                    return Some(cleanup.map_or(retry, |at| at.min(retry)));
+                }
+            }
+            return cleanup;
+        }
+        if self.window.hidden {
             return cleanup;
         }
         self.code_asks_tick();
@@ -1229,7 +1259,7 @@ impl App {
         self.code_watch_host();
         self.code_worktrees_tick(now);
         self.sections_tick();
-        self.code_active_tick(now);
+        self.code_active_tick();
         self.code_mode_tick(now);
         self.code_status_tick();
         let selected = self.code_selection_tick(now);
@@ -1266,16 +1296,22 @@ impl App {
                 }
                 continue;
             }
-            if !process.outgoing.is_empty() {
-                process.flush_outgoing(now);
-                if !process.outgoing.is_empty() {
-                    due(now + documents::RETRY);
+            if process.phase == Phase::Running {
+                let grants = plugins.active.code.get(id).map_or(&[][..], |c| &c.grants);
+                let roots = super::super::file_pages::editor_roots(&self.editor);
+                if let Some(at) = process.flush_startup(&plugins.pages, grants, roots, now) {
+                    due(at);
                 }
             }
             if process.phase == Phase::Running
-                && let Some(at) = process.flush_startup(&plugins.pages, now)
+                && process.reopen.is_empty()
+                && process.queue.is_empty()
+                && !process.outgoing.is_empty()
             {
-                due(at);
+                process.flush_outgoing();
+            }
+            if process.phase == Phase::Running && !process.outgoing.is_empty() {
+                due(now + documents::RETRY);
             }
             if process.phase == Phase::Failed {
                 failed.push(id.clone());
@@ -1400,6 +1436,8 @@ impl App {
             }
             self.publish_pages(plugin, *delivery, &mut work);
             self.finish_updates(&mut work.changed);
+            self.take_page_files(plugin);
+            self.flush_page_inputs();
             if !self.code_receiving(plugin, generation) {
                 return None;
             }

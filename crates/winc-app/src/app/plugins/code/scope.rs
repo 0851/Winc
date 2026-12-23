@@ -1,6 +1,6 @@
 //! 文件授权与已打开文档的异步范围核对。
 
-use std::path::{Component, Path};
+use std::path::Path;
 use std::sync::OnceLock;
 
 use winc_editor::Document;
@@ -26,9 +26,35 @@ pub(super) fn root<'a>(
     Err(host::denied())
 }
 
-/// 在解析前排除其他目录和上级路径。
+/// 在解析前排除其他目录和上级路径，兼容 Windows 盘符大小写与 verbatim 前缀。
 pub(super) fn inside(path: &Path, dir: &Path) -> bool {
-    path.starts_with(dir) && !path.components().any(|part| part == Component::ParentDir)
+    winc_backend::fs::path_inside(path, dir)
+}
+
+/// 路径是否位于工作区的逻辑根目录或其规范化真实根目录之内。
+pub(super) fn inside_roots(path: &Path, root: Option<&Path>, real_root: Option<&Path>) -> bool {
+    root.is_some_and(|dir| inside(path, dir)) || real_root.is_some_and(|dir| inside(path, dir))
+}
+
+/// 仅拥有文件访问权限的插件可以读取未命名缓冲区。
+pub(super) fn untitled_permitted(grants: &[Permission]) -> bool {
+    grants.contains(&Permission::AllFiles) || grants.contains(&Permission::WorkspaceFiles)
+}
+
+/// 按插件已批准的文件权限决定路径是否可见。
+pub(super) fn path_visible<'a>(
+    grants: &[Permission],
+    (root, real_root): (Option<&Path>, Option<&Path>),
+    path: Option<&'a Path>,
+) -> Option<&'a Path> {
+    let path = path?;
+    if grants.contains(&Permission::AllFiles)
+        || (grants.contains(&Permission::WorkspaceFiles) && inside_roots(path, root, real_root))
+    {
+        Some(path)
+    } else {
+        None
+    }
 }
 
 /// 仅复用与文档内容来源一致的核对结果。
@@ -36,6 +62,49 @@ pub(super) fn inside(path: &Path, dir: &Path) -> bool {
 pub(super) struct Identity {
     path: PathBuf,
     inode: Option<(u64, u64)>,
+}
+
+/// 将逻辑工作区根下的本机路径换算为真实根下的路径，以兼容符号链接工作区。
+fn canonical_under(
+    path: &Path,
+    (root, real_root): (Option<&Path>, Option<&Path>),
+) -> Option<PathBuf> {
+    let root = root?;
+    if winc_backend::is_remote(root) || winc_backend::is_remote(path) {
+        return None;
+    }
+    let rel = winc_backend::fs::strip_root_relative(path, root)?;
+    let real = real_root
+        .map(Path::to_path_buf)
+        .or_else(|| winc_config::files::canonicalize(root).ok())?;
+    Some(real.join(rel))
+}
+
+fn paths_match(a: &Path, b: &Path, roots: (Option<&Path>, Option<&Path>)) -> bool {
+    winc_backend::fs::same_path(a, b)
+        || canonical_under(a, roots).is_some_and(|ca| winc_backend::fs::same_path(&ca, b))
+        || canonical_under(b, roots).is_some_and(|cb| winc_backend::fs::same_path(&cb, a))
+}
+
+/// 若 `file` 位于工作区逻辑根或已缓存真实根内，返回命中的根目录（有缓存时不回退系统解析）。
+pub(in crate::app::plugins) fn match_workspace_root(
+    file: &Path,
+    (root, real): (Option<&Path>, Option<&Path>),
+) -> Option<PathBuf> {
+    let root = root?;
+    if inside(file, root) {
+        return Some(root.to_path_buf());
+    }
+    if let Some(real) = real {
+        return inside(file, real).then(|| real.to_path_buf());
+    }
+    if !winc_backend::is_remote(root)
+        && let Ok(cr) = winc_config::files::canonicalize(root)
+        && inside(file, &cr)
+    {
+        return Some(cr);
+    }
+    None
 }
 
 impl Identity {
@@ -60,8 +129,22 @@ impl Identity {
         }
     }
 
-    pub(super) fn matches(&self, doc: &Document) -> bool {
-        doc.file_source() == Some((&self.path, self.inode))
+    pub(super) fn matches(&self, doc: &Document, roots: (Option<&Path>, Option<&Path>)) -> bool {
+        doc.file_source().is_some_and(|(path, inode)| {
+            inode == self.inode && paths_match(path, &self.path, roots)
+        })
+    }
+
+    pub(super) fn same_path(&self, other: &Self, roots: (Option<&Path>, Option<&Path>)) -> bool {
+        paths_match(&self.path, &other.path, roots)
+    }
+
+    pub(super) fn matches_identity(
+        &self,
+        other: &Self,
+        roots: (Option<&Path>, Option<&Path>),
+    ) -> bool {
+        self.inode == other.inode && self.same_path(other, roots)
     }
 }
 
@@ -85,26 +168,28 @@ impl Check {
     pub(super) fn permitted(
         slot: &mut Option<Box<Self>>,
         grants: &[Permission],
-        folder: Option<&Path>,
+        roots: (Option<&Path>, Option<&Path>),
         doc: &Document,
         receipt: &Receipt,
     ) -> Option<bool> {
-        if slot
-            .as_ref()
-            .is_some_and(|check| check.document != doc.id || doc.path.is_none())
-        {
-            return Some(false);
-        }
         let Some(path) = doc.path.as_deref() else {
-            return Some(true);
+            *slot = None;
+            return Some(untitled_permitted(grants));
         };
+        let stamp = doc.disk_stamp();
+        if slot.as_ref().is_some_and(|check| {
+            check.receipt.valid()
+                && (check.document != doc.id || check.stamp != stamp || check.path != path)
+        }) {
+            *slot = None;
+        }
         Self::permitted_file(
             slot,
             grants,
-            folder,
-            (doc.id, path, doc.disk_stamp()),
+            roots,
+            (doc.id, path, stamp),
             receipt,
-            |file| file.matches(doc),
+            |file| file.matches(doc, roots),
         )
     }
 
@@ -112,14 +197,17 @@ impl Check {
     pub(super) fn permitted_file(
         slot: &mut Option<Box<Self>>,
         grants: &[Permission],
-        folder: Option<&Path>,
+        roots: (Option<&Path>, Option<&Path>),
         (document, path, stamp): (DocumentId, &Path, (Option<fs::Stamp>, u64)),
         receipt: &Receipt,
         matches: impl FnOnce(&Identity) -> bool,
     ) -> Option<bool> {
-        let dir = match root(grants, folder) {
+        let dir = match root(grants, roots.0) {
             Ok(None) => return Some(true),
-            Ok(Some(dir)) if inside(path, dir) => dir,
+            Ok(Some(_)) => match match_workspace_root(path, roots) {
+                Some(dir) => dir,
+                None => return Some(false),
+            },
             _ => return Some(false),
         };
         if let Some(check) = slot {
@@ -146,11 +234,11 @@ impl Check {
             document,
             stamp,
             path: path.to_owned(),
-            folder: dir.to_owned(),
+            folder: dir.clone(),
             receipt: receipt.clone(),
             result,
         }));
-        let (path, folder) = (path.to_owned(), dir.to_owned());
+        let (path, folder) = (path.to_owned(), dir);
         let deadline = Instant::now() + host::FILE_TIMEOUT;
         winc_editor::background::spawn_blocking(move || {
             let access = fs::FileAccess {
@@ -275,7 +363,14 @@ impl App {
                 continue;
             }
             let (path, opened) = match result {
-                Ok(pair) => pair,
+                Ok((path, opened)) => {
+                    let logical = self
+                        .editor
+                        .workspace
+                        .as_ref()
+                        .and_then(|ws| ws.links().logical(&path));
+                    (logical.unwrap_or(path), opened)
+                }
                 Err(error) => {
                     self.code_log(
                         plugin,
@@ -314,4 +409,49 @@ pub(super) struct Opening {
     position: (Option<usize>, Option<usize>),
     text: bool,
     result: std::sync::mpsc::Receiver<std::io::Result<(PathBuf, winc_editor::Opened)>>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cached_real_root_rejects_outside_path_without_canonicalizing() {
+        let missing = Path::new("/nonexistent-winc-root-for-scope-test");
+        let real = Path::new("/real-winc-root-for-scope-test");
+        let outside = Path::new("/outside/file.txt");
+        let ws = super::super::workspace::Workspace::default();
+        let receipt = ws.capture().bind(Some(outside)).unwrap();
+        let grants = [Permission::WorkspaceFiles];
+        let mut slot = None;
+        let allowed = Check::permitted_file(
+            &mut slot,
+            &grants,
+            (Some(missing), Some(real)),
+            (DocumentId(1), outside, (None, 0)),
+            &receipt,
+            |_| true,
+        );
+        assert_eq!(allowed, Some(false));
+        #[cfg(unix)]
+        {
+            let dir = tempfile::tempdir().unwrap();
+            let link = dir.path().join("link");
+            std::os::unix::fs::symlink(dir.path(), &link).unwrap();
+            let inside_file = dir.path().join("ok.txt");
+            std::fs::write(&inside_file, "ok").unwrap();
+            let ws2 = super::super::workspace::Workspace::default();
+            let r2 = ws2.capture().bind(Some(&inside_file)).unwrap();
+            let mut slot2 = None;
+            let allowed2 = Check::permitted_file(
+                &mut slot2,
+                &grants,
+                (Some(link.as_path()), Some(real)),
+                (DocumentId(2), &inside_file, (None, 0)),
+                &r2,
+                |_| true,
+            );
+            assert_eq!(allowed2, Some(false));
+        }
+    }
 }

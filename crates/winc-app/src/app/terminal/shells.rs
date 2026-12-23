@@ -125,11 +125,10 @@ pub(crate) const REMOTE_DETECT: &str = concat!(
 );
 
 /// 返回 [`REMOTE_DETECT`] 的参数：`/etc/shells` 之外各个目录中可能有的 shell。
-pub(crate) fn remote_candidates() -> Vec<String> {
-    let paths = UNIX_DIRS
+pub(crate) fn remote_candidates() -> impl Iterator<Item = String> {
+    UNIX_DIRS
         .iter()
-        .flat_map(|dir| UNIX_SHELLS.iter().map(move |name| format!("{dir}/{name}")));
-    paths.collect()
+        .flat_map(|dir| UNIX_SHELLS.iter().map(move |name| format!("{dir}/{name}")))
 }
 
 /// 把 [`REMOTE_DETECT`] 的输出整理成菜单里的 shell，规则与本机相同（[`unix_shells`]）。
@@ -313,7 +312,14 @@ fn detect() -> Vec<ShellChoice> {
 /// 检测本机的 shell。
 #[cfg(windows)]
 fn detect() -> Vec<ShellChoice> {
-    let path = std::env::var_os("PATH").unwrap_or_default();
+    let env = winc_backend::local::environment();
+    let var = |key: &str| {
+        let (_, value) = env
+            .iter()
+            .find(|(name, _)| name.eq_ignore_ascii_case(key))?;
+        Some(value.to_string_lossy().into_owned())
+    };
+    let path = var("PATH").unwrap_or_default();
     let dirs: Vec<_> = std::env::split_paths(&path).collect();
     let has = |name: &str| dirs.iter().any(|dir| dir.join(name).is_file());
     let dirs: Vec<String> = dirs
@@ -323,11 +329,11 @@ fn detect() -> Vec<ShellChoice> {
     let exists = |path: &str| std::path::Path::new(path).is_file();
     let git_bash = git_bash(
         &dirs,
-        |key| std::env::var(key).ok(),
+        var,
         crate::system::git_for_windows_installs(),
         exists,
     );
-    let msys2 = msys2_shells(|key| std::env::var(key).ok(), exists);
+    let msys2 = msys2_shells(var, exists);
     let distros = crate::system::read_wsl_distributions();
     windows_shells(has, git_bash.as_deref(), msys2, &distros)
 }
@@ -359,22 +365,31 @@ impl App {
         });
     }
 
+    /// 本机可选的 shell：检测到的在前，`terminal.shells` 中的在后。名称相同时用配置的。
+    pub(crate) fn local_shells(&self) -> Vec<ShellChoice> {
+        let custom = &self.config.terminal_shells;
+        let detected = (self.terminal.shells.iter())
+            .filter(|shell| !custom.contains_key(&shell.name))
+            .cloned();
+        let custom = custom.iter().map(|(name, command)| ShellChoice {
+            name: name.clone(),
+            command: command.clone(),
+        });
+        detected.chain(custom).collect()
+    }
+
     /// 返回配置的 `terminal.shell`，未设置时返回 `None`。
     ///
-    /// 命令与检测到的某个 shell 相同时沿用其名称（如「Git Bash」）。
+    /// 命令与本机可选的某个 shell 相同时沿用其名称（如「Git Bash」）。
     pub(crate) fn configured_shell(&self) -> Option<ShellChoice> {
         let command = self.config.terminal_shell.as_deref()?;
         let command = command.trim();
         if command.is_empty() {
             return None;
         }
-        let known = self
-            .terminal
-            .shells
-            .iter()
-            .find(|shell| shell.command == command);
+        let known = (self.local_shells().into_iter()).find(|shell| shell.command == command);
         Some(ShellChoice {
-            name: known.map_or_else(|| program_name(command), |shell| shell.name.clone()),
+            name: known.map_or_else(|| program_name(command), |shell| shell.name),
             command: command.to_owned(),
         })
     }
@@ -382,17 +397,46 @@ impl App {
     /// 菜单里的 shell：设置了 `terminal.shell` 时它是默认的，排在最前面。
     ///
     /// 打开的目录在远端主机上时列出那台主机的 shell，登录 shell 排在最前；`terminal.shell` 是
-    /// 本机的命令，对远端不适用。检测完成之前为空。
+    /// 本机的命令，对远端不适用。检测完成之前只有配置的。
     pub(crate) fn terminal_shell_list(&self) -> Vec<ShellChoice> {
         if let Some(at) = self.editor.root().and_then(winc_backend::locate) {
             return crate::app::remote::shells(&at.target);
         }
-        let first = self.configured_shell();
-        let name = first.as_ref().map(|shell| shell.name.clone());
-        let others = (self.terminal.shells.iter())
-            .filter(|shell| Some(&shell.name) != name.as_ref())
-            .cloned();
-        first.into_iter().chain(others).collect()
+        let mut shells = self.local_shells();
+        if let Some(first) = self.configured_shell() {
+            // 与默认 shell 同名而命令不同的，只略去检测到的，用户配置的仍然列出。
+            let custom = &self.config.terminal_shells;
+            shells.retain(|shell| {
+                shell.command != first.command
+                    && (shell.name != first.name || custom.contains_key(&shell.name))
+            });
+            shells.insert(0, first);
+        }
+        shells
+    }
+
+    /// 正在看的终端在远端主机上、而打开的目录不在那台主机时，返回这个终端的当前目录。
+    fn foreign_terminal_cwd(&self) -> Option<&[u8]> {
+        let cwd = &self.terminal.tab()?.cwd;
+        let at = winc_backend::locate(&super::helper::bytes_path(cwd))?;
+        let own = self.editor.root().and_then(winc_backend::locate);
+        (own.map(|own| own.target) != Some(at.target)).then_some(cwd.as_slice())
+    }
+
+    /// 终端面板「+」菜单列出的 shell：正在看的终端在别的主机上时是那台主机的 shell，其余同
+    /// [`App::terminal_shell_list`]。
+    pub(crate) fn terminal_menu_shells(&self) -> Vec<ShellChoice> {
+        let at = self.foreign_terminal_cwd();
+        match at.and_then(|cwd| winc_backend::locate(&super::helper::bytes_path(cwd))) {
+            Some(at) => crate::app::remote::shells(&at.target),
+            None => self.terminal_shell_list(),
+        }
+    }
+
+    /// 「+」右边的菜单是否显示：能选的 shell 不止一个，或远程模块开着（菜单里有「在 SSH 主机上
+    /// 新建终端」）。
+    pub(crate) fn terminal_menu_shown(&self) -> bool {
+        self.terminal_menu_shells().len() > 1 || self.remote_enabled()
     }
 
     /// 打开「+」右边的 shell 菜单。
@@ -405,10 +449,12 @@ impl App {
         self.open_button_menu(MenuButton::TerminalShells, MenuTarget::TerminalShells, at);
     }
 
-    /// 用菜单里第 `index` 个 shell 新建一个终端标签。
+    /// 用菜单里第 `index` 个 shell 新建一个终端标签。菜单列的是别的主机的 shell 时，新终端在
+    /// 那台主机上，从正在看的终端的当前目录启动。
     pub(in crate::app) fn new_terminal_with_shell(&mut self, index: usize) {
-        if let Some(shell) = self.terminal_shell_list().into_iter().nth(index) {
-            self.new_terminal_tab_with(Vec::new(), Some(shell.command));
+        if let Some(shell) = self.terminal_menu_shells().into_iter().nth(index) {
+            let cwd = self.foreign_terminal_cwd().map(<[u8]>::to_vec);
+            self.new_terminal_tab_with(cwd.unwrap_or_default(), Some(shell.command));
         }
     }
 }

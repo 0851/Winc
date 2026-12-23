@@ -92,6 +92,7 @@ impl Document {
             .as_deref()
             .and_then(crate::file_name)
             .map(std::borrow::Cow::into_owned)
+            .or_else(|| self.untitled_name.clone())
         else {
             return false;
         };
@@ -120,10 +121,9 @@ impl Document {
             .chars()
             .take(SHEBANG_CHARS)
             .collect();
-        let language = associations.map_or_else(
-            || winc_syntax::detect_with_first_line(name, &first),
-            |types| types.detect(name, &first),
-        );
+        let language = associations
+            .unwrap_or(FileAssociations::empty())
+            .detect(name, &first);
         let changed = !self.matches_language(language, associations);
         if changed || force {
             self.language_chosen = false;

@@ -651,12 +651,29 @@ unsafe fn localize_app_menu(app_menu: &AnyObject) {
     }
 }
 
+/// 按当前界面语言刷新应用菜单（「关于」「检查更新」「更新日志」「设置…」「服务」「隐藏」「退出」等）的标题。
+///
+/// 只能在主线程调用；找不到应用菜单时不做任何事。
+pub fn relocalize_app_menu() {
+    // SAFETY: 在主线程调用；`app_menu_and_delegate` 返回的菜单由 AppKit 持有，调用内有效，
+    // 满足 `localize_app_menu` 的要求。
+    unsafe {
+        if let Some((app_menu, _)) = app_menu_and_delegate() {
+            localize_app_menu(app_menu);
+        }
+    }
+}
+
 /// 返回应用菜单中动作为 `action`（如 `terminate:`）的项在界面语言中的标题，应用名为 `name`；
-/// 不是 `winit` 建的这几项时返回 `None`。
+/// 不是应用菜单中的可本地化项时返回 `None`。
 fn app_menu_title(action: &str, name: &str) -> Option<String> {
     use winc_i18n::t;
     Some(match action {
         "orderFrontStandardAboutPanel:" => t!("menu-about", name = name),
+        "wincCheck:" => t!("menu-check-updates").to_owned(),
+        "wincReleaseNotes:" => t!("menu-release-notes").to_owned(),
+        "wincOpenSettings:" => t!("menu-settings").to_owned(),
+        "wincInstallCommand:" => t!("menu-install-command").to_owned(),
         "hide:" => t!("menu-hide", name = name),
         "hideOtherApplications:" => t!("menu-hide-others").to_owned(),
         "unhideAllApplications:" => t!("menu-show-all").to_owned(),
@@ -752,15 +769,16 @@ unsafe fn clear_shortcuts(menu: &AnyObject, empty: &AnyObject, saved: &mut Short
 }
 
 thread_local! {
-    /// 组合键中即将按下的按键（`AppKit` 的键字符和修饰键位），以及因此去掉了快捷键的菜单项：
+    /// 由键位表处理的按键（`AppKit` 的键字符和修饰键位），以及因此去掉了快捷键的菜单项：
     /// 菜单项、原来的按键和修饰键。只在主线程上使用。
     static CHORD_KEYS: std::cell::RefCell<(Vec<(String, usize)>, Shortcuts)> =
         const { std::cell::RefCell::new((Vec::new(), Vec::new())) };
 }
 
-/// 使组合键的按键 `keys`（见 [`dialogs::key_equivalent`]）送到窗口，由键位表处理。
+/// 使组合键的按键和用户指定的单段按键 `keys`（见 [`dialogs::key_equivalent`]）送到窗口，由
+/// 键位表处理。
 ///
-/// 按键与 `keys` 之一相同的菜单项去掉快捷键，否则「退出」等系统动作会在组合键完成之前执行；
+/// 按键与 `keys` 之一相同的菜单项去掉快捷键，否则「退出」等系统动作会先于键位表中的命令执行。
 /// 不再属于 `keys` 的恢复原样。命令菜单的项已将按键交回窗口，保持不变。录制按键期间（见
 /// [`suspend_menu_shortcuts`]）只记录 `keys`，结束录制时处理。只能在主线程调用。
 pub fn release_chord_keys(keys: &[(String, usize)]) {
@@ -809,7 +827,8 @@ fn apply_chord_keys() {
 /// 去掉 `menu` 及其各级子菜单中按键属于 `keys` 的菜单项的快捷键（换成空字符串 `empty`），把
 /// 菜单项、原来的按键和修饰键记入 `saved`。命令菜单的项跳过。
 ///
-/// 菜单项的按键是大写字母时表示带 Shift，按小写字母加 Shift 比较，与 `keys` 的写法一致。
+/// 菜单项的按键是大写字母时表示带 Shift，按小写字母加 Shift 比较，与 `keys` 的写法一致。带 🌐
+/// 的菜单项（系统的窗口平铺项）与 `keys` 不同，保持不变。
 ///
 /// # Safety
 ///
@@ -820,8 +839,13 @@ unsafe fn release_keys(
     empty: &AnyObject,
     saved: &mut Shortcuts,
 ) {
-    const MODIFIERS: usize =
-        dialogs::MOD_SHIFT | dialogs::MOD_CONTROL | dialogs::MOD_OPTION | dialogs::MOD_COMMAND;
+    /// `NSEventModifierFlagFunction`：🌐 键。
+    const MOD_FUNCTION: usize = 1 << 23;
+    const MODIFIERS: usize = dialogs::MOD_SHIFT
+        | dialogs::MOD_CONTROL
+        | dialogs::MOD_OPTION
+        | dialogs::MOD_COMMAND
+        | MOD_FUNCTION;
     let command = Sel::register(command_menus::COMMAND_ACTION);
     // SAFETY: 由调用方保证 `menu` 有效、在主线程。用到的都是 `NSMenu`、`NSMenuItem` 的公开方法。
     // 取出的菜单项、子菜单和按键先判空再使用。保存的菜单项和按键由 `Retained` 各持有一个引用，

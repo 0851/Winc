@@ -3,7 +3,7 @@
 use super::super::pages::{NodeKind, PageAction, Reveal, controls::HIGH};
 use super::editor::Failure;
 use super::*;
-use crate::layout::PageBars;
+use crate::plugin_page::PageBars;
 
 impl App {
     /// 只记录实际输入，程序改变焦点和惯性滚动不更新操作目标。

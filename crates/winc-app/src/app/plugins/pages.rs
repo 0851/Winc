@@ -29,6 +29,7 @@ pub(crate) use tree::{
     NodeKind, Nodes, PageNode, PageTree, RichText, Span, SpanColor, SpanStyle, TextTarget, Tone,
     tabs_key,
 };
+pub(super) use typeset::record_controls;
 pub(crate) use typeset::{
     Cell, ImageRef, MAX_BLOCKS, MAX_CELL_TEXT, MAX_MARKDOWN, MAX_MATH, MAX_PAGE_CELLS,
     MAX_TABLE_CELLS, MAX_TABLE_COLUMNS, TableSpec, Typeset,
@@ -46,23 +47,6 @@ pub(crate) const MAX_HIGHLIGHT: usize = 50_000;
 pub(crate) const MAX_LINES: usize = 30;
 /// 可编辑代码框的字符数上限。
 pub(crate) const MAX_CODE_TEXT: usize = 100_000;
-
-/// 记录显示文字中被空格或换行替代的字符，复制时按字节位置还原。
-pub(super) fn record_controls(out: &mut Vec<(u32, char)>, base: usize, source: &str, piece: &str) {
-    if !source.starts_with(piece) {
-        let mut raw = source.chars().peekable();
-        for (at, shown) in piece.char_indices() {
-            let Some(c) = raw.next() else { break };
-            if c != shown {
-                let pos = (base + at) as u32;
-                out.push((pos, c));
-                if c == '\r' && raw.next_if_eq(&'\n').is_some() {
-                    out.push((pos, '\n'));
-                }
-            }
-        }
-    }
-}
 
 /// 返回可原样编辑的代码字符数，超长或含不支持的控制字符时拒绝整段文字。
 pub(super) fn code_length(text: &str) -> Option<usize> {
@@ -126,7 +110,8 @@ pub(super) enum Editing {
     #[default]
     Inactive,
     Active(Option<Arc<std::collections::HashSet<String>>>),
-    Detached,
+    /// 批注与插件报告的表单检查点各自有界，迟到的应答只更新批注部分。
+    Detached(Option<Arc<str>>),
 }
 
 impl Editing {
@@ -144,14 +129,71 @@ impl Editing {
     pub(super) fn persists(&self, id: &str, default: bool) -> bool {
         match self {
             Self::Active(ids) => ids.as_ref().map_or(default, |ids| ids.contains(id)),
-            Self::Detached => default,
+            Self::Detached(_) => default,
             Self::Inactive => false,
         }
     }
 }
 
 /// 文件页面在工作线程上读写的磁盘版本。
-pub(super) type DiskVersion = Arc<std::sync::Mutex<Option<winc_backend::fs::Metadata>>>;
+pub(super) type DiskVersion = Arc<std::sync::Mutex<FileBasis>>;
+
+/// 未读取与已明确删除都没有元数据，但只有前者允许后续读取建立版本。
+#[derive(Debug, Default)]
+pub(super) struct FileBasis {
+    metadata: Option<winc_backend::fs::Metadata>,
+    /// 被删条目与文件之间的层级数，移动上级目录时仍然有效。
+    removed: Option<usize>,
+}
+
+impl FileBasis {
+    pub(super) fn removed(depth: usize) -> Self {
+        Self {
+            removed: Some(depth),
+            ..Self::default()
+        }
+    }
+
+    pub(super) fn unread(&self) -> bool {
+        self.removed.is_none() && self.metadata.is_none()
+    }
+
+    pub(super) fn metadata(&self) -> Option<&winc_backend::fs::Metadata> {
+        self.metadata.as_ref()
+    }
+
+    pub(super) fn record_read(
+        &mut self,
+        seen: Option<winc_backend::fs::Metadata>,
+        replace: bool,
+    ) -> bool {
+        if (self.removed.is_some() && seen.is_some())
+            || (!replace && !self.unread() && self.metadata != seen)
+        {
+            return false;
+        }
+        self.metadata = seen;
+        true
+    }
+
+    pub(super) fn write<T>(
+        &mut self,
+        path: &Path,
+        access: &winc_backend::fs::FileAccess<'_>,
+        publish: impl FnOnce(&mut Option<winc_backend::fs::Metadata>) -> std::io::Result<T>,
+    ) -> std::io::Result<T> {
+        if let Some(depth) = self.removed {
+            let removed = path
+                .ancestors()
+                .nth(depth)
+                .ok_or(std::io::ErrorKind::InvalidInput)?;
+            access.recreate_removed_parent(path, removed)?;
+        }
+        let result = publish(&mut self.metadata)?;
+        self.removed = None;
+        Ok(result)
+    }
+}
 
 /// 文档节点协商后的显示参数。
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -248,6 +290,8 @@ pub(crate) struct PageField {
     pub kind: InputKind,
     /// 代码框的语言，普通输入框没有语言。
     pub language: Option<Arc<str>>,
+    /// 输入框创建时分配的稳定标识，文字编辑不会改变它（供 IME 核对同一字段）。
+    pub instance: u64,
     /// 输入框创建或文字改变时更新的版本号。
     pub revision: u64,
     /// 禁用时保留文字和撤销记录。
@@ -255,6 +299,14 @@ pub(crate) struct PageField {
 }
 
 impl PageField {
+    /// 只有编辑方式不变时，旧输入框的组字、按键和提交才仍适用于新节点。
+    pub(super) fn compatible(&self, tree: &PageTree) -> bool {
+        matches!(tree.find(&self.id).map(|n| &n.kind),
+            Some(NodeKind::Input { kind, multiline, language, .. })
+            if *kind == self.kind && *multiline == self.field.is_multiline()
+                && language.is_some() == self.language.is_some())
+    }
+
     /// 文字变化后使所有窗格的旧排版失效。
     pub(super) fn edited(&mut self) {
         self.revision = tree::next_revision();
@@ -271,16 +323,20 @@ impl PageField {
         language: Option<&Arc<str>>,
     ) -> Self {
         let field = if language.is_some() {
-            TextField::multiline().keeping_tabs().shared(value.clone())
+            TextField::multiline()
+                .keeping_tabs()
+                .shared(value.clone(), MAX_CODE_TEXT)
         } else {
             new_field(value.clone(), multiline, kind)
         };
+        let instance = tree::next_revision();
         Self {
             id: id.to_owned(),
             chars,
             field,
             language: language.cloned(),
-            revision: tree::next_revision(),
+            instance,
+            revision: instance,
             kind,
             disabled,
             changed: false,
@@ -298,9 +354,19 @@ fn new_field(text: Arc<String>, multiline: bool, kind: InputKind) -> TextField {
         InputKind::Int => TextField::with_filter(|c| c.is_ascii_digit() || matches!(c, '-' | '+')),
         InputKind::Float => TextField::with_filter(|c| c.is_ascii_digit() || "-+.eE".contains(c)),
     }
-    .shared(text);
+    .shared(text, MAX_FIELD_TEXT);
     field.set_caret(field.text().len(), false);
     field
+}
+
+/// 只有成功发布删除时才按剩余子项换算，普通事件和等待附件的事件使用同一规则。
+pub(super) fn remap_selection(
+    value: &mut Json,
+    (_, at, count, accordion): &(String, usize, usize, bool),
+) {
+    let selected = value.as_number().map(|n| n as u16);
+    *value = after_removal(selected, *at, *count, *accordion)
+        .map_or(Json::Null, |i| Json::Number(f64::from(i)));
 }
 
 impl PluginPage {
@@ -350,31 +416,19 @@ impl PluginPage {
         let Some(id) = self.focus.as_deref() else {
             return false;
         };
-        let Some(NodeKind::Input {
-            caption,
-            kind,
-            multiline,
-            language,
-            ..
-        }) = tree
-            .visible(id, shifted.as_ref().unwrap_or(&self.view))
-            .map(|node| &node.kind)
-        else {
-            return false;
-        };
-        !caption.disabled
-            && self.inputs.iter().any(|field| {
-                field.id == id
-                    && field.kind == *kind
-                    && field.field.is_multiline() == *multiline
-                    && field.language.is_some() == language.is_some()
-            })
+        matches!(tree.visible(id, shifted.as_ref().unwrap_or(&self.view)).map(|node| &node.kind),
+            Some(NodeKind::Input { caption, .. }) if !caption.disabled)
+            && self
+                .inputs
+                .iter()
+                .find(|field| field.id == id)
+                .is_some_and(|field| field.compatible(tree))
     }
 
     /// 事件是否修改持久内容。
     pub(super) fn edits(&self, event: &PageEvent) -> bool {
         match event {
-            PageEvent::Input { id, .. } => self.editing.persists(id, true),
+            PageEvent::Input { id, value } => value.applies() && self.editing.persists(id, true),
             PageEvent::Activate(id)
             | PageEvent::ViewClick(id, _)
             | PageEvent::Click(id)
@@ -384,21 +438,24 @@ impl PluginPage {
         }
     }
 
-    /// 删除子节点时换算尚未发出的选择。
-    pub(super) fn remap(&self, id: &str, group: &str, value: &mut Json) {
-        if let PageState::Ready(tree) = &self.state
-            && let Some((parent, at, count, accordion)) = tree.tab_removal(id)
-            && parent == group
-        {
-            let selected = value.as_number().map(|n| n as u16);
-            *value = after_removal(selected, at, count, accordion)
-                .map_or(Json::Null, |i| Json::Number(f64::from(i)));
-        }
-    }
-
     /// 页面内容是否只由本窗口保留。
     pub(super) fn detached(&self) -> bool {
-        matches!(self.editing, Editing::Detached)
+        matches!(self.editing, Editing::Detached(_))
+    }
+
+    pub(super) fn recoverable(&self) -> bool {
+        matches!(&self.editing, Editing::Detached(ink) if ink.is_some() || self.checkpoint.is_some())
+    }
+
+    /// 只在用户打开恢复内容时合并两份快照。
+    pub(in crate::app) fn recovery_text(&self) -> Option<String> {
+        let Editing::Detached(ink) = &self.editing else {
+            return None;
+        };
+        match (self.checkpoint.as_deref(), ink.as_deref()) {
+            (Some(fields), Some(ink)) => Some(format!("{fields}\n{ink}")),
+            (fields, ink) => fields.or(ink).map(str::to_owned),
+        }
     }
 
     fn live_chars(&self) -> usize {
@@ -496,15 +553,20 @@ impl PluginPage {
         )
     }
 
-    /// 键盘焦点所在的输入框是否接收粘贴的图片。
-    pub(crate) fn accepts_images(&self) -> bool {
-        let (PageState::Ready(tree), Some(focus)) = (&self.state, self.focus.as_deref()) else {
+    /// 只向仍然显示且允许接收本次操作的节点投递。
+    pub(super) fn accepts_files(&self, id: &str, paste: bool) -> bool {
+        let PageState::Ready(tree) = &self.state else {
             return false;
         };
-        matches!(
-            tree.find(focus).map(|node| &node.kind),
-            Some(NodeKind::Input { images: true, .. })
-        )
+        match tree.visible(id, &self.view).map(|node| &node.kind) {
+            Some(NodeKind::Input {
+                images: true,
+                caption,
+                ..
+            }) => !caption.disabled,
+            Some(NodeKind::Box { drop: true, .. }) => !paste,
+            _ => false,
+        }
     }
 
     /// 键盘焦点所在的输入框是否声明了按键 `name`，由插件自行处理。
@@ -582,7 +644,7 @@ pub(crate) enum PageEvent {
         /// 输入框标识。
         id: String,
         /// 输入框的文字。
-        value: Arc<String>,
+        value: crate::field::FieldValue,
     },
     /// 用户把文件 `paths` 放到了输入框或容器 `id` 上。
     Drop {
@@ -612,7 +674,7 @@ pub(crate) enum PageEvent {
         /// 输入框标识。
         id: String,
         /// 输入框的文字。
-        value: Arc<String>,
+        value: crate::field::FieldValue,
     },
     /// 页面标签已关闭。
     Closed,
@@ -637,6 +699,17 @@ impl Directory {
             self.bytes += assets.bytes();
         }
         *count += 1;
+    }
+    fn release_assets(&mut self, assets: &code::assets::Assets) -> usize {
+        if let Some(count) = self.frozen.get_mut(&assets.revision()) {
+            *count -= 1;
+            if *count == 0 {
+                self.frozen.remove(&assets.revision());
+                self.bytes -= assets.bytes();
+                return assets.bytes();
+            }
+        }
+        0
     }
 
     fn attach(&mut self, state: &PageState, active: bool) {
@@ -702,7 +775,7 @@ pub(crate) struct PluginPages {
     /// 最近告知进程的控件焦点。
     pub(super) reported: Option<(DocumentId, Arc<str>)>,
     /// 按声明顺序排列的侧栏视图和各视图的页面。
-    pub(super) sidebar_views: Vec<crate::layout::SidebarView>,
+    pub(super) sidebar_views: Vec<winc_layout::SidebarView>,
     /// 编辑区右边的面板。
     pub(super) panel: super::panel::PanelState,
     /// 按视图序号查找插件标识和页面声明。
@@ -816,7 +889,7 @@ impl PluginPages {
                 if std::mem::take(&mut input.changed) {
                     events.push(PageEvent::Input {
                         id: input.id.clone(),
-                        value: input.field.snapshot(),
+                        value: input.field.field_value(),
                     });
                 }
             }
@@ -826,7 +899,7 @@ impl PluginPages {
     }
 
     /// 只取出即将关闭的页面上的事件，其他页面继续合并。
-    fn closing_events(&mut self, doc: DocumentId) -> Vec<PageEvent> {
+    pub(super) fn closing_events(&mut self, doc: DocumentId) -> Vec<PageEvent> {
         let mut events = self.field_events(doc);
         if self.changes.is_empty() {
             return events;
@@ -854,6 +927,7 @@ impl PluginPages {
 
     /// 取出尚未发出的控件改动，标签已关闭的改动被丢弃。
     pub(crate) fn take_value_changes(&mut self) -> Vec<PendingChange> {
+        self.pending = !self.edited.is_empty();
         self.queued.clear();
         let changes = std::mem::take(&mut self.changes);
         (changes.into_iter())
@@ -872,8 +946,8 @@ impl PluginPages {
     /// 取出各页面输入框尚未发出的改动：（标签，插件，页面，输入框标识，文字）。
     pub(crate) fn take_changes(
         &mut self,
-    ) -> Vec<(DocumentId, String, String, String, Arc<String>)> {
-        self.pending = false;
+    ) -> Vec<(DocumentId, String, String, String, crate::field::FieldValue)> {
+        self.pending = !self.changes.is_empty();
         let mut changes = Vec::new();
         for doc in self.edited.drain() {
             let Some(page) = self
@@ -890,7 +964,7 @@ impl PluginPages {
                 .filter(|input| input.changed)
             {
                 input.changed = false;
-                let text = input.field.snapshot();
+                let text = input.field.field_value();
                 changes.push((
                     page.doc,
                     page.plugin.clone(),
@@ -903,20 +977,10 @@ impl PluginPages {
         changes
     }
 
-    /// 删除标签组的子节点前，将待发送的选择换算为删除后的序号。
-    pub(super) fn remap_selection(&mut self, plugin: &str, page: &str, tab: Option<u64>, id: &str) {
-        if self.queued.is_empty() {
-            return;
-        }
-        for (doc, group, property, value) in &mut self.changes {
-            if *property != "selected" || tab.is_some_and(|id| id != doc.0) {
-                continue;
-            }
-            let Some(open) = self.positions.get(doc).and_then(|&i| self.pages.get(i)) else {
-                continue;
-            };
-            if open.plugin == plugin && open.page == page && !open.detached() {
-                open.remap(id, group, value);
+    pub(super) fn removed(&mut self, doc: DocumentId, removal: &(String, usize, usize, bool)) {
+        for (target, group, property, value) in &mut self.changes {
+            if *target == doc && *property == "selected" && **group == removal.0 {
+                remap_selection(value, removal);
             }
         }
     }
@@ -1028,13 +1092,15 @@ impl PluginPages {
         let Some(at) = self.index(doc) else { return };
         let page = &mut self.pages[at];
         let dir = self.directory.entry(page.plugin.clone()).or_default();
+        if let Some(old) = page.frozen.take() {
+            self.storage.bytes -= dir.release_assets(&old);
+        }
         if !dir.frozen.contains_key(&assets.revision()) {
             self.storage.bytes += assets.bytes();
         }
         dir.retain_assets(&assets);
         page.frozen = Some(assets);
     }
-
     /// 同一进程的全部活动页面停止时归还内嵌图片的字节。
     pub(super) fn release_states(&mut self, plugin: &str, states: Vec<PageState>) {
         if states.is_empty() {
@@ -1214,15 +1280,8 @@ impl PluginPages {
         self.edited.remove(&doc);
         if let Some(dir) = self.directory.get_mut(&removed.plugin) {
             dir.detach(&removed.state, !removed.detached());
-            if let Some(assets) = &removed.frozen
-                && let Some(count) = dir.frozen.get_mut(&assets.revision())
-            {
-                *count -= 1;
-                if *count == 0 {
-                    dir.frozen.remove(&assets.revision());
-                    dir.bytes -= assets.bytes();
-                    self.storage.bytes -= assets.bytes();
-                }
+            if let Some(assets) = &removed.frozen {
+                self.storage.bytes -= dir.release_assets(assets);
             }
             if let Some(ids) = dir.tabs.get_mut(&removed.page) {
                 ids.remove(&doc.0);
@@ -1366,10 +1425,12 @@ impl App {
                     );
                     return None;
                 }
+                self.auto_save_active();
                 let index = self.editor.open_page(title);
                 let doc = self.editor.documents[index].id;
                 let plugins = self.plugins.as_mut()?;
                 plugins.pages.register_tab(doc, plugin, page, file);
+                self.make_room_for_editor();
                 (doc, true)
             }
         };
@@ -1392,12 +1453,15 @@ impl App {
         };
         let (plugin, name) = (page.plugin.clone(), page.page.clone());
         self.clear_page_target(doc);
-        let Some(plugins) = self.plugins.as_mut() else {
-            return;
-        };
-        let events = plugins.pages.closing_events(doc);
-        if plugins.pages.typing == Some(doc) {
-            plugins.pages.typing = None;
+        let events = self.closing_page_events(&plugin, doc);
+        if self
+            .plugins
+            .as_ref()
+            .is_some_and(|p| p.pages.typing == Some(doc))
+        {
+            if let Some(plugins) = self.plugins.as_mut() {
+                plugins.pages.typing = None;
+            }
             self.leave_page_field(doc);
         }
         for event in events {

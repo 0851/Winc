@@ -94,6 +94,23 @@ fn unit(text: &str, at: usize, count: u8) -> Range<usize> {
 }
 
 impl App {
+    fn hit_page_text(
+        &mut self,
+        doc: DocumentId,
+        mouse: (f32, f32),
+        route: Option<&mut Vec<usize>>,
+        strict: bool,
+    ) -> Option<crate::plugin_page::PagePoint> {
+        let area = self.page_area(doc);
+        let (revision, view, ..) = self.page_hit_stamp(doc);
+        let (pane, background) = self.page_layout_target(doc);
+        let page = self.plugins.as_ref()?.pages.get(doc)?;
+        self.preview
+            .pages
+            .text_layout(doc, pane, background, revision, view)?
+            .text_at(page, &self.frame.fonts, area, mouse, route, strict)
+    }
+
     /// 悬停沿用已绘制窗格的排版和各层滚动偏移。
     pub(in crate::app) fn page_text_hovered(&mut self) -> bool {
         if let Some(link) = self.document_hover() {
@@ -103,18 +120,7 @@ impl App {
         let Some(doc) = self.page_at(x, y).or_else(|| self.docked_page_at(x, y)) else {
             return false;
         };
-        let area = self.page_area(doc);
-        let (revision, view, ..) = self.page_hit_stamp(doc);
-        let background = self
-            .showing_background_pane()
-            .then_some(self.editor.panes.focused);
-        let Some(page) = self.plugins.as_ref().and_then(|p| p.pages.get(doc)) else {
-            return false;
-        };
-        self.preview
-            .pages
-            .text_layout(doc, background, revision, view)
-            .and_then(|layout| layout.text_at(page, &self.frame.fonts, area, (x, y), None, true))
+        self.hit_page_text(doc, (x, y), None, true)
             .is_some_and(|hit| hit.text.is_some())
     }
 
@@ -124,24 +130,10 @@ impl App {
             return true;
         }
         let mouse = self.pointer.mouse;
-        let area = self.page_area(doc);
-        let (revision, view, ..) = self.page_hit_stamp(doc);
         let mut route = Vec::new();
-        let hit = self.plugins.as_ref().and_then(|plugins| {
-            let page = plugins.pages.get(doc)?;
-            self.preview
-                .pages
-                .text_layout(doc, None, revision, view)?
-                .text_at(
-                    page,
-                    &self.frame.fonts,
-                    area,
-                    mouse,
-                    Some(&mut route),
-                    self.focus == Focus::PageField,
-                )
-        });
-        let Some(hit) = hit else {
+        let Some(hit) =
+            self.hit_page_text(doc, mouse, Some(&mut route), self.focus == Focus::PageField)
+        else {
             return false;
         };
         let shift = self.pointer.modifiers.shift_key();
@@ -234,8 +226,6 @@ impl App {
         }
         let last = self.pointer.drag_scrolled_at.take();
         let (x, y) = self.pointer.mouse;
-        let area = self.page_area(doc);
-        let (revision, view, ..) = self.page_hit_stamp(doc);
         let (bounds, clip) = if let Some(rev) = code {
             let Some(page) = self.plugin_page(doc) else {
                 return;
@@ -273,23 +263,16 @@ impl App {
             field.set_caret(snap(field.text(), pos, pos > field.caret()), true);
             (content, clip)
         } else {
-            let Some(page) = self.plugins.as_mut().and_then(|p| p.pages.get_mut(doc)) else {
+            let Some(mut selection) = self
+                .plugin_page_mut(doc)
+                .and_then(|page| page.view.selection.take())
+            else {
                 return;
             };
-            let Some(layout) = self.preview.pages.text_layout(doc, None, revision, view) else {
+            let hit = self.hit_page_text(doc, (x, y), Some(&mut selection.route), false);
+            let Some(page) = self.plugin_page_mut(doc) else {
                 return;
             };
-            let Some(mut selection) = page.view.selection.take() else {
-                return;
-            };
-            let hit = layout.text_at(
-                page,
-                &self.frame.fonts,
-                area,
-                (x, y),
-                Some(&mut selection.route),
-                false,
-            );
             page.view.selection = Some(selection);
             let Some((target, at, bounds, clip)) = hit.and_then(|hit| hit.text) else {
                 return;
@@ -335,12 +318,17 @@ impl App {
     pub(in crate::app) fn page_copy_target(&self, doc: DocumentId) -> Option<MenuTarget> {
         let page = self.plugin_page(doc)?;
         if self.focus == Focus::PageField && self.keyboard_page() == Some(doc) {
+            if self.ink_typing(doc) {
+                let input = self.ink_input_ref(doc)?;
+                return (!input.field.is_masked() && !input.field.selected_text().is_empty())
+                    .then_some(MenuTarget::PageCopy(doc, Some(input.instance)));
+            }
             let input = page
                 .inputs
                 .iter()
                 .find(|i| page.focus.as_ref() == Some(&i.id))?;
             return (!input.field.is_masked() && !input.field.selected_text().is_empty())
-                .then_some(MenuTarget::PageCopy(doc, Some(input.revision)));
+                .then_some(MenuTarget::PageCopy(doc, Some(input.instance)));
         }
         if self.document_selection(doc).is_some() {
             return Some(MenuTarget::PageCopy(doc, None));
@@ -377,5 +365,65 @@ impl App {
         } else if let Some(text) = s.copy(node) {
             self.set_clipboard(text, false);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::plugins::code::messages;
+    use crate::app::plugins::pages::{Cell, RichText, Span, SpanStyle, TableSpec, Typeset};
+
+    #[test]
+    fn stripped_bidi_controls_do_not_corrupt_copy_or_leak_from_tables() {
+        for (raw, multiline, shown_expected, copied_expected) in [
+            ("\u{202E}hello", false, "hello", "hello"),
+            ("\u{200E}中文\t测试", false, "中文 测试", "中文\t测试"),
+            ("a\r\u{200E}\nb\t", true, "a\n\nb ", "a\r\nb\t"),
+            ("a\r\nb\t", false, "a  b ", "a\r\nb\t"),
+        ] {
+            let shown = messages::plain(raw, 64, multiline);
+            assert_eq!(shown, shown_expected);
+            let mut controls = Vec::new();
+            super::super::pages::record_controls(&mut controls, 0, raw, &shown);
+            let node = PageNode::new(
+                None,
+                NodeKind::Rich(RichText {
+                    text: shown.clone(),
+                    controls,
+                    spans: vec![Span {
+                        end: shown.len(),
+                        style: SpanStyle::default(),
+                    }],
+                    mono: false,
+                    muted: false,
+                    tone: None,
+                }),
+            );
+            let sel = PageSelection {
+                target: TextTarget::new(&node, &[0]).unwrap(),
+                anchor: 0,
+                head: shown.len(),
+                route: Vec::new(),
+            };
+            assert_eq!(sel.copy(&node).as_deref(), Some(copied_expected));
+        }
+
+        let spec = TableSpec {
+            caption: "\u{202E}Title".into(),
+            head: vec![],
+            body: vec![vec![Cell {
+                text: "\u{200E}中文\u{2067}!".into(),
+                colspan: 1,
+                rowspan: 1,
+                align: winc_preview::markdown::Align::None,
+                header: false,
+            }]],
+        };
+        let table = Typeset::table(&spec, true, messages::plain).unwrap();
+        let source = table.source.as_deref().unwrap();
+        assert!(!source.contains('\u{202E}'));
+        assert!(!source.contains('\u{200E}'));
+        assert!(!source.contains('\u{2067}'));
     }
 }

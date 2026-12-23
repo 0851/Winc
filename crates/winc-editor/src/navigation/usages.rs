@@ -248,10 +248,10 @@ impl Filter {
 
     fn detect(&self, path: &Path, first: &str) -> &'static Language {
         let name = path.file_name().unwrap_or_default().to_string_lossy();
-        match &self.types {
-            Some(types) => types.detect(&name, first),
-            None => winc_syntax::detect_with_first_line(&name, first),
-        }
+        self.types
+            .as_ref()
+            .unwrap_or(FileAssociations::empty())
+            .detect(&name, first)
     }
 }
 

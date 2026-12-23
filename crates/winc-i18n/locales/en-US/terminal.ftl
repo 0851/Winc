@@ -7,6 +7,7 @@ terminal-restore-panel = Restore panel
 terminal-move-to-editor = Move terminal to editor area
 terminal-move-to-panel = Move terminal to panel
 terminal-tab-default-name = Terminal
+terminal-tab-remote = { $name } ({ $host })
 terminal-new = New Terminal
 terminal-module-disabled = The terminal module isn’t enabled
 
@@ -130,7 +131,6 @@ terminal-python-none = No matching interpreters
 terminal-python-auto = Automatic
 terminal-python-auto-detail = The project’s virtual environment, uv or Poetry; otherwise the system interpreter
 terminal-python-chosen = Python interpreter: { $name }
-terminal-python-remote = Selecting a Python interpreter isn’t supported for remote folders
 terminal-run-plugin-dropped = “{ $name }” didn’t start because its plugin changed.
 terminal-run-create-failed = Couldn’t create run configurations: { $error }
 terminal-run-add = Add Run Configuration

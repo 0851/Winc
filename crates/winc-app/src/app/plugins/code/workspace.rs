@@ -152,6 +152,21 @@ pub(super) fn folder_list(folders: &[PathBuf]) -> Json {
 }
 
 impl CodeProcesses {
+    /// 变更基线只属于当前工作区。即使进程已经退出，切换目录时也要释放。
+    fn set_workspace(&mut self, root: Option<&Path>) {
+        let changed = self.workspace.as_deref() != root;
+        if changed {
+            self.workspace = root.map(Path::to_path_buf);
+            if !self.changes.is_empty() {
+                let changes = std::mem::take(&mut self.changes);
+                winc_editor::background::spawn(move || drop(changes));
+            }
+        }
+        if changed || self.source.0.is_none() {
+            self.source.change(root);
+        }
+    }
+
     /// 首次启动时由初始化消息传递当前工作区。
     pub(super) fn begin(
         &mut self,
@@ -159,10 +174,13 @@ impl CodeProcesses {
         plugin: &str,
         process: Process,
     ) {
-        if self.running.is_empty() {
+        if !self
+            .running
+            .values()
+            .any(|p| matches!(p.phase, Phase::Starting | Phase::Running))
+        {
             self.folders = folders;
-            self.workspace = root.map(Path::to_path_buf);
-            self.source.change(root);
+            self.set_workspace(root);
             self.connection_epoch = remote::connection_epoch();
             self.connection = root.and_then(winc_backend::locate).map(|at| {
                 let link = Link::of(&at.target);
@@ -178,42 +196,36 @@ impl App {
     /// 进程。
     ///
     /// 换到的主机连接正常时只发 `winc/workspaceChanged`，其余变化另发 `winc/connectionChanged`。
-    /// 窗口中没有代码插件进程的记录时立即返回。
+    /// 没有进程和待审阅的文件时立即返回。
     pub(in crate::app) fn code_watch_host(&mut self) {
         let Some(plugins) = self.plugins.as_mut() else {
             return;
         };
-        if !plugins
-            .code
-            .running
-            .values()
-            .any(|p| matches!(p.phase, Phase::Starting | Phase::Running))
-        {
+        if plugins.code.changes.is_empty() && plugins.code.running.is_empty() {
             return;
         }
         let code = &mut plugins.code;
         let root = self.editor.root();
-        let mut bodies = Vec::new();
+        let mut bodies: Vec<Arc<str>> = Vec::new();
         let moved = code.workspace.as_deref() != root;
         if moved {
-            code.source.change(root);
-            code.workspace = root.map(Path::to_path_buf);
+            code.set_workspace(root);
             for process in code.running.values_mut() {
                 for job in &process.jobs {
                     job.cancel.cancel();
                 }
                 process.transfers = host::Transfers::default();
             }
-            bodies.push(messages::notification("winc/workspaceChanged", place(root)));
+            bodies.push(messages::notification("winc/workspaceChanged", place(root)).into());
         }
         let folders = (self.editor.workspace.as_ref()).map_or(&[][..], |ws| ws.extra_folders());
         if code.folders != folders {
             code.folders = folders.to_vec();
             let params = Json::object([("folders", folder_list(folders))]);
-            bodies.push(messages::notification("winc/foldersChanged", params));
+            bodies.push(messages::notification("winc/foldersChanged", params).into());
         }
         let epoch = remote::connection_epoch();
-        if moved || code.connection.is_some() && code.connection_epoch != epoch {
+        if moved || code.connection_epoch != epoch {
             code.connection_epoch = epoch;
             let previous = code.connection.take();
             let target = if moved {
@@ -227,7 +239,7 @@ impl App {
                 if old.is_some_and(|(_, state)| *state != link)
                     || old.is_none() && !matches!(link, Link::Connected(_))
                 {
-                    bodies.push(connection_changed(&target, link));
+                    bodies.push(connection_changed(&target, link).into());
                 }
                 code.connection = Some((target, link));
             }
@@ -241,13 +253,40 @@ impl App {
         let Some(plugins) = self.plugins.as_mut() else {
             return;
         };
-        let now = Instant::now();
         let live = (plugins.code.running.values_mut())
             .filter(|process| matches!(process.phase, Phase::Starting | Phase::Running));
         for process in live {
             for body in &bodies {
-                process.send(body.clone(), now);
+                process.broadcast(Arc::clone(body));
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn exiting_process_does_not_pin_stale_workspace_on_switch() {
+        let mut code = CodeProcesses::default();
+        let ws1 = Path::new("/ws1");
+        let ws2 = Path::new("/ws2");
+        let mut old = Process::new(Instant::now());
+        old.phase = Phase::Running;
+        code.begin((Some(ws1), Vec::new()), "acme.old", old);
+        let receipt = code.source.capture();
+        code.running.get_mut("acme.old").unwrap().phase = Phase::Draining;
+
+        // Same workspace keeps existing Draining receipt valid.
+        code.begin((Some(ws1), Vec::new()), "acme.same", Process::new(Instant::now()));
+        assert_eq!(code.workspace.as_deref(), Some(ws1));
+        assert!(receipt.workspace_valid());
+
+        // Switching workspace revokes prior receipt and updates workspace.
+        code.running.get_mut("acme.same").unwrap().phase = Phase::Exiting(Instant::now());
+        code.begin((Some(ws2), Vec::new()), "acme.new", Process::new(Instant::now()));
+        assert_eq!(code.workspace.as_deref(), Some(ws2));
+        assert!(!receipt.workspace_valid());
     }
 }

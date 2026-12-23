@@ -39,6 +39,7 @@ pub struct Reread {
     /// 用户选的编码（见 `Document::chosen`）：有时按它解码。
     chosen: Option<Encoding>,
     revision: u64,
+    mtime: Option<Stamp>,
     append: Option<append::Append>,
 }
 
@@ -53,6 +54,7 @@ impl Reread {
             encoding,
             chosen,
             revision,
+            mtime,
             append,
         } = self;
         let outcome = match append.and_then(|a| a.read(&path)) {
@@ -62,6 +64,7 @@ impl Reread {
         DiskRead {
             path,
             revision,
+            mtime,
             outcome,
         }
     }
@@ -71,6 +74,7 @@ impl Reread {
 pub struct DiskRead {
     path: PathBuf,
     revision: u64,
+    mtime: Option<Stamp>,
     outcome: Outcome,
 }
 
@@ -87,7 +91,7 @@ impl EncodingReread {
     /// 读取文件并按指定编码解码（耗时与文件大小成正比，在后台线程上调用）。
     pub fn read(self) -> EncodingRead {
         EncodingRead {
-            loaded: load_as(&self.path, self.encoding, None),
+            loaded: load_as(&self.path, self.encoding, None, |_| {}),
             path: self.path,
             encoding: self.encoding,
             revision: self.revision,
@@ -185,7 +189,7 @@ impl Opened {
     pub fn can_open_in_editor(&self) -> bool {
         match &self.content {
             OpenedContent::Text(Ok(loaded)) => loaded.encoding != Encoding::Binary,
-            OpenedContent::Text(Err(_)) => false,
+            OpenedContent::Text(Err(_)) | OpenedContent::Binary { .. } => false,
             _ => true,
         }
     }
@@ -221,6 +225,8 @@ enum OpenedContent {
     Pdf(Option<Stamp>),
     /// 十六进制视图：打开的文件，字节按需读取。
     Hex(Box<crate::hex::HexView>),
+    /// 二进制文件：记录大小和修改时间，外部换回文本或再次修改时可重新检测。
+    Binary { size: u64, mtime: Option<Stamp> },
     /// 文本，或者打不开的原因。
     Text(Result<Loaded, OpenError>),
 }
@@ -282,12 +288,85 @@ impl Document {
         // 符号链接写入其指向的文件，不替换链接本身。
         let target = winc_config::files::canonicalize(path).unwrap_or_else(|_| path.clone());
         let (written, remote) = self.write_content(&target, private)?;
+        self.saved_content(written, remote);
+        Ok(())
+    }
+
+    /// 按保留的编码和转义规则应用并保存一次编辑。`bounded` 指定工作区根目录及是否允许经过
+    /// `.git`。`observe` 依次接收保存的字节（含 BOM），仅保存成功时结果有效。
+    ///
+    /// # Errors
+    ///
+    /// 文档只读、状态不适合保存、编码无法表示文字或写入失败时返回错误，编辑不会计入历史。
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "单次事务保存需要同时传入编辑、格式、版本及边界信息"
+    )]
+    pub fn save_transaction_with_format(
+        &mut self,
+        edit: Transaction,
+        target_text: &str,
+        private: bool,
+        format: &SaveFormat,
+        expected: Option<Metadata>,
+        bounded: (&Path, bool),
+        observe: impl FnMut(&[u8]),
+    ) -> io::Result<()> {
+        if let Some(reason) = self.readonly_reason() {
+            return Err(io::Error::new(io::ErrorKind::PermissionDenied, reason));
+        }
+        let (Some(path), Some(rope)) = (&self.path, self.text.rope()) else {
+            return Err(io::ErrorKind::InvalidInput.into());
+        };
+        if self.in_provisional() || self.is_dirty() || self.in_conflict() {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        let mut next = rope.clone();
+        edit.apply(&mut next);
+        if next != target_text {
+            return Err(io::ErrorKind::AlreadyExists.into());
+        }
+        let target = winc_config::files::canonicalize(path).unwrap_or_else(|_| path.clone());
+        let (written, remote) = write_rope(
+            &target,
+            &next,
+            format,
+            private,
+            Some(&expected),
+            Some(bounded),
+            observe,
+        )?;
+        if !edit.changes.is_empty() {
+            self.history.seal();
+            self.apply(edit);
+            self.history.seal();
+        }
+        self.saved_content(written, remote);
+        self.encoding = format.encoding;
+        self.line_ending = format.line_ending;
+        self.utf16_bom = format.utf16_bom;
+        self.chosen = format.chosen;
+        self.escape_origin = format.escape_origin.clone();
+        Ok(())
+    }
+
+    /// 记录保存所用的编码、换行风格和各行转义写法。
+    pub fn save_format(&self) -> SaveFormat {
+        SaveFormat {
+            encoding: self.encoding,
+            line_ending: self.line_ending,
+            utf16_bom: self.utf16_bom,
+            chosen: self.chosen,
+            escape_origin: self.escape_origin.clone(),
+        }
+    }
+
+    fn saved_content(&mut self, written: Metadata, remote: Option<PathBuf>) {
         self.history.mark_saved();
         self.source = Some(loaded::Source::new(remote.map(Arc::from), &written));
         (self.disk_mtime, self.disk_len) = (written.modified, written.len);
         self.conflict = false;
         self.deleted_on_disk = false;
-        Ok(())
     }
 
     /// 把文档的内容按当前的编码写到 `path`，文档对应的路径与保存状态不变。
@@ -314,9 +393,11 @@ impl Document {
             Content::Rope(rope) => write_rope(
                 target,
                 rope,
-                self.encoding,
-                self.escape_origin.as_deref(),
+                &self.save_format(),
                 private,
+                None,
+                None,
+                |_| {},
             )?,
             Content::Large(large) => {
                 // 改动表中的片段引用原文件的字节范围；原文件被其他程序原地修改后，按这些范围
@@ -365,9 +446,12 @@ impl Document {
                 self.language_chosen,
                 self.editorconfig,
             ) = before;
+            let previous = self.path.clone();
+            self.move_subscriptions(previous.as_deref());
             self.lookup_defaults();
             self.revision += 1;
             self.columns = None;
+            self.plugin_changed();
         } else {
             self.opened_path = None;
         }
@@ -386,10 +470,9 @@ impl Document {
         let Some(path) = &self.path else {
             return false;
         };
-        winc_backend::fs::metadata(path).map_or_else(
-            |_| crate::wsl::reachable(path),
-            |metadata| !metadata.readonly && !self.disk_differs(&metadata),
-        )
+        winc_backend::fs::metadata(path).map_or(true, |metadata| {
+            !metadata.readonly && !self.disk_differs(&metadata)
+        })
     }
 
     /// 文件在最近一次读写时还在，现在磁盘上没有了（被其他程序删除、移动、重命名，或切换分支）。
@@ -403,7 +486,6 @@ impl Document {
         };
         self.disk_mtime.is_some()
             && winc_backend::fs::metadata(path).is_err_and(|e| winc_backend::fs::is_absent(&e))
-            && crate::wsl::reachable(path)
     }
 
     /// 磁盘文件是否与最近一次读写时不同：修改时间或大小变了。
@@ -525,6 +607,7 @@ impl Document {
             self.selection = after.clamped(self.text.end_pos());
         }
         self.encoding = loaded.encoding;
+        self.utf16_bom = loaded.utf16_bom;
         self.source = loaded.source;
         self.escape_origin = loaded.origin;
         self.line_ending = loaded.line_ending;
@@ -589,7 +672,7 @@ impl Document {
         match winc_backend::fs::metadata(path) {
             Ok(metadata) => self.check_disk_with(Some(&metadata)),
             Err(error) => {
-                if winc_backend::fs::is_absent(&error) && crate::wsl::reachable(path) {
+                if winc_backend::fs::is_absent(&error) {
                     self.set_deleted_on_disk(true);
                 }
                 self.check_disk_with(None)
@@ -641,8 +724,11 @@ impl Document {
             }
             return DiskSync::Done(DiskChange::Reloaded);
         }
-        // 无法打开的文件在用户点「重试」后才读取；尚未读取的文档在切换到对应标签时才读取。
-        if self.unsupported.is_some() || self.pending {
+        // 无法打开的文件（二进制除外）在用户点「重试」后才读取；尚未读取的文档在切换到对应标签时才读取。
+        // 二进制文件仍跟踪磁盘修改，以便外部解密/替换回文本或更新大小时自动切换视图。
+        if (self.unsupported.is_some() && !matches!(self.unsupported, Some(Unsupported::Binary(_))))
+            || self.pending
+        {
             return DiskSync::Done(DiskChange::Unchanged);
         }
 
@@ -668,6 +754,7 @@ impl Document {
             encoding: self.encoding,
             chosen: self.chosen,
             revision: self.revision,
+            mtime: metadata.modified,
             append: self.append_source(),
         })
     }
@@ -679,21 +766,53 @@ impl Document {
     ///
     /// # Errors
     ///
-    /// 重读失败（读取出错、内容变成二进制或超过大小上限）时返回 [`OpenError`]，文档不变。
+    /// 重读失败（读取出错或超过大小上限）时返回 [`OpenError`]，文档不变。
     pub fn apply_reread(&mut self, reread: DiskRead) -> Result<DiskChange, OpenError> {
         if !reread.applies_to(self) {
             return Ok(DiskChange::Unchanged);
         }
         match reread.outcome {
-            Outcome::Loaded(loaded) => {
-                self.replace_content(loaded?);
+            Outcome::Loaded(Ok(loaded)) => {
+                self.unsupported = None;
+                self.replace_content(loaded);
                 Ok(DiskChange::Reloaded)
             }
+            Outcome::Loaded(Err(OpenError::Binary(size))) => {
+                self.become_unsupported(Unsupported::Binary(size), size, reread.mtime);
+                Ok(DiskChange::Reloaded)
+            }
+            Outcome::Loaded(Err(OpenError::TooLarge(size))) => {
+                self.become_unsupported(Unsupported::TooLarge(size), size, reread.mtime);
+                Ok(DiskChange::Reloaded)
+            }
+            Outcome::Loaded(Err(error)) => Err(error),
             Outcome::Appended(appended) => {
                 self.apply_append(appended);
                 Ok(DiskChange::Appended)
             }
         }
+    }
+
+    /// 转为只读的不可编辑视图（文件被外部替换为二进制内容，或体积超过上限时）。
+    fn become_unsupported(&mut self, unsupported: Unsupported, size: u64, mtime: Option<Stamp>) {
+        if self.previewing() {
+            self.set_preview_mode(PreviewMode::Source);
+        }
+        self.unsupported = Some(unsupported);
+        self.readonly = true;
+        self.encoding = Encoding::Utf8;
+        self.chosen = None;
+        self.escape_origin = None;
+        self.disk_mtime = mtime;
+        self.disk_len = size;
+        self.deleted_on_disk = false;
+        self.conflict = false;
+        self.replace_text(Content::Rope(Rope::new()), LineEnding::default());
+        self.history.clear();
+        self.forget_replaced();
+        self.selection = Selection::point(0);
+        self.goal_cell = None;
+        self.after_change(0);
     }
 
     /// 换成新读入的内容 `loaded`：清空撤销历史，光标尽量保持在原来的行和列。
@@ -776,6 +895,13 @@ impl Document {
             }
             _ => encoding,
         };
+        if matches!(encoding, Encoding::Utf16Le | Encoding::Utf16Be) {
+            if self.encoding != encoding {
+                self.utf16_bom = true;
+            }
+        } else {
+            self.utf16_bom = false;
+        }
         self.encoding = encoding;
         self.chosen = self.chosen.map(|_| encoding);
         true
@@ -918,7 +1044,7 @@ impl Document {
         }
         if self.path.as_ref() != Some(&path) {
             self.clear_plugin_diagnostics();
-            self.move_subscriptions(&path);
+            self.move_subscriptions(Some(&path));
             self.path = Some(path);
             self.plugin_changed();
         }
@@ -939,6 +1065,24 @@ impl Document {
     /// 文本读；同时读适用的 `.editorconfig`。
     pub fn read_any(path: &Path) -> Opened {
         Self::read(path, false, None, None)
+    }
+
+    /// 按上次写入时的编码重新读取，避免自动识别改变转义或无 BOM 文件的含义。
+    /// 可编辑的小文件在解码前将同一次读取的完整字节交给 `observe`。
+    pub fn read_with_encoding(
+        path: &Path,
+        encoding: Encoding,
+        observe: impl FnOnce(&[u8]),
+    ) -> Opened {
+        Opened {
+            config: editorconfig::lookup(path),
+            content: snapshot::content(
+                path,
+                false,
+                || None,
+                || load_as(path, encoding, None, observe),
+            ),
+        }
     }
 
     /// 打开文件 `path` 的十六进制视图（会访问磁盘，在后台线程上调用）。
@@ -963,10 +1107,14 @@ impl Document {
                 .ok()
                 .and_then(|m| m.modified)
         };
-        let content = || {
-            snapshot::content(path, as_text, mtime, || {
-                load_chosen(path, encoding, as_text, Encoding::Utf8, progress)
-            })
+        let content = || match snapshot::content(path, as_text, mtime, || {
+            load_chosen(path, encoding, as_text, Encoding::Utf8, progress)
+        }) {
+            OpenedContent::Text(Err(OpenError::Binary(size))) => OpenedContent::Binary {
+                size,
+                mtime: mtime(),
+            },
+            content => content,
         };
         // 远端的文件：内容和 `.editorconfig` 各要一次往返，互不依赖，同时进行。
         let remote = winc_backend::is_remote(path);
@@ -1012,6 +1160,12 @@ impl Document {
                 document.readonly = true;
                 document.hex = Some(view);
             }
+            OpenedContent::Binary { size, mtime } => {
+                document.readonly = true;
+                document.unsupported = Some(Unsupported::Binary(size));
+                document.disk_mtime = mtime;
+                document.disk_len = size;
+            }
             OpenedContent::Text(Ok(loaded)) => document.set_content(loaded),
             OpenedContent::Text(Err(e)) => {
                 document.readonly = true;
@@ -1036,6 +1190,7 @@ impl Document {
         }
         self.replace_text(loaded.text, loaded.line_ending);
         self.encoding = loaded.encoding;
+        self.utf16_bom = loaded.utf16_bom;
         self.source = loaded.source;
         self.escape_origin = loaded.origin;
         self.disk_mtime = loaded.mtime;
@@ -1064,7 +1219,7 @@ impl Document {
     }
 }
 
-pub(super) fn unencodable(c: char, encoding: Encoding) -> io::Error {
+pub(crate) fn unencodable(c: char, encoding: Encoding) -> io::Error {
     io::Error::other(t!(
         "editor-encoding-unencodable",
         char = c.to_string(),

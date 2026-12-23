@@ -7,13 +7,14 @@ use std::time::Instant;
 
 use super::wire::{self, Frame, Reader, Writer, kind};
 use super::{Connection, Exec, Unavailable, connection, finish, unavailable};
+use crate::Target;
 
 /// 在远端运行、输出随到随读的命令，由 [`spawn`] 启动。
 ///
 /// 实现了 [`io::Read`]：读到的是标准输出，命令结束且输出读完时返回 0。标准错误另行累积，
 /// 见 [`Running::stderr`]。丢弃时命令若仍在运行，通知对端强制结束它。
 ///
-/// 输出按需发送：对端发出 2 MiB（`wire::WINDOW`）之后等这里读走再发，尚未读取的部分不会
+/// 输出按需发送：对端发出 256 KiB（`wire::WINDOW`）之后等这里读走再发，尚未读取的部分不会
 /// 在本机的内存中越积越多。全部输出合计不超过 [`Exec::limit`] 设置的上限。
 pub struct Running {
     connection: Arc<Connection>,
@@ -287,8 +288,15 @@ pub fn spawn(dir: &Path, exec: &Exec) -> io::Result<Running> {
         return Err(io::ErrorKind::InvalidInput.into());
     };
     let mut exec = exec.clone();
-    let connection = connection(&at.target)?;
-    exec.set_directory(connection.host(), at.path);
+    exec.cwd = at.path;
+    start(&at.target, exec)
+}
+
+/// 在 `target` 上启动 `exec`，见 [`spawn`]。
+pub(super) fn start(target: &Target, mut exec: Exec) -> io::Result<Running> {
+    let connection = connection(target)?;
+    let cwd = std::mem::take(&mut exec.cwd);
+    exec.set_directory(connection.host(), cwd);
     // 输出随到随读的命令没有答复输入请求的一方。
     exec.ask = false;
     exec.paced = true;

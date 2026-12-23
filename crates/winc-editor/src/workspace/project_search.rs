@@ -366,7 +366,7 @@ impl ProjectSearch {
         }
 
         if done && let Some(job) = self.job.take() {
-            self.truncated = job.run.budget.truncated();
+            self.truncated |= job.run.budget.truncated();
             self.remote_failed = job.run.remote_failed.load(Relaxed);
             self.version += 1;
             changed = true;
@@ -385,6 +385,19 @@ impl ProjectSearch {
         self.job.is_some()
     }
 
+    /// 停止正在进行的搜索，保留已收到的结果，并记下结果不全。
+    pub fn stop(&self) {
+        if let Some(job) = &self.job {
+            job.run.budget.mark_truncated();
+            job.run.stop();
+        }
+    }
+
+    /// 返回正在进行的搜索在本机已搜索的文件数（个），远端主机上的文件不计入。
+    pub fn scanned(&self) -> usize {
+        self.job.as_ref().map_or(0, |job| job.run.budget.scanned())
+    }
+
     /// 返回当前结果对应的条件；尚未搜索时返回 `None`。
     pub fn query(&self) -> Option<&Query> {
         self.query.as_ref()
@@ -395,7 +408,7 @@ impl ProjectSearch {
         self.total
     }
 
-    /// 是否因结果达到 [`MAX_RESULTS`] 而停止搜索，即结果不全。
+    /// 是否因结果达到 [`MAX_RESULTS`] 或调用了 [`Self::stop`] 而停止搜索，即结果不全。
     pub fn is_truncated(&self) -> bool {
         self.truncated
     }
@@ -466,10 +479,13 @@ impl ProjectSearch {
         }
         let budget = Budget::new(MAX_RESULTS);
         let mut searcher = Searcher::new(matcher, &budget);
-        let found = match rope {
+        let mut found = match rope {
             Some(rope) => searcher.text(rope).map(|matches| (matches, false)),
             None => searcher.file(path),
         };
+        if let Some((matches, _)) = &mut found {
+            self.truncated |= budget.take(matches).is_break();
+        }
         // 未命名文档的键不是路径，换算不出相对路径：沿用原来的名字。
         let named = (untitled_id(path).is_some())
             .then(|| self.results.iter().find(|f| f.path == path))

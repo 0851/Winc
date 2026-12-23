@@ -92,6 +92,11 @@ verify_app() {
   plist="$app/Contents/Info.plist"
   minimum="$(plutil -extract LSMinimumSystemVersion raw -o - "$plist")" || fail "$plist has no LSMinimumSystemVersion"
   executable="$(plutil -extract CFBundleExecutable raw -o - "$plist")" || fail "$plist has no CFBundleExecutable"
+  dev_region="$(plutil -extract CFBundleDevelopmentRegion raw -o - "$plist")" || fail "$plist has no CFBundleDevelopmentRegion"
+  [[ "$dev_region" == en ]] || fail "CFBundleDevelopmentRegion is '$dev_region', expected en"
+  for lang in en zh-Hans zh-Hant; do
+    [[ -f "$app/Contents/Resources/$lang.lproj/ServicesMenu.strings" ]] || fail "missing $lang.lproj/ServicesMenu.strings"
+  done
 
   # The app itself and the terminal helper (the terminal helper).
   for binary in "$app/Contents/MacOS/$executable" "$app/Contents/MacOS/winc-pty"; do

@@ -2,7 +2,7 @@
 //! 一组的行与之相似：页面标题与右侧的开关，下方是文件名模式。
 
 use super::*;
-use crate::layout::shown_lines;
+use winc_layout::shown_lines;
 
 /// 绘制「打开文件」第 `index` 行：页面标题，其下为文件名模式，右侧为开关。
 pub(super) fn draw_file_page(

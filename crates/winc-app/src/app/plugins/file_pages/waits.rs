@@ -57,7 +57,9 @@ impl App {
             .documents
             .iter()
             .enumerate()
-            .filter(|(_, doc)| pages.contains_key(&doc.id) && !doc.is_dirty())
+            .filter(|(_, doc)| {
+                pages.contains_key(&doc.id) && !doc.is_dirty() && !self.awaiting_text_commit(doc.id)
+            })
             .map(|(index, doc)| (doc.id, index))
             .collect();
         let mut replaced = false;
@@ -68,29 +70,40 @@ impl App {
             let Some(path) = self.editor.documents[index].path.clone() else {
                 continue;
             };
+            let opened = self.editor.documents[index]
+                .opened_path
+                .as_deref()
+                .unwrap_or(&path);
+            let from_workspace = self.file_in_workspace(opened) || self.file_in_workspace(&path);
+            let file = self.editor.document_path(&path);
+            if self.is_protected_config_or_manifest(&path)
+                || self.is_protected_config_or_manifest(opened)
+                || self.is_protected_config_or_manifest(&file)
+            {
+                continue;
+            }
             let page = pages.remove(&id).flatten();
             let chosen = match page {
-                Some(page) => self
-                    .file_pages_for(&path)
-                    .into_iter()
-                    .map(|(plugin, id, _)| (plugin, id))
-                    .find(|open| *open == page),
-                None => self.file_page_for(&path),
+                Some(page) => self.matching_file_page(&file, page),
+                None => self.file_page_for(&file),
             };
             let Some((plugin, page)) = chosen.filter(|_| self.may_be_file(&path)) else {
                 continue;
             };
-            let title = self.code_page_title(&plugin, &page, Some(&path));
+            if self.escapes_workspace(&plugin, from_workspace, &file) {
+                continue;
+            }
+            let title = self.code_page_title(&plugin, &page, Some(&file));
             let Some(plugins) = self.plugins.as_mut() else {
                 break;
             };
             if plugins.pages.full()
-                || plugins.pages.file_page(&plugin, &path).is_some()
+                || plugins.pages.file_page(&plugin, &file).is_some()
                 || !self.editor.restore_page(index, &title)
             {
                 continue;
             }
-            plugins.pages.register_tab(id, &plugin, &page, Some(&path));
+            plugins.pages.register_tab(id, &plugin, &page, Some(&file));
             self.cancel_load(id);
             self.cancel_format(id);
             self.forget_git_document(id, Some(&path));

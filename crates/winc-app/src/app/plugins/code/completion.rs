@@ -23,6 +23,12 @@ pub(in crate::app) const MAX_SENT: usize = 2000;
 pub(in crate::app) const MAX_REPLY: usize = 256 << 10;
 /// 一个候选的 `additionalEdits` 的项数上限。
 pub(in crate::app) const MAX_EDITS: usize = 16;
+/// 一个候选的 `additionalEdits` 累计最多删除的字符数。
+const MAX_ADDITIONAL_DELETE: usize = 256;
+/// 一个候选的 `additionalEdits` 累计最多插入的字节数。
+const MAX_ADDITIONAL_BYTES: usize = 4096;
+/// 候选 `insertText` 或 `documentation` 的字节数上限。
+const MAX_INSERT_BYTES: usize = 16 << 10;
 /// 插件应答补全请求的时限。
 pub(in crate::app) const TIMEOUT: Duration = Duration::from_millis(1000);
 /// 转换模式下插件应答的时限。
@@ -138,9 +144,9 @@ pub(in crate::app) fn parse_reply(
         None | Some(Json::Null) => None,
         Some(Json::Array(list)) => Some(
             (list.iter())
-                .filter_map(|index| integer(Some(index), 0.0, MAX_INTEGER))
-                .map(|index| index as usize)
-                .collect(),
+                .map(|index| integer(Some(index), 0.0, MAX_INTEGER).map(|n| n as usize))
+                .collect::<Option<Vec<_>>>()
+                .ok_or_else(bad)?,
         ),
         Some(_) => return Err(bad()),
     };
@@ -170,7 +176,8 @@ pub(in crate::app) fn parse_reply(
 /// 读取一个候选，无效时返回有问题的字段名。
 fn entry(item: &Json, text: &Rope, (head, word): (usize, &Word)) -> Result<Entry, &'static str> {
     let label = (item.get("label").and_then(Json::as_str))
-        .filter(|label| !label.is_empty())
+        .map(|raw| messages::plain(raw, 256, false))
+        .filter(|label| !label.trim().is_empty())
         .ok_or("label")?;
     let kind = match item.get("kind") {
         None | Some(Json::Null) => None,
@@ -195,14 +202,28 @@ fn entry(item: &Json, text: &Rope, (head, word): (usize, &Word)) -> Result<Entry
     let additional = additional_edits(item.get("additionalEdits"), text)
         .filter(|edits| no_overlap(edits, range.as_ref().unwrap_or(word)))
         .ok_or("additionalEdits")?;
+    let documentation = optional_text(item, "documentation")?;
+    if documentation
+        .as_ref()
+        .is_some_and(|text| text.len() > MAX_INSERT_BYTES)
+    {
+        return Err("documentation");
+    }
+    let insert_text = optional_text(item, "insertText")?;
+    if insert_text
+        .as_ref()
+        .is_some_and(|text| text.len() > MAX_INSERT_BYTES)
+    {
+        return Err("insertText");
+    }
     Ok(Entry {
-        label: label.to_owned(),
+        label,
         kind,
-        detail: optional_text(item, "detail")?,
-        documentation: optional_text(item, "documentation")?,
+        detail: optional_text(item, "detail")?.map(|s| messages::plain(&s, 256, false)),
+        documentation,
         filter_text: optional_text(item, "filterText")?,
         sort_text: optional_text(item, "sortText")?,
-        insert_text: optional_text(item, "insertText")?,
+        insert_text,
         snippet,
         range,
         additional,
@@ -225,18 +246,35 @@ fn range_in(value: &Json, text: &Rope) -> Option<Range<usize>> {
     (start <= end).then_some(start..end)
 }
 
-/// 读取 `additionalEdits`：没有时为空。不是 `{range, text}` 的数组或超过 [`MAX_EDITS`] 项时为
-/// `None`。
+/// 读取 `additionalEdits`：没有时为空。不是 `{range, text}` 的数组、超过数量或体量上限、
+/// 包含跨行删除或 NUL 字符时为 `None`。
 fn additional_edits(value: Option<&Json>, text: &Rope) -> Option<Vec<(Range<usize>, String)>> {
     let list = match value {
         None | Some(Json::Null) => return Some(Vec::new()),
         Some(Json::Array(list)) if list.len() <= MAX_EDITS => list,
         Some(_) => return None,
     };
+    let mut deleted = 0usize;
+    let mut inserted = 0usize;
     (list.iter())
         .map(|edit| {
             let range = range_in(edit.get("range")?, text)?;
-            Some((range, edit.get("text")?.as_str()?.to_owned()))
+            if text.char_to_line(range.start) != text.char_to_line(range.end) {
+                return None;
+            }
+            deleted = deleted.checked_add(range.end - range.start)?;
+            if deleted > MAX_ADDITIONAL_DELETE {
+                return None;
+            }
+            let edit_text = edit.get("text")?.as_str()?;
+            if edit_text.contains('\0') {
+                return None;
+            }
+            inserted = inserted.checked_add(edit_text.len())?;
+            if inserted > MAX_ADDITIONAL_BYTES {
+                return None;
+            }
+            Some((range, edit_text.to_owned()))
         })
         .collect()
 }
@@ -275,6 +313,17 @@ fn brief(item: &CompletionItem) -> Json {
 }
 
 impl App {
+    /// 插件 `name` 的进程是否正在运行、跟踪着文档 `doc`，且文档已附着到本次启动。
+    fn completion_tracks(&self, name: &str, doc: &Document) -> bool {
+        (self.plugins.as_ref())
+            .and_then(|plugins| plugins.code.running.get(name))
+            .is_some_and(|process| {
+                process.running()
+                    && process.followed.contains_key(&doc.id)
+                    && doc.plugin_attached(process.generation)
+            })
+    }
+
     /// 对文档 `doc` 提供补全、且正在跟踪它的插件，按插件标识排序。
     pub(in crate::app) fn code_completion_providers(&self, doc: &Document) -> Vec<Provider> {
         let Some(plugins) = self.plugins.as_ref() else {
@@ -284,37 +333,39 @@ impl App {
         let mut found: Vec<Provider> = (plugins.active.code.iter())
             .filter_map(|(name, spec)| {
                 let completion = spec.completes(language)?;
-                (plugins.code.running.get(name))
-                    .filter(|p| {
-                        p.running()
-                            && p.followed.contains_key(&doc.id)
-                            && doc.plugin_attached(p.generation)
-                    })
-                    .map(|_| Provider {
-                        name: name.clone(),
-                        transform: completion.transform,
-                    })
+                self.completion_tracks(name, doc).then(|| Provider {
+                    name: name.clone(),
+                    transform: completion.transform,
+                })
             })
             .collect();
         found.sort_by(|a, b| a.name.cmp(&b.name));
         found
     }
 
-    /// 是否有插件声明对文档 `doc` 的语言参与补全。
+    /// 是否有补全插件正在跟踪文档 `doc`：只声明了补全、进程没有运行的插件不算。
     pub(in crate::app) fn code_completion_declared(&self, doc: &Document) -> bool {
         let language = doc.highlighter.language().id;
         (self.plugins.as_ref()).is_some_and(|plugins| {
-            (plugins.active.code.values()).any(|spec| spec.completes(language).is_some())
+            (plugins.active.code.iter()).any(|(name, spec)| {
+                spec.completes(language).is_some() && self.completion_tracks(name, doc)
+            })
         })
     }
 
-    /// 输入字符 `typed` 是否是某个参与文档 `doc` 补全的插件声明的触发字符。
+    /// 输入字符 `typed` 是否是某个正在跟踪文档 `doc` 的补全插件声明的触发字符。
     pub(in crate::app) fn code_completion_trigger(&self, doc: &Document, typed: &str) -> bool {
         let language = doc.highlighter.language().id;
         (self.plugins.as_ref()).is_some_and(|plugins| {
-            (plugins.active.code.values())
-                .filter_map(|spec| spec.completes(language))
-                .any(|spec| spec.trigger_characters.iter().any(|each| each == typed))
+            (plugins.active.code.iter()).any(|(name, spec)| {
+                let triggers = spec.completes(language).is_some_and(|completion| {
+                    completion
+                        .trigger_characters
+                        .iter()
+                        .any(|each| each == typed)
+                });
+                triggers && self.completion_tracks(name, doc)
+            })
         })
     }
 
@@ -326,8 +377,14 @@ impl App {
         ask: &Ask<'_>,
     ) -> Option<(u64, u64)> {
         let running = (self.plugins.as_ref()).and_then(|p| p.code.running.get(plugin));
-        let generation = running.filter(|p| p.running())?.generation;
-        if !self.code_flush_document(plugin, ask.document, ask.revision) {
+        let process = running.filter(|p| p.running())?;
+        let generation = process.generation;
+        let already_at_revision = (process.followed.get(&ask.document))
+            .and_then(|followed| followed.sent.back())
+            .is_some_and(|&(sent, _)| sent == ask.revision)
+            && (self.editor.document(ask.document))
+                .is_some_and(|doc| doc.plugin_attached(generation));
+        if !already_at_revision && !self.code_flush_document(plugin, ask.document, ask.revision) {
             return None;
         }
         let spec = (self.plugins.as_ref())
@@ -357,13 +414,7 @@ impl App {
         let process = (self.plugins.as_mut()).and_then(|p| p.code.running.get_mut(plugin))?;
         process.tokens += 1;
         let token = process.tokens;
-        let body = Json::object([
-            ("jsonrpc", Json::String("2.0".to_owned())),
-            ("id", Json::Number(token as f64)),
-            ("method", Json::String(METHOD.to_owned())),
-            ("params", params),
-        ])
-        .compact();
+        let body = messages::request(Json::Number(token as f64), METHOD, params);
         process
             .send(body, Instant::now())
             .then_some((generation, token))

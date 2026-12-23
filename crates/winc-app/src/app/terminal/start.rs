@@ -5,6 +5,43 @@ use std::path::{Path, PathBuf};
 use super::*;
 
 impl App {
+    /// 从终端启动时沿用进程环境。图形界面启动时由登录 shell 提供 SSH 代理套接字。
+    pub(super) fn waiting_for_agent(&self) -> bool {
+        cfg!(unix) && !self.format.formatter.is_ready() && std::env::var_os("TERM").is_none()
+    }
+
+    /// 在远端主机的主目录 `home`（虚拟路径）新建终端标签，不打开目录。
+    pub(in crate::app) fn new_terminal_on_host(&mut self, home: &Path) {
+        self.new_terminal_tab_in(os_bytes(home.as_os_str()));
+    }
+
+    /// 这一批待启动的终端使用的远端主机。
+    fn terminal_hosts(&self) -> impl Iterator<Item = winc_backend::Target> + '_ {
+        let cwd = self.terminal_cwd();
+        self.terminal.want.iter().filter_map(move |want| {
+            let dir = if want.is_empty() { &cwd } else { want };
+            Some(winc_backend::locate(&helper::bytes_path(dir))?.target)
+        })
+    }
+
+    /// 远端连接建立后才打开集成时，补写脚本并在完成后唤醒等待的窗口。
+    pub(super) fn prepare_terminal_scripts(&self) {
+        for host in self.terminal_hosts() {
+            let proxy = self.link.proxy.clone();
+            crate::app::remote::prepare_scripts(&host, move || {
+                if let Some(proxy) = &proxy {
+                    let _ = proxy.send_event(UserEvent::RemoteShells);
+                }
+            });
+        }
+    }
+
+    /// 返回待建标签中还在准备脚本或 shell 列表的主机。
+    pub(crate) fn terminal_awaited_host(&self) -> Option<winc_backend::Target> {
+        self.terminal_hosts()
+            .find(crate::app::remote::shell_pending)
+    }
+
     /// 是否开着终端，且都没有输入过内容、没有运行配置。
     pub(in crate::app) fn terminals_untouched(&self) -> bool {
         let t = &self.terminal;
@@ -28,7 +65,7 @@ impl App {
             let folder = self
                 .editor
                 .active()
-                .and_then(|doc| doc.path.as_deref())
+                .and_then(|doc| self.document_file_target(doc.id))
                 .and_then(|path| workspace.folder_of(path))
                 .unwrap_or(&workspace.root);
             return os_bytes(folder.as_os_str());

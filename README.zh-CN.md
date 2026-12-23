@@ -68,6 +68,10 @@ Winc 读作 /wɪŋk/，同 wink（眨眼）。
 
 要让某个项目的 Python 文件使用 Pyright，可在该目录的 `.winc/config.json` 中写入 `{"lsp":{"select":{"python":"pyright-langserver"}}}`。程序名从该语言已配置的命令中选，未配置命令时可选内置服务器。要使用项目自己环境中安装的服务器（`.venv`、`node_modules/.bin` 等），可将值写为 `"environment"`。首次启动选中的服务器时，Winc 会请你确认。名称无法识别时，Winc 自动改用默认服务器并显示警告。
 
+在「设置 › 插件 › 浏览」中从 Winc 官方获取插件列表。安装时，Winc 从 GitHub 下载列表指定的提交，校验所选插件的文件，仅安装这个插件。通过列表安装的插件按收录版本检查更新。
+
+手动安装时，在「添加插件」中选择 Git 地址、文件夹或 ZIP 压缩包。仓库中的插件位于 `plugins/<目录>/plugin.json`，可以选择仓库根目录、其中的 `plugins/` 目录或单个插件目录，也支持 GitHub 源码 ZIP。来源包含多个插件时，可选择需要安装的插件。从 Git 地址安装的插件按仓库默认分支检查更新，文件夹和 ZIP 安装通过重新安装新副本更新。
+
 ## 平台
 
 | 平台 | 要求 | 安装包 |
@@ -111,6 +115,7 @@ curl --proto '=https' --tlsv1.2 -fLO https://winc.si/releases/arch/install-arch.
 winc .                  # 打开当前目录
 winc -a .               # 将当前目录添加到当前窗口
 winc file.rs:12:5       # 打开文件并跳到指定的行和列
+winc file.rs 12 5       # 行列号也可分开写，与已有文件或目录同名时优先按路径打开
 winc --wait file        # 等标签页关闭后再退出，例如作为 Git 的编辑器
 cargo build 2>&1 | winc -   # 读取标准输入
 ```

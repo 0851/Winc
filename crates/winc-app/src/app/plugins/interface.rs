@@ -3,8 +3,8 @@
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use winc_config::plugin::{
-    ButtonLocation, KeybindingTarget, MenuLocation, MenuPosition, Platform, Platforms, When,
-    git_host_setting, has_extension, segment_matches,
+    ButtonIcon, ButtonLocation, KeybindingTarget, MenuLocation, MenuPosition, Platform, Platforms,
+    When, git_host_setting, has_extension, segment_matches,
 };
 use winc_config::{Config, Json};
 
@@ -12,7 +12,7 @@ use super::contributions::Contributions;
 use super::hidden::{Clause, Hidden, Need};
 use super::*;
 use crate::app::input::context_menu::{MenuCommand, MenuEntry};
-use crate::keymap::Action;
+use winc_keymap::Action;
 
 mod bars;
 mod builtin_icons;
@@ -80,7 +80,7 @@ impl Target {
                 .contains_key(id)
                 .then(|| Self::Snippet(id.clone())),
             KeybindingTarget::Dialog(id) => all.dialog_ids.get(id).copied().map(Self::Dialog),
-            KeybindingTarget::InlineSnippet(_) => None,
+            KeybindingTarget::InlineSnippet(_) | KeybindingTarget::Steps(_) => None,
             KeybindingTarget::Page(_) | KeybindingTarget::Main(_) => code::CodeTarget::of(value)
                 .filter(|target| all.code_usable(target))
                 .map(Self::Code),
@@ -267,15 +267,17 @@ struct Entry {
     plugin: usize,
     target: Target,
     title: Option<String>,
+    builtin: Option<crate::icons::Icon>,
     when: Conditions,
 }
 
-/// 按钮的稳定标识：提供按钮的插件 id 与清单中按钮目标的标识。插件重新载入后按钮在栏上的序号
-/// 可能改变，标识不变。
+/// 按钮的稳定标识：提供按钮的插件 id、目标标识以及按钮在清单中的序号。插件重新载入后
+/// 按钮在栏上的全局序号可能改变，但同一目标的不同按钮不会在溢出菜单中冲突。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct ButtonKey {
     plugin: String,
     target: String,
+    row: usize,
 }
 
 #[derive(Debug, PartialEq)]
@@ -284,14 +286,12 @@ struct BarButton {
     /// 按钮在插件清单中的序号。
     row: usize,
     key: ButtonKey,
-    icon: Option<Icon>,
+    svg: Option<Icon>,
 }
 
 #[derive(Debug, Default, PartialEq)]
 pub(super) struct Interface {
     menus: Vec<Entry>,
-    /// 各菜单项的内置图标，与 `menus` 一一对应。
-    menu_icons: Vec<Option<crate::icons::LineIcon>>,
     /// 各菜单项是否排在内置菜单项之前，与 `menus` 一一对应。
     menu_start: Vec<bool>,
     menu_locations: [Vec<usize>; MenuLocation::COUNT],
@@ -358,12 +358,12 @@ impl Interface {
                     out.menu_locations[location as usize].push(out.menus.len());
                 }
                 add_patterns(&mut out.project_files, &menu.when);
-                out.menu_icons.push(menu.icon.and_then(builtin_icon));
                 out.menu_start.push(menu.position == MenuPosition::Start);
                 out.menus.push(Entry {
                     plugin: index,
                     target,
                     title: menu.title.clone(),
+                    builtin: menu.icon.and_then(builtin_icon),
                     when: Conditions::of(&menu.when, plugin, config),
                 });
             }
@@ -421,14 +421,19 @@ impl Interface {
                         plugin: index,
                         target,
                         title: Some(button.title.clone()),
+                        builtin: match &button.icon {
+                            Some(ButtonIcon::Builtin(name)) => builtin_icon(name),
+                            _ => None,
+                        },
                         when: Conditions::of(&button.when, plugin, config),
                     },
                     row,
                     key: ButtonKey {
                         plugin: plugin.id.clone(),
                         target: button.target.id().to_owned(),
+                        row,
                     },
-                    icon: installed.assets.icons.get(row).cloned().flatten(),
+                    svg: installed.assets.icons.get(row).cloned().flatten(),
                 });
             }
         }
@@ -462,7 +467,7 @@ fn union(a: Platforms, b: Platforms) -> Platforms {
 fn uses_selection(command: &PluginCommand) -> bool {
     command.needs_selection
         || command.command.stdin == winc_config::plugin::CommandStdin::Selection
-        || command.command.output == winc_config::plugin::CommandOutput::ReplaceSelection
+        || command.command.output.replaces_selection()
 }
 
 impl App {
@@ -527,9 +532,7 @@ impl App {
                 .plugins
                 .as_ref()
                 .and_then(|p| p.interface.root_git_hosts(self.editor.root())),
-            remote: self.editor.root().is_some_and(|root| {
-                winc_backend::is_remote(root) || winc_editor::wsl::locate_here(root).is_some()
-            }),
+            remote: self.editor.root().is_some_and(winc_backend::is_remote),
             platform,
         }
     }
@@ -675,7 +678,14 @@ impl App {
                 PluginTarget::Folder(self.editor.root()?),
                 MenuLocation::Project,
             )),
-            MenuTarget::Editor(id) if self.editor.active().is_some_and(|doc| doc.id == *id) => {
+            MenuTarget::Editor(id)
+                if self.editor.active().is_some_and(|doc| doc.id == *id)
+                    && !self
+                        .git
+                        .merge
+                        .menu_part
+                        .is_some_and(|p| p != 1 && self.merge_panes_for(*id).is_some()) =>
+            {
                 Some((PluginTarget::Active, MenuLocation::Editor))
             }
             _ => None,
@@ -748,7 +758,11 @@ impl App {
         menu: &MenuTarget,
         entries: &mut Vec<MenuEntry>,
     ) {
-        let lists = (self.git.branches.as_slice(), self.git.stashes.as_slice());
+        let lists = (
+            self.git.branches.as_slice(),
+            self.git.stashes.as_slice(),
+            self.git.tags.as_slice(),
+        );
         self.with_plugin_menu_target(all, menu, lists, |at, location| {
             self.add_plugin_menu_at(all, at, location, entries);
         });
@@ -797,8 +811,8 @@ impl App {
     }
 
     /// 返回第 `index` 个插件菜单项的内置图标。
-    pub(in crate::app) fn plugin_menu_icon(&self, index: usize) -> Option<crate::icons::LineIcon> {
-        *self.contributions()?.interface.menu_icons.get(index)?
+    pub(in crate::app) fn plugin_menu_icon(&self, index: usize) -> Option<crate::icons::Icon> {
+        self.contributions()?.interface.menus.get(index)?.builtin
     }
 
     pub(in crate::app) fn plugin_menu_title(&self, index: usize) -> &str {
@@ -815,7 +829,11 @@ impl App {
                 Target::Action(action) | Target::ShellAction(action, _) => action.title(),
                 Target::Command(index) => (self.overlays.context_menu.as_ref())
                     .and_then(|menu| {
-                        let lists = (menu.branches.as_slice(), menu.stashes.as_slice());
+                        let lists = (
+                            menu.branches.as_slice(),
+                            menu.stashes.as_slice(),
+                            menu.tags.as_slice(),
+                        );
                         self.with_plugin_menu_target(all, &menu.target, lists, |at, _| {
                             self.interface_command(*index, at)
                         })
@@ -831,12 +849,16 @@ impl App {
             })
     }
 
-    /// 执行菜单 `menu` 中第 `index` 个插件菜单项。`lists` 为弹出菜单时的分支和储藏列表。
+    /// 执行菜单 `menu` 中第 `index` 个插件菜单项。`lists` 为弹出菜单时的分支、储藏和标签列表。
     pub(in crate::app) fn run_plugin_menu(
         &mut self,
         menu: MenuTarget,
         index: usize,
-        lists: (&[winc_editor::git::Branch], &[winc_editor::git::Stash]),
+        lists: (
+            &[winc_editor::git::Branch],
+            &[winc_editor::git::Stash],
+            &[String],
+        ),
     ) {
         if let Some(workspace) = self.multiple_plugin_menu_workspace(&menu) {
             if let Some(targets) = TreeTargets::read(workspace) {
@@ -854,7 +876,8 @@ impl App {
         let force = self.alt_held();
         let source = code::CodeSource::Menu;
         let all = self.contributions();
-        if let Some(git) = all.and_then(|all| self.plugin_git_target(all, &menu, lists.0, lists.1))
+        if let Some(git) =
+            all.and_then(|all| self.plugin_git_target(all, &menu, lists.0, lists.1, lists.2))
         {
             return self.run_interface_target(target, PluginTarget::Git(&git), source, force);
         }

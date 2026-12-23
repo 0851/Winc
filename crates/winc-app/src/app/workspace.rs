@@ -22,13 +22,16 @@ pub(super) mod files;
 pub(super) mod folders;
 pub(super) mod global;
 pub(super) mod loading;
+pub(super) mod open_editors;
 pub(super) mod outline;
 mod panel_sizes;
 pub(crate) mod panes;
 pub(crate) mod picker;
 pub(super) mod places;
 pub(crate) mod project;
+pub(crate) mod project_icon;
 pub(super) mod recent;
+pub(super) mod related;
 pub(crate) mod search_dialog;
 pub(super) mod session;
 mod startup_view;
@@ -85,6 +88,8 @@ pub(crate) struct DiskState {
     pub(in crate::app) open_alone: Option<PathBuf>,
     /// 正在提示可打开的项目文件（见 `App::sync_project_offer`）。
     pub(in crate::app) project_offer: Option<PathBuf>,
+    /// 侧栏项目徽章显示的仓库图标（`.winc/icon.*`）。
+    pub(in crate::app) project_icon: project_icon::ProjectIconState,
     /// 已收到目录变化通知后，统一处理变化的时刻。
     pub(in crate::app) changes_due: Option<Instant>,
     /// 正在后台重读的、被其他程序修改的文件。
@@ -97,6 +102,8 @@ pub(crate) struct DiskState {
     pub(in crate::app) file_work: workspace::file_work::FileWork,
     /// 正在后台比较的文件树中的两个文件（见 [`App::poll_file_compares`]）。
     pub(in crate::app) compares: workspace::compare::FileCompares,
+    /// 正在后台查找的相关文件（见 [`App::poll_related_file`]）。
+    pub(in crate::app) related: Option<workspace::related::RelatedSearch>,
     /// 逐个执行远端文件改动的线程的任务队列（见 [`App::spawn_ordered_then`]）；尚未创建时为
     /// `None`。
     pub(in crate::app) ordered: Option<mpsc::Sender<OrderedTask>>,
@@ -111,9 +118,15 @@ pub(crate) struct History {
     /// 尚未写入状态的文件及打开时间。
     pub(in crate::app) pending_recent: Vec<(PathBuf, u64)>,
     /// 命令面板中最近使用的命令，最近的在前；未输入查询时先列出这些命令。
-    pub(in crate::app) commands: Vec<crate::keymap::Action>,
-    /// 最近关闭的标签（路径和光标位置），⇧⌘T 按关闭的相反顺序重新打开。
-    pub(in crate::app) closed: Vec<(PathBuf, usize)>,
+    pub(in crate::app) commands: Vec<winc_keymap::Action>,
+    /// 最近关闭的文件标签，⇧⌘T 按关闭的相反顺序重新打开。
+    pub(in crate::app) closed: Vec<(PathBuf, ClosedView)>,
+}
+
+/// 恢复文本光标（字符偏移）或文件原先使用的插件页面。
+pub(in crate::app) enum ClosedView {
+    Text(usize),
+    Page(crate::app::plugins::file_pages::FilePage),
 }
 
 /// 侧栏及其中的面板：文件树、搜索、大纲，以及文件树中的重命名和拖入。
@@ -134,6 +147,8 @@ pub(crate) struct Panels {
     pub global: GlobalSearch,
     /// 文件视图底部大纲的状态。
     pub outline: OutlineState,
+    /// 文件视图顶部「已打开的编辑器」面板的状态。
+    pub open_editors: open_editors::OpenEditorsState,
     /// 大纲下面的插件收缩栏。
     pub(crate) sections: crate::app::plugins::section_pages::Sections,
 }

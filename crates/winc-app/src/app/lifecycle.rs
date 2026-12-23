@@ -16,6 +16,7 @@ pub(super) mod closing;
 #[cfg(target_os = "macos")]
 pub(super) mod command_menus;
 pub(super) mod corners;
+pub(in crate::app) mod damage;
 pub(super) mod events;
 #[cfg(target_os = "macos")]
 mod install;
@@ -28,7 +29,7 @@ pub(super) mod title_bar;
 pub(super) mod wallpaper;
 pub(super) mod window;
 #[cfg(all(unix, not(target_os = "macos")))]
-pub(in crate::app) mod window_icon;
+mod window_icon;
 
 /// 下一帧画好以后执行的操作，见 [`App::paint_then`]。
 pub(in crate::app) type AfterPaint = Box<dyn FnOnce(&mut App)>;
@@ -57,6 +58,8 @@ pub(crate) struct FrameState {
     pub(in crate::app) presented: usize,
     /// 是否需要重新绘制。
     pub(in crate::app) dirty: bool,
+    /// 增量重绘状态（局部脏区与滚动位块搬移）。
+    pub(crate) incremental: damage::IncrementalRedraw,
     /// 等下一帧画好以后要做的事，见 [`App::paint_then`]。新的请求覆盖没来得及执行的旧请求。
     pub(in crate::app) after_paint: Option<AfterPaint>,
 }
@@ -100,6 +103,17 @@ impl TextX {
     }
 }
 
+/// 宽字符的步进：字体的宽字符恰为两个未取整字符格宽时（半宽与全宽按 1:2 设计的字体）占两个
+/// 取整后的字符格，否则按字形步进。
+#[cfg(not(test))]
+fn wide_advance(wide: f32, natural_cell: f32, cell: f32, scale: f32) -> winc_core::text::Advance {
+    if (wide - 2. * natural_cell).abs() * scale <= 0.5 {
+        winc_core::text::Advance::GRID
+    } else {
+        winc_core::text::Advance::measured(wide, cell, scale)
+    }
+}
+
 impl TextMetrics {
     /// 以指定的逻辑横坐标作为行首。
     pub(crate) fn text_x(&self, origin: f32) -> TextX {
@@ -113,7 +127,8 @@ impl TextMetrics {
     /// 返回字体 `fonts` 按字号 `sizes` 在缩放比例 `scale` 下的度量；等宽与终端字符格宽对齐到
     /// 整数物理像素（[`Metrics::on_pixel_grid`]）。
     pub(in crate::app) fn of(fonts: &FontSystem, sizes: &ViewFonts, scale: f32) -> Self {
-        let mono = fonts.metrics(Font::mono(sizes.code)).on_pixel_grid(scale);
+        let natural = fonts.metrics(Font::mono(sizes.code));
+        let mono = natural.on_pixel_grid(scale);
         let terminal = fonts
             .metrics(Font::new(TERMINAL_FONT, sizes.terminal))
             .on_pixel_grid(scale);
@@ -125,8 +140,9 @@ impl TextMetrics {
             #[cfg(test)]
             advance: winc_core::text::Advance::GRID,
             #[cfg(not(test))]
-            advance: winc_core::text::Advance::measured(
+            advance: wide_advance(
                 fonts.measure(Font::mono(sizes.code), "中"),
+                natural.cell,
                 mono.cell,
                 scale,
             ),
@@ -161,7 +177,7 @@ pub(crate) struct Opening {
     #[cfg(all(unix, not(target_os = "macos")))]
     activation: Option<winit::window::ActivationToken>,
     /// 向合成器申请的激活令牌的编号，和令牌发来后要切到前台的窗口（见
-    /// [`App::focus_window_with`]）。
+    /// [`App::request_focus`]）。
     #[cfg(all(unix, not(target_os = "macos")))]
     pub(crate) handoff: Option<(
         winit::event_loop::AsyncRequestSerial,
@@ -173,7 +189,7 @@ pub(crate) struct Opening {
 pub(crate) struct AppLink {
     /// 后台线程和系统回调通过该代理把事件送回事件循环（附带本窗口的编号，见 [`crate::winc`]）；
     /// 测试中没有事件循环，为 `None`。
-    pub(in crate::app) proxy: Option<crate::winc::WindowProxy>,
+    pub(crate) proxy: Option<crate::winc::WindowProxy>,
     /// 窗口的红绿灯（见 [`crate::macos::TrafficLights`]），窗口创建后才有，随窗口一同释放。
     #[cfg(target_os = "macos")]
     traffic_lights: Option<crate::macos::TrafficLights>,

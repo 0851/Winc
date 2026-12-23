@@ -9,6 +9,9 @@ use winc_i18n::t;
 
 use crate::Json;
 
+mod fields;
+pub(crate) use fields::*;
+
 /// 清单路径中的一步。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Step {
@@ -283,6 +286,7 @@ fn entry_name(field: &str, item: &Json) -> Option<String> {
         "commands" | "dialogs" | "pages" => "id",
         "languages" if object.contains_key("id") => "id",
         "languages" | "languageServers" | "formatters" | "fixers" => "language",
+        "debuggers" => "type",
         "settings" | "inputs" | "keybindings" => "key",
         "snippets" => "path",
         "requires" => "program",
@@ -451,6 +455,8 @@ pub(crate) enum Reason {
     Uncovered(String),
     /// 命令行不是单个程序调用，只有 `process` 权限能覆盖。
     UncoveredLine,
+    /// 调试适配器只能由 `process` 权限覆盖。
+    UncoveredDebugger,
     /// 交给 shell 的命令启动的程序只有限定参数的权限，它只覆盖 `"shell": false` 的命令。
     InvocationOnlyDirect(String),
     /// 直接启动的程序只有限定参数的权限，参数开头与它要求的不同，另附要求的参数。
@@ -533,6 +539,8 @@ pub(crate) enum Reason {
     NotBuiltInLanguage(String),
     /// 执行目标的写法无效。
     BadTarget(String),
+    /// 快捷键的步骤只能使用编辑器命令或片段。
+    StepTarget(String),
     /// 目标既不是内置命令，也不是本插件的命令。
     UnknownCommand(String),
     /// `install` 不是本插件的命令。
@@ -1005,6 +1013,7 @@ impl Reason {
                 }
             }
             Self::UncoveredLine => t!("config-plugin-uncovered-line", key = key),
+            Self::UncoveredDebugger => t!("config-plugin-uncovered-debugger", key = key),
             Self::InvocationOnlyDirect(program) => t!(
                 "config-plugin-invocation-shell",
                 key = key,
@@ -1197,6 +1206,13 @@ impl Reason {
             }
             Self::BadTarget(value) => {
                 t!("config-plugin-bad-target", key = key, value = quoted(value))
+            }
+            Self::StepTarget(value) => {
+                t!(
+                    "config-plugin-step-target",
+                    key = key,
+                    value = quoted(value)
+                )
             }
             Self::UnknownCommand(value) => {
                 t!(
@@ -1396,103 +1412,6 @@ pub(crate) fn unknown_keys(item: &Json, allowed: &'static [&'static str]) -> Vec
             ))
             .at(key)
             .on_key()
-        })
-        .collect()
-}
-
-/// 读取必需的字段。
-pub(crate) fn required<'a>(item: &'a Json, key: &'static str) -> Result<&'a Json, Issue> {
-    item.get(key).ok_or_else(|| Reason::Missing(key).into())
-}
-
-/// 读取不含 NUL 的字符串，可以为空。
-pub(crate) fn string(value: &Json) -> Result<String, Issue> {
-    crate::run::text(value).ok_or_else(|| Reason::Type(Expected::String).into())
-}
-
-/// 读取不含 NUL、不全是空白的字符串。
-pub(crate) fn text(value: &Json) -> Result<String, Issue> {
-    crate::run::text(value)
-        .filter(|text| !text.trim().is_empty())
-        .ok_or_else(|| Reason::Type(Expected::Text).into())
-}
-
-/// 读取必需的非空文字字段。
-pub(crate) fn text_field(item: &Json, key: &'static str) -> Result<String, Issue> {
-    text(required(item, key)?).map_err(|issue| issue.at(key))
-}
-
-/// 读取可选的非空文字字段。
-pub(crate) fn optional_text(item: &Json, key: &'static str) -> Result<Option<String>, Issue> {
-    item.get(key)
-        .map(|value| text(value).map_err(|issue| issue.at(key)))
-        .transpose()
-}
-
-/// 读取可选的字符串字段，可以为空，缺少时为空文字。
-pub(crate) fn optional_string(item: &Json, key: &'static str) -> Result<String, Issue> {
-    item.get(key).map_or_else(
-        || Ok(String::new()),
-        |value| string(value).map_err(|issue| issue.at(key)),
-    )
-}
-
-/// 读取可选的布尔字段。
-pub(crate) fn optional_bool(item: &Json, key: &'static str) -> Result<Option<bool>, Issue> {
-    item.get(key)
-        .map(|value| {
-            value
-                .as_bool()
-                .ok_or_else(|| Issue::from(Reason::Type(Expected::Bool)).at(key))
-        })
-        .transpose()
-}
-
-/// 读取取值为 `values` 之一的可选字段，返回表中的取值。
-pub(crate) fn optional_choice(
-    item: &Json,
-    key: &'static str,
-    values: &'static [&'static str],
-) -> Result<Option<&'static str>, Issue> {
-    item.get(key)
-        .map(|value| choice(value, values).map_err(|issue| issue.at(key)))
-        .transpose()
-}
-
-/// 读取取值为 `values` 之一的值，返回表中的取值。
-pub(crate) fn choice(value: &Json, values: &'static [&'static str]) -> Result<&'static str, Issue> {
-    value
-        .as_str()
-        .and_then(|text| values.iter().copied().find(|value| *value == text))
-        .ok_or_else(|| Reason::NotOneOf(value.compact(), values).into())
-}
-
-/// 读取取值为 `values` 之一的必需字段，缺少时给出可用的取值。
-pub(crate) fn required_choice(
-    item: &Json,
-    key: &'static str,
-    values: &'static [&'static str],
-) -> Result<&'static str, Issue> {
-    optional_choice(item, key, values)?.ok_or_else(|| Reason::MissingOneOf(key, values).into())
-}
-
-/// 读取可选的字符串数组字段，缺少时为空数组。
-pub(crate) fn strings(item: &Json, key: &'static str) -> Result<Vec<String>, Issue> {
-    let Some(value) = item.get(key) else {
-        return Ok(Vec::new());
-    };
-    let items = value
-        .as_array()
-        .ok_or_else(|| Issue::from(Reason::Type(Expected::Strings)).at(key))?;
-    items
-        .iter()
-        .enumerate()
-        .map(|(index, item)| {
-            crate::run::text(item).ok_or_else(|| {
-                Issue::from(Reason::Type(Expected::String))
-                    .index(index)
-                    .at(key)
-            })
         })
         .collect()
 }

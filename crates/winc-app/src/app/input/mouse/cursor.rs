@@ -3,7 +3,7 @@
 use super::target::Target;
 use super::*;
 use crate::app::workspace::search_dialog::DialogPart;
-use crate::layout::PanelButton;
+use winc_layout::PanelButton;
 
 impl App {
     /// 根据鼠标位置和拖动状态更新鼠标指针的样式；鼠标在其他窗格上时按那个窗格判断。
@@ -36,6 +36,15 @@ impl App {
             } else {
                 CursorIcon::Default
             });
+            return;
+        }
+        if self.overlays.project_icon_dialog.is_some() {
+            let icon = if self.project_icon_dialog_hover(x, y) {
+                CursorIcon::Pointer
+            } else {
+                CursorIcon::Default
+            };
+            self.set_cursor_icon(icon);
             return;
         }
         if let Some(picker) = &self.overlays.color_picker
@@ -113,13 +122,7 @@ impl App {
             return;
         }
         if self.settings.open {
-            if self.is_settings_window()
-                && let Some(direction) = self.resize_edge_at(x, y)
-            {
-                self.set_cursor_icon(resize_cursor(direction));
-                return;
-            }
-            self.update_settings_cursor(x, y);
+            self.update_settings_pointer(x, y);
             return;
         }
 
@@ -152,7 +155,7 @@ impl App {
                 DialogPart::Edge(_, 0) => CursorIcon::EwResize,
                 DialogPart::Edge(h, v) if h == v => CursorIcon::NwseResize,
                 DialogPart::Edge(..) => CursorIcon::NeswResize,
-                DialogPart::Query => CursorIcon::Text,
+                DialogPart::Query | DialogPart::Mask | DialogPart::Exclude => CursorIcon::Text,
                 _ => CursorIcon::Default,
             };
             self.set_cursor_icon(icon);
@@ -162,9 +165,10 @@ impl App {
         // 源代码、差异、Markdown 预览和日志详情仅在最上层的目标为文字时显示文本光标；拖选差异、
         // 预览和日志详情期间保持显示。
         let target = self.target_at(x, y);
-        let in_text = (self.active_shows_text() && self.layout.text.contains(x, y)
+        let in_text = ((self.active_shows_text() && self.layout.text.contains(x, y)
             || self.over_diff_text(x, y))
             && x < self.layout.editor.right() - SCROLLBAR_HIT
+            || self.over_merge_side_text(x, y))
             && matches!(
                 target,
                 Target::Editor | Target::InlineBlame(_) | Target::PluginNote(_)
@@ -181,6 +185,7 @@ impl App {
                     | Drag::MarkdownText
                     | Drag::DiffSelect { .. }
                     | Drag::DiffSelectRead { .. }
+                    | Drag::MergeSelectSide { .. }
                     | Drag::DiffColumns { .. }
             )
             || matches!(target, Target::MarkdownText(None))
@@ -199,6 +204,14 @@ impl App {
             // 鼠标在文件树内但放置没有效果（目标在被拖项自身之内，或被拖项已在该目录中）时显示
             // 禁止图标；在文件树之外松开则不移动，显示普通箭头。
             if drag.target.is_none() && self.layout.tree.contains(x, y) {
+                CursorIcon::NotAllowed
+            } else {
+                CursorIcon::Default
+            }
+        } else if let Some(drag) = self.commit_dragging() {
+            if self.terminal_drop_group(x, y).is_some() {
+                CursorIcon::Copy
+            } else if drag.target.is_none() && self.commit_parts().list.contains(x, y) {
                 CursorIcon::NotAllowed
             } else {
                 CursorIcon::Default
@@ -226,11 +239,26 @@ impl App {
             }
         } else if self.active_terminal_list_edge().is_some() {
             CursorIcon::ColResize
-        } else if self.active_terminal_split().is_some() {
-            if self.terminal_group_right() {
+        } else if let Some(index) = self.active_terminal_split() {
+            if self
+                .terminal_pane_dividers()
+                .get(index)
+                .is_some_and(|d| d.column)
+            {
                 CursorIcon::RowResize
             } else {
                 CursorIcon::ColResize
+            }
+        } else if matches!(self.pointer.drag, Drag::DebugSplitter(_))
+            || matches!(
+                self.pointer.hover,
+                Hover::Debug(crate::app::debug::DebugHit::Splitter(_))
+            )
+        {
+            if self.debug_parts().wide {
+                CursorIcon::ColResize
+            } else {
+                CursorIcon::RowResize
             }
         } else if matches!(self.pointer.drag, Drag::GitPanelDivider { .. })
             || self.pointer.hover == Hover::GitPanel(crate::app::git::panel::PanelHit::Divider)
@@ -281,7 +309,9 @@ impl App {
                     | crate::app::git::log::LogTarget::CopyRef(_)
                     | crate::app::git::log::LogTarget::ToggleBranches
             ) | Hover::TerminalBlock(_)
-                | Hover::Diff(crate::app::DiffTarget::Sticky(..))
+                | Hover::Diff(
+                    crate::app::DiffTarget::Sticky(..) | crate::app::DiffTarget::ImageZoom
+                )
                 | Hover::MarkdownLink(_)
                 | Hover::MarkdownInsert(..)
                 | Hover::MarkdownToc(

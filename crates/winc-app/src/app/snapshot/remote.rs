@@ -10,7 +10,7 @@ use winc_backend::remote;
 
 use super::*;
 use crate::app::git::form::FormKind;
-use crate::keymap::Action;
+use winc_keymap::Action;
 use winc_pty::protocol::Modes;
 
 mod project;
@@ -31,15 +31,19 @@ pub(super) fn loopback(name: &str) -> winc_backend::Target {
     for (name, run) in winc_search::host::COMMANDS {
         remote::register_builtin(name, run);
     }
+    let target = winc_backend::Target::new(name).unwrap();
+    remote::register(target.clone(), loopback_connection());
+    target
+}
+
+/// 在进程内用管道连接到服务端，供需要自行登记连接的测试使用。
+pub(super) fn loopback_connection() -> remote::Connection {
     let (requests, to_server) = std::io::pipe().unwrap();
     let (replies, from_server) = std::io::pipe().unwrap();
     std::thread::spawn(move || {
         let _ = remote::serve(requests, from_server);
     });
-    let target = winc_backend::Target::new(name).unwrap();
-    let connection = remote::Connection::over(replies, to_server).unwrap();
-    remote::register(target.clone(), connection);
-    target
+    remote::Connection::over(replies, to_server).unwrap()
 }
 
 /// 在面板的输入框中键入 `text`。
@@ -53,6 +57,31 @@ fn titles(app: &App) -> Vec<String> {
     (app.overlays.picker.hits.iter())
         .map(|&row| list.rows[row].title.clone())
         .collect()
+}
+
+#[test]
+fn connection_error_details_preserve_the_output_and_the_form() {
+    let mut app = blank_app(true);
+    app.open_connect_dialog("user@devbox", "22", false);
+    let error = "@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@\n\
+                 @         WARNING: UNPROTECTED PRIVATE KEY FILE!          @\n\
+                 @@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@\n\
+                 Permissions 0644 for 'id_test' are too open.\n\
+                 This private key will be ignored.\n\
+                 user@devbox: Permission denied (publickey).";
+    app.overlays.form_dialog.as_mut().unwrap().error = Some(error.into());
+    shoot_if_asked(&mut app, "ssh-error");
+    let (_, details) = app.dialog_layout().error.unwrap();
+    app.click_form_dialog(details.x + 1.0, details.y + 1.0);
+    shoot_if_asked(&mut app, "ssh-details");
+    assert!(app.alert_key(&winit::keyboard::Key::Character("c".into()), true));
+    assert_eq!(app.clipboard.copied.as_deref(), Some(error));
+    assert_eq!(
+        app.overlays.form_dialog.as_ref().unwrap().name.text(),
+        "user@devbox"
+    );
+    typed(&mut app, "2");
+    assert!(app.overlays.form_dialog.as_ref().unwrap().error.is_none());
 }
 
 #[test]
@@ -100,6 +129,11 @@ fn a_folder_on_a_connected_host_opens_as_the_workspace() {
     assert_eq!(dialog(&app), (false, None, None));
     app.edit_field(|field| field.insert("bad host"));
     assert_eq!(dialog(&app), (false, Some("主机名无效".to_owned()), None));
+    // 超出端口范围时不能回退到默认端口。
+    app.open_connect_dialog("winc-test.invalid", "65536", false);
+    let plan = app.form_plan(app.overlays.form_dialog.as_ref().unwrap());
+    assert!(!plan.enabled);
+    assert_eq!(plan.problem_in, Some(winc_layout::DialogPart::Second));
     // 连接失败：对话框留着，原因写在里面，改了可以再连。（测试环境中没有可上传的服务程序。）
     app.open_connect_dialog("winc-test.invalid", "22022", true);
     let (enabled, problem, error) = dialog(&app);
@@ -436,7 +470,7 @@ fn a_folder_on_a_connected_host_opens_as_the_workspace() {
     app.key_file_picked(&key);
     let dialog = app.overlays.form_dialog.as_ref().unwrap();
     assert_eq!(dialog.third.text(), key.to_str().unwrap());
-    assert_eq!(dialog.focus, crate::layout::DialogPart::Third);
+    assert_eq!(dialog.focus, winc_layout::DialogPart::Third);
     assert!(
         app.form_plan(app.overlays.form_dialog.as_ref().unwrap())
             .enabled

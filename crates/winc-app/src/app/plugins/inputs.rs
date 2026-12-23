@@ -3,6 +3,7 @@
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use winc_config::Json;
 use winc_config::plugin::{self, Input, InputType};
@@ -15,7 +16,7 @@ use super::interface::{OwnedPluginTarget, PluginTarget};
 use super::*;
 use crate::app::input::context_menu::{MenuTarget, menu_below};
 use crate::app::workspace::files::{Pick, PickField};
-use crate::layout::{PluginInputExtras, PluginInputLayout, PluginInputPart};
+use winc_layout::{PluginInputExtras, PluginInputLayout, PluginInputPart};
 
 mod field;
 mod keys;
@@ -64,8 +65,13 @@ pub(crate) enum PluginInputMode {
     Ask(u64),
 }
 
+/// 下次打开的插件输入对话框实例编号；同一对话框重建或停靠恢复时保持不变。
+static NEXT_PLUGIN_INPUT: AtomicU64 = AtomicU64::new(1);
+
 /// 插件运行时输入模态对话框的状态。
 pub(crate) struct PluginInputDialog {
+    /// 本对话框实例的唯一编号，用于拒绝迟到输入法提交写入后来打开的对话框。
+    pub(crate) instance: u64,
     /// 所属插件标识。
     pub(crate) plugin_id: String,
     /// 显示在副标题行的插件名称。
@@ -379,6 +385,7 @@ impl App {
         if self.overlays.form_dialog.is_some() {
             self.close_form_dialog();
         }
+        self.overlays.project_icon_dialog = None;
         let back = match self.focus {
             focus @ (Focus::Editor
             | Focus::Tree
@@ -404,6 +411,7 @@ impl App {
             PluginInputPart::Confirm
         };
         self.overlays.plugin_input = Some(PluginInputDialog {
+            instance: NEXT_PLUGIN_INPUT.fetch_add(1, Ordering::Relaxed),
             plugin_id,
             plugin_name,
             title,
@@ -425,8 +433,7 @@ impl App {
         self.request_redraw();
     }
 
-    /// 关闭插件输入对话框并恢复先前的键盘焦点。
-    pub(in crate::app) fn close_plugin_input(&mut self) {
+    fn dismiss_plugin_input_focus(&mut self, back: Focus) {
         if self
             .overlays
             .context_menu
@@ -435,13 +442,19 @@ impl App {
         {
             self.overlays.context_menu = None;
         }
+        if self.focus == Focus::PluginInput {
+            self.set_focus(back);
+        } else {
+            self.sync_ime_focus_change();
+        }
+    }
+
+    /// 关闭插件输入对话框并恢复先前的键盘焦点。
+    pub(in crate::app) fn close_plugin_input(&mut self) {
         let Some(dialog) = self.overlays.plugin_input.take() else {
             return;
         };
-        self.ime.field_preedit.clear();
-        if self.focus == Focus::PluginInput {
-            self.set_focus(dialog.back);
-        }
+        self.dismiss_plugin_input_focus(dialog.back);
         self.update_cursor_icon();
         self.request_redraw();
     }
@@ -544,18 +557,7 @@ impl App {
         let Some(dialog) = self.overlays.plugin_input.take() else {
             return;
         };
-        if self
-            .overlays
-            .context_menu
-            .as_ref()
-            .is_some_and(|menu| matches!(menu.target, MenuTarget::PluginInputChoice(_)))
-        {
-            self.overlays.context_menu = None;
-        }
-        self.ime.field_preedit.clear();
-        if self.focus == Focus::PluginInput {
-            self.set_focus(dialog.back);
-        }
+        self.dismiss_plugin_input_focus(dialog.back);
         let project = dialog.project.clone();
         let plugin_id = dialog.plugin_id.clone();
         match dialog.mode {
@@ -836,18 +838,48 @@ impl App {
         if self.plugin_input_key(&event.logical_key) {
             return;
         }
+        if self.plugin_input_focus_in_text() {
+            self.on_key_field(event, base, cmd);
+        }
+    }
+
+    pub(super) fn plugin_input_focus_in_text(&self) -> bool {
         let focus = self.overlays.plugin_input.as_ref().map(|d| d.focus);
-        let in_text = match focus {
-            Some(PluginInputPart::Field(index)) => self
+        matches!(focus, Some(PluginInputPart::Field(index))
+            if self
                 .overlays
                 .plugin_input
                 .as_ref()
                 .and_then(|d| d.fields.get(index))
-                .is_some_and(PluginInputField::is_text_input),
-            _ => false,
-        };
-        if in_text {
-            self.on_key_field(event, base, cmd);
+                .is_some_and(PluginInputField::is_text_input))
+    }
+
+    pub(super) fn activate_plugin_input_field(&mut self, index: usize, click: Option<(f32, f32)>) {
+        let target = self
+            .overlays
+            .plugin_input
+            .as_ref()
+            .and_then(|d| d.fields.get(index))
+            .map(|f| {
+                (
+                    matches!(f.kind, PluginFieldKind::Button { .. }),
+                    f.spec.kind,
+                )
+            });
+        match target {
+            Some((true, _)) => self.trigger_plugin_dialog_row_button(index),
+            Some((false, InputType::Boolean)) => self.toggle_plugin_input_bool(index),
+            Some((false, InputType::Flags)) => {
+                self.toggle_plugin_flag(index, click.map(|(_, y)| y));
+            }
+            Some((false, InputType::Choice)) => self.open_plugin_input_choice_menu(index),
+            Some((false, _)) => {
+                if let Some((x, y)) = click {
+                    self.click_field(x, y);
+                    self.request_redraw();
+                }
+            }
+            None => {}
         }
     }
 
@@ -868,6 +900,7 @@ impl App {
                 if let Some(dialog) = self.overlays.plugin_input.as_mut() {
                     dialog.set_focus(PluginInputPart::FooterButton(index));
                 }
+                self.sync_ime_focus_change();
                 self.trigger_plugin_dialog_footer(index);
             }
             PluginInputPart::Remember => {
@@ -875,12 +908,14 @@ impl App {
                     dialog.set_focus(PluginInputPart::Remember);
                     dialog.toggle_remember();
                 }
+                self.sync_ime_focus_change();
                 self.request_redraw();
             }
             PluginInputPart::Browse(index) => {
                 if let Some(dialog) = self.overlays.plugin_input.as_mut() {
                     dialog.set_focus(PluginInputPart::Browse(index));
                 }
+                self.sync_ime_focus_change();
                 self.browse_plugin_input(index);
             }
             PluginInputPart::Link(index) => self.open_missing_link(index),
@@ -889,32 +924,11 @@ impl App {
                     .and_then(|d| d.fields.get(index))
                     .is_some_and(|f| f.disabled) => {}
             PluginInputPart::Field(index) => {
-                let target = self
-                    .overlays
-                    .plugin_input
-                    .as_ref()
-                    .and_then(|d| d.fields.get(index))
-                    .map(|f| {
-                        (
-                            matches!(f.kind, PluginFieldKind::Button { .. }),
-                            f.spec.kind,
-                        )
-                    });
                 if let Some(dialog) = self.overlays.plugin_input.as_mut() {
                     dialog.set_focus(PluginInputPart::Field(index));
                 }
                 self.set_focus(Focus::PluginInput);
-                match target {
-                    Some((true, _)) => self.trigger_plugin_dialog_row_button(index),
-                    Some((false, InputType::Boolean)) => self.toggle_plugin_input_bool(index),
-                    Some((false, InputType::Flags)) => self.toggle_plugin_flag(index, Some(y)),
-                    Some((false, InputType::Choice)) => self.open_plugin_input_choice_menu(index),
-                    Some((false, _)) => {
-                        self.click_field(x, y);
-                        self.request_redraw();
-                    }
-                    None => {}
-                }
+                self.activate_plugin_input_field(index, Some((x, y)));
             }
         }
     }
@@ -984,7 +998,7 @@ impl App {
                     .bar
                     .contains(x, y)
             } else {
-                self.dialog_part_at(x, y) == Some(crate::layout::DialogPart::Branch)
+                self.dialog_part_at(x, y) == Some(winc_layout::DialogPart::Branch)
             };
             return Some(if in_field {
                 CursorIcon::Text

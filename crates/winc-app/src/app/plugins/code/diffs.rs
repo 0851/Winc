@@ -365,7 +365,12 @@ impl App {
         };
         if original.is_none() && !self.code_allowed(plugin, method, received) {
             let text = Reason::NoInteraction(method).text();
-            return self.code_answer(plugin, id, method, Err((NOT_ALLOWED, text)));
+            return self.code_answer(
+                plugin,
+                id,
+                method,
+                Err((super::editor::NO_INTERACTION, text)),
+            );
         }
         let left_title = t!("plugin-code-diff-left").to_owned();
         let right_title = t!("plugin-code-diff-right").to_owned();
@@ -566,7 +571,7 @@ impl App {
                     plugin,
                     shown.request,
                     shown.method,
-                    Err((NOT_ALLOWED, text)),
+                    Err((super::editor::NO_INTERACTION, text)),
                 );
             }
         }
@@ -593,12 +598,21 @@ impl App {
                     self.file_compare_document(path)
                 };
                 if let Some(doc) = doc {
-                    let (Some(location), Some(rope)) = (&doc.path, doc.text().rope()) else {
+                    let Some(location) = &doc.path else {
                         return self.code_answer(
                             plugin,
                             shown.request,
                             shown.method,
                             Err(host::denied()),
+                        );
+                    };
+                    let Some(rope) = doc.text().rope() else {
+                        let name = display_name(location);
+                        return self.code_answer(
+                            plugin,
+                            shown.request,
+                            shown.method,
+                            Err((FAILED, t!("workspace-compare-too-large", name = name))),
                         );
                     };
                     // 后续同步和编辑按文档路径定位，不能改用链接目标另开标签。
@@ -628,7 +642,7 @@ impl App {
                 continue;
             };
             let requested = location == resolved.requested;
-            if !resolved.file.matches(doc) {
+            if !resolved.file.matches(doc, self.workspace_roots()) {
                 if requested || location == path {
                     return Err(());
                 }

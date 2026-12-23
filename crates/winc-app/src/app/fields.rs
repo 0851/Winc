@@ -1,7 +1,7 @@
 //! 输入框：找出有焦点的单行输入框，编辑、复制和剪切其中的文字。
 
 use super::*;
-use crate::keymap::Action;
+use winc_keymap::Action;
 
 impl App {
     /// 返回 `Focus::Prompt` 对应的输入框：文件树中正在输入名字的那一行，或跳转条；都没有时
@@ -56,6 +56,7 @@ impl App {
             Focus::Picker => Some(&mut self.overlays.picker.input),
             Focus::SearchDialog => Some(&mut self.search_dialog.query),
             Focus::SearchMask => Some(&mut self.search_dialog.mask),
+            Focus::SearchExclude => Some(&mut self.search_dialog.exclude),
             Focus::Setting => self.settings.editing.as_mut().map(|(_, field)| field),
             Focus::KeySearch => Some(&mut self.settings.keys_query),
             Focus::PluginSearch => Some(&mut self.settings.plugin_query),
@@ -64,12 +65,12 @@ impl App {
             Focus::TreeFilter => self.panels.tree.filter.as_mut(),
             Focus::LogBranchSearch => Some(&mut self.git.log.branch_filter),
             Focus::Dialog => self.overlays.form_dialog.as_mut().map(|d| match d.focus {
-                crate::layout::DialogPart::Second => &mut d.second,
-                crate::layout::DialogPart::Third => &mut d.third,
+                winc_layout::DialogPart::Second => &mut d.second,
+                winc_layout::DialogPart::Third => &mut d.third,
                 _ => &mut d.name,
             }),
             Focus::PluginInput => self.overlays.plugin_input.as_mut().and_then(|d| {
-                let crate::layout::PluginInputPart::Field(index) = d.focus else {
+                let winc_layout::PluginInputPart::Field(index) = d.focus else {
                     return None;
                 };
                 let field = d.fields.get_mut(index)?;
@@ -91,17 +92,19 @@ impl App {
             | Focus::SidebarPage
             | Focus::PanelPage
             | Focus::DockPage
-            | Focus::SectionPage(_) => None,
+            | Focus::SectionPage(_)
+            | Focus::Debug => None,
         }
     }
 
     /// 修改当前输入框；`edit` 返回文字是否发生变化，变化时同步依赖该文字的状态。
-    pub(super) fn edit_field(&mut self, edit: impl FnOnce(&mut TextField) -> bool) {
+    pub(super) fn edit_field(&mut self, edit: impl Fn(&mut TextField) -> bool) {
         let Some(field) = self.focused_field() else {
             return;
         };
 
-        if edit(field) {
+        let (changed, deferred) = field.edit(&edit);
+        if changed {
             match self.focus {
                 Focus::Search => {
                     self.bars.search.query = self.bars.find.input.text().to_owned();
@@ -113,7 +116,9 @@ impl App {
                 Focus::GlobalQuery | Focus::GlobalInclude | Focus::GlobalExclude => {
                     self.global_changed(false);
                 }
-                Focus::SearchDialog | Focus::SearchMask => self.search_dialog_changed(false),
+                Focus::SearchDialog | Focus::SearchMask | Focus::SearchExclude => {
+                    self.search_dialog_changed(false)
+                }
                 Focus::Picker => self.picker_refresh(),
                 Focus::Prompt
                     if self.panels.name_input.is_none()
@@ -131,6 +136,9 @@ impl App {
                 Focus::SettingsSearch => self.settings_search_changed(),
                 Focus::PluginSearch => self.plugin_search_changed(),
                 Focus::Dialog => {
+                    if let Some(dialog) = &mut self.overlays.form_dialog {
+                        dialog.error = None;
+                    }
                     self.refresh_transfer_list();
                     self.refresh_clone_check();
                 }
@@ -144,6 +152,8 @@ impl App {
                 }
                 _ => {}
             }
+        } else if deferred {
+            self.deferred_field_edited();
         }
 
         self.reset_blink();

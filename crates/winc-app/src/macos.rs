@@ -12,7 +12,6 @@ mod app_menu;
 mod command_menus;
 mod dialogs;
 mod display_link;
-mod dock_icon;
 // 测试中以 `TreeState::dragged_out` 代替系统的拖放。
 #[cfg_attr(test, allow(dead_code))]
 mod drag;
@@ -29,7 +28,7 @@ mod window_menu;
 pub use app_menu::{
     add_install_command_menu, add_release_notes_menu, add_settings_menu, intercept_quit,
     keep_key_equivalents, on_menu_command, on_open_files, on_reopen, release_chord_keys,
-    suspend_menu_shortcuts,
+    relocalize_app_menu, suspend_menu_shortcuts,
 };
 pub use command_menus::{
     CommandItem, CommandMenu, CommandMenuKind, on_command_menus, set_command_menus,
@@ -39,7 +38,6 @@ pub use dialogs::{
     option_pressed, popup_menu, show_panel, show_panel_many,
 };
 pub use display_link::DisplayLink;
-pub use dock_icon::set_dock_icon;
 #[cfg_attr(test, allow(unused_imports))]
 pub use drag::drag_files;
 pub use drag::dragging_out;
@@ -51,14 +49,14 @@ pub use accessibility::{SelectedText, expose_selection, publish_selection};
 #[cfg_attr(test, allow(unused_imports))]
 pub use pasteboard::{pasteboard_has_image, pasteboard_png, set_pasteboard_png};
 pub use recent_documents::sync_recent_documents;
-pub use text_input::{hook_text_input, with_inserted_text};
+pub use text_input::{InputContext, hook_text_input, with_inserted_text};
 pub use updates::{check as check_for_updates, start as start_updates};
 pub use window::{
     TrafficLights, has_sheet, keep_title_bar_drags, make_invisible, mouse_location, os_version,
-    preferred_language, reduce_motion, show_without_focus, title_bar_double_click,
-    topmost_at_cursor, under_cursor, window_corner_radii,
+    preferred_language, reduce_motion, show_without_focus, sync_apple_languages,
+    title_bar_double_click, topmost_at_cursor, under_cursor, window_corner_radii,
 };
-pub use window_menu::add_window_menus;
+pub use window_menu::{add_window_menus, relocalize_window_menus};
 
 use std::ffi::{CStr, CString, OsStr, c_char};
 use std::os::unix::ffi::OsStrExt;

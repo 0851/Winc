@@ -9,9 +9,10 @@ use super::*;
 use crate::app::ScrollArea;
 use crate::app::plugins::page_input::PageTable;
 use crate::app::plugins::pages::MAX_SPAN_LINKS;
-use crate::layout::{TypesetJob, TypesetRow, hscrollbar_thumb};
+use crate::plugin_page::{TypesetJob, TypesetRow};
 use crate::view::preview::markdown::table::draw_table_fades;
 use crate::view::preview::typeset_items::{draw_check, draw_typeset_items};
+use winc_layout::hscrollbar_thumb;
 
 /// 页面配色的标识，换主题时变化：排版引擎把正文、链接、代码和表格的颜色算进了排版结果。
 pub(super) fn theme_key(p: &Palette, surface: Color) -> u64 {

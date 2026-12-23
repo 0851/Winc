@@ -24,7 +24,7 @@ use std::time::Duration;
 use windows_sys::Win32::Foundation::{HANDLE, INVALID_HANDLE_VALUE, WAIT_OBJECT_0};
 use windows_sys::Win32::System::Console::{COORD, HPCON};
 use windows_sys::Win32::System::JobObjects::{
-    AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT,
+    AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT, JOB_OBJECT_LIMIT_BREAKAWAY_OK,
     JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
     JobObjectExtendedLimitInformation, SetInformationJobObject, TerminateJobObject,
 };
@@ -673,13 +673,15 @@ fn new_job() -> io::Result<OwnedHandle> {
 
 /// 返回作业的限制：`kill_on_close` 为真时关掉作业的最后一个句柄结束其中的全部进程。
 ///
-/// 不允许进程脱离作业（`JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK` 等）：停止程序时要结束 shell
-/// 启动的全部进程，连着控制台与否由挂断时是否撤销限制区分。
+/// 始终带有 `JOB_OBJECT_LIMIT_BREAKAWAY_OK`：只有以 `CREATE_BREAKAWAY_FROM_JOB` 创建的进程
+/// 才能脱离作业，其余进程都留在作业里。不带 `JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK`：停止程序时
+/// 要结束 shell 启动的全部普通进程，连着控制台与否由挂断时是否撤销
+/// `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` 区分。
 fn limit_flags(kill_on_close: bool) -> JOB_OBJECT_LIMIT {
     if kill_on_close {
-        JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+        JOB_OBJECT_LIMIT_BREAKAWAY_OK | JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
     } else {
-        0
+        JOB_OBJECT_LIMIT_BREAKAWAY_OK
     }
 }
 

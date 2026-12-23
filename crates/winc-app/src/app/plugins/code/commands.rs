@@ -10,7 +10,7 @@ use super::editor::text_document;
 use super::messages::{self, Reason, Request};
 use super::*;
 use crate::app::vim::named_action;
-use crate::keymap::{self, Action, Os, When};
+use winc_keymap::{self as keymap, Action, Os, When};
 
 /// `winc/sendKeys` 的 `keys` 最多的字节数。
 pub(super) const MAX_KEYS: usize = 256;

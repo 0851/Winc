@@ -54,14 +54,16 @@ impl App {
         }
     }
 
-    /// 返回启动时新建的文件的序号；它不是唯一的标签、已关闭或已修改时为 `None`。
+    /// 返回启动时新建的文件的序号；它不是唯一的标签、已固定、已关闭或已修改时为 `None`。
     pub(crate) fn startup_file_index(&self) -> Option<usize> {
-        let index = self.editor.index_of(self.startup_file?)?;
-        let doc = &self.editor.documents[index];
-        (self.editor.tab_count() == 1 && !doc.history.has_changes()).then_some(index)
+        let [doc] = self.editor.tabs() else {
+            return None;
+        };
+        (doc.id == self.startup_file? && !doc.is_pinned() && !doc.history.has_changes())
+            .then_some(0)
     }
 
-    /// 窗口是否什么都没开：没有目录，标签至多是启动时新建、尚未修改的那个文件。
+    /// 窗口是否什么都没开：没有目录，标签至多是启动时新建、未固定且未修改的那个文件。
     pub(crate) fn is_blank(&self) -> bool {
         let unused = self.editor.documents.is_empty() || self.startup_file_index().is_some();
         self.editor.root().is_none() && unused

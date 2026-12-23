@@ -36,7 +36,10 @@ impl App {
         let lines: Vec<String> = if relative {
             paths.iter().filter_map(|p| self.relative_path(p)).collect()
         } else {
-            paths.iter().map(|p| path_to_copy(p)).collect()
+            paths
+                .iter()
+                .map(|p| winc_backend::native_lossy(p).into_owned())
+                .collect()
         };
         let lines = lines.iter().map(|line| separator.apply(line)).collect();
         let notice = if relative {
@@ -89,7 +92,7 @@ impl App {
         let path = (!absolute)
             .then(|| self.relative_path(&path))
             .flatten()
-            .unwrap_or_else(|| path_to_copy(&path));
+            .unwrap_or_else(|| winc_backend::native_lossy(&path).into_owned());
         let reference = if last > first {
             format!("{path}:{}-{}", first + 1, last + 1)
         } else {
@@ -101,8 +104,8 @@ impl App {
 
     /// 让全局搜索只搜索 `path` 所在的目录（`path` 是文件时取该文件所在的目录）。
     ///
-    /// 把「包含」填成 `./相对路径`，并展开过滤条件。Windows 上路径中的 `\` 换成 `/`：规则按 glob
-    /// 解析，各系统上填入的写法相同。
+    /// 把「包含」填成 `./相对路径`，应用并展开过滤条件。规则按 glob 解析：路径中的特殊字符写成
+    /// 字符组，Windows 上的 `\` 换成 `/`。
     pub(in crate::app) fn find_in_folder(&mut self, path: &Path) {
         let dir = self.folder_of(path);
         if self.search_style() == winc_config::SearchStyle::Dialog {
@@ -111,15 +114,25 @@ impl App {
         }
         let include = self
             .relative_path(&dir)
-            .map(|relative| match cfg!(windows) {
-                true => format!("./{}", relative.replace('\\', "/")),
-                false => format!("./{relative}"),
+            .map(|relative| {
+                let mut pattern = String::from("./");
+                for c in relative.chars() {
+                    match c {
+                        '\\' if cfg!(windows) => pattern.push('/'),
+                        '*' | '?' | '[' | ']' | '{' | '}' | ',' | '\\' => {
+                            pattern.extend(['[', c, ']']);
+                        }
+                        _ => pattern.push(c),
+                    }
+                }
+                pattern
             })
             .unwrap_or_default();
 
         if include != self.panels.global.include.text() {
             self.panels.global.include.set_text(&include);
         }
+        self.panels.global.mask_off &= include.is_empty();
         self.panels.global.details_open |= !include.is_empty();
         self.open_global_search(false);
 
@@ -308,28 +321,52 @@ impl App {
     /// 把 `paths` 里的各项删除：`permanent` 时直接删除，否则移到废纸篓（远端的路径总是直接
     /// 删除）。
     ///
-    /// 其中文件对应的标签：没有修改的关闭，有修改的保留，内容仍在，保存时会重新创建文件。
-    /// 某一项删除失败时提示原因，其余各项仍然删除。
+    /// 删除在后台线程上执行。其中文件对应的标签：没有修改的关闭，有修改的保留，内容仍在，保存时
+    /// 会重新创建文件。某一项删除失败时提示原因，其余各项仍然删除。
     pub(in crate::app) fn delete_entries(&mut self, paths: &[PathBuf], permanent: bool) {
         // 先等待后台保存完成，否则已删除的文件会被保存重新写出。远端的保存与删除按顺序执行。
         if !paths.iter().any(|path| winc_backend::is_remote(path)) {
             self.wait_for_saves();
         }
-        let Some(first) = paths.first().cloned() else {
+        if paths.is_empty() {
             return;
-        };
-        let (trash, paths) = (self.trash, paths.to_vec());
+        }
+        let changes = Some(paths.to_vec());
+        let (trash, mut paths) = (self.trash, paths.to_vec());
         let delete = move || {
+            // 先排队的删除已经删掉的路径不再删除，也不算失败。
+            paths.retain(|path| !crate::system::is_gone(path));
             if !permanent {
                 return crate::system::trash_many(paths, trash).into_iter().unzip();
             }
-            let results: Vec<std::io::Result<()>> =
-                paths.iter().map(winc_backend::fs::remove_all).collect();
-            (paths, results)
+            crate::system::remove_many(paths).into_iter().unzip()
         };
-        self.file_work(&first, delete, move |app, (paths, results)| {
+        self.file_work_in_background(changes, delete, move |app, (paths, results)| {
             app.entries_deleted(paths, results, permanent);
         });
+    }
+
+    /// 提示删除失败的各项 `failed`：只有一项时提示 `one` 以名称和原因给出的说明，多项时合为
+    /// 一条，举出第一项。
+    pub(in crate::app) fn notify_delete_failed(
+        &mut self,
+        failed: &[(PathBuf, std::io::Error)],
+        one: impl FnOnce(String, String) -> String,
+    ) {
+        let Some((path, e)) = failed.first() else {
+            return;
+        };
+        let (name, error) = (winc_editor::display_name(path).into_owned(), e.to_string());
+        let message = match failed.len() {
+            1 => one(name, error),
+            count => t!(
+                "common-trash-delete-failed-many",
+                count = count,
+                name = name,
+                error = error
+            ),
+        };
+        self.notify(NoticeKind::Error, message);
     }
 
     /// 删除完成：关闭对应的标签，更新文件树并提示；`results` 是 `paths` 中各项的结果，
@@ -340,20 +377,16 @@ impl App {
         results: Vec<std::io::Result<()>>,
         permanent: bool,
     ) {
-        let mut deleted = Vec::new();
+        let (mut deleted, mut failed) = (Vec::new(), Vec::new());
         for (path, result) in paths.into_iter().zip(results) {
             match result {
                 Ok(()) => deleted.push(path),
-                Err(e) => {
-                    let name = winc_editor::display_name(&path);
-                    let error = e.to_string();
-                    self.notify(
-                        NoticeKind::Error,
-                        t!("common-trash-delete-failed", name = name, error = error),
-                    );
-                }
+                Err(e) => failed.push((path, e)),
             }
         }
+        self.notify_delete_failed(&failed, |name, error| {
+            t!("common-trash-delete-failed", name = name, error = error)
+        });
         if deleted.is_empty() {
             return;
         }
@@ -363,15 +396,15 @@ impl App {
                 .as_ref()
                 .is_some_and(|p| deleted.iter().any(|q| p.starts_with(q)))
         };
-        let mut ids: Vec<DocumentId> = self
+        let ids: Vec<DocumentId> = self
             .editor
             .documents
             .iter()
             .filter(|d| !d.is_dirty() && in_deleted(d))
             .map(|d| d.id)
             .collect();
-        ids.extend(self.page_tabs_under(&deleted));
         self.close_documents(&ids);
+        self.close_deleted_pages(&deleted);
         // 有未保存修改的已打开文件未随删除关闭：立刻标记磁盘已删除，标签栏显示删除线。
         for doc in &mut self.editor.documents {
             if in_deleted(doc) {
@@ -381,9 +414,11 @@ impl App {
 
         // 选中原位置上的下一行，便于继续用 `⌘⌫` 连续删除。
         if let Some(ws) = &self.editor.workspace {
-            let was = ws.rows().iter().position(|e| {
-                deleted.contains(&e.path) || e.chain().iter().any(|p| deleted.contains(p))
-            });
+            let gone: std::collections::HashSet<&PathBuf> = deleted.iter().collect();
+            let was = ws
+                .rows()
+                .iter()
+                .position(|e| gone.contains(&e.path) || e.chain().iter().any(|p| gone.contains(p)));
             self.rescan_tree(move |app| {
                 if let Some(ws) = &mut app.editor.workspace {
                     let count = ws.rows().len();
@@ -446,14 +481,5 @@ impl App {
                 .map(Path::to_path_buf);
         }
         self.editor.active().and_then(|d| d.path.clone())
-    }
-}
-
-/// 返回复制路径时给出的文字：WSL 发行版中的路径给出发行版内的写法（`/home/…`），拿到那个
-/// 发行版的终端里可以直接使用；其余路径照所在系统的写法。
-fn path_to_copy(path: &Path) -> String {
-    match winc_editor::wsl::locate_here(path) {
-        Some(place) => place.path,
-        None => winc_backend::native_lossy(path).into_owned(),
     }
 }

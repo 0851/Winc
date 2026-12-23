@@ -7,7 +7,7 @@ use winc_config::plugin::{ContextVariable, Platform, Reference, relative_path, s
 use winc_core::Lines;
 use winc_editor::shell::Feed;
 
-use super::super::helper::{bytes_path, host_env, terminal_ssh_args};
+use super::super::helper::{bytes_path, host_env, remote_command_launch};
 use super::super::shells::program_path;
 use crate::app::plugins::background::{
     BackgroundCommand, Destination, PluginCommandFinished, StartedRun, command_input,
@@ -320,6 +320,7 @@ impl App {
             detected: false,
             install: None,
             plugin: Some(Box::new(command.clone())),
+            debug: false,
         };
         Ok((entry, background))
     }
@@ -385,7 +386,7 @@ impl App {
         // 声明在终端中运行的命令只在终端模块关闭时改在后台运行。
         let terminal = (entry.plugin.as_deref()).is_some_and(|plugin| plugin.command.terminal);
         let live = LiveOutput::new(command.mask.clone());
-        let running = &mut self.plugin_command_runs.running;
+        let running = &mut self.plugin_runtime.command_runs.running;
         let title = &entry.config.name;
         let (run, cancel) = running.start((plugin, id), title, terminal, live.clone());
         command.started = StartedRun {
@@ -403,7 +404,7 @@ impl App {
         // 测试中没有事件循环，命令留在队列中，由测试取出运行。
         let Some(proxy) = wake else {
             #[cfg(test)]
-            self.plugin_command_runs.background.push_back(
+            self.plugin_runtime.command_runs.background.push_back(
                 crate::app::plugins::background::TestBackgroundCommand {
                     entry,
                     command,
@@ -562,7 +563,7 @@ impl<'a> PluginCommandContext<'a> {
                 command.command.stdin != CommandStdin::Document || document()
             }),
             (Need::Selection, &|| {
-                command.command.output != CommandOutput::ReplaceSelection || selected()
+                !command.command.output.replaces_selection() || selected()
             }),
             (Need::Document, &|| match command.command.output {
                 CommandOutput::Insert | CommandOutput::ReplaceDocument => document(),
@@ -636,6 +637,25 @@ impl<'a> PluginCommandContext<'a> {
         (slice.len_bytes() <= 64 * 1024).then_some(slice)
     }
 
+    /// 返回光标或选区端点的行号或列号，从一开始。列号按行首起的 Unicode 标量值计，与状态栏
+    /// 显示的列号一致。没有选中文本时选区的起点和终点都是光标。
+    fn position(&self, variable: ContextVariable) -> Option<String> {
+        self.file?;
+        let doc = self.document?;
+        let selection = doc.selection;
+        let (at, column) = match variable {
+            ContextVariable::FileLine => (selection.head, false),
+            ContextVariable::FileColumn => (selection.head, true),
+            ContextVariable::SelectionStartLine => (selection.from(), false),
+            ContextVariable::SelectionStartColumn => (selection.from(), true),
+            ContextVariable::SelectionEndLine => (selection.to(), false),
+            ContextVariable::SelectionEndColumn => (selection.to(), true),
+            _ => return None,
+        };
+        let (line, col) = doc.text().pos_to_line_col(at);
+        Some((if column { col } else { line } + 1).to_string())
+    }
+
     pub(in crate::app) fn value(&self, variable: ContextVariable) -> Option<String> {
         let path = || native_path(self.file?);
         match variable {
@@ -660,11 +680,12 @@ impl<'a> PluginCommandContext<'a> {
                     .map_or(name.as_ref(), |(stem, _)| stem);
                 Some(stem.to_owned())
             }
-            ContextVariable::FileLine => {
-                self.file?;
-                let doc = self.document?;
-                Some((1 + doc.text().line_of(doc.selection.head)).to_string())
-            }
+            ContextVariable::FileLine
+            | ContextVariable::FileColumn
+            | ContextVariable::SelectionStartLine
+            | ContextVariable::SelectionStartColumn
+            | ContextVariable::SelectionEndLine
+            | ContextVariable::SelectionEndColumn => self.position(variable),
             ContextVariable::HostOs => Some(self.platform?.key().to_owned()),
             ContextVariable::HostArch => program_arch(self.folder).map(str::to_owned),
             ContextVariable::PluginDir => None,
@@ -825,17 +846,13 @@ fn command_folder(folder: Option<&Path>) -> PathBuf {
         .unwrap_or_default()
 }
 
-/// 目录 `folder` 中的命令是否在本机运行，而不是在远程主机或 WSL 发行版中运行。
+/// 目录 `folder` 中的命令是否在本机运行，而不是在远端主机中运行。
 fn on_this_machine(folder: &Path) -> bool {
-    winc_backend::locate(folder).is_none() && winc_editor::wsl::locate_here(folder).is_none()
+    winc_backend::locate(folder).is_none()
 }
 
 fn same_host(path: &Path, folder: &Path) -> bool {
-    match (winc_backend::locate(path), winc_backend::locate(folder)) {
-        (Some(file), Some(folder)) => file.target == folder.target,
-        (None, None) => winc_editor::wsl::same_system(path, folder),
-        _ => false,
-    }
+    winc_editor::host::same_host(path, folder)
 }
 
 /// 把 `output.path` 展开后位于命令目录 `folder` 之内的绝对路径换成相对于该目录、以 `/` 分隔的
@@ -865,9 +882,6 @@ fn native_path(path: &Path) -> Option<String> {
             return winc_backend::host_path::windows_text(&at.path);
         }
         return String::from_utf8(at.path).ok();
-    }
-    if let Some(at) = winc_editor::wsl::locate_here(path) {
-        return Some(at.path);
     }
     path.to_str().map(str::to_owned)
 }
@@ -1123,10 +1137,6 @@ pub(super) fn remote_run_launch(
         .filter(|host| host.is_windows())
         .and_then(|_| winc_backend::host_path::windows_text(&at.path))
         .unwrap_or_else(|| String::from_utf8_lossy(&at.path).into_owned());
-    let mut args = terminal_ssh_args(at);
-    if !terminal {
-        args[0] = "-T".to_owned();
-    }
     let line = if settings_shell {
         let kind = ShellKind::PowerShell;
         let mut script = format!(
@@ -1198,13 +1208,7 @@ pub(super) fn remote_run_launch(
             printf_literal(&run)
         )
     };
-    args.push(line);
-    Launch {
-        program: Some(b"ssh".to_vec()),
-        args: args.into_iter().map(String::into_bytes).collect(),
-        login: false,
-        cwd: Vec::new(),
-    }
+    remote_command_launch(at, line, terminal)
 }
 
 #[cfg(test)]

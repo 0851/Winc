@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::app::plugins::code::CodeProcessAction;
-use crate::layout::PluginDoc;
+use winc_layout::{MarketDetailTab, PluginDoc};
 
 impl App {
     pub(super) fn run_install_plugin_command(&mut self, command: MenuCommand) {
@@ -48,8 +48,12 @@ impl App {
         match command {
             MenuCommand::InstallCommunityPlugin => self.install_community_plugin(index),
             MenuCommand::OpenCommunityPluginUrl => self.open_community_plugin_url(index),
-            MenuCommand::ViewCommunityReadme => self.open_community_readme(index),
-            MenuCommand::ViewCommunityOverview => self.open_community_overview(index),
+            MenuCommand::ViewCommunityReadme => {
+                self.open_market_doc(index, MarketDetailTab::Readme)
+            }
+            MenuCommand::ViewCommunityOverview => {
+                self.open_market_doc(index, MarketDetailTab::Contents)
+            }
             _ => {}
         }
     }

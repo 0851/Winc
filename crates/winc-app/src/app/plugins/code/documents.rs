@@ -53,6 +53,36 @@ pub(super) struct Deliveries {
 }
 
 impl Deliveries {
+    /// 同一标签连续原子保存时，磁盘上的文件号可能已属于队列中的后一次保存。
+    /// 只认可同一工作区、同一路径、由 Winc 实际写出的后续版本。
+    fn matches_save(
+        &self,
+        id: DocumentId,
+        saved: &SavedText,
+        file: &scope::Identity,
+        roots: (Option<&Path>, Option<&Path>),
+    ) -> bool {
+        let Some(source) = &saved.source else {
+            return false;
+        };
+        if source.matches_identity(file, roots) {
+            return true;
+        }
+        source.same_path(file, roots)
+            && self
+                .saves
+                .iter()
+                .rev()
+                .filter(|item| item.id == id)
+                .filter_map(|item| item.sync.as_deref())
+                .any(|new| {
+                    new.revision > saved.revision
+                        && new.path == saved.path
+                        && new.receipt.valid()
+                        && new.source.as_ref() == Some(file)
+                })
+    }
+
     /// 是否已投递全部文档事件。
     pub(super) fn is_empty(&self) -> bool {
         self.retry.is_none()
@@ -169,9 +199,8 @@ impl Subscriptions {
         let mut item = Pending::new(id, Some(index));
         item.saved = Some(body);
         if let Some(followed) = process.followed.get(&id)
-            && followed.path == doc.path
             && followed.language == doc.highlighter.language().id
-            && doc.plugin_attached(process.generation)
+            && (followed.path != doc.path || doc.plugin_attached(process.generation))
             && followed
                 .sent
                 .back()
@@ -186,7 +215,10 @@ impl Subscriptions {
             && let Ok(receipt) = source.capture().bind(Some(path))
         {
             // 同一文档的前一批尚未送达时，增量的起始版本可能发生变化。
-            let delta = (revision == doc.revision
+            // 首次保存或另存为后原订阅仍指向旧路径。若标签已关闭，按新路径重新
+            // 核对权限并发送保存时的完整快照，不能把新版本的增量接到旧路径上。
+            let delta = (followed.path == doc.path
+                && revision == doc.revision
                 && followed.refresh == Refresh::Current
                 && work.saves.len() < CHECKS
                 && !work.saves.iter().any(|s| s.id == id)
@@ -528,6 +560,7 @@ impl App {
             let plugins = self.plugins.as_ref()?;
             let process = plugins.code.running.get(&*plugin);
             if process.is_none_or(|p| matches!(p.phase, Phase::Exiting(_)))
+                && !plugins.code.missing_programs.contains(&*plugin)
                 && index
                     .and_then(|at| self.editor.documents.get(at))
                     .is_some_and(|d| {
@@ -639,7 +672,8 @@ impl App {
                 .map(|_| at)
                 .or_else(|| self.editor.plugin_document_index(item.id))
         });
-        let folder = self.editor.root();
+        let roots = super::super::file_pages::editor_roots(&self.editor);
+        let folder = roots.0;
         let doc = index.and_then(|at| self.editor.documents.get(at));
         let retained = item.sync.as_ref().filter(|saved| {
             doc.is_none_or(|d| d.revision != saved.revision || d.path.as_ref() != Some(&saved.path))
@@ -656,36 +690,44 @@ impl App {
                             .is_some_and(|docs| docs.contains_key(&doc.id))
                 })
         });
+        let mut scope_denied = false;
         if retained.is_none()
             && wanted
             && let Some(doc) = doc
-            && let Some(path) = &doc.path
         {
             let grants = plugins
                 .active
                 .code
                 .get(plugin)
                 .map_or(&[][..], |code| &code.grants);
-            let followed = plugins
-                .code
-                .running
-                .get(plugin)
-                .and_then(|p| p.followed.get(&doc.id));
-            let attached = grants.contains(&Permission::AllFiles)
-                || followed.is_some_and(|f| {
-                    f.path.as_ref() == Some(path)
-                        && f.folder.as_deref() == folder
-                        && f.stamp == doc.disk_stamp()
-                        && f.source.as_ref().is_some_and(|source| source.matches(doc))
-                });
-            if !attached {
-                let receipt = plugins.code.source.capture().bind(Some(path));
-                let Some(allowed) = receipt.as_ref().map_or(Some(false), |receipt| {
-                    scope::Check::permitted(&mut item.check, grants, folder, doc, receipt)
-                }) else {
-                    return Delivery::Checking;
-                };
-                wanted = allowed;
+            if let Some(path) = &doc.path {
+                let followed = plugins
+                    .code
+                    .running
+                    .get(plugin)
+                    .and_then(|p| p.followed.get(&doc.id));
+                let attached = grants.contains(&Permission::AllFiles)
+                    || followed.is_some_and(|f| {
+                        f.path.as_ref() == Some(path)
+                            && f.folder.as_deref() == folder
+                            && f.stamp == doc.disk_stamp()
+                            && f.source
+                                .as_ref()
+                                .is_some_and(|source| source.matches(doc, roots))
+                    });
+                if !attached {
+                    let receipt = plugins.code.source.capture().bind(Some(path));
+                    let Some(allowed) = receipt.as_ref().map_or(Some(false), |receipt| {
+                        scope::Check::permitted(&mut item.check, grants, roots, doc, receipt)
+                    }) else {
+                        return Delivery::Checking;
+                    };
+                    wanted = allowed;
+                    scope_denied = !allowed;
+                }
+            } else {
+                wanted = scope::untitled_permitted(grants);
+                scope_denied = !wanted;
             }
         }
         if retained.is_none()
@@ -698,35 +740,41 @@ impl App {
         {
             f.denied = !wanted;
         }
-        let result = if let Some(saved) = retained {
+        let (result, save_allowed) = if let Some(saved) = retained {
             let grants = plugins
                 .active
                 .code
                 .get(plugin)
                 .map_or(&[][..], |c| &c.grants);
-            let allowed = if saved.receipt.valid() {
-                scope::Check::permitted_file(
-                    &mut item.check,
-                    grants,
-                    folder,
-                    (item.id, &saved.path, saved.stamp),
-                    &saved.receipt,
-                    |file| Some(file) == saved.source.as_ref(),
-                )
-            } else {
-                Some(false)
-            };
+            let allowed =
+                if saved.receipt.valid() {
+                    scope::Check::permitted_file(
+                        &mut item.check,
+                        grants,
+                        roots,
+                        (item.id, &saved.path, saved.stamp),
+                        &saved.receipt,
+                        |file| {
+                            plugins.code.running.get(plugin).is_some_and(|p| {
+                                p.deliveries.matches_save(item.id, saved, file, roots)
+                            })
+                        },
+                    )
+                } else {
+                    Some(false)
+                };
             let Some(allowed) = allowed else {
                 return Delivery::Checking;
             };
-            if allowed && let Some(process) = plugins.code.running.get_mut(plugin) {
+            let delivery = if allowed && let Some(process) = plugins.code.running.get_mut(plugin) {
                 let doc = index.and_then(|at| self.editor.documents.get_mut(at));
                 saved.deliver(process, item.id, doc, budget, now)
             } else {
                 Delivery::Accepted(0)
-            }
+            };
+            (delivery, allowed)
         } else if item.saved.is_some() && doc.is_none() {
-            Delivery::Accepted(0)
+            (Delivery::Accepted(0), true)
         } else {
             let folder = if item.check.is_some() {
                 folder.map(Path::to_owned)
@@ -734,9 +782,11 @@ impl App {
                 None
             };
             let doc = index.and_then(|at| self.editor.documents.get_mut(at));
-            plugins
-                .code
-                .sync_document(plugin, doc, item, (wanted, folder), budget, now)
+            let delivery =
+                plugins
+                    .code
+                    .sync_document(plugin, doc, item, (wanted, folder), budget, now);
+            (delivery, !scope_denied)
         };
         if let Delivery::Accepted(_) = result
             && !plugins
@@ -748,12 +798,13 @@ impl App {
             plugins.code.charge(item.id);
         }
         if let Delivery::Accepted(_) = result
+            && save_allowed
             && let Some(body) = &item.saved
             && let Some(process) = plugins.code.running.get_mut(plugin)
         {
             // 文本刚好占用最后一个写入槽时，保存通知排在其后，下一项等待写入恢复。
             let body = Arc::clone(body);
-            if !process.send_with(body.len(), now, move || body.to_string()) {
+            if !process.send_or_defer(body.len(), move || body.to_string()) {
                 return Delivery::Full;
             }
         }

@@ -10,15 +10,18 @@ use winc_backend::remote::Session;
 use winc_config::plugin::Permission;
 use winc_editor::shell::{Cancel, HeadOutput, PLUGIN_TEXT_LIMIT, Shell};
 
+pub(super) use super::base64::encode as encode_base64;
 use super::messages::{self, Reason, Request};
-use super::place::{FileRef, read_file_ref};
+use super::place::{FileRef, read_file_ref, shown};
 use super::workspace::Receipt;
 use super::*;
 use super::{argv, base64};
 use crate::app::plugins::pages::DiskVersion;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 mod content;
+#[cfg(test)]
+mod tests;
 mod writes;
 pub(super) use content::Content;
 pub(super) use writes::Writes;
@@ -116,18 +119,78 @@ impl Payload {
     }
 }
 
-/// 工作线程放入、界面线程取走的执行结果。
-pub(super) type Replies = Arc<Mutex<VecDeque<Reply>>>;
-
-/// 按结果在应答队列中占用的最大字节数预留空间。
-fn reservation(method: &str, chunk: Option<Chunk>, id: &Json) -> usize {
-    let payload = match method {
-        "winc/run" => MAX_OUTPUT * 2,
-        "winc/readFile" => chunk.map_or(PLUGIN_TEXT_LIMIT, |c| c.length).div_ceil(3) * 4,
-        _ => 0,
-    };
-    payload + id.as_str().map_or(0, str::len) + 1024
+/// 工作线程放入、界面线程取走的执行结果，同时累计待发应答的字节数。
+#[derive(Debug, Default)]
+pub(super) struct ReplyQueue {
+    queue: Mutex<VecDeque<Reply>>,
+    bytes: AtomicUsize,
 }
+
+impl ReplyQueue {
+    pub(super) fn push(&self, mut reply: Reply) {
+        let mut queue = self.queue.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut size = reply.bytes();
+        let current = self.bytes.load(Ordering::Acquire);
+        if !reply.page_save
+            && reply.method != "winc/writeFile"
+            && reply.result.is_ok()
+            && current > 0
+            && current.saturating_add(size) > REPLY_BYTES
+        {
+            if let Ok(Payload::Program(output)) = &mut reply.result {
+                // 已执行完的命令不能回答 BUSY（可能诱发重复执行），裁剪输出字节并标记截断。
+                if !output.stdout.bytes.is_empty() {
+                    output.stdout.bytes.clear();
+                    output.stdout.truncated = true;
+                }
+                if !output.stderr.bytes.is_empty() {
+                    output.stderr.bytes.clear();
+                    output.stderr.truncated = true;
+                }
+            } else {
+                reply.result = Err((BUSY, t!("plugin-log-code-reply-full").to_owned()));
+            }
+            size = reply.bytes();
+        }
+        self.bytes.fetch_add(size, Ordering::AcqRel);
+        queue.push_back(reply);
+    }
+
+    pub(super) fn bytes(&self) -> usize {
+        self.bytes.load(Ordering::Acquire)
+    }
+
+    fn try_take(&self, ready: impl FnOnce(usize) -> bool) -> Option<Take> {
+        let mut done = self.queue.try_lock().ok()?;
+        let Some(next) = done.front() else {
+            return Some(Take::Empty);
+        };
+        if !ready(next.bytes()) {
+            return Some(Take::Wait);
+        }
+        let reply = done.pop_front()?;
+        self.bytes.fetch_sub(reply.bytes(), Ordering::AcqRel);
+        Some(Take::Ready(reply, !done.is_empty()))
+    }
+
+    #[cfg(all(test, unix))]
+    pub(super) fn extend(&self, items: impl IntoIterator<Item = Reply>) {
+        let mut done = self.queue.lock().unwrap_or_else(PoisonError::into_inner);
+        for item in items {
+            self.bytes.fetch_add(item.bytes(), Ordering::AcqRel);
+            done.push_back(item);
+        }
+    }
+}
+
+enum Take {
+    Empty,
+    Wait,
+    Ready(Reply, bool),
+}
+
+/// 工作线程放入、界面线程取走的执行结果。
+pub(super) type Replies = Arc<ReplyQueue>;
 
 /// 编码完成后再次确认应答所属的工作区和连接。
 pub(super) fn session_response(receipt: &Receipt, id: Json, method: &str, body: String) -> String {
@@ -167,7 +230,6 @@ pub(super) struct Job {
     request: Option<Json>,
     /// 是否为 `winc/run`。
     run: bool,
-    reserved: usize,
     stage: Option<Box<Content>>,
     /// 进程停止或工作区切换时取消任务。
     pub(super) cancel: Cancel,
@@ -331,23 +393,6 @@ pub(super) fn write_file(params: &Json) -> Result<Request, Reason> {
     Ok(Request::Host(HostRequest::Write(file, data, chunk, token)))
 }
 
-/// 返回 `bytes` 的标准 base64 编码，补齐 `=`。
-pub(super) fn encode_base64(bytes: &[u8]) -> String {
-    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
-    for chunk in bytes.chunks(3) {
-        let group = (chunk.iter().enumerate())
-            .fold(0u32, |acc, (i, &b)| acc | u32::from(b) << (16 - 8 * i));
-        for i in 0..4 {
-            out.push(match i <= chunk.len() {
-                true => char::from(ALPHABET[(group >> (18 - 6 * i) & 0x3f) as usize]),
-                false => '=',
-            });
-        }
-    }
-    out
-}
-
 /// `winc/run` 运行程序的位置。
 enum Place {
     /// 本机，值为工作目录，没有时沿用 Winc 的。
@@ -358,7 +403,7 @@ enum Place {
 
 /// 返回读写失败的文件位置和错误说明。
 pub(super) fn io_failure(path: &Path, error: &std::io::Error) -> Failure {
-    let target = winc_backend::display(path).unwrap_or_else(|| path.to_string_lossy().into_owned());
+    let target = shown(path);
     let text = t!(
         "plugin-log-code-io-failed",
         target = target,
@@ -547,11 +592,18 @@ impl PageFile {
                 .try_lock()
                 .map_err(|_| (BUSY, t!("plugin-log-code-busy", count = 1).to_owned()))?;
             if let Some(bytes) = data {
-                access.write_excluding(path, bytes, Some(&mut version), &self.protected)
-            } else if version.is_some() {
-                access.transfer(path, data)
+                version.write(path, &access, |meta| {
+                    access.write_excluding(path, bytes, Some(meta), &self.protected)
+                })
+            } else if version.unread() {
+                let mut meta = None;
+                let result = access.transfer_checked(path, data, &mut meta);
+                if result.is_ok() {
+                    version.record_read(meta, false);
+                }
+                result
             } else {
-                access.transfer_checked(path, data, &mut version)
+                access.transfer(path, data)
             }
         } else if let Some(bytes) = data {
             ordinary
@@ -587,157 +639,6 @@ impl PageFile {
     }
 }
 
-/// 关闭目录后重新打开原路径也不能交付旧目录的读取结果。
-#[test]
-fn reopened_folder_rejects_a_queued_file_reply() {
-    let mut app = App::for_test(Editor::default(), Config::default());
-    app.plugins = Some(Box::default());
-    let root = std::env::temp_dir();
-    app.editor.workspace = Some(winc_editor::Workspace::open_later(&root).unwrap());
-    app.code_fake_start("acme.a", "test");
-    let receipt = app.plugins.as_ref().unwrap().code.source.capture();
-    let cancel = Cancel::default();
-    let process = app
-        .plugins
-        .as_mut()
-        .unwrap()
-        .code
-        .running
-        .get_mut("acme.a")
-        .unwrap();
-    process.jobs.push(Job {
-        request: None,
-        token: 1,
-        run: false,
-        reserved: 0,
-        stage: None,
-        cancel: cancel.clone(),
-    });
-    app.close_folder_now();
-    assert!(cancel.is_cancelled());
-    app.editor.workspace = Some(winc_editor::Workspace::open_later(&root).unwrap());
-    app.code_watch_host();
-    let id = Json::Number(1.0);
-    let body = messages::response(id.clone(), Json::String("旧内容".into()));
-    let (code, reason) = lost();
-    assert_eq!(
-        session_response(&receipt, id.clone(), "winc/readFile", body),
-        messages::error_response(id, code, &reason)
-    );
-}
-
-/// 延迟执行的普通写入和已经开始的分块写入都不能覆盖后来的页面保存。
-#[test]
-fn ordinary_writes_cannot_overwrite_a_completed_save() {
-    let mut app = App::for_test(Editor::default(), Config::default());
-    app.plugins = Some(Box::default());
-    let plugin = "acme.a";
-    app.code_fake_start(plugin, "test");
-    app.code_fake_file_page(plugin, "grid", &["*.csv"]);
-    let path = std::env::temp_dir().join(format!("winc-save-owner-{}.csv", std::process::id()));
-    fs::create_new(&path, b"old").unwrap();
-    let access = fs::FileAccess {
-        root: None,
-        limit: 1024,
-        session: None,
-        deadline: Instant::now() + FILE_TIMEOUT,
-        cancelled: &|| false,
-    };
-    let (tab, _) = app
-        .open_page_tab(plugin, "grid", Some(&path), "grid")
-        .unwrap();
-    PageFile::read(&app, plugin, &path, Some(tab))
-        .unwrap()
-        .bytes(&path, None, &access)
-        .unwrap();
-    let ordinary = PageFile::write(&app, plugin, &path, None, Instant::now()).unwrap();
-    let transfers = Transfers::default();
-    let part = |page: &PageFile, offset| {
-        transfers.part(
-            &path,
-            Some(b"x"),
-            Chunk { offset, length: 2 },
-            page,
-            &access,
-        )
-    };
-    part(&ordinary, 0).unwrap();
-    app.page_dirty(plugin, "grid", tab, true, (None, None), None);
-    app.save_page(tab, None, None);
-    let save = Json::parse(&app.code_fake_sent(plugin).pop().unwrap()).unwrap();
-    let token = save
-        .get("params")
-        .unwrap()
-        .get("saveToken")
-        .unwrap()
-        .as_str();
-    let owner = PageFile::write(&app, plugin, &path, token, Instant::now()).unwrap();
-    owner.bytes(&path, Some(b"saved"), &access).unwrap();
-    app.page_reply(
-        plugin,
-        save.get("id").unwrap().as_number().unwrap() as u64,
-        true,
-        Instant::now(),
-    );
-    assert!(!app.editor.document(tab).unwrap().is_dirty());
-    assert_eq!(
-        ordinary.bytes(&path, Some(b"late"), &access).unwrap_err().0,
-        CONFLICT
-    );
-    let later = PageFile::write(&app, plugin, &path, None, Instant::now()).unwrap();
-    assert_eq!(part(&later, 1).unwrap_err().0, CONFLICT);
-    assert_eq!(fs::read(&path).unwrap(), b"saved");
-    later.bytes(&path, Some(b"fresh"), &access).unwrap();
-    assert_eq!(fs::read(&path).unwrap(), b"fresh");
-    fs::remove_file(path).unwrap();
-}
-
-/// 保存标识不能跨进程或目标使用，过期后已受理的写入也必须失效。
-#[test]
-fn expired_or_foreign_page_save_cannot_write() {
-    let mut app = App::for_test(Editor::default(), Config::default());
-    app.plugins = Some(Box::default());
-    let plugin = "acme.a";
-    app.code_fake_start(plugin, "test");
-    app.code_fake_file_page(plugin, "grid", &["*.csv"]);
-    let path = std::env::temp_dir().join(format!("winc-page-{}.csv", std::process::id()));
-    let dest = path.with_extension("new");
-    let (tab, _) = app
-        .open_page_tab(plugin, "grid", Some(&path), "grid")
-        .unwrap();
-    app.page_dirty(plugin, "grid", tab, true, (None, None), None);
-    app.save_page(tab, Some(dest.clone()), None);
-    let save = Json::parse(&app.code_fake_sent(plugin).pop().unwrap()).unwrap();
-    let token = save
-        .get("params")
-        .unwrap()
-        .get("saveToken")
-        .unwrap()
-        .as_str();
-    let write = |app: &App, plugin: &str, file: &Path, token| {
-        PageFile::write(app, plugin, file, token, Instant::now())
-    };
-    assert!(write(&app, "acme.b", &dest, token).is_err());
-    assert!(write(&app, plugin, &path, token).is_err());
-    assert!(write(&app, plugin, &dest, None).is_err());
-    let pending = write(&app, plugin, &dest, token).unwrap();
-    app.page_save_tick(pending.save.as_ref().unwrap().until);
-    let access = fs::FileAccess {
-        root: None,
-        limit: 1024,
-        session: None,
-        deadline: Instant::now() + FILE_TIMEOUT,
-        cancelled: &|| false,
-    };
-    assert!(pending.bytes(&dest, Some(b"late"), &access).is_err());
-    fs::create_new(&dest, b"other").unwrap();
-    assert!(write(&app, plugin, &dest, token).is_err());
-    assert!(write(&app, plugin, &path, None).is_err());
-    assert!(write(&app, plugin, &dest, None).is_ok());
-    assert_eq!(fs::read(&dest).unwrap(), b"other");
-    fs::remove_file(dest).unwrap();
-}
-
 /// 按进程各保留一份读取快照和一份尚未写出的内容。
 #[derive(Default, Clone)]
 pub(super) struct Transfers {
@@ -758,6 +659,18 @@ struct Sequence {
 }
 
 impl Transfers {
+    /// 非分块写入开始前放弃同一路径未完成的分块缓冲，避免阻塞自身。
+    fn clear_write(&self, path: &Path) {
+        let mut pending = self.write.lock().unwrap_or_else(PoisonError::into_inner);
+        let stale = if pending.as_ref().is_some_and(|s| s.path == path) {
+            pending.take()
+        } else {
+            None
+        };
+        drop(pending);
+        drop(stale);
+    }
+
     /// 只在工作线程执行。各分块必须连续，收齐后才一次性替换文件。
     fn part(
         &self,
@@ -801,27 +714,32 @@ impl Transfers {
                 bytes,
             });
         }
-        let sequence = pending
-            .as_mut()
-            .filter(|s| {
-                s.path == path
-                    && match (&s.disk, &page.disk) {
-                        (None, None) => true,
-                        (Some(a), Some(b)) => Arc::ptr_eq(a, b),
-                        _ => false,
-                    }
-                    && match (&s.page, &page.save) {
-                        (None, None) => true,
-                        (Some(a), Some(b)) => Weak::ptr_eq(a, &b.written),
-                        _ => false,
-                    }
-                    && s.next == offset
-                    && s.root.as_deref() == access.root
-                    && s.session.as_ref().is_none_or(Session::current)
-            })
-            .ok_or_else(invalid)?;
+        let Some(sequence) = pending.as_mut().filter(|s| {
+            s.path == path
+                && match (&s.disk, &page.disk) {
+                    (None, None) => true,
+                    (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+                    _ => false,
+                }
+                && match (&s.page, &page.save) {
+                    (None, None) => true,
+                    (Some(a), Some(b)) => Weak::ptr_eq(a, &b.written),
+                    _ => false,
+                }
+                && s.next == offset
+                && s.root.as_deref() == access.root
+                && s.session.as_ref().is_none_or(Session::current)
+        }) else {
+            let stale = pending.take();
+            drop(pending);
+            drop(stale);
+            return Err(invalid());
+        };
         if let Some(data) = data {
             if length != sequence.total {
+                let stale = pending.take();
+                drop(pending);
+                drop(stale);
                 return Err(invalid());
             }
             sequence.bytes.extend_from_slice(data);
@@ -875,17 +793,97 @@ fn output_text(head: &winc_editor::shell::Head) -> Json {
     Json::String(String::from_utf8_lossy(&head.bytes).into_owned())
 }
 
+/// 在工作线程上校验远端 `dir` 位于远端 `root` 内（绑定 `session`，响应取消与超时）。
+fn check_remote_dir(
+    root: &Path,
+    dir: &Path,
+    session: Option<&Session>,
+    cancel: &Cancel,
+    deadline: Instant,
+) -> Result<PathBuf, Failure> {
+    let session = session.ok_or_else(lost)?;
+    let base = winc_backend::locate(root).ok_or_else(denied)?;
+    let at = winc_backend::locate(dir)
+        .filter(|at| at.target == base.target)
+        .ok_or_else(denied)?;
+    let root_str = std::str::from_utf8(&base.path).map_err(|_| denied())?;
+    let root_trim = root_str.trim_end_matches('/');
+    let dir_str = std::str::from_utf8(&at.path).map_err(|_| denied())?;
+    let relative = if dir_str == root_trim {
+        ""
+    } else {
+        dir_str
+            .strip_prefix(root_trim)
+            .and_then(|s| s.strip_prefix('/'))
+            .ok_or_else(denied)?
+    };
+    let is_cancelled = || cancel.is_cancelled();
+    let resolved = super::super::background::remote_contained_with(
+        root,
+        root_str,
+        relative,
+        &|| {
+            if !session.current() {
+                return Err(std::io::ErrorKind::NotConnected.into());
+            }
+            if cancel.is_cancelled() {
+                return Err(std::io::ErrorKind::Interrupted.into());
+            }
+            if Instant::now() >= deadline {
+                return Err(std::io::ErrorKind::TimedOut.into());
+            }
+            Ok(())
+        },
+        |p| session.metadata(p, false, deadline, &is_cancelled),
+        |p| session.read_link(p, deadline, &is_cancelled),
+    )
+    .map_err(|e| {
+        if e.kind() == std::io::ErrorKind::PermissionDenied {
+            denied()
+        } else {
+            io_failure(dir, &e)
+        }
+    })?;
+    if !session
+        .metadata(&resolved, true, deadline, &is_cancelled)
+        .map_err(|e| io_failure(&resolved, &e))?
+        .is_dir()
+    {
+        return Err(denied());
+    }
+    Ok(resolved)
+}
+
 /// 在 `place` 运行 `request`，本机的程序在用户 shell 的环境 `shell` 中查找。要等程序结束，
 /// 在工作线程上调用。
 fn run_program(
     shell: &Shell,
-    place: &Place,
+    (place, cwd_root): (&Place, Option<&Path>),
     request: RunRequest,
     cancel: &Cancel,
     session: Option<&Session>,
     grants: &[Permission],
     deadline: Instant,
 ) -> Result<Payload, Failure> {
+    let (local_cwd, remote_cwd) = match (cwd_root, place) {
+        (Some(root), Place::Local(Some(dir))) => {
+            let Ok(real_root) = winc_config::files::canonicalize(root) else {
+                return Err(denied());
+            };
+            let Ok(real_dir) = winc_config::files::canonicalize(dir) else {
+                return Err(denied());
+            };
+            if !winc_backend::fs::path_inside(&real_dir, &real_root) {
+                return Err(denied());
+            }
+            (Some(real_dir), None)
+        }
+        (Some(root), Place::Remote(dir)) => (
+            None,
+            Some(check_remote_dir(root, dir, session, cancel, deadline)?),
+        ),
+        _ => (None, None),
+    };
     let RunRequest { argv, stdin, .. } = request;
     let windows = session.map_or(cfg!(windows), |session| session.host().is_windows());
     let program = &argv[0];
@@ -902,9 +900,10 @@ fn run_program(
     };
     let mut command = match place {
         Place::Local(dir) => {
-            let path = process::program_path(shell, program).map_err(failed)?;
+            let cwd = local_cwd.as_deref().or(dir.as_deref());
+            let path = process::program_path(shell, cwd, program).map_err(failed)?;
             let mut command = shell.command(&path);
-            if let Some(dir) = dir {
+            if let Some(dir) = cwd {
                 command.current_dir(dir);
             }
             command
@@ -916,7 +915,7 @@ fn run_program(
                 std::borrow::Cow::Borrowed(program.as_str())
             };
             let mut command = std::process::Command::new(program.as_ref());
-            command.current_dir(dir);
+            command.current_dir(remote_cwd.as_deref().unwrap_or(dir.as_path()));
             command
         }
     };
@@ -986,7 +985,6 @@ impl App {
                 request: None,
                 token: 1,
                 run: true,
-                reserved: 0,
                 stage: None,
                 cancel: Cancel::default(),
             });
@@ -1013,7 +1011,7 @@ impl App {
             .running
             .get(plugin)
             .unwrap();
-        process.replies.lock().unwrap().extend([late, fresh]);
+        process.replies.extend([late, fresh]);
         self.code_wake(plugin);
         assert!(self.code_fake_sent(plugin).is_empty());
         self.code_wake(plugin);
@@ -1044,6 +1042,32 @@ impl App {
                     Ok(place) => place,
                     Err(error) => return self.code_answer(plugin, id, method, Err(error)),
                 };
+                let cwd_root = if run.cwd.is_some() && !grants.contains(&Permission::AllFiles) {
+                    let Some(root) = self.editor.root() else {
+                        return self.code_answer(plugin, id, method, Err(denied()));
+                    };
+                    let dir = match &place {
+                        Place::Remote(dir) => dir.as_path(),
+                        Place::Local(Some(dir)) => dir.as_path(),
+                        Place::Local(None) => {
+                            return self.code_answer(plugin, id, method, Err(denied()));
+                        }
+                    };
+                    let matched_root = if winc_backend::is_remote(dir) {
+                        scope::inside(dir, root).then(|| root.to_path_buf())
+                    } else {
+                        self.workspace_root_for(dir)
+                    };
+                    let Some(matched_root) = matched_root.filter(|_| {
+                        !dir.components()
+                            .any(|part| part == std::path::Component::ParentDir)
+                    }) else {
+                        return self.code_answer(plugin, id, method, Err(denied()));
+                    };
+                    Some(matched_root)
+                } else {
+                    None
+                };
                 let dir = match &place {
                     Place::Remote(dir) => Some(dir.as_path()),
                     Place::Local(_) => None,
@@ -1057,13 +1081,12 @@ impl App {
                 return self.code_spawn(
                     plugin,
                     (id, method, None),
-                    None,
                     false,
                     bound,
                     move |cancel, bound| {
                         run_program(
                             &shell,
-                            &place,
+                            (&place, cwd_root.as_deref()),
                             run,
                             cancel,
                             bound.session.as_ref(),
@@ -1103,9 +1126,13 @@ impl App {
             Err(error) => return self.code_answer(plugin, id, method, Err(error)),
         };
         // 本页读取和持有效保存凭据的写入由页面授权，其他路径按清单核对。
+        let mut page_root = None;
         let scope = if let Some(disk) = &page.disk {
+            if !grants.contains(&Permission::AllFiles) {
+                page_root = self.workspace_root_for(&path);
+            }
             if staged && let Some(tab) = tab {
-                return self.stage_content(plugin, id, tab, path, disk.clone(), bound);
+                return self.stage_content(plugin, id, tab, (path, page_root), disk.clone(), bound);
             }
             None
         } else if granted {
@@ -1121,13 +1148,12 @@ impl App {
         self.code_spawn(
             plugin,
             (id, method, None),
-            chunk,
             page.save.is_some(),
             bound,
             move |cancel, bound| {
                 let root = match &scope {
                     Some((grants, dir)) => scope::root(grants, dir.as_deref())?,
-                    None => None,
+                    None => page_root.as_deref(),
                 };
                 let access = fs::FileAccess {
                     root,
@@ -1141,6 +1167,11 @@ impl App {
                         .ok_or_else(denied)?
                         .part(&path, data.as_deref(), chunk, &page, &access)
                         .map(Payload::File);
+                }
+                if data.is_some()
+                    && let Some(transfers) = &transfers
+                {
+                    transfers.clear_write(&path);
                 }
                 transfer(&page, &path, data.as_deref(), &access).map(Payload::File)
             },
@@ -1178,7 +1209,6 @@ impl App {
         &mut self,
         plugin: &str,
         (id, method, stage): (Json, &'static str, Option<Box<Content>>),
-        chunk: Option<Chunk>,
         page_save: bool,
         receipt: Receipt,
         work: impl FnOnce(&Cancel, &Receipt) -> Result<Payload, Failure> + Send + 'static,
@@ -1195,9 +1225,13 @@ impl App {
         else {
             return;
         };
-        let reserved = reservation(method, chunk, &id);
-        let used = process.jobs.iter().map(|job| job.reserved).sum::<usize>();
-        if reserved > REPLY_BYTES.saturating_sub(used) {
+        if !page_save
+            && process
+                .replies
+                .bytes()
+                .saturating_add(process.deferred_bytes)
+                >= REPLY_BYTES
+        {
             let text = t!("plugin-log-code-reply-full").to_owned();
             return self.code_answer(plugin, id, method, Err((BUSY, text)));
         }
@@ -1208,7 +1242,6 @@ impl App {
             request: (run || method == "winc/readFile").then(|| id.clone()),
             token,
             run,
-            reserved,
             stage,
             cancel: cancel.clone(),
         });
@@ -1218,6 +1251,12 @@ impl App {
         winc_editor::background::spawn_blocking(move || {
             let result = if cancel.is_cancelled() || !receipt.valid() {
                 Err(lost())
+            } else if !page_save
+                && replies
+                    .upgrade()
+                    .is_some_and(|queue| queue.bytes() >= REPLY_BYTES)
+            {
+                Err((BUSY, t!("plugin-log-code-reply-full").to_owned()))
             } else {
                 work(&cancel, &receipt)
             };
@@ -1233,10 +1272,7 @@ impl App {
                 method,
                 result,
             };
-            replies
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .push_back(reply);
+            replies.push(reply);
             if let Some(proxy) = proxy {
                 let _ = proxy.send_event(UserEvent::CodePlugin(name));
             }
@@ -1263,17 +1299,32 @@ impl App {
         result: Result<Json, Failure>,
         receipt: Option<Receipt>,
     ) {
+        self.send_code_answer(plugin, id, method, result, receipt, true);
+    }
+
+    /// 统一记录错误并向插件进程发送 JSON-RPC 应答（可选会话回执包装）。
+    pub(super) fn send_code_answer(
+        &mut self,
+        plugin: &str,
+        id: Json,
+        method: &'static str,
+        result: Result<Json, Failure>,
+        receipt: Option<Receipt>,
+        log_error: bool,
+    ) {
         let bytes = id.as_str().map_or(0, str::len)
             + 1024
             + match &result {
                 Ok(_) => 0,
                 Err((_, text)) => {
-                    let line = t!(
-                        "plugin-log-code-request-failed",
-                        method = method,
-                        reason = text.as_str()
-                    );
-                    self.code_log(plugin, &line);
+                    if log_error {
+                        let line = t!(
+                            "plugin-log-code-request-failed",
+                            method = method,
+                            reason = text.as_str()
+                        );
+                        self.code_log(plugin, &line);
+                    }
                     text.len()
                 }
             };
@@ -1304,21 +1355,20 @@ impl App {
         if process.jobs.is_empty() || !process.running() {
             return;
         }
-        let (reply, more) = {
-            let Ok(mut done) = process.replies.try_lock() else {
+        let (reply, more) = match process.replies.try_take(|bytes| process.ready(bytes)) {
+            None => return,
+            Some(Take::Empty) => {
+                process.reply_wait = false;
                 return;
-            };
-            if let Some(next) = done.front()
-                && !process.ready(next.bytes())
-            {
+            }
+            Some(Take::Wait) => {
                 process.reply_wait = true;
                 return;
             }
-            process.reply_wait = false;
-            let Some(reply) = done.pop_front() else {
-                return;
-            };
-            (reply, !done.is_empty())
+            Some(Take::Ready(reply, more)) => {
+                process.reply_wait = false;
+                (reply, more)
+            }
         };
         if more && let Some(proxy) = &self.link.proxy {
             let _ = proxy.send_event(UserEvent::CodePlugin(plugin.to_owned()));

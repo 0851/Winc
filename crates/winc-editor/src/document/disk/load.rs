@@ -14,6 +14,7 @@ pub(super) fn load_as(
     path: &Path,
     encoding: Encoding,
     progress: Option<&ReadProgress>,
+    observe: impl FnOnce(&[u8]),
 ) -> Result<Loaded, OpenError> {
     let mut opened = winc_backend::fs::open(path, 0)?;
     let mtime = opened.metadata.modified;
@@ -39,6 +40,7 @@ pub(super) fn load_as(
     if bytes.len() as u64 > LARGE_FILE {
         return Err(io::Error::other(t!("editor-original-changed")).into());
     }
+    observe(&bytes);
     // 按 Unicode 转义读：先按文件的编码解码，再把转义换成字符并记录各行原来的写法。依据
     // `java.util.PropertyResourceBundle`，不是合法的 UTF-8 时按 ISO-8859-1 读。
     let escapes = matches!(encoding, Encoding::UnicodeEscapes { .. });
@@ -58,6 +60,8 @@ pub(super) fn load_as(
         line_ending: LineEnding::detect(&rope),
         text: Content::Rope(rope),
         encoding: if damaged { Encoding::Lossy } else { base },
+        utf16_bom: matches!(encoding, Encoding::Utf16Le | Encoding::Utf16Be)
+            && charset::utf16_bom(&bytes),
         mtime,
         len: bytes.len() as u64,
         origin: None,
@@ -79,7 +83,7 @@ pub(super) fn load_chosen(
     progress: Option<&ReadProgress>,
 ) -> Result<Loaded, OpenError> {
     match chosen {
-        Some(chosen) => load_as(path, chosen, progress),
+        Some(chosen) => load_as(path, chosen, progress, |_| {}),
         None => load_auto(path, allow_binary, encoding, progress),
     }
 }
@@ -188,6 +192,7 @@ impl Document {
         self.replace_content(Loaded {
             text: Content::Rope(Rope::from_str(&converted.0)),
             encoding: converted.1,
+            utf16_bom: self.utf16_bom,
             line_ending: self.line_ending,
             mtime: self.disk_mtime,
             len: self.disk_len,
@@ -307,6 +312,7 @@ fn load_with(
     }
     let head = &opened.head;
     let bom = head.starts_with(&UTF8_BOM);
+    let utf16_bom = charset::utf16_bom(head);
 
     let large = size > LARGE_FILE;
     let binary = looks_binary(head);
@@ -380,6 +386,7 @@ fn load_with(
         source: Some(loaded::Source::opened(&opened)),
         text: Content::Rope(rope),
         encoding,
+        utf16_bom,
         line_ending,
         mtime,
         len: size,
@@ -406,6 +413,7 @@ fn load_large(
         },
         text: Content::Large(Box::new(large)),
         encoding,
+        utf16_bom: true,
         mtime,
         len,
         origin: None,

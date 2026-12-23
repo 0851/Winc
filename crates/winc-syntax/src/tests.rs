@@ -124,3 +124,46 @@ fn file_names_prefer_the_whole_name_then_the_longest_extension() {
     names.insert("spec.ts", true, "name");
     assert_eq!(names.get("spec.ts"), Some(&"name"));
 }
+
+#[test]
+fn user_extension_overrides_both_builtin_and_window_associations() {
+    let original = detect("sample.m");
+    let mut files = FileAssociations::default();
+    files.insert("m", false, detect("a.rs"));
+    set_extension_languages([("m", "MATLAB")]);
+    let single = detect("sample.M");
+    let project = files.detect("sample.m", "");
+    set_extension_languages([]);
+    assert_eq!((single.id, project.id), ("matlab", "matlab"));
+    assert_eq!(detect("sample.m").id, original.id);
+    assert_ne!(original.id, single.id);
+}
+
+#[test]
+fn mode_line_names_the_language_only_without_a_known_file_name() {
+    let id = |name: &str, first: &str| detect_with_first_line(name, first).id;
+    assert_eq!(id("string", "// -*- C++ -*-"), "cpp");
+    assert_eq!(
+        id("tool", "# -*- mode: Python; coding: utf-8 -*-"),
+        "python"
+    );
+    assert_eq!(id("tool", "# -*- coding: utf-8 -*-"), "text");
+    assert_eq!(id("main.py", "// -*- C++ -*-"), "python");
+}
+
+#[test]
+fn angular_component_html_uses_angular_grammar_without_affecting_html() {
+    assert_eq!(detect("app.component.html").id, "angular");
+    assert_eq!(detect("App.Component.HTML").id, "angular");
+    assert_eq!(detect("index.html").id, "html");
+    assert_eq!(detect("component.html").id, "html");
+
+    let source = "@if (ok) { <div>{{ title }}</div> }";
+    let has_if_keyword = |language| {
+        highlight_block(language, source)[0]
+            .iter()
+            .any(|t| t.kind == TokenKind::Keyword && &source[t.start..t.end] == "@if")
+    };
+    assert!(has_if_keyword(detect("app.component.html")));
+    assert!(!has_if_keyword(detect("index.html")));
+}

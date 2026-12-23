@@ -461,11 +461,11 @@ impl App {
             if !parts.list.contains(x, y) {
                 return None;
             }
-            let row = parts.row_at(y, crate::layout::drawn_scroll(picker.scroll))?;
+            let row = parts.row_at(y, winc_layout::drawn_scroll(picker.scroll))?;
             Arc::clone(self.snippet_picker_entry(*picker.hits.get(row)?)?)
         } else {
             self.hits.suggest_card.filter(|card| card.contains(x, y))?;
-            let row = crate::layout::hit(&self.hits.suggest, x, y)?;
+            let row = winc_layout::hit(&self.hits.suggest, x, y)?;
             let suggest = &self.preview.markdown.suggest;
             let Some(Hit::LanguageServer(row)) = suggest.hits.get(row) else {
                 return None;
@@ -477,10 +477,10 @@ impl App {
 
     /// 执行插件模块负责的菜单项：插件贡献的菜单命令、片段的自定义和文件的打开方式。
     pub(in crate::app) fn run_plugin_menu_item(&mut self, menu: ContextMenu, command: MenuCommand) {
-        let lists = (menu.branches, menu.stashes);
+        let lists = (menu.branches, menu.stashes, menu.tags);
         match (command, menu.target) {
             (MenuCommand::PluginContribution(index), menu) => {
-                self.run_plugin_menu(menu, index, (&lists.0, &lists.1))
+                self.run_plugin_menu(menu, index, (&lists.0, &lists.1, &lists.2))
             }
             (MenuCommand::PluginButton(slot), _) => self.run_plugin_overflow_entry(slot),
             (MenuCommand::OpenWith(index), target) => {

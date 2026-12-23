@@ -2,6 +2,7 @@
 //!
 //! 读取和修改的文字以 [`PLUGIN_TEXT_LIMIT`] 为上限。
 
+use std::borrow::Cow;
 use std::ops::Range;
 
 use winc_core::edit::{Change, EditKind, Transaction};
@@ -20,7 +21,7 @@ pub(super) const DOCUMENT_CHANGED: i32 = -32002;
 /// 文档只读时返回的错误码。
 pub(super) const READ_ONLY: i32 = -32003;
 /// 没有可用的用户操作时返回的错误码。
-const NO_INTERACTION: i32 = -32004;
+pub(super) const NO_INTERACTION: i32 = -32004;
 
 /// 请求失败的原因。
 pub(super) enum Failure {
@@ -32,6 +33,8 @@ pub(super) enum Failure {
     Changed,
     /// 文档只读，值为原因。
     ReadOnly(&'static str),
+    /// 文档位于 `.git` 目录内。
+    InGitFolder(String),
     /// 没有可用的用户操作。
     NoInteraction,
     /// 代码片段修改的文档不是当前标签，或以大文件模式打开。
@@ -46,12 +49,13 @@ pub(super) enum Failure {
 
 impl Failure {
     /// 应答中的错误码。
-    fn code(&self) -> i32 {
+    pub(super) fn code(&self) -> i32 {
         match self {
             Self::Params(_) => messages::INVALID_PARAMS,
             Self::TooLarge => DOCUMENT_TOO_LARGE,
             Self::Changed | Self::SnippetTarget => DOCUMENT_CHANGED,
             Self::ReadOnly(_) => READ_ONLY,
+            Self::InGitFolder(_) => host::DENIED,
             Self::NoInteraction => NO_INTERACTION,
             Self::PageDenied => host::DENIED,
             Self::Composing => -32011,
@@ -60,12 +64,15 @@ impl Failure {
     }
 
     /// 写入输出记录和应答的说明。
-    fn text(&self) -> String {
+    pub(super) fn text(&self) -> String {
         match self {
             Self::Params(reason) => reason.text(),
             Self::TooLarge => t!("plugin-log-code-document-too-large").to_owned(),
             Self::Changed => t!("plugin-log-code-document-changed").to_owned(),
             Self::ReadOnly(reason) => (*reason).to_owned(),
+            Self::InGitFolder(target) => {
+                t!("plugin-log-code-in-git-folder", target = target.as_str())
+            }
             Self::PageDenied => t!("plugin-page-navigation-denied").to_owned(),
             Self::Composing => t!("plugin-page-navigation-composing").to_owned(),
             Self::NoInteraction => t!("plugin-log-code-edit-no-interaction").to_owned(),
@@ -124,6 +131,44 @@ pub(super) fn offset(text: &impl Lines, at: Position) -> Option<usize> {
     Some(text.line_start(line) + at.column - 1)
 }
 
+/// 快照保留的索引与实际输出按较大者计入发送队列。
+pub(super) fn snapshot_bytes(content: &Content, with_text: bool) -> Result<usize, Failure> {
+    let bytes = match content {
+        Content::Rope(text) => text.len_bytes() as u64,
+        Content::Large(text) => {
+            let held = text.held_bytes() as u64;
+            if with_text && held <= PLUGIN_TEXT_LIMIT as u64 {
+                held.max(content.byte_len(0, content.end_pos()))
+            } else {
+                held
+            }
+        }
+    };
+    if bytes > PLUGIN_TEXT_LIMIT as u64 {
+        return Err(Failure::TooLarge);
+    }
+    Ok(bytes as usize)
+}
+
+/// 共享编辑器版本，在写入线程展开全文，避免在窗口线程复制文字。
+pub(super) fn snapshot(content: &Content) -> Result<Content, Failure> {
+    Ok(match content {
+        Content::Rope(text) => Content::Rope(text.clone()),
+        Content::Large(text) => {
+            Content::Large(Box::new(text.try_clone().map_err(|_| Failure::Changed)?))
+        }
+    })
+}
+
+pub(super) fn full_text(content: &Content) -> String {
+    let Some(rope) = content.rope() else {
+        return content.substring(0, content.end_pos());
+    };
+    let mut text = String::with_capacity(rope.len_bytes());
+    text.extend(rope.chunks());
+    text
+}
+
 /// 全文及其选区取自同一版本，交给写入线程换算位置并编码。
 struct Snapshot {
     content: Content,
@@ -162,10 +207,11 @@ impl App {
         received: Instant,
         receipt: &workspace::Receipt,
     ) {
+        // 语言请求的应答按请求方法核对工作区；参数有误时也要如此，因此同时按方法名判断。
         let editor_request = matches!(
             &request,
             Ok(Request::GetEditor { .. } | Request::ApplyEdit(_))
-        );
+        ) || matches!(method, "winc/lspRequest" | "winc/lspServers");
         let result = match request {
             Err(reason) => Err(Failure::Params(reason)),
             Ok(Request::GetEditor { text }) => match self.code_editor_state(text, &id) {
@@ -187,7 +233,7 @@ impl App {
                                     selection_fields(content, snapshot.selections.into_iter()),
                                 );
                                 if snapshot.with_text {
-                                    let text = content.substring(0, content.end_pos());
+                                    let text = full_text(content);
                                     fields.insert("text".into(), Json::String(text));
                                 }
                             }
@@ -239,40 +285,19 @@ impl App {
                 }
             }
         };
-        let result = match result {
-            Ok(result) => Ok(result),
+        let (log_error, result) = match result {
+            Ok(result) => (false, Ok(result)),
             Err(failure) => {
                 let text = failure.text();
+                let is_params = matches!(failure, Failure::Params(_));
                 if let Failure::Params(reason) = &failure {
                     self.code_invalid(plugin, reason);
-                } else {
-                    let line = t!(
-                        "plugin-log-code-request-failed",
-                        method = method,
-                        reason = text.as_str()
-                    );
-                    self.code_log(plugin, &line);
                 }
-                Err((failure.code(), text))
+                (!is_params, Err((failure.code(), text)))
             }
         };
-        let process = (self.plugins.as_mut()).and_then(|p| p.code.running.get_mut(plugin));
-        if let Some(process) = process {
-            let bytes = id.as_str().map_or(0, str::len)
-                + 1024
-                + result.as_ref().err().map_or(0, |e| e.1.len());
-            let receipt = editor_request.then(|| receipt.clone());
-            process.send_with(bytes, Instant::now(), move || {
-                let body = match result {
-                    Ok(result) => messages::response(id.clone(), result),
-                    Err((code, text)) => messages::error_response(id.clone(), code, &text),
-                };
-                match receipt {
-                    Some(receipt) => host::session_response(&receipt, id, method, body),
-                    None => body,
-                }
-            });
-        }
+        let receipt = editor_request.then_some(receipt);
+        self.send_code_answer(plugin, id, method, result, receipt.cloned(), log_error);
     }
 
     /// 返回插件读写的文档：当前标签是文本文档时为它，否则为本窗口最近使用过的文本文档。
@@ -291,22 +316,10 @@ impl App {
         let Some(doc) = self.code_document() else {
             return Ok(overhead);
         };
-        let held = match doc.text() {
-            Content::Large(text) => text.held_bytes(),
-            Content::Rope(text) => text.len_bytes(),
-        };
-        if held > PLUGIN_TEXT_LIMIT {
-            return Err(Failure::TooLarge);
-        }
-        let text = if with_text {
-            doc.text().byte_len(0, doc.text().end_pos())
-        } else {
-            0
-        };
         let cost = overhead
-            + held.max(text.min(PLUGIN_TEXT_LIMIT as u64) as usize)
+            + snapshot_bytes(doc.text(), with_text)?
             + (doc.extra_selections().len() + 1) * 128;
-        if text > PLUGIN_TEXT_LIMIT as u64 || cost > Peer::<messages::Parsed>::OUTBOX_LIMITS.1 {
+        if cost > Peer::<messages::Parsed>::OUTBOX_LIMITS.1 {
             return Err(Failure::TooLarge);
         }
         Ok(cost)
@@ -337,12 +350,7 @@ impl App {
         fields.insert("vim".into(), self.code_vim());
         let selections =
             std::iter::once(doc.selection).chain(doc.extra_selections().iter().copied());
-        let content = match doc.text() {
-            Content::Rope(text) => Content::Rope(text.clone()),
-            Content::Large(text) => {
-                Content::Large(Box::new(text.try_clone().map_err(|_| Failure::Changed)?))
-            }
-        };
+        let content = snapshot(doc.text())?;
         let snapshot = Snapshot {
             content,
             selections: selections.collect(),
@@ -385,6 +393,23 @@ impl App {
         if let Some(reason) = doc.readonly_reason() {
             return Err(Failure::ReadOnly(reason));
         }
+        if let Some(path) = doc
+            .path
+            .as_deref()
+            .filter(|p| winc_backend::fs::touches_git(p))
+            .or_else(|| {
+                doc.opened_path
+                    .as_deref()
+                    .filter(|p| winc_backend::fs::touches_git(p))
+            })
+            .or_else(|| {
+                doc.file_source()
+                    .map(|(p, _)| p)
+                    .filter(|p| winc_backend::fs::touches_git(p))
+            })
+        {
+            return Err(Failure::InGitFolder(path.display().to_string()));
+        }
         let process = self
             .plugins
             .as_mut()
@@ -400,13 +425,14 @@ impl App {
         if content.byte_len(0, content.end_pos()) > PLUGIN_TEXT_LIMIT as u64 {
             return Err(Failure::TooLarge);
         }
+        let ending = doc.line_ending.as_str();
         let mut edits = Vec::with_capacity(request.edits.len());
         for edit in &request.edits {
             let start = offset(content, edit.start);
             let start = start.ok_or(Failure::Params(Reason::EditOutside("start")))?;
             let end = offset(content, edit.end);
             let end = end.ok_or(Failure::Params(Reason::EditOutside("end")))?;
-            edits.push((start..end, edit.text.as_str(), edit.snippet));
+            edits.push((start..end, super::buffers::unify(&edit.text, ending), edit.snippet));
         }
         // 同一位置的插入保持请求中的先后。
         edits.sort_by_key(|(range, ..)| (range.start, range.end));
@@ -417,7 +443,7 @@ impl App {
             if content.rope().is_none() || self.editor.active().is_none_or(|doc| doc.id != id) {
                 return Err(Failure::SnippetTarget);
             }
-            let snippet = Snippet::parse_checked(edits[at].1);
+            let snippet = Snippet::parse_checked(&edits[at].1);
             let snippet = snippet.ok_or(Failure::Params(Reason::BadSnippet))?;
             let (span, ..) = edits.remove(at);
             // 其他修改从后向前排列，位置均指修改之前的文本。
@@ -425,7 +451,7 @@ impl App {
                 .map(|(range, inserted, _)| Change {
                     start: range.start,
                     removed: content.substring(range.start, range.end),
-                    inserted: (*inserted).to_owned(),
+                    inserted: inserted.clone().into_owned(),
                 })
                 .collect();
             if !receipt.valid() {
@@ -440,12 +466,13 @@ impl App {
         let edits: Vec<_> = (edits.into_iter())
             .map(|(range, inserted, _)| (range, inserted))
             .collect();
-        let Some(changes) = changes(content, &edits) else {
-            return Ok(Json::object([("applied", Json::Bool(true))]));
-        };
+        let changes = changes(content, &edits);
         if !receipt.valid() {
             return Err(Failure::Changed);
         }
+        let Some(changes) = changes else {
+            return Ok(Json::object([("applied", Json::Bool(true))]));
+        };
         process.edit_grant = None;
         let Some(doc) = self.editor.document_mut(id) else {
             return Err(Failure::Changed);
@@ -475,22 +502,60 @@ impl App {
 
 /// 把按位置排好、互不重叠的修改 `edits` 转成依次应用的 [`Change`]：每一处的起点计入之前各处
 /// 修改引起的位移。没有修改时为 `None`。
-fn changes(text: &impl Lines, edits: &[(Range<usize>, &str)]) -> Option<Vec<Change>> {
-    if edits.is_empty() {
-        return None;
-    }
+fn changes(text: &impl Lines, edits: &[(Range<usize>, Cow<'_, str>)]) -> Option<Vec<Change>> {
     let mut shift = 0isize;
     let changes = (edits.iter())
-        .map(|(range, inserted)| {
+        .filter_map(|(range, inserted)| {
             let removed = text.substring(range.start, range.end);
+            if removed == inserted.as_ref() {
+                return None;
+            }
             let start = range.start.saturating_add_signed(shift);
             shift += inserted.chars().count() as isize - (range.end - range.start) as isize;
-            Change {
+            Some(Change {
                 start,
                 removed,
-                inserted: (*inserted).to_owned(),
-            }
+                inserted: inserted.as_ref().to_owned(),
+            })
         })
-        .collect();
-    Some(changes)
+        .collect::<Vec<_>>();
+    (!changes.is_empty()).then_some(changes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn code_apply_edit_rejects_git_folder_even_with_all_files() {
+        let mut app = App::for_test(
+            winc_editor::Editor::default(),
+            winc_config::Config::default(),
+        );
+        app.plugins = Some(Box::default());
+        app.code_fake_start("acme.a", "test");
+        let now = Instant::now();
+        let mut doc = winc_editor::Document::from_text(winc_editor::DocumentId(1), "[core]\n");
+        doc.path = Some(PathBuf::from("/repo/.git/config"));
+        app.editor.insert_document(doc);
+        if let Some(process) = app.plugins.as_mut().unwrap().code.running.get_mut("acme.a") {
+            process.edit_grant = Some((now, vec![DocumentId(1)]));
+        }
+        let receipt = app.plugins.as_ref().unwrap().code.source.capture();
+        let request = EditRequest {
+            document: 1,
+            revision: 0,
+            edits: vec![messages::TextEdit {
+                start: Position { line: 0, column: 0 },
+                end: Position { line: 0, column: 0 },
+                text: "x".into(),
+                snippet: false,
+            }],
+        };
+        let err = app
+            .code_apply_edit("acme.a", &request, now, &receipt)
+            .err()
+            .unwrap();
+        assert_eq!(err.code(), host::DENIED);
+    }
 }

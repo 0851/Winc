@@ -3,6 +3,7 @@
 mod binaries;
 
 use std::collections::BTreeSet;
+use std::path::PathBuf;
 
 use crate::{Json, split_tool_command};
 
@@ -40,6 +41,8 @@ pub struct MainProcess {
     pub command: String,
     /// 各系统的独立启动命令，使用通用命令时为空。
     pub commands: Vec<(Platform, String)>,
+    /// 随主进程打包的其他文件。仅明确列出的相对路径，不递归收集目录。
+    pub files: Vec<PathBuf>,
     /// 进程可运行的系统。
     pub platforms: Platforms,
     /// 进程跟踪的文本文档的语言标识，`*` 表示所有语言。为空时不跟踪文档。
@@ -108,9 +111,15 @@ pub struct Page {
     pub icon: Option<ButtonIcon>,
 }
 
-/// 读取清单顶层的 `main`。无效时把问题记入 `report` 并返回 `None`。
-pub(super) fn read(root: &Json, plugin: &Plugin, report: &mut Report) -> Option<MainProcess> {
-    let item = root.get("main")?;
+/// 读取清单顶层的 `main`。非致命备注记入 `report`，语法或字段错误直接返回以便上层保留真实原因。
+pub(super) fn read(
+    root: &Json,
+    plugin: &Plugin,
+    report: &mut Report,
+) -> Result<Option<MainProcess>, Issue> {
+    let Some(item) = root.get("main") else {
+        return Ok(None);
+    };
     let scope = Scope {
         platforms: plugin.platforms,
         permissions: &plugin.permissions,
@@ -123,16 +132,70 @@ pub(super) fn read(root: &Json, plugin: &Plugin, report: &mut Report) -> Option<
     for note in notes {
         report.top(note.at("main"), false);
     }
-    match parsed {
-        Ok(main) => Some(main),
-        Err(issue) => {
-            report.top(issue.at("main"), true);
-            None
-        }
-    }
+    parsed.map(Some).map_err(|issue| issue.at("main"))
 }
 
 impl MainProcess {
+    /// 主进程入口、跟踪语言和自动打开规则共同决定启动同意。
+    #[must_use]
+    pub fn activation_permission(&self, pages: &[Page]) -> super::Permission {
+        let commands = self.platforms.iter().map(|platform| {
+            let command = self
+                .commands
+                .iter()
+                .find(|(p, _)| *p == platform)
+                .map_or(&self.command, |(_, line)| line);
+            (platform.key(), Json::String(command.clone()))
+        });
+        let patterns = |values: &[String]| {
+            let mut sorted = values.to_vec();
+            sorted.sort_unstable();
+            sorted.dedup();
+            Json::Array(sorted.into_iter().map(Json::String).collect())
+        };
+        let mut auto_pages: Vec<_> = pages
+            .iter()
+            .filter_map(|page| {
+                let mut rules = Vec::new();
+                if !page.opens.is_empty() {
+                    rules.push(("opens", patterns(&page.opens)));
+                }
+                if let Some(preview) = &page.preview {
+                    rules.push((
+                        "preview",
+                        Json::object([
+                            ("languages", patterns(&preview.languages)),
+                            ("patterns", patterns(&preview.patterns)),
+                        ]),
+                    ));
+                }
+                (!rules.is_empty()).then(|| (page.id.as_str(), Json::object(rules)))
+            })
+            .collect();
+        auto_pages.sort_unstable_by_key(|(id, _)| *id);
+        let mut fields = vec![
+            ("commands", Json::object(commands)),
+            ("documents", patterns(&self.documents)),
+        ];
+        if let Some(completion) = &self.completion {
+            fields.push((
+                "completion",
+                Json::object([
+                    ("languages", patterns(&completion.languages)),
+                    (
+                        "triggerCharacters",
+                        patterns(&completion.trigger_characters),
+                    ),
+                    ("transform", Json::Bool(completion.transform)),
+                ]),
+            ));
+        }
+        if !auto_pages.is_empty() {
+            fields.push(("pages", Json::object(auto_pages)));
+        }
+        super::Permission::CodeActivation(Json::object(fields).compact())
+    }
+
     fn parse(item: &Json, scope: &Scope<'_>, notes: &mut Vec<Issue>) -> Result<Self, Issue> {
         if item.as_object().is_none() {
             return Err(Reason::Type(Expected::Object).into());
@@ -190,9 +253,23 @@ impl MainProcess {
         let formatting = read_formatting(item, notes).map_err(|i| i.at("formatting"))?;
         let worktrees = optional_bool(item, "worktrees")?.unwrap_or_default();
         let messages = optional_bool(item, "messages")?.unwrap_or_default();
+        if let Some(spec) = &completion
+            && !documents.iter().any(|lang| lang == "*")
+            && let Some((index, missing)) = spec
+                .languages
+                .iter()
+                .enumerate()
+                .find(|(_, lang)| !documents.iter().any(|tracked| tracked == *lang))
+        {
+            return Err(Issue::from(Reason::BadLanguage(missing.clone()))
+                .index(index)
+                .at("languages")
+                .at("completion"));
+        }
         Ok(Self {
             command,
             commands,
+            files: read_files(item).map_err(|issue| issue.at("files"))?,
             platforms,
             documents,
             binaries,
@@ -212,6 +289,32 @@ impl MainProcess {
     }
 }
 
+/// 显式列出脚本依赖，不通过执行命令或扫描整个目录来推测。
+fn read_files(item: &Json) -> Result<Vec<PathBuf>, Issue> {
+    const MAX_FILES: usize = 256;
+    let Some(value) = item.get("files") else {
+        return Ok(Vec::new());
+    };
+    let items = value.as_array().ok_or(Reason::Type(Expected::Strings))?;
+    if items.len() > MAX_FILES {
+        return Err(Reason::TooMany(MAX_FILES).into());
+    }
+    let mut files = BTreeSet::new();
+    for (index, value) in items.iter().enumerate() {
+        let path = super::plugin_path(value).map_err(|i| i.index(index))?;
+        if path
+            .iter()
+            .any(|part| part.to_string_lossy().starts_with('.'))
+        {
+            return Err(
+                Issue::from(Reason::BadPath(path.to_string_lossy().into_owned())).index(index),
+            );
+        }
+        files.insert(path);
+    }
+    Ok(files.into_iter().collect())
+}
+
 /// 读取 `main.documents`：语言标识或 `*` 组成的数组，重复的项只保留一次。没有时为空。
 fn read_documents(item: &Json) -> Result<Vec<String>, Issue> {
     item.get("documents")
@@ -228,6 +331,9 @@ fn read_languages(value: &Json) -> Result<Vec<String>, Issue> {
     for (index, item) in items.iter().enumerate() {
         let text = (item.as_str().filter(|text| !text.trim().is_empty()))
             .ok_or_else(|| Issue::from(Reason::Type(Expected::Text)).index(index))?;
+        if text != "*" && !super::valid_language_id(text) {
+            return Err(Issue::from(Reason::BadLanguage(text.to_owned())).index(index));
+        }
         if !languages.iter().any(|each| each == text) {
             languages.push(text.to_owned());
         }
@@ -296,13 +402,200 @@ fn read_triggers(value: &Json) -> Result<Vec<String>, Issue> {
     for (index, item) in items.iter().enumerate() {
         let text = item
             .as_str()
-            .filter(|text| text.chars().count() == 1)
+            .filter(|text| text.chars().count() == 1 && !text.chars().any(char::is_control))
             .ok_or_else(|| Issue::from(Reason::Type(Expected::Char)).index(index))?;
         if !triggers.iter().any(|each| each == text) {
             triggers.push(text.to_owned());
         }
     }
     Ok(triggers)
+}
+
+/// 主进程入口的打包方式。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MainEntry {
+    /// 普通文件。
+    File,
+    /// Python 也可以从目录里的 __main__.py 启动。
+    Python,
+    /// 未识别的选项后有相对文件名。仅用于提示作者，不能据此打包。
+    Uncertain,
+}
+
+/// 与启动时一样先拆词，带空格的路径和后面的参数不会混在一起。
+pub(super) fn command_files(line: &str, entry: &mut dyn FnMut(&str, MainEntry)) -> Vec<String> {
+    let words = split_tool_command(line, None).unwrap_or_default();
+    let mut files = Vec::new();
+    if let Some((path, kind)) = relative_entry(&words) {
+        entry(path, kind);
+        if path != "." && kind != MainEntry::Uncertain {
+            files.push(path.to_owned());
+        }
+    }
+    for word in words {
+        for path in super::variables::plugin_files(&word, false) {
+            if files.first().is_none_or(|entry| entry != path) {
+                files.push(path.to_owned());
+            }
+        }
+    }
+    files
+}
+
+/// 主进程以插件目录为工作目录。只推断相对程序路径和解释器的脚本入口，其他参数须用
+/// `${plugin:dir}/` 显式引用文件，避免把同名的本地文件意外发布。
+fn relative_entry(words: &[String]) -> Option<(&str, MainEntry)> {
+    let (program, args) = words.split_first()?;
+    let mut kind = MainEntry::File;
+    let entry = if program.contains('/') && !program.starts_with(['/', '~', '$']) {
+        program.as_str()
+    } else {
+        let name = program.rsplit(['/', '\\']).next()?.to_ascii_lowercase();
+        let name = name.strip_suffix(".exe").unwrap_or(&name);
+        let args = args.iter().map(String::as_str);
+        let name = name.trim_end_matches(|c: char| c.is_ascii_digit() || c == '.');
+        match name {
+            "python" | "pythonw" | "py" => {
+                kind = MainEntry::Python;
+                python_script(args)?
+            }
+            "node" | "nodejs" | "ruby" | "lua" | "perl" | "php" | "sh" | "bash" => {
+                script(name, args, &mut kind)?
+            }
+            _ => return None,
+        }
+    };
+    if matches!(
+        entry,
+        "." | "./" | "${plugin:dir}" | "${plugin:dir}/" | "${plugin:dir}/."
+    ) {
+        return Some((".", kind));
+    }
+    let path = entry
+        .strip_prefix("${plugin:dir}/")
+        .unwrap_or(entry)
+        .trim_start_matches("./")
+        .trim_end_matches('/');
+    if path.starts_with(['-', '~'])
+        || path.contains("${")
+        || path.split('/').any(|part| part.starts_with('.'))
+    {
+        return None;
+    }
+    super::relative_path(path).map(|_| (path, kind))
+}
+
+/// 只跳过含义明确的解释器开关和选项值。遇到内联代码、标准输入或未知选项就停止，
+/// 不把代码字符串、模块名和普通参数猜成要发布的文件。
+fn script<'a>(
+    name: &str,
+    mut args: impl Iterator<Item = &'a str>,
+    kind: &mut MainEntry,
+) -> Option<&'a str> {
+    loop {
+        let arg = args.next()?;
+        if arg == "--" {
+            return args.next();
+        }
+        if !arg.starts_with('-') {
+            return Some(arg);
+        }
+        match (name, arg) {
+            (
+                "node" | "nodejs",
+                "--no-warnings"
+                | "--trace-warnings"
+                | "--trace-uncaught"
+                | "--no-addons"
+                | "--enable-source-maps"
+                | "--no-deprecation"
+                | "--trace-deprecation"
+                | "--experimental-modules"
+                | "--experimental-strip-types"
+                | "--use-strict",
+            ) => {}
+            (
+                "node" | "nodejs",
+                "-r"
+                | "--require"
+                | "--import"
+                | "--loader"
+                | "--experimental-loader"
+                | "--conditions",
+            )
+            | ("sh" | "bash", "-o" | "-O" | "--rcfile" | "--init-file")
+            | ("ruby" | "perl", "-I")
+            | ("ruby", "-r")
+            | ("php", "-c" | "-d")
+            | ("lua", "-l") => {
+                args.next()?;
+            }
+            ("bash", "--noprofile" | "--norc" | "--posix")
+            | ("ruby", "--disable-gems")
+            | ("php", "-n" | "-q")
+            | ("lua", "-E") => {}
+            ("php", "-f") => return args.next(),
+            ("sh" | "bash", flags) if flags.len() > 1 => {
+                // 合并的短选项以 o 结尾时，下一项是选项名，例如 -Eeuo pipefail。
+                let flags = &flags[1..];
+                let simple = flags.strip_suffix('o').unwrap_or(flags);
+                if !simple.chars().all(|c| "aefhkmnptuvxBEHPT".contains(c)) {
+                    return None;
+                }
+                if simple != flags {
+                    args.next()?;
+                }
+            }
+            ("ruby" | "perl", "-w" | "-W" | "-T") => {}
+            ("ruby" | "perl", flag) if flag.starts_with("-I") => {}
+            (_, option) if option.starts_with("--") => {
+                let flag = option.split_once('=').map_or(option, |(flag, _)| flag);
+                if matches!(
+                    flag,
+                    "--eval" | "--print" | "--run" | "--test" | "--execute"
+                ) {
+                    return None;
+                }
+                // Node 的 --key=value 已包含选项值。其他未知选项后的文件只供检查时提示。
+                if flag == option || !matches!(name, "node" | "nodejs") {
+                    *kind = MainEntry::Uncertain;
+                    return args.next().filter(|arg| !arg.starts_with('-'));
+                }
+            }
+            _ => return None,
+        }
+    }
+}
+
+/// Python 允许合并短选项。-W 和 -X 的值可以紧随选项或独立成词，-c 和 -m 没有脚本路径。
+fn python_script<'a>(mut args: impl Iterator<Item = &'a str>) -> Option<&'a str> {
+    loop {
+        let word = args.next()?;
+        match word {
+            "--" => return args.next(),
+            "--check-hash-based-pycs" => {
+                args.next()?;
+            }
+            "-" => return None,
+            _ if word.starts_with('-') => {
+                let mut flags = word[1..].chars();
+                while let Some(flag) = flags.next() {
+                    match flag {
+                        'W' | 'X' => {
+                            if flags.as_str().is_empty() {
+                                args.next()?;
+                            }
+                            break;
+                        }
+                        'b' | 'B' | 'd' | 'E' | 'i' | 'I' | 'O' | 'P' | 'q' | 'R' | 's' | 'S'
+                        | 'u' | 'v' | 'x' => {}
+                        _ => return None,
+                    }
+                }
+            }
+            _ => return Some(word),
+        }
+    }
 }
 
 /// 检查主进程命令只引用 `${plugin:dir}`，且权限覆盖它直接启动的程序和参数。
@@ -395,6 +688,11 @@ fn read_preview(item: &Json, notes: &mut Vec<Issue>) -> Result<Preview, Issue> {
                         .index(i)
                         .at("languages")
                 })?;
+            if !super::valid_language_id(s) {
+                return Err(Issue::from(Reason::BadLanguage(s.to_owned()))
+                    .index(i)
+                    .at("languages"));
+            }
             if languages.iter().any(|lang| lang == s) {
                 return Err(Issue::from(Reason::Duplicate(s.to_owned()))
                     .index(i)

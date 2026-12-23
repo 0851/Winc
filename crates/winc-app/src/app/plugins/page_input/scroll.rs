@@ -3,8 +3,8 @@
 use super::super::pages::PageView;
 use super::*;
 use crate::app::scroll::wheel::WHEEL_GESTURE_GAP;
-use crate::layout::{Scrollbar, scroll_for_thumb};
 use std::time::Instant;
+use winc_layout::{Scrollbar, scroll_for_thumb};
 
 impl App {
     /// 手动滚动期间不根据内容变化调整视口。
@@ -58,6 +58,7 @@ impl App {
     /// 拖动时只使用按下的轨道，布局变化后不转移到别的容器。
     pub(in crate::app) fn drag_page_bar(&mut self, bar: Scrollbar, y: f32, grab: f32) {
         let mut shown = self.shown_docked_pages();
+        shown.extend(self.preview_page());
         shown.extend(self.editor.active().map(|d| d.id));
         for doc in shown {
             let (revision, view, ..) = self.page_hit_stamp(doc);

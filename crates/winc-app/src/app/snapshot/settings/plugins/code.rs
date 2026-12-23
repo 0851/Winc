@@ -3,24 +3,9 @@
 use super::*;
 use crate::app::plugins::pages::{NodeKind, PageEvent, PageState};
 
-fn node(kind: &str, fields: &[(&str, Json)]) -> Json {
-    let mut map = vec![("type", Json::String(kind.into()))];
-    map.extend(fields.iter().map(|(key, value)| (*key, value.clone())));
-    Json::object(map)
-}
-
-fn text(value: &str) -> Json {
-    Json::String(value.into())
-}
-
 fn render(page: &str, nodes: Vec<Json>) -> String {
     let params = Json::object([("page", text(page)), ("nodes", Json::Array(nodes))]);
-    let message = Json::object([
-        ("jsonrpc", text("2.0")),
-        ("method", text("winc/render")),
-        ("params", params),
-    ]);
-    message.compact()
+    notification("winc/render", params)
 }
 
 /// 内容中无效的节点被略去，节点数和文字长度受上限约束，按钮标识超过 128 个字符的按钮被略去。
@@ -102,15 +87,45 @@ fn render_messages_fill_only_the_senders_page_and_obey_the_caps() {
     delete_for_test(&dir).unwrap();
 }
 
-/// 返回插件发给 Winc 的请求 `method` 的正文。
-fn request(id: Json, method: &str, params: Json) -> String {
-    let message = Json::object([
-        ("jsonrpc", text("2.0")),
-        ("id", id),
-        ("method", text(method)),
-        ("params", params),
-    ]);
-    message.compact()
+/// `winc/openFile` 没有近期的用户操作时被忽略并写入记录，操作之后只生效一次。
+#[test]
+fn open_file_needs_a_fresh_interaction_and_is_used_once() {
+    let dir = sample_folder("settings-plugin-code-open-file");
+    let mut app = app_with(&dir, false);
+    app.config.plugins_enabled = Some(true);
+    app.receive_plugins(Some(Arc::new(PluginCatalog::load(
+        dir.join("plugins"),
+        &[],
+        || true,
+    ))));
+    app.code_fake_start("acme.a", "python3 main.py");
+    app.code_fake_grants("acme.a", &[winc_config::plugin::Permission::AllFiles]);
+    let open = |name: &str| {
+        let path = Json::String(dir.join(name).to_string_lossy().into_owned());
+        let params = Json::object([("path", path)]);
+        let message = Json::object([
+            ("jsonrpc", text("2.0")),
+            ("method", text("winc/openFile")),
+            ("params", params),
+        ]);
+        message.compact()
+    };
+    let active = |app: &App| {
+        let doc = app.editor.active();
+        doc.and_then(|doc| doc.path.as_ref()?.file_name()?.to_str().map(str::to_owned))
+    };
+
+    app.code_message("acme.a", &open("short.rs"));
+    assert_ne!(active(&app).as_deref(), Some("short.rs"));
+    let log = app.plugin_runtime.command_runs.logs.text("acme.a").unwrap();
+    assert!(log.contains("winc/openFile"), "{log}");
+
+    app.plugin_page_event("acme.a", "main", PageEvent::Click("go".into()));
+    app.code_message("acme.a", &open("short.rs"));
+    assert_eq!(active(&app).as_deref(), Some("short.rs"));
+    app.code_message("acme.a", &open("a.txt"));
+    assert_eq!(active(&app).as_deref(), Some("short.rs"));
+    delete_for_test(&dir).unwrap();
 }
 
 /// 返回 `winc/applyEdit` 的一处修改：第 `line` 行第 `from` 到第 `to` 列换成 `inserted`。
@@ -181,7 +196,7 @@ fn apply_edit_checks_the_revision_and_is_one_undo_step() {
         edit(2.0, 5.0, 13.0, "print!"),
         edit(1.0, 4.0, 8.0, "start"),
     ]);
-    let apply = |revision: f64| {
+    let apply = |revision: f64, edits: &Json| {
         let params = Json::object([
             ("document", document.clone()),
             ("revision", Json::Number(revision)),
@@ -191,14 +206,29 @@ fn apply_edit_checks_the_revision_and_is_one_undo_step() {
     };
     app.plugin_page_event("acme.a", "main", PageEvent::Click("go".into()));
 
-    app.code_message("acme.a", &apply(revision + 1.0));
+    app.code_message("acme.a", &apply(revision + 1.0, &edits));
     let reply = last_reply(&mut app);
     assert_eq!(reply.get("id"), Some(&Json::Number(9.0)));
     let code = reply.get("error").and_then(|e| e.get("code")?.as_number());
     assert_eq!(code, Some(-32002.0));
     assert_eq!(whole_text(&app), original);
 
-    app.code_message("acme.a", &apply(revision));
+    // 等值替换和空插入不移动选区、不消耗本次操作的编辑授权。
+    let selection = app.editor.active().unwrap().selection;
+    let same = Json::Array(vec![edit(1.0, 4.0, 8.0, "main"), edit(2.0, 1.0, 1.0, "")]);
+    app.code_message("acme.a", &apply(revision, &same));
+    assert_eq!(
+        last_reply(&mut app)
+            .get("result")
+            .and_then(|r| r.get("applied")),
+        Some(&Json::Bool(true))
+    );
+    let doc = app.editor.active().unwrap();
+    assert!(!doc.is_dirty());
+    assert_eq!(doc.selection, selection);
+    assert_eq!(doc.revision as f64, revision);
+
+    app.code_message("acme.a", &apply(revision, &edits));
     let reply = last_reply(&mut app);
     let applied = reply.get("result").and_then(|r| r.get("applied"));
     assert_eq!(applied, Some(&Json::Bool(true)), "{reply:?}");
@@ -296,28 +326,48 @@ fn followed_document_syncs_final_newline_before_save_and_close() {
     ))));
     app.code_fake_documents("acme.a", &["rust"]);
     app.code_fake_start("acme.a", "test");
-    let path = dir.join("tail.rs");
-    winc_backend::fs::write(&path, b"// ").unwrap();
-    app.open_path(&path);
-    app.run(Command::Insert("行".into()));
-    app.code_tick(Instant::now());
-    assert!(
-        app.code_fake_sent("acme.a")
-            .iter()
-            .any(|body| body.contains("winc/documentOpened"))
-    );
-    app.close_tab(app.editor.active.unwrap());
-    app.answer_save_prompt(SaveChoice::Save);
-    app.code_tick(Instant::now());
-    let sent: Vec<_> = app
-        .code_fake_sent("acme.a")
-        .into_iter()
-        .filter(|s| s.contains("winc/document"))
-        .collect();
-    assert_eq!(sent.len(), 3, "{sent:?}");
-    assert!(sent[0].contains("winc/documentChanged") && sent[0].contains("\\n"));
-    assert!(sent[1].contains("winc/documentSaved"));
-    assert!(sent[2].contains("winc/documentClosed"));
+    for first_save in [false, true] {
+        let path = dir.join("tail.rs");
+        if first_save {
+            app.new_file_with_text("// 行".to_owned(), Some(winc_syntax::detect("tail.rs")));
+        } else {
+            winc_backend::fs::write(&path, b"// ").unwrap();
+            app.open_path(&path);
+            app.run(Command::Insert("行".into()));
+        }
+        let id = app.editor.active().unwrap().id;
+        app.code_tick(Instant::now());
+        assert!(
+            app.code_fake_sent("acme.a")
+                .iter()
+                .any(|body| body.contains("winc/documentOpened"))
+        );
+        app.close_tab(app.editor.active.unwrap());
+        app.answer_save_prompt(SaveChoice::Save);
+        if first_save {
+            app.on_picked(crate::app::Pick::SaveAs(id), Some(dir.join("first.rs")));
+        }
+        app.code_tick(Instant::now());
+        let sent: Vec<_> = app
+            .code_fake_sent("acme.a")
+            .into_iter()
+            .filter(|s| s.contains("winc/document"))
+            .collect();
+        assert_eq!(sent.len(), 3, "{sent:?}");
+        assert!(sent[0].contains("winc/documentChanged") && sent[0].contains("\\n"));
+        assert!(sent[1].contains("winc/documentSaved"));
+        assert!(sent[2].contains("winc/documentClosed"));
+        let revision = |s: &str| {
+            Json::parse(s)
+                .unwrap()
+                .get("params")
+                .unwrap()
+                .get("revision")
+                .unwrap()
+                .clone()
+        };
+        assert_eq!(revision(&sent[0]), revision(&sent[1]));
+    }
 
     let mut ids = Vec::new();
     for name in ["one.rs", "two.rs", "three.rs"] {
@@ -360,27 +410,55 @@ fn followed_document_syncs_final_newline_before_save_and_close() {
     delete_for_test(&dir).unwrap();
 }
 
-/// 没有用户操作时 `winc/applyEdit` 被拒绝，文本不变，原因写入插件的输出记录。
+/// 文件号随原子保存改变。关闭后仍须按保存顺序投递每个已订阅版本的正文。
 #[test]
-fn apply_edit_without_an_interaction_is_refused() {
-    let dir = sample_folder("settings-plugin-code-apply-edit-denied");
-    let (mut app, document, revision) = editor_with_plugin(&dir);
-    let original = whole_text(&app);
-    let params = Json::object([
-        ("document", document),
-        ("revision", Json::Number(revision)),
-        ("edits", Json::Array(vec![edit(1.0, 1.0, 3.0, "pub fn")])),
-    ]);
-    app.code_message(
-        "acme.a",
-        &request(Json::Number(1.0), "winc/applyEdit", params),
-    );
-    let reply = last_reply(&mut app);
-    let code = reply.get("error").and_then(|e| e.get("code")?.as_number());
-    assert_eq!(code, Some(-32004.0));
-    assert_eq!(whole_text(&app), original);
-    let log = app.plugin_command_runs.logs.text("acme.a").unwrap();
-    assert!(log.contains("winc/applyEdit"), "{log}");
+fn workspace_subscription_follows_consecutive_saves() {
+    use std::time::{Duration, Instant};
+    let dir = sample_folder("plugin-consecutive-saves");
+    let (mut app, _, _) = editor_with_plugin(&dir);
+    app.code_fake_documents("acme.a", &["rust"]);
+    app.code_fake_grants("acme.a", &[winc_config::plugin::Permission::WorkspaceFiles]);
+    let through = |app: &mut App, last: &str| {
+        let until = Instant::now() + Duration::from_secs(5);
+        let mut events = Vec::new();
+        loop {
+            app.code_tick(Instant::now());
+            for body in app.code_fake_sent("acme.a") {
+                let message = Json::parse(&body).unwrap();
+                let Some(method) = message.get("method").and_then(Json::as_str) else {
+                    continue;
+                };
+                if let Some(name) = method.strip_prefix("winc/document") {
+                    let version = message
+                        .get("params")
+                        .unwrap()
+                        .get("revision")
+                        .and_then(Json::as_number);
+                    events.push((name.to_owned(), version));
+                    if name == last {
+                        return events;
+                    }
+                }
+            }
+            assert!(Instant::now() < until, "{events:?}");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    };
+    through(&mut app, "Opened");
+    let mut expected = Vec::new();
+    for value in ["x", "y"] {
+        app.run(Command::Insert(value.into()));
+        app.save_active();
+        app.wait_for_saves();
+        let version = Some(app.editor.active().unwrap().revision as f64);
+        expected.extend([
+            ("Changed".to_owned(), version),
+            ("Saved".to_owned(), version),
+        ]);
+    }
+    app.close_tab(app.editor.active.unwrap());
+    expected.push(("Closed".to_owned(), None));
+    assert_eq!(through(&mut app, "Closed"), expected);
     delete_for_test(&dir).unwrap();
 }
 
@@ -587,4 +665,78 @@ fn section_heights_carry_over_to_other_folders() {
     assert_eq!(state.section_heights, app.state.section_heights);
     delete_for_test(&dir).unwrap();
     delete_for_test(&other).unwrap();
+}
+
+/// `winc/applyEdit` 在 CRLF 文档中统一插入 CRLF；无近期用户操作时 `winc/showPick` 和
+/// `winc/showDiff` 均统一返回 `-32004`。
+#[test]
+fn apply_edit_normalizes_crlf_and_interaction_errors_use_32004() {
+    let dir = sample_folder("settings-plugin-crlf-and-32004");
+    winc_backend::fs::write(dir.join("crlf.txt"), b"one\r\ntwo\r\n").unwrap();
+    let mut app = app_with_plugin(&dir);
+    app.code_fake_grants("acme.a", &[winc_config::plugin::Permission::AllFiles]);
+    app.open_path(&dir.join("crlf.txt"));
+    let pick = Json::object([
+        ("title", text("Pick")),
+        (
+            "items",
+            Json::Array(vec![Json::object([("label", text("a"))])]),
+        ),
+    ]);
+    app.code_message("acme.a", &request(text("pick"), "winc/showPick", pick));
+    assert_eq!(
+        last_reply(&mut app)
+            .get("error")
+            .and_then(|e| e.get("code")),
+        Some(&Json::Number(-32004.0))
+    );
+
+    let diff = Json::object([
+        (
+            "left",
+            Json::object([("title", text("L")), ("text", text("a"))]),
+        ),
+        (
+            "right",
+            Json::object([("title", text("R")), ("text", text("b"))]),
+        ),
+    ]);
+    app.code_message("acme.a", &request(text("diff"), "winc/showDiff", diff));
+    assert_eq!(
+        last_reply(&mut app)
+            .get("error")
+            .and_then(|e| e.get("code")),
+        Some(&Json::Number(-32004.0))
+    );
+
+    let doc = app.editor.active().unwrap();
+    assert_eq!(doc.line_ending, winc_core::LineEnding::CrLf);
+    let (id, rev) = (doc.id.0 as f64, doc.revision as f64);
+    let no_grant_edit = Json::object([
+        ("document", Json::Number(id)),
+        ("revision", Json::Number(rev)),
+        ("edits", Json::Array(vec![edit(1.0, 1.0, 1.0, "x")])),
+    ]);
+    app.code_message(
+        "acme.a",
+        &request(text("no-grant"), "winc/applyEdit", no_grant_edit),
+    );
+    assert_eq!(
+        last_reply(&mut app)
+            .get("error")
+            .and_then(|e| e.get("code")),
+        Some(&Json::Number(-32004.0))
+    );
+    let (id, rev) = (Json::Number(id), Json::Number(rev));
+    app.code_interacted("acme.a");
+    let params = Json::object([
+        ("document", id),
+        ("revision", rev),
+        ("edits", Json::Array(vec![edit(1.0, 4.0, 4.0, "\nmid")])),
+    ]);
+    app.code_message("acme.a", &request(text("crlf"), "winc/applyEdit", params));
+    let reply = last_reply(&mut app);
+    assert!(reply.get("result").is_some(), "{}", reply.compact());
+    assert_eq!(whole_text(&app), "one\r\nmid\r\ntwo\r\n");
+    delete_for_test(&dir).unwrap();
 }

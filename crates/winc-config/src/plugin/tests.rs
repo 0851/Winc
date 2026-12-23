@@ -24,7 +24,6 @@ fn manifest_validation() {
     }"#;
     for (from, to, compatible, errors, commands) in [
         ("", "", true, 0, 1),
-        ("<0.3.0", "<0.2.400", false, 0, 1),
         ("themes/night.json", "../night.json", true, 1, 1),
         (
             "\"zig\",\"extensions",
@@ -50,6 +49,11 @@ fn manifest_validation() {
             (compatible, errors, commands)
         );
     }
+    let old = Plugin::parse(&valid.replacen("<0.3.0", "<0.2.400", 1), "0.2.441").unwrap();
+    assert!(!old.compatible);
+    assert!(old.problems.is_empty());
+    assert!(old.settings.is_empty());
+    assert!(old.commands.is_empty());
     for (from, to) in [
         ("acme.zig", "ACME.zig"),
         ("acme.zig", ".."),
@@ -584,4 +588,122 @@ fn setting_types_constraints_and_secret_references() {
     assert_eq!(token.value(Some(&saved)), &Json::String(String::new()));
     assert_eq!(expand_home("~/out", "/home/me/"), "/home/me/out");
     assert_eq!(expand_home("/srv/out", "/home/me"), "/srv/out");
+}
+
+#[test]
+fn hardened_main_manifest_and_activation() {
+    let parse = |extra: &str| {
+        let json = format!(
+            r#"{{"id":"acme.t","name":"T","version":"1.0.0","winc":">=0.2.0","permissions":["process"],"main":{{"command":"python3 main.py"{extra}}}}}"#
+        );
+        Plugin::parse(&json, "0.3.1030")
+    };
+    let sha = "0".repeat(64);
+    for bad_url in [
+        r"https://evil.com\\@github.com/a.zip",
+        "https://user:pass@github.com/a.zip",
+        "https:///missing-host",
+        "https://127.0.0.1/a.zip",
+        "https://127.0.0.1./a.zip",
+        "https://2130706433/a.zip",
+        "https://0x7f000001/a.zip",
+        "https://0177.0.0.1/a.zip",
+        "https://127.1/a.zip",
+        "https://[::1]/a.zip",
+        "https://[::127.0.0.1]/a.zip",
+        "https://[64:ff9b::127.0.0.1]/a.zip",
+        "https://[::ffff:127.0.0.1]/a.zip",
+        "https://[:::]/a.zip",
+        "https://localhost/a.zip",
+        "https://sub.localhost/a.zip",
+        "https://169.254.169.254/a.zip",
+    ] {
+        let bin = format!(
+            r#","binaries":{{"macos-arm64":{{"url":"{bad_url}","sha256":"{sha}","size":10}}}}"#
+        );
+        assert!(parse(&bin).unwrap().main.is_none(), "{bad_url}");
+    }
+    assert!(
+        parse(r#","documents":["Bad Lang"]"#)
+            .unwrap()
+            .main
+            .is_none()
+    );
+    assert!(
+        parse(r#","documents":["rust"],"completion":{"languages":["python"]}"#)
+            .unwrap()
+            .main
+            .is_none()
+    );
+    assert!(
+        parse(r#","documents":["rust"],"completion":{"languages":["rust"],"triggerCharacters":["\n"]}"#)
+            .unwrap()
+            .main
+            .is_none()
+    );
+
+    let base = parse(r#","documents":["rust"]"#).unwrap();
+    let with_comp = parse(
+        r#","documents":["rust"],"completion":{"languages":["rust"],"triggerCharacters":["."],"transform":true}"#,
+    )
+    .unwrap();
+    assert_ne!(
+        base.main.as_ref().unwrap().activation_permission(&[]),
+        with_comp.main.as_ref().unwrap().activation_permission(&[]),
+    );
+}
+
+#[test]
+fn incompatible_future_manifest_and_code_main_errors() {
+    let future = r#"{
+        "manifestVersion": 2,
+        "type": "future",
+        "id": "acme.future",
+        "name": "Future",
+        "version": "1.0.0",
+        "winc": ">=99.0.0",
+        "unknownFutureField": true,
+        "permissions": ["quantumAccess"]
+    }"#;
+    let parsed = Plugin::parse(future, "0.2.0").expect("future manifest should be incompatible");
+    assert!(!parsed.compatible);
+    assert!(parsed.problems.is_empty());
+
+    let bad_main = r#"{
+        "type": "code",
+        "id": "acme.badmain",
+        "name": "BadMain",
+        "version": "1.0.0",
+        "winc": ">=0.2.0",
+        "main": {"command": ""}
+    }"#;
+    let err = Plugin::parse(bad_main, "0.2.0").unwrap_err();
+    assert!(err.contains("main"), "expected real main error, got: {err}");
+    assert!(
+        !err.contains("type"),
+        "should not misreport as missing main: {err}"
+    );
+
+    let missing_main = r#"{
+        "type": "code",
+        "id": "acme.nomain",
+        "name": "NoMain",
+        "version": "1.0.0",
+        "winc": ">=0.2.0"
+    }"#;
+    let err = Plugin::parse(missing_main, "0.2.0").unwrap_err();
+    assert!(
+        err.contains("main") && err.contains("type"),
+        "expected missing main error on type, got: {err}"
+    );
+    let declarative_with_main = r#"{
+        "type": "declarative",
+        "id": "acme.decl",
+        "name": "Decl",
+        "version": "1.0.0",
+        "winc": ">=0.2.0",
+        "permissions": ["process"],
+        "main": {"command": "python3 main.py"}
+    }"#;
+    assert!(Plugin::parse(declarative_with_main, "0.2.0").is_err());
 }

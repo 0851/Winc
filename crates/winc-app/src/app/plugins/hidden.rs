@@ -1,11 +1,13 @@
 //! 插件按钮与命令不显示的原因。决定显示与否的各处判断直接给出这些原因，插件设置页据此说明
 //! 每个按钮和命令为何不显示。
 
+use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
+use winc_config::Json;
 use winc_config::plugin::{Platform, Platforms, When};
 
 use super::*;
-use crate::keymap::Action;
+use winc_keymap::Action;
 
 /// 显示条件 `when` 中不成立的一项。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -41,7 +43,7 @@ pub(in crate::app) enum Need {
     Selection,
     /// 命令读取或写入文本文档，当前没有文本文档。
     Document,
-    /// 命令引用光标所在的行，当前没有打开的文件。
+    /// 命令引用光标或选区的行号或列号，当前没有打开的文件。
     Line,
     /// 命令引用项目目录，当前没有打开项目。
     Root,
@@ -77,6 +79,8 @@ pub(in crate::app) enum Blocked {
     Duplicate,
     /// 清单无法读取。
     Manifest,
+    /// 市场已封禁此提交。
+    Revoked,
     /// 插件要求的 Winc 版本与当前版本不符。
     Incompatible,
     /// 插件尚未批准，或新版本申请的权限尚未批准。
@@ -122,6 +126,8 @@ pub(in crate::app) enum Hidden {
     OtherPane,
     /// 状态栏已隐藏。
     StatusBarOff,
+    /// 侧栏没有显示文件视图。
+    SidebarOff,
 }
 
 /// 返回插件未开启的原因，插件已开启时为 `None`。
@@ -139,6 +145,14 @@ pub(super) fn blocked(
     };
     if plugin.duplicate.is_some() {
         return Some(Blocked::Duplicate);
+    }
+    if !plugin.development
+        && state
+            .plugin_source(&manifest.id)
+            .and_then(winc_config::PluginSource::registry_status)
+            == Some(&winc_config::RegistryStatus::Blocked)
+    {
+        return Some(Blocked::Revoked);
     }
     if !manifest.compatible {
         return Some(Blocked::Incompatible);
@@ -166,7 +180,16 @@ pub(super) fn blocked(
     match requested {
         Some((root, true)) => {
             let key = project_switch_key(root, &manifest.id);
-            let allowed = global || state.command_approved(&key, PROJECT_ALLOWED);
+            let allowed = global
+                || state.command_approved(
+                    &key,
+                    &project_allowed(
+                        &plugin.folder,
+                        plugin.development,
+                        &manifest.version,
+                        &manifest.permissions,
+                    ),
+                );
             (!allowed).then_some(Blocked::ProjectPending)
         }
         Some((_, false)) if global => Some(Blocked::ProjectOff),
@@ -175,8 +198,24 @@ pub(super) fn blocked(
     }
 }
 
-/// 用户允许项目开启插件时记下的值。
-pub(super) const PROJECT_ALLOWED: &str = "on";
+/// 项目启用决定与已批准的插件实例一致；旧的无身份 `on` 需重新确认。
+pub(super) fn project_allowed(
+    folder: &Path,
+    development: bool,
+    version: &str,
+    permissions: &[Permission],
+) -> String {
+    let scope = Json::Array(vec![
+        Json::Bool(development),
+        Json::String(version.to_owned()),
+        Json::Array(permissions.iter().map(Permission::to_json).collect()),
+    ]);
+    let mut hash = Sha256::new();
+    hash.update(folder.as_os_str().as_encoded_bytes());
+    hash.update([0]);
+    hash.update(scope.compact());
+    format!("on:{:x}", hash.finalize())
+}
 
 /// 返回记录用户是否允许项目 `root` 开启插件 `id` 的键。项目设置来自目录中的文件，开启用户已
 /// 关闭的插件须经用户同意。
@@ -279,6 +318,7 @@ pub(super) fn blocked_text(blocked: Blocked) -> &'static str {
         Blocked::Duplicate => t!("settings-plugin-hidden-duplicate"),
         Blocked::Manifest => t!("settings-plugin-hidden-manifest"),
         Blocked::Incompatible => t!("settings-plugin-hidden-incompatible"),
+        Blocked::Revoked => t!("settings-plugin-blocked"),
         Blocked::NotApproved => t!("settings-plugin-hidden-not-approved"),
         Blocked::ProjectLoading => t!("settings-plugin-hidden-project-loading"),
         Blocked::ProjectOff => t!("settings-plugin-hidden-project-off"),
@@ -318,6 +358,7 @@ impl App {
             Hidden::NoRoom => t!("settings-plugin-hidden-no-room").to_owned(),
             Hidden::OtherPane => t!("settings-plugin-hidden-other-pane").to_owned(),
             Hidden::StatusBarOff => t!("settings-plugin-hidden-status-bar").to_owned(),
+            Hidden::SidebarOff => t!("settings-plugin-hidden-sidebar").to_owned(),
         }
     }
 }

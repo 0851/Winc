@@ -98,7 +98,7 @@ impl App {
             language: doc.highlighter.language().id,
             range: partial.then(|| doc.selection.from()..doc.selection.to()),
             tab_size: doc.indent_size(self.editor.tab_width),
-            insert_spaces: matches!(doc.indent(), Indent::Spaces(_)),
+            insert_spaces: matches!(doc.indent(), winc_core::Indent::Spaces(_)),
         };
         let Some(call) = self.code_format_ask(&plugin, &ask) else {
             return;

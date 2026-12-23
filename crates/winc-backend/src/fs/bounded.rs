@@ -1,10 +1,12 @@
 //! 在文件所在的主机上核对访问范围和文件大小。
 
-mod anchor;
+pub(super) mod anchor;
+pub use anchor::{same_path, strip_root_relative};
 
+use std::ffi::OsStr;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::{self, Read};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 use std::time::Instant;
 
@@ -12,7 +14,7 @@ use super::{Metadata, SaveError, SaveOptions, save};
 use crate::remote::Session;
 
 /// 同一真实路径共用发布锁，锁的数量不随写入的文件数增加。
-fn publication(path: &Path) -> &'static Mutex<()> {
+pub(super) fn publication(path: &Path) -> &'static Mutex<()> {
     static LOCKS: [Mutex<()>; 64] = [const { Mutex::new(()) }; 64];
     let mut hash = DefaultHasher::new();
     path.hash(&mut hash);
@@ -72,6 +74,47 @@ impl FileAccess<'_> {
         self.transfer_inner(path, Some(data), version, protected, None)
     }
 
+    /// 重建用户明确移除的本机目录，仅供原路径的保存请求调用。
+    /// 普通文件请求不能触发重建。远端仍要求父目录存在，避免在另一会话中创建目录。
+    ///
+    /// # Errors
+    ///
+    /// 路径不在已移除目录内、目录含链接、请求失效或创建失败时返回错误。
+    pub fn recreate_removed_parent(&self, path: &Path, removed: &Path) -> io::Result<()> {
+        self.check()?;
+        if path == removed || crate::is_remote(path) {
+            return Ok(());
+        }
+        let parent = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
+        anchor::check_path(parent, removed)?;
+        if let Some(root) = self.root {
+            anchor::check_path(removed, root)?;
+        }
+        let ancestor = removed.parent().ok_or(io::ErrorKind::InvalidInput)?;
+        // 只创建被删条目下的目录，不跟随后来出现的链接。
+        let dir = canonical(ancestor)?;
+        let base_root = match self.root {
+            Some(root) => canonical(root)?,
+            None => dir.clone(),
+        };
+        if !anchor::starts_with_root(&dir, &base_root) {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        let tail =
+            anchor::strip_root_relative(parent, ancestor).ok_or(io::ErrorKind::PermissionDenied)?;
+        let target_parent = dir.join(tail);
+        if self.root.is_some() && relative_touches_git(&target_parent, &base_root) {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        ensure_dir_bounded(
+            &target_parent,
+            &dir,
+            &base_root,
+            self.root.is_none(),
+            &|| self.check(),
+        )
+    }
+
     /// 在工作线程核对本机写入准备期间新增的保留路径，也检查尚未创建的目标。
     ///
     /// # Errors
@@ -83,11 +126,95 @@ impl FileAccess<'_> {
         let (resolved, anchor) = self.target(path, true)?;
         let target = anchor.as_ref().map_or(&resolved, |a| &a.path);
         let current = match std::fs::symlink_metadata(target) {
-            Ok(metadata) => Some(metadata),
+            Ok(metadata) => {
+                if !metadata.is_file() {
+                    return Err(io::ErrorKind::InvalidInput.into());
+                }
+                Some(metadata)
+            }
             Err(error) if error.kind() == io::ErrorKind::NotFound => None,
             Err(error) => return Err(error),
         };
         self.exclude(&resolved, current.as_ref(), reserved)
+    }
+
+    /// 锁定父目录后按预期版本删除本机普通文件，文件已不存在时视为成功。
+    ///
+    /// # Errors
+    ///
+    /// 路径越界、遇到符号链接、目标不是普通文件、版本不符或删除失败时返回错误。
+    pub fn remove_file_checked(&self, path: &Path, expected: Option<Metadata>) -> io::Result<()> {
+        self.check()?;
+        crate::ensure_local(path)?;
+        if let Some(root) = self.root {
+            anchor::check_path(path, root)?;
+        } else {
+            anchor::check_local_path(path)?;
+        }
+        // 先检查原始路径本身，拒绝符号链接（含悬空链接），绝不误删链接目标。
+        match std::fs::symlink_metadata(path) {
+            Ok(meta) if meta.is_symlink() => return Err(io::ErrorKind::PermissionDenied.into()),
+            Ok(_) => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Err(error) => return Err(error),
+        }
+        // 仅规范化父目录并拼回叶子名称，避免在检查与规范化之间跟随被替换的叶子符号链接。
+        let name = path.file_name().ok_or(io::ErrorKind::InvalidInput)?;
+        let parent = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
+        let real_parent = match canonical(parent) {
+            Ok(real) => real,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Err(error) => return Err(error),
+        };
+        let real = real_parent.join(name);
+        #[cfg_attr(not(windows), allow(unused_variables))]
+        let real_root = match self.root {
+            Some(root) => {
+                let real_root = canonical(root)?;
+                if !anchor::starts_with_root(&real, &real_root)
+                    || anchor::same_path(&real, &real_root)
+                    || relative_touches_git(&real, &real_root)
+                {
+                    return Err(io::ErrorKind::PermissionDenied.into());
+                }
+                Some(real_root)
+            }
+            None => None,
+        };
+        #[cfg(unix)]
+        let anchor = anchor::pin(&real)?;
+        #[cfg(windows)]
+        let anchor = {
+            let base = match real_root.as_deref() {
+                Some(root) => root,
+                None => real_parent.as_path(),
+            };
+            anchor::pin(&real, base)?
+        };
+        let _guard = publication(&real)
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        #[cfg(unix)]
+        anchor.check_parent(&real)?;
+        let meta = match std::fs::symlink_metadata(&anchor.path) {
+            Ok(meta) => meta,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Err(error) => return Err(error),
+        };
+        if meta.is_symlink() || !meta.is_file() {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        if expected.is_some_and(|exp| Metadata::from(&meta) != exp) {
+            return Err(io::ErrorKind::AlreadyExists.into());
+        }
+        #[cfg(unix)]
+        {
+            anchor.unlink()
+        }
+        #[cfg(windows)]
+        {
+            std::fs::remove_file(&anchor.path)
+        }
     }
 
     fn exclude(
@@ -147,9 +274,8 @@ impl FileAccess<'_> {
         self.check()?;
         if let Some(root) = self.root {
             let base = canonical(root)?;
-            let relative = target
-                .strip_prefix(base)
-                .map_err(|_| io::ErrorKind::PermissionDenied)?;
+            let relative = anchor::strip_root_relative(&target, &base)
+                .ok_or(io::ErrorKind::PermissionDenied)?;
             return Ok(root.join(relative));
         }
         #[cfg(windows)]
@@ -169,16 +295,19 @@ impl FileAccess<'_> {
             return Ok((target, None));
         };
         anchor::check_path(path, root)?;
-        #[cfg(windows)]
-        let anchor = anchor::pin(path)?;
         let dir = canonical(root)?;
         let target = resolve(path, create)?;
         crate::ensure_local(&target)?;
-        if !target.starts_with(&dir) || target == dir {
+        if !anchor::starts_with_root(&target, &dir) || anchor::same_path(&target, &dir) {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        if create && relative_touches_git(&target, &dir) {
             return Err(io::ErrorKind::PermissionDenied.into());
         }
         #[cfg(unix)]
         let anchor = anchor::pin(&target)?;
+        #[cfg(windows)]
+        let anchor = anchor::pin(&target, &dir)?;
         Ok((target, Some(anchor)))
     }
 
@@ -274,9 +403,9 @@ impl FileAccess<'_> {
         let check = || {
             self.check()?;
             if resolve(path, writing)? != resolved
-                || self
-                    .root
-                    .is_some_and(|root| !canonical(root).is_ok_and(|dir| resolved.starts_with(dir)))
+                || self.root.is_some_and(|root| {
+                    !canonical(root).is_ok_and(|dir| anchor::starts_with_root(&resolved, &dir))
+                })
             {
                 return Err(io::ErrorKind::PermissionDenied.into());
             }
@@ -302,7 +431,7 @@ impl FileAccess<'_> {
         let initial = check()?;
         if let Some(write) = write {
             let options = SaveOptions::default();
-            let written = save::save_local_with(target, &options, write, |tmp, dest| {
+            let written = save::save_local_bounded(target, &options, write, |tmp, dest| {
                 let _guard = publication(&resolved)
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner);
@@ -316,11 +445,29 @@ impl FileAccess<'_> {
                 }
                 self.check()?;
                 if current.is_none() {
-                    // 用硬链接发布完整内容，目标名称已被占用时保留原文件。
-                    std::fs::hard_link(tmp, dest)?;
-                    let _ = std::fs::remove_file(tmp);
-                    Ok(())
-                } else {
+                    #[cfg(unix)]
+                    if let Some(anchor) = &anchor {
+                        return anchor.publish_new(tmp);
+                    }
+                    return crate::local::publish_new_file(tmp, dest);
+                }
+                #[cfg(unix)]
+                if let Some(anchor) = &anchor {
+                    return anchor.replace(tmp);
+                }
+                #[cfg(windows)]
+                {
+                    replace_windows_checked(tmp, dest, || {
+                        self.check()?;
+                        let latest = check()?;
+                        if expected.is_some() && latest != initial {
+                            return Err(io::ErrorKind::AlreadyExists.into());
+                        }
+                        Ok(())
+                    })
+                }
+                #[cfg(not(windows))]
+                {
                     std::fs::rename(tmp, dest)
                 }
             })
@@ -336,21 +483,39 @@ impl FileAccess<'_> {
             }
             return Ok(Vec::new());
         }
-        let mut options = std::fs::OpenOptions::new();
-        options.read(true);
         #[cfg(unix)]
-        {
+        let file = if let Some(anchor) = &anchor {
+            anchor.open_read()?
+        } else {
             use std::os::unix::fs::OpenOptionsExt;
-            options.custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW);
-        }
+            let mut options = std::fs::OpenOptions::new();
+            options
+                .read(true)
+                .custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW);
+            options.open(target)?
+        };
         #[cfg(windows)]
-        {
-            use std::os::windows::fs::OpenOptionsExt;
-            options.custom_flags(
-                windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT,
-            );
-        }
-        let file = options.open(target)?;
+        let file = {
+            use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
+            use windows_sys::Win32::Storage::FileSystem::{
+                FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_OPEN_REPARSE_POINT,
+            };
+            let meta = std::fs::symlink_metadata(target)?;
+            if meta.file_type().is_symlink() {
+                return Err(io::ErrorKind::PermissionDenied.into());
+            }
+            let cloud_placeholder = meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0;
+            let mut options = std::fs::OpenOptions::new();
+            options.read(true);
+            if !cloud_placeholder {
+                options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+            }
+            let file = options.open(target)?;
+            if file.metadata()?.file_type().is_symlink() {
+                return Err(io::ErrorKind::PermissionDenied.into());
+            }
+            file
+        };
         check()?;
         let metadata = file.metadata()?;
         self.validate(&metadata)?;
@@ -420,13 +585,24 @@ fn aliases(resolved: &Path, current: Option<&std::fs::Metadata>, other: &Path) -
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
         Err(error) => return Err(error),
     };
-    if resolved == real {
+    if anchor::same_path(resolved, &real) {
         return Ok(true);
     }
     let Some(current) = current else {
+        #[cfg(any(windows, target_os = "macos"))]
+        if let (Some(a_parent), Some(b_parent), Some(a_name), Some(b_name)) = (
+            resolved.parent(),
+            real.parent(),
+            resolved.file_name(),
+            real.file_name(),
+        ) && anchor::same_path(a_parent, b_parent)
+            && a_name.to_string_lossy().to_lowercase() == b_name.to_string_lossy().to_lowercase()
+        {
+            return Ok(true);
+        }
         return Ok(false);
     };
-    let metadata = match std::fs::metadata(real) {
+    let metadata = match std::fs::metadata(&real) {
         Ok(metadata) => metadata,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
         Err(error) => return Err(error),
@@ -438,12 +614,235 @@ fn aliases(resolved: &Path, current: Option<&std::fs::Metadata>, other: &Path) -
     }
     #[cfg(windows)]
     {
+        if let (Some(a), Some(b)) = (windows_file_id(resolved), windows_file_id(&real)) {
+            return Ok(a == b);
+        }
         use std::os::windows::fs::MetadataExt;
-        // 无法区分创建时间、修改时间和长度均相同的文件时拒绝替换。
+        // 无法取得文件索引时退回元数据比对。
         Ok(current.creation_time() == metadata.creation_time()
             && current.last_write_time() == metadata.last_write_time()
             && current.file_size() == metadata.file_size())
     }
+}
+
+#[cfg(windows)]
+#[allow(unsafe_code)]
+fn windows_file_id(path: &Path) -> Option<(u32, u32, u32)> {
+    use std::os::windows::fs::OpenOptionsExt;
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        BY_HANDLE_FILE_INFORMATION, FILE_FLAG_BACKUP_SEMANTICS, FILE_SHARE_DELETE, FILE_SHARE_READ,
+        FILE_SHARE_WRITE, GetFileInformationByHandle,
+    };
+    let file = std::fs::OpenOptions::new()
+        .access_mode(0)
+        .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+        .open(path)
+        .ok()?;
+    let mut info = std::mem::MaybeUninit::<BY_HANDLE_FILE_INFORMATION>::uninit();
+    // SAFETY: `file` 是有效句柄，`info` 指向可写的 `BY_HANDLE_FILE_INFORMATION`。
+    if unsafe { GetFileInformationByHandle(file.as_raw_handle(), info.as_mut_ptr()) } == 0 {
+        return None;
+    }
+    // SAFETY: 上述系统调用成功返回，已完整初始化 `info`。
+    let info = unsafe { info.assume_init() };
+    Some((
+        info.dwVolumeSerialNumber,
+        info.nFileIndexHigh,
+        info.nFileIndexLow,
+    ))
+}
+
+/// 工作区内的相对路径是否经过 `.git` 目录；Windows 上裁剪尾部点号与空格并忽略大小写。
+fn component_is_git(name: &OsStr) -> bool {
+    if cfg!(windows) {
+        name.to_string_lossy()
+            .trim_end_matches(['.', ' '])
+            .eq_ignore_ascii_case(".git")
+    } else {
+        name.eq_ignore_ascii_case(OsStr::new(".git"))
+    }
+}
+
+/// 判断 `path` 是否位于 `root` 内且不含 `..`，兼容 Windows 盘符大小写与 verbatim 前缀。
+pub fn path_inside(path: &Path, root: &Path) -> bool {
+    !path.components().any(|part| part == Component::ParentDir)
+        && anchor::starts_with_root(path, root)
+}
+
+/// 判断相对路径 `relative` 是否经过 `.git` 目录；Windows 上裁剪尾部点号与空格并忽略大小写。
+pub fn touches_git(relative: &Path) -> bool {
+    relative
+        .components()
+        .any(|part| component_is_git(part.as_os_str()))
+}
+
+/// 判断 `target` 相对于 `root` 的子路径是否经过 `.git` 目录。
+pub fn relative_touches_git(target: &Path, real_root: &Path) -> bool {
+    anchor::strip_root_relative(target, real_root).is_some_and(|relative| touches_git(&relative))
+}
+
+/// 解析 `path` 中已有的部分，不存在的部分原样接在后面；悬空符号链接会被拒绝。
+///
+/// # Errors
+///
+/// 路径遇到悬空符号链接或无法规范化时返回错误。
+pub fn resolve_nested(path: &Path) -> io::Result<PathBuf> {
+    let mut tail: Vec<&OsStr> = Vec::new();
+    let mut head = path;
+    loop {
+        match canonical(head) {
+            Ok(mut real) => {
+                real.extend(tail.iter().rev());
+                return Ok(real);
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                if std::fs::symlink_metadata(head).is_ok() {
+                    return Err(io::ErrorKind::PermissionDenied.into());
+                }
+                tail.push(head.file_name().ok_or(error)?);
+                head = head.parent().ok_or(io::ErrorKind::NotFound)?;
+            }
+            Err(error) => return Err(error),
+        }
+    }
+}
+
+/// Windows 下循环重试原子替换，并在每次重试前执行 `recheck` 校验。
+#[cfg(windows)]
+pub(in crate::fs) fn replace_windows_checked(
+    tmp: &Path,
+    dest: &Path,
+    mut recheck: impl FnMut() -> io::Result<()>,
+) -> io::Result<()> {
+    let mut tries = 0u64;
+    loop {
+        match std::fs::rename(tmp, dest) {
+            Err(e) if e.kind() == io::ErrorKind::PermissionDenied => {
+                if dest.is_dir() || tries >= 20 {
+                    return Err(e);
+                }
+                tries += 1;
+                std::thread::sleep(std::time::Duration::from_millis(5 * tries));
+                recheck()?;
+            }
+            result => return result,
+        }
+    }
+}
+
+/// 在 `root` 下规范化并锁定目标父目录，拒绝越界、符号链接及未获允许的 `.git` 段。
+pub(in crate::fs) fn pin_bounded(
+    path: &Path,
+    root: &Path,
+    allow_git: bool,
+    existing_only: bool,
+) -> io::Result<(PathBuf, PathBuf, anchor::Anchor)> {
+    crate::ensure_local(path)?;
+    crate::ensure_local(root)?;
+    anchor::check_local_path(path)?;
+    anchor::check_local_path(root)?;
+    let real_root = canonical(root)?;
+    let real = if existing_only {
+        canonical(path)?
+    } else {
+        resolve_nested(path)?
+    };
+    if !anchor::starts_with_root(&real, &real_root) || anchor::same_path(&real, &real_root) {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
+    if !allow_git && relative_touches_git(&real, &real_root) {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
+    if !existing_only {
+        let parent = real.parent().ok_or(io::ErrorKind::InvalidInput)?;
+        ensure_dir_bounded(parent, &real_root, &real_root, allow_git, &|| Ok(()))?;
+    }
+    #[cfg(unix)]
+    let anchor = anchor::pin(&real)?;
+    #[cfg(windows)]
+    let anchor = anchor::pin(&real, &real_root)?;
+    Ok((real_root, real, anchor))
+}
+
+/// 逐级锁定并按需创建位于 `real_root` 下的目录（从 `start` 起），拒绝任何符号链接与 `.git` 段。
+fn ensure_dir_bounded(
+    parent: &Path,
+    start: &Path,
+    real_root: &Path,
+    allow_git: bool,
+    check: &dyn Fn() -> io::Result<()>,
+) -> io::Result<()> {
+    if !anchor::starts_with_root(start, real_root) {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
+    let relative =
+        anchor::strip_root_relative(parent, start).ok_or(io::ErrorKind::PermissionDenied)?;
+    if anchor::same_path(parent, start) {
+        return Ok(());
+    }
+    let mut dir = start.to_path_buf();
+    for component in relative.components() {
+        check()?;
+        let Component::Normal(name) = component else {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        };
+        if !allow_git && component_is_git(name) {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        let child = dir.join(name);
+        #[cfg(unix)]
+        let pin = anchor::pin(&child)?;
+        #[cfg(windows)]
+        let pin = anchor::pin(&child, real_root)?;
+        match std::fs::create_dir(&pin.path) {
+            Ok(()) => {}
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(error),
+        }
+        let info = std::fs::symlink_metadata(&pin.path)?;
+        if !info.is_dir() || info.is_symlink() || !anchor::same_path(&canonical(&child)?, &child) {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        dir = child;
+    }
+    Ok(())
+}
+
+/// 在工作区 `root` 内锁定父目录并原子保存本机文件，消除检查与发布之间的竞争窗口。
+///
+/// # Errors
+///
+/// 目标越界、遇到符号链接、未获允许经过 `.git`、版本不符或写入发布失败时返回保存错误。
+pub fn save_bounded(
+    path: &Path,
+    root: &Path,
+    allow_git: bool,
+    options: &SaveOptions<'_>,
+    write: impl FnOnce(&mut dyn io::Write) -> io::Result<()>,
+) -> Result<Metadata, SaveError> {
+    let (_real_root, real, anchor) = pin_bounded(path, root, allow_git, false)?;
+    save::save_local_bounded(&anchor.path, options, write, |tmp, dest| {
+        let _guard = publication(&real)
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        #[cfg(unix)]
+        anchor.check_parent(&real)?;
+        save::check_version(dest, options.expected)?;
+        if options.expected == Some(&None) {
+            #[cfg(unix)]
+            return anchor.publish_new(tmp);
+            #[cfg(not(unix))]
+            return crate::local::publish_new_file(tmp, dest);
+        }
+        #[cfg(unix)]
+        return anchor.replace(tmp);
+        #[cfg(windows)]
+        return replace_windows_checked(tmp, dest, || save::check_version(dest, options.expected));
+        #[cfg(not(any(unix, windows)))]
+        return crate::local::replace_file(tmp, dest);
+    })
 }
 
 #[allow(

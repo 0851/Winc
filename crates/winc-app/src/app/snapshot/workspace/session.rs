@@ -382,7 +382,9 @@ fn a_second_winc_on_the_same_folder_leaves_the_first_ones_backups_alone() {
 
     // 第二个实例中修改并保存：不触碰第一个实例的备份；第二个实例自己不做备份，退出时仍然询问。
     second.run(Command::Insert("第二个 ".into()));
-    back_up_now(&mut second);
+    let due = second.backup_tick(Instant::now()).unwrap();
+    let retry = second.backup_tick(due);
+    assert!(retry.is_some_and(|at| at > due));
     second.save_active();
     back_up_now(&mut second);
     let backups = winc_editor::backup::Backups::new(&root, first.editor.root());
@@ -558,6 +560,35 @@ fn a_file_opened_while_tabs_are_restored_stays_current() {
 }
 
 #[test]
+fn workspace_recent_files_survive_closing_tabs_and_restarting() {
+    let dir = search_folder("persist-recent-files");
+    let first = dir.join("src/main.rs");
+    let second = dir.join("Cargo.toml");
+    let mut app = app_with(&dir, false);
+    app.open_path(&first);
+    app.open_path(&second);
+    let first_index = app
+        .editor
+        .documents
+        .iter()
+        .position(|doc| doc.path.as_deref() == Some(first.as_path()))
+        .unwrap();
+    app.close_tab(first_index);
+    app.remember_session();
+
+    let saved = app.state.session_for(&dir).unwrap().clone();
+    assert_eq!(saved.recent_files, vec![second.clone(), first.clone()]);
+
+    let mut restarted = app_with(&dir, false);
+    let stored = saved.clone();
+    restarted.update_state(move |state| state.set_session(stored));
+    restarted.restore_launch_group();
+    assert_eq!(restarted.history.files, vec![second, first]);
+
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
 fn switching_folders_recovers_file_edits_and_untitled_drafts() {
     let a = search_folder("switch-hot-exit-a");
     let b = sample_folder("switch-hot-exit-b");
@@ -637,4 +668,41 @@ fn dragged_panel_sizes_apply_to_every_folder_and_window() {
     for path in [dir, other] {
         std::fs::remove_dir_all(path).unwrap();
     }
+}
+
+#[test]
+fn keeping_untitled_documents_on_closing_a_folder_moves_their_backups_out_with_them() {
+    let dir = search_folder("keep-untitled");
+    let root = backup_root("keep-untitled");
+    let mut app = app_with(&dir.join("src/main.rs"), false);
+    app.backup.root = Some(root.clone());
+    app.new_file();
+    app.run(Command::Insert("草稿".into()));
+    back_up_now(&mut app);
+    let inside = winc_editor::backup::Backups::new(&root, app.editor.root());
+    assert_eq!(inside.read_all().len(), 1);
+
+    // 取消时目录、文档和备份都不动。
+    app.close_folder();
+    assert!(app.closing.prompt.is_some());
+    app.answer_save_prompt(SaveChoice::Cancel);
+    assert!(app.editor.workspace.is_some() && inside.read_all().len() == 1);
+
+    // 保留为未命名：目录关闭，文档留在窗口里，备份随之改放到没有目录的窗口名下。
+    app.close_folder();
+    app.answer_save_prompt(SaveChoice::Keep);
+    assert!(app.editor.workspace.is_none() && app.closing.prompt.is_none());
+    assert_eq!(app.editor.documents.len(), 1);
+    assert_eq!(
+        app.editor.documents[0].text().rope().unwrap().to_string(),
+        "草稿"
+    );
+    back_up_now(&mut app);
+    let outside = winc_editor::backup::Backups::new(&root, None);
+    assert_eq!(outside.read_all().len(), 1);
+    assert!(inside.read_all().is_empty());
+
+    drop(app);
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&root);
 }
