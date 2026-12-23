@@ -668,9 +668,11 @@ impl Action {
             Self::DiffCopyToLeft
             | Self::DiffCopyToRight
             | Self::DiffOpenSource
+            | Self::GoToDefinitionBeside
             | Self::GoToSupertypes
             | Self::GoToDeclaration
             | Self::GoToTypeDefinition
+            | Self::OpenLink
             | Self::SwitchHeaderSource
             | Self::SendToTerminal => super::When::Editor,
             Self::RenameTerminal
