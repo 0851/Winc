@@ -169,6 +169,18 @@ fn expanding_through_deep_nesting_shares_one_budget() {
     assert_eq!((wider.from(), wider.to()), (1, 8));
 }
 
+/// 内层有未闭合的左括号时，跳过它继续找到外层配对的括号。
+#[test]
+fn expand_selection_skips_unmatched_inner_opener() {
+    let text = Rope::from_str("outer(a + [b)");
+    let word = expand_selection(&text, Selection::point(11)).unwrap();
+    assert_eq!((word.from(), word.to()), (11, 12));
+    let inner = expand_selection(&text, word).unwrap();
+    assert_eq!((inner.from(), inner.to()), (6, 12));
+    let outer = expand_selection(&text, inner).unwrap();
+    assert_eq!((outer.from(), outer.to()), (5, 13));
+}
+
 /// 按 `java.util.Properties` 读出的值（UTF-16 码元）；转义残缺或末尾是反斜杠时返回 `None`。
 fn java_value(raw: &str) -> Option<Vec<u16>> {
     let chars: Vec<char> = raw.chars().collect();
