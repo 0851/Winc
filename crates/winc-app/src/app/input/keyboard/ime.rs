@@ -203,6 +203,10 @@ impl App {
             && let Some(window) = &self.window.handle
         {
             window.set_ime_allowed(allowed);
+            #[cfg(windows)]
+            if allowed {
+                crate::windows::reactivate_ime_context(window);
+            }
             self.ime.allowed = Some(allowed);
             // 重新启用后再告知一次候选窗的位置。
             self.ime.last_area = None;

@@ -573,6 +573,7 @@ impl App {
             super::damage::FrameDamage::Full,
         );
         self.frame.incremental.partial = self.begin_frame_damage(renderer, damage);
+        self.prepare_background_hover();
         let drawn = renderer.draw(|frame| view::draw(self, frame));
         self.end_frame_damage();
         self.end_scroll_frame(scrolled);

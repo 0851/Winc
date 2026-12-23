@@ -105,7 +105,7 @@ pub(super) fn script_config(
         command: command.to_owned(),
         args: vec![path.to_string_lossy().into_owned()],
         cwd,
-        env: Vec::new(),
+        ..RunConfig::default()
     })
 }
 

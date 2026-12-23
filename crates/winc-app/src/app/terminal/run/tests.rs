@@ -9,6 +9,7 @@ fn config() -> RunConfig {
         args: vec!["--release".into(), "a b".into(), "it's".into()],
         cwd: Some("crates/api".into()),
         env: vec![("RUST_LOG".into(), "debug info".into())],
+        ..RunConfig::default()
     }
 }
 

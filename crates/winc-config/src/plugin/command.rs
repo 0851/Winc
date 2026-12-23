@@ -401,6 +401,7 @@ fn run_fields(item: &Json, name: String) -> Result<RunConfig, Issue> {
         args,
         cwd,
         env: environment(item)?,
+        ..RunConfig::default()
     })
 }
 
