@@ -613,7 +613,7 @@ settings-terminal-prompt-desc = Replace the default prompt with the folder, Git 
 settings-terminal-mark-errors-desc = Mark the code lines that the output of a failed command points to
 settings-terminal-git-editor-desc = Open commit messages and similar files in an editor tab when git asks for them, and continue once the tab closes; for new terminals
 settings-terminal-shell-integration-desc = { $platform ->
-    [windows] Group WSL output by command and load Python environments automatically
+    [windows] Group WSL, Git Bash and MSYS2 output by command and load Python environments automatically
    *[other] Group output by command and load Python environments automatically
 }
 settings-terminal-application-priority-desc = Send shortcuts to the terminal program, except terminal management, copy and paste
