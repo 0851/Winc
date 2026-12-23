@@ -258,7 +258,7 @@ fn venv_python(root: &Path) -> Option<PathBuf> {
 ///
 /// # Errors
 ///
-/// 一个程序也找不到时返回最后一个错误。
+/// 一个程序也找不到时返回第一个错误，其中是首选命令的程序名。
 fn resolve(
     shell: &Shell,
     root: &Path,
@@ -266,7 +266,7 @@ fn resolve(
     plugin: bool,
     bins: Option<&[String]>,
 ) -> io::Result<(PathBuf, Vec<String>)> {
-    let mut error = io::Error::from(io::ErrorKind::NotFound);
+    let mut error = None;
     for command in commands {
         let found = if plugin {
             shell
@@ -276,21 +276,16 @@ fn resolve(
             shell.lsp_program("debug", root, Some(command), &[])
         };
         match found {
-            Ok((_, args)) if args.iter().any(|arg| arg.starts_with("~/")) => {
-                error = io::Error::from(io::ErrorKind::NotFound);
-            }
+            Ok((_, args)) if args.iter().any(|arg| arg.starts_with("~/")) => {}
             Ok((_, args))
                 if args.first().is_some_and(|arg| {
                     arg.ends_with(".js") && !winc_backend::fs::exists(app_path(root, arg))
-                }) =>
-            {
-                error = io::Error::from(io::ErrorKind::NotFound);
-            }
+                }) => {}
             Ok((program, args)) => return Ok((program, args)),
-            Err(failed) => error = failed,
+            Err(failed) => error = error.or(Some(failed)),
         }
     }
-    Err(error)
+    Err(error.unwrap_or_else(|| io::ErrorKind::NotFound.into()))
 }
 
 impl App {
