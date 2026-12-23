@@ -119,7 +119,11 @@ impl App {
             return true;
         }
         match self.focus {
-            Focus::SearchDialog | Focus::SearchMask if self.search_dialog_normal() => false,
+            Focus::SearchDialog | Focus::SearchMask | Focus::SearchExclude
+                if self.search_dialog_normal() =>
+            {
+                false
+            }
             Focus::Terminal => self.terminal.tab().is_some_and(|t| t.ended.is_none()),
             Focus::Editor
                 if self
