@@ -109,7 +109,7 @@ impl App {
         d.hits = (0..items.len()).collect();
         d.selected = d.selected.min(items.len().saturating_sub(1));
         // 预览按（路径，行号）缓存：书签的行号不变而文字改了时同样要重新取。
-        d.context = None;
+        d.preview.forget();
         if let Some(places) = &mut d.places {
             places.set_items(items);
         }

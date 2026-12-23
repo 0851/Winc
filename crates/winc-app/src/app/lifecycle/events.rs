@@ -705,7 +705,12 @@ impl App {
             UserEvent::BrowserOpened(result, dirty) => self.browser_opened(result, dirty),
             #[cfg(all(unix, not(target_os = "macos")))]
             UserEvent::PickFailed(kind, error) => self.pick_failed(kind, error.as_deref()),
-            UserEvent::Searched => self.poll_global(),
+            UserEvent::Searched => {
+                self.poll_global();
+                if self.search_dialog.preview.is_loading() {
+                    self.request_redraw();
+                }
+            }
             UserEvent::Definitions => {
                 self.poll_definitions();
                 self.poll_lsp_places();
