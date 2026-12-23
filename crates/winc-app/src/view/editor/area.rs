@@ -118,6 +118,7 @@ pub(super) fn draw_text_area(app: &mut App, frame: &mut Frame<'_>, index: usize)
         Vec::new()
     };
     let brace = matching_brace(app, index);
+    let occurrences = screen_occurrences(app, index, &segments);
 
     // 文件中的合并冲突标记行。
     let conflicts = app.conflicts(index);
@@ -241,12 +242,9 @@ pub(super) fn draw_text_area(app: &mut App, frame: &mut Frame<'_>, index: usize)
             focused: app.focus == Focus::Editor,
             show_matches,
             // 光标所在的词在屏幕上其他位置的出现。查找条打开时只标注查找结果，重命名时只标注
-            // 服务器给出的出现，避免两种底色混杂；屏幕上只有该词本身时不标注。
+            // 服务器给出的出现，避免两种底色混杂。文件中只有该词本身时不标注。
             renamed,
-            occurrences: (!show_matches && renamed.is_none())
-                .then(|| Occurrences::of(doc))
-                .flatten()
-                .filter(|o| o.count(text, &segments) >= 2),
+            occurrences: occurrences.filter(|_| !show_matches && renamed.is_none()),
             brace,
             active_pairs: &active_pairs,
             foldable: &foldable,

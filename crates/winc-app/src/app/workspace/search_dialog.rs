@@ -342,7 +342,10 @@ impl App {
     pub(in crate::app) fn open_search_dialog_from_panel(&mut self) {
         let g = &self.panels.global;
         let query = g.query.text().to_owned();
-        let include = g.include.text().trim().to_owned();
+        let include = match g.mask_applied() {
+            true => g.include.text().trim().to_owned(),
+            false => String::new(),
+        };
         let (case, word, regex) = (g.case_sensitive, g.whole_word, g.regex);
         let dir = (!include.is_empty() && !include.contains([',', '*', '?', '[', '{']))
             .then(|| {
@@ -353,20 +356,29 @@ impl App {
             })
             .flatten();
         let d = &mut self.search_dialog;
-        let options = (d.case_sensitive, d.whole_word, d.regex);
-        (d.case_sensitive, d.whole_word, d.regex) = (case, word, regex);
-        if options != (case, word, regex) {
+        let scope = match d.scope {
+            _ if dir.is_some() => SearchScope::Directory,
+            SearchScope::Directory => SearchScope::Project,
+            scope => scope,
+        };
+        let masked = dir.is_none() && !include.is_empty();
+        // 查询文字不变时，搜索条件有任何变化也要重新搜索。
+        if (d.case_sensitive, d.whole_word, d.regex) != (case, word, regex)
+            || d.scope != scope
+            || (dir.is_some() && d.dir != dir)
+            || d.mask_on != masked
+            || (masked && d.mask.text() != include)
+        {
             d.engine.clear();
         }
-        if let Some(dir) = dir {
-            d.scope = SearchScope::Directory;
-            d.dir = Some(dir);
-            d.mask_on = false;
-            return self.open_search_dialog_core((!query.is_empty()).then_some(query), true);
-        }
-        if !include.is_empty() {
+        (d.case_sensitive, d.whole_word, d.regex) = (case, word, regex);
+        (d.scope, d.mask_on) = (scope, masked);
+        if masked {
             d.mask.set_text(&include);
-            d.mask_on = true;
+        }
+        if dir.is_some() {
+            d.dir = dir;
+            return self.open_search_dialog_core((!query.is_empty()).then_some(query), true);
         }
         if query.is_empty() {
             return self.open_search_dialog();

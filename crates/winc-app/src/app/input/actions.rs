@@ -824,6 +824,9 @@ impl App {
                 .collect()
         } else if self.focus == Focus::CommitList {
             self.commit_selection()
+        } else if self.focus == Focus::Tree {
+            let workspace = self.editor.workspace.as_ref();
+            workspace.map(|w| w.selection()).unwrap_or_default()
         } else {
             self.shortcut_target().into_iter().collect()
         };

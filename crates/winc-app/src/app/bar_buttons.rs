@@ -373,6 +373,14 @@ impl App {
         let host = location.target;
         let disconnected = !winc_backend::remote::is_connected(&host);
         let stalled = !disconnected && winc_backend::remote::is_stalled(&host);
+        if let Some(distro) = host.distro() {
+            return match (disconnected, stalled) {
+                (true, _) => t!("workspace-remote-wsl-lost", distro = distro),
+                (_, true) => t!("workspace-remote-wsl-stalled", distro = distro),
+                _ => t!("workspace-remote-wsl-connected", distro = distro),
+            }
+            .into();
+        }
         let Some((container, ssh_host)) = host.container() else {
             let host = host.as_str();
             return match (disconnected, stalled) {

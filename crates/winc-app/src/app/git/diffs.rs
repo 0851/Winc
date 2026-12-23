@@ -673,11 +673,7 @@ impl App {
             let id = self.editor.documents[index].id;
             self.git.diff_tabs.insert(id, tab);
             self.relayout();
-            // 打开时定位到第一处改动；固定在顶部的行按刚排好的版面计算。
-            if let Some(top) = self.diff_hunk_scroll(index, 0) {
-                set_scroll_line(&mut self.editor.documents[index], top);
-            }
-            self.clamp_scroll();
+            self.show_first_hunk(index);
             self.land_diff_file();
             self.sync_index_texts();
             self.request_redraw();
