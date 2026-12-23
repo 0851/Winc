@@ -90,10 +90,9 @@ impl Locale {
 
     /// 返回系统首选语言的 POSIX 区域名（如 `zh_CN`）；系统给出的标签不含地区时返回 `None`。
     pub fn system_posix() -> Option<String> {
-        let tag = sys_locale::get_locales().next()?;
-        let tag = tag.split('@').next().unwrap_or(&tag).replace('_', "-");
-        let langid: LanguageIdentifier = tag.parse().ok()?;
-        Some(format!("{}_{}", langid.language, langid.region?))
+        sys_locale::get_locales()
+            .next()
+            .and_then(|tag| posix_name(&tag))
     }
 
     /// 规范化 BCP 47 语言标签 `tag`（如 `pt_br` → `pt-BR`）；标签不合法时返回 `None`。
@@ -116,8 +115,13 @@ impl Locale {
 
     /// 按系统的首选语言顺序，返回第一种受支持的语言；都不受支持时返回 [`Locale::FALLBACK`]。
     pub fn system() -> Locale {
-        sys_locale::get_locales()
-            .find_map(|tag| Locale::matching(&tag))
+        Self::preferred(sys_locale::get_locales())
+    }
+
+    /// 按顺序取 `tags` 中第一种受支持的语言；都不受支持时返回 [`Locale::FALLBACK`]。
+    pub(super) fn preferred(tags: impl IntoIterator<Item = impl AsRef<str>>) -> Locale {
+        tags.into_iter()
+            .find_map(|tag| Locale::matching(tag.as_ref()))
             .unwrap_or(Locale::FALLBACK)
     }
 
@@ -127,14 +131,19 @@ impl Locale {
     ///
     /// macOS 的系统语言来自偏好设置而不是这些变量，从终端运行时以变量为准，与其他命令行程序一致。
     pub fn terminal() -> Locale {
+        Self::terminal_from(|key| std::env::var(key).ok())
+    }
+
+    /// 按环境变量取值函数 `get` 返回命令行输出使用的语言，规则见 [`Locale::terminal`]。
+    pub(super) fn terminal_from(get: impl Fn(&str) -> Option<String>) -> Locale {
         let value = ["LC_ALL", "LC_MESSAGES", "LANG"]
             .iter()
-            .find_map(|key| std::env::var(key).ok().filter(|value| !value.is_empty()));
+            .find_map(|key| get(key).filter(|value| !value.is_empty()));
         Self::from_environment(value.as_deref())
     }
 
     /// 按语言环境变量的值 `value` 返回语言，规则见 [`Locale::terminal`]。
-    fn from_environment(value: Option<&str>) -> Locale {
+    pub(super) fn from_environment(value: Option<&str>) -> Locale {
         let Some(value) = value else {
             return Locale::system();
         };
@@ -144,6 +153,13 @@ impl Locale {
         }
         Locale::matching(name).unwrap_or_else(Locale::system)
     }
+}
+
+/// 返回 BCP 47 语言标签 `tag` 对应的 POSIX 区域名（如 `zh_CN`）；标签不含地区时返回 `None`。
+pub(super) fn posix_name(tag: &str) -> Option<String> {
+    let tag = tag.split('@').next().unwrap_or(tag).replace('_', "-");
+    let langid: LanguageIdentifier = tag.parse().ok()?;
+    Some(format!("{}_{}", langid.language, langid.region?))
 }
 
 /// 用户在设置中选择的界面语言。

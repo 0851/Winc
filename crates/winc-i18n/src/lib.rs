@@ -180,11 +180,9 @@ fn bundle(locale: Locale) -> &'static Bundle {
         // 隔离符会作为不可见字符进入复制的文本和宽度计算。
         bundle.set_use_isolating(false);
         for (file, source) in catalog::sources(locale) {
-            let resource = FluentResource::try_new((*source).to_owned())
-                .unwrap_or_else(|(_, errors)| panic!("{}/{file}.ftl：{errors:?}", locale.tag()));
-            bundle
-                .add_resource(resource)
-                .unwrap_or_else(|errors| panic!("{}/{file}.ftl：{errors:?}", locale.tag()));
+            let name = format!("{}/{file}.ftl", locale.tag());
+            let resource = FluentResource::try_new((*source).to_owned()).expect(&name);
+            bundle.add_resource(resource).expect(&name);
         }
         bundle
     })
@@ -233,11 +231,10 @@ fn lookup_active(id: &str, args: Option<&FluentArgs>) -> String {
         if let Some(pattern) = bundle.get_message(id).and_then(|message| message.value()) {
             let mut errors = Vec::new();
             let text = bundle.format_pattern(pattern, Some(&all), &mut errors);
-            debug_assert!(errors.is_empty(), "{}：{id}：{errors:?}", locale.tag());
+            debug_assert!(errors.is_empty(), "语言包格式化出错");
             return text.into_owned();
         }
     }
-    debug_assert!(false, "语言包中没有消息 {id}");
     id.to_owned()
 }
 

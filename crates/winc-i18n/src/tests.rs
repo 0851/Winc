@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use fluent_syntax::ast;
 
 use super::*;
+use crate::locale::posix_name;
 
 /// 一个语言包中每条消息的 id 和它引用的参数名。
 type Messages = BTreeMap<String, BTreeSet<String>>;
@@ -122,6 +123,7 @@ fn chinese_tags_pick_the_script_matching_locale() {
 
 #[test]
 fn external_locale_overrides_known_keys_and_falls_back_for_missing_ones() {
+    let _guard = LocaleGuard::new();
     assert_eq!(
         LocaleChoice::from_key("pt_br"),
         Some(LocaleChoice::Custom("pt-BR".to_owned()))
@@ -145,4 +147,264 @@ fn external_locale_overrides_known_keys_and_falls_back_for_missing_ones() {
     set_locale(Locale::EnUs);
     assert_eq!(external_tag(), None);
     assert_eq!(t!("common-cancel"), "Cancel");
+}
+
+#[test]
+fn matching_handles_regions_scripts_and_macos_suffixes() {
+    assert_eq!(Locale::matching("zh-CN"), Some(Locale::ZhCn));
+    assert_eq!(Locale::matching("zh-SG"), Some(Locale::ZhCn));
+    assert_eq!(Locale::matching("zh-MO"), Some(Locale::ZhCn));
+    assert_eq!(Locale::matching("zh-Hans-TW"), Some(Locale::ZhCn));
+    assert_eq!(Locale::matching("zh-Hant-CN"), Some(Locale::ZhCn));
+    assert_eq!(Locale::matching("yue"), Some(Locale::ZhCn));
+    assert_eq!(Locale::matching("zh-Latn"), Some(Locale::ZhCn));
+    assert_eq!(Locale::matching("zh_CN"), Some(Locale::ZhCn));
+    assert_eq!(Locale::matching("en_US@rg=cnzzzz"), Some(Locale::EnUs));
+    assert_eq!(Locale::matching("EN-us"), Some(Locale::EnUs));
+    assert_eq!(Locale::matching(""), None);
+    assert_eq!(Locale::matching("C"), None);
+    assert_eq!(Locale::matching("POSIX"), None);
+    assert_eq!(Locale::matching("ja-JP"), None);
+}
+
+#[test]
+fn locale_metadata_stays_consistent_with_the_choice_list() {
+    assert_eq!(Locale::COUNT, Locale::ALL.len());
+    let mut tags = BTreeSet::new();
+    let mut names = BTreeSet::new();
+    for (index, locale) in Locale::ALL.into_iter().enumerate() {
+        assert_eq!(locale.index(), index);
+        assert!(tags.insert(locale.tag()), "重复的语言标签 {}", locale.tag());
+        assert!(names.insert(locale.native_name()));
+        assert!(!locale.native_name().is_empty());
+    }
+    assert_eq!(Locale::ALL.map(Locale::tag), ["zh-CN", "en-US"]);
+    assert_eq!(Locale::SOURCE, Locale::ZhCn);
+    assert_eq!(Locale::FALLBACK, Locale::EnUs);
+    assert!(Locale::ALL.contains(&Locale::SOURCE));
+    assert!(Locale::ALL.contains(&Locale::FALLBACK));
+
+    assert_eq!(LocaleChoice::ALL.len(), Locale::COUNT + 1);
+    assert_eq!(LocaleChoice::default(), LocaleChoice::Auto);
+    let choices = LocaleChoice::ALL;
+    let keys: BTreeSet<_> = choices.iter().map(LocaleChoice::key).collect();
+    assert_eq!(keys.len(), LocaleChoice::ALL.len());
+}
+
+#[test]
+fn locale_choice_round_trips_its_config_key() {
+    for choice in LocaleChoice::ALL {
+        assert_eq!(LocaleChoice::from_key(choice.key()), Some(choice));
+    }
+    for key in ["", "9", "not a locale!"] {
+        assert_eq!(LocaleChoice::from_key(key), None, "{key}");
+    }
+    assert_eq!(
+        LocaleChoice::from_key("zh-cn"),
+        Some(LocaleChoice::Fixed(Locale::ZhCn))
+    );
+    assert_eq!(
+        LocaleChoice::from_key("EN-us"),
+        Some(LocaleChoice::Fixed(Locale::EnUs))
+    );
+    for (key, tag) in [("zh", "zh"), ("fr_fr", "fr-FR"), ("zh_Hant", "zh-Hant")] {
+        assert_eq!(
+            LocaleChoice::from_key(key),
+            Some(LocaleChoice::Custom(tag.to_owned()))
+        );
+    }
+}
+
+#[test]
+fn locale_choice_resolves_fixed_locales_and_auto() {
+    for locale in Locale::ALL {
+        assert_eq!(LocaleChoice::Fixed(locale).resolve(), locale);
+    }
+    // Auto 的结果随系统变化，但必须是受支持的语言之一。
+    assert!(Locale::ALL.contains(&LocaleChoice::Auto.resolve()));
+}
+
+#[test]
+fn system_preference_picks_the_first_supported_language() {
+    assert_eq!(Locale::preferred(["fr-FR", "zh-TW", "en-GB"]), Locale::ZhCn);
+    assert_eq!(Locale::preferred(["ja-JP", "en_US", "zh-CN"]), Locale::EnUs);
+    assert_eq!(Locale::preferred(["fr-FR", "ja-JP"]), Locale::FALLBACK);
+    assert_eq!(Locale::preferred(Vec::<&str>::new()), Locale::FALLBACK);
+    assert!(Locale::ALL.contains(&Locale::system()));
+}
+
+#[test]
+fn posix_names_include_the_region_only_when_present() {
+    assert_eq!(posix_name("zh_CN"), Some("zh_CN".to_owned()));
+    assert_eq!(posix_name("zh_CN@euro"), Some("zh_CN".to_owned()));
+    assert_eq!(posix_name("en_US@rg=cnzzzz"), Some("en_US".to_owned()));
+    assert_eq!(posix_name("zh-TW"), Some("zh_TW".to_owned()));
+    assert_eq!(posix_name("en"), None);
+    assert_eq!(posix_name("C"), None);
+    assert_eq!(posix_name("!!"), None);
+    // 系统没有首选语言或首选语言不含地区时结果可以为空，否则应带一个地区。
+    if let Some(posix) = Locale::system_posix() {
+        assert_eq!(posix.matches('_').count(), 1, "{posix}");
+    }
+}
+
+#[test]
+fn terminal_environment_precedence_and_encoding_suffixes() {
+    let env = |entries: &'static [(&'static str, &'static str)]| {
+        move |key: &str| {
+            entries
+                .iter()
+                .find(|(name, _)| *name == key)
+                .map(|(_, value)| (*value).to_owned())
+        }
+    };
+    assert_eq!(
+        Locale::terminal_from(env(&[
+            ("LC_ALL", "zh_CN.UTF-8"),
+            ("LC_MESSAGES", "en_US.UTF-8"),
+            ("LANG", "en_US.UTF-8"),
+        ])),
+        Locale::ZhCn
+    );
+    assert_eq!(
+        Locale::terminal_from(env(&[
+            ("LC_ALL", ""),
+            ("LC_MESSAGES", "zh_TW.UTF-8"),
+            ("LANG", "en_US.UTF-8"),
+        ])),
+        Locale::ZhCn
+    );
+    assert_eq!(
+        Locale::terminal_from(env(&[("LANG", "en_GB.UTF-8")])),
+        Locale::EnUs
+    );
+    assert_eq!(
+        Locale::terminal_from(env(&[("LANG", "en_US@rg=cnzzzz")])),
+        Locale::EnUs
+    );
+    assert_eq!(
+        Locale::terminal_from(env(&[("LANG", "C")])),
+        Locale::FALLBACK
+    );
+    assert_eq!(
+        Locale::terminal_from(env(&[("LANG", "POSIX")])),
+        Locale::FALLBACK
+    );
+    assert_eq!(
+        Locale::terminal_from(env(&[("LANG", "fr_FR.UTF-8")])),
+        Locale::system()
+    );
+    assert_eq!(Locale::terminal_from(env(&[])), Locale::system());
+    assert!(Locale::ALL.contains(&Locale::terminal()));
+
+    assert_eq!(Locale::from_environment(None), Locale::system());
+    assert_eq!(Locale::from_environment(Some("zh_CN.UTF-8")), Locale::ZhCn);
+    assert_eq!(
+        Locale::from_environment(Some("zh_HK.UTF-8@foo")),
+        Locale::ZhCn
+    );
+    assert_eq!(Locale::from_environment(Some("C")), Locale::FALLBACK);
+    assert_eq!(
+        Locale::from_environment(Some("POSIX.UTF-8")),
+        Locale::FALLBACK
+    );
+    assert_eq!(Locale::from_environment(Some("fr_FR")), Locale::system());
+    assert_eq!(Locale::from_environment(Some("")), Locale::system());
+}
+
+static LOCALE_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// 语言是进程级状态：串行化切换测试，退出时恢复进入测试前的内置语言。
+struct LocaleGuard {
+    previous: Locale,
+    _lock: std::sync::MutexGuard<'static, ()>,
+}
+
+impl LocaleGuard {
+    fn new() -> Self {
+        let lock = LOCALE_TEST_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        Self {
+            previous: locale(),
+            _lock: lock,
+        }
+    }
+}
+
+impl Drop for LocaleGuard {
+    fn drop(&mut self) {
+        set_locale(self.previous);
+    }
+}
+
+fn trash_words() -> (&'static str, &'static str) {
+    (
+        if PLATFORM == "windows" {
+            "Recycle Bin"
+        } else {
+            "Trash"
+        },
+        if PLATFORM == "macos" {
+            "废纸篓"
+        } else {
+            "回收站"
+        },
+    )
+}
+
+#[test]
+fn current_locale_switches_messages_and_slots_cache_each_language() {
+    let _guard = LocaleGuard::new();
+    let (en, zh) = trash_words();
+    let slot = Slot::new();
+    set_locale(Locale::EnUs);
+    assert_eq!(locale(), Locale::EnUs);
+    assert_eq!(slot.get("common-trash"), en);
+    assert_eq!(slot.get("common-trash"), en);
+    assert_eq!(format("common-trash", &FluentArgs::new()), en);
+    assert_eq!(t!("common-trash"), en);
+
+    set_locale(Locale::ZhCn);
+    assert_eq!(locale(), Locale::ZhCn);
+    assert_eq!(slot.get("common-trash"), zh);
+    assert_eq!(t!("common-deleted-item", name = "a.txt"), "已删除：a.txt");
+
+    set_locale(Locale::EnUs);
+    assert_eq!(slot.get("common-trash"), en);
+}
+
+#[test]
+fn lookup_selects_the_platform_word_and_substitutes_arguments() {
+    let _guard = LocaleGuard::new();
+    let (en, zh) = trash_words();
+    set_locale(Locale::EnUs);
+    assert_eq!(t!("common-trash"), en);
+    assert_eq!(
+        t!("common-trash-confirm-item", name = "a.txt"),
+        format!("Move “a.txt” to the {en}?")
+    );
+    set_locale(Locale::ZhCn);
+    assert_eq!(t!("common-trash"), zh);
+    assert_eq!(t!("common-deleted-item", name = "a.txt"), "已删除：a.txt");
+}
+
+#[test]
+fn lookup_applies_plural_rules_to_number_arguments() {
+    let _guard = LocaleGuard::new();
+    let (en, zh) = trash_words();
+    set_locale(Locale::EnUs);
+    assert_eq!(
+        t!("common-trash-moved-items", count = 1),
+        format!("Moved 1 item to the {en}")
+    );
+    assert_eq!(
+        t!("common-trash-moved-items", count = 3),
+        format!("Moved 3 items to the {en}")
+    );
+    set_locale(Locale::ZhCn);
+    assert_eq!(
+        t!("common-trash-moved-items", count = 1),
+        format!("已将 1 项移到{zh}")
+    );
 }
