@@ -254,7 +254,7 @@ pub(crate) enum SelectUnit {
 
 impl SelectUnit {
     /// 返回连击 `count` 次对应的单位。
-    fn of(count: u8) -> SelectUnit {
+    pub(in crate::app) fn of(count: u8) -> SelectUnit {
         match count {
             2 => SelectUnit::Word,
             3 => SelectUnit::Line,
@@ -263,7 +263,7 @@ impl SelectUnit {
     }
 
     /// 返回 `pos` 处按该单位选中的范围（起点，终点）。
-    fn around(self, text: &impl Lines, pos: usize) -> (usize, usize) {
+    pub(in crate::app) fn around(self, text: &impl Lines, pos: usize) -> (usize, usize) {
         match self {
             SelectUnit::Char => (pos, pos),
             SelectUnit::Word => movement::word_at(text, pos),
@@ -278,7 +278,12 @@ impl SelectUnit {
     ///
     /// 向前拖动时锚点位于 `origin` 的末尾。按下时选中的词、行始终完整保留，
     /// 鼠标在该范围内小幅移动时选区也不会缩小。
-    fn extend(self, text: &impl Lines, origin: (usize, usize), pos: usize) -> (usize, usize) {
+    pub(in crate::app) fn extend(
+        self,
+        text: &impl Lines,
+        origin: (usize, usize),
+        pos: usize,
+    ) -> (usize, usize) {
         let (from, to) = self.around(text, pos);
         if from < origin.0 {
             (origin.1, from)

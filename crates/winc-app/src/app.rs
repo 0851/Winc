@@ -680,6 +680,12 @@ impl Focus {
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Drag {
     None,
+    /// 拖选三栏合并只读一侧的文字。
+    MergeSelectSide {
+        side: usize,
+        unit: crate::app::diff::SelectUnit,
+        origin: (usize, usize),
+    },
     /// 拖动设置卡片的标题行；`grab` 是按下处相对卡片左上角的位置。
     SettingsCard {
         grab: (f32, f32),

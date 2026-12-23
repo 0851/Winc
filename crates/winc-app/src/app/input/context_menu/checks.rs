@@ -75,7 +75,7 @@ impl App {
         }
         if let MenuCommand::MergeBlame(part) = command {
             let id = self.editor.active()?.id;
-            let panes = self.review_panes(id)?;
+            let panes = self.merge_panes_for(id)?;
             return Some(*panes.blamed.get(part)?);
         }
         if command == MenuCommand::ToggleBlame {
