@@ -6,6 +6,13 @@ use crate::app::MenuButton;
 use crate::app::terminal::strip::LIST_GAP;
 use winc_theme::TREE_ROW;
 
+/// 竖向列表每行图标中心与名字起点相对行左缘的距离。普通标签和拆分标签的组名共用，拆分后的
+/// 条目与普通条目对齐在同一竖线上。
+const ICON_CENTER_X: f32 = 17.0;
+const NAME_X: f32 = 34.0;
+/// 拆分组下树形连线的树干：对齐组名行的图标中心。
+const TRUNK_X: f32 = ICON_CENTER_X;
+
 pub(super) fn draw_list(app: &mut App, frame: &mut Frame<'_>) {
     let Some(list) = app.terminal_tab_list() else {
         return;
@@ -212,11 +219,16 @@ fn draw_group_head(app: &mut App, frame: &mut Frame<'_>, i: usize, row: Rect, cl
     }
     let cy = row.y + row.h / 2.0;
     let color = if active { p.text } else { p.text_muted };
-    icons::split(frame, (row.x + 14.0, cy), p.text_muted, row.intersect(clip));
+    icons::split(
+        frame,
+        (row.x + ICON_CENTER_X, cy),
+        p.text_muted,
+        row.intersect(clip),
+    );
     let text = Rect::new(
-        row.x + 26.0,
+        row.x + NAME_X,
         row.y,
-        (row.w - 26.0 - BUTTON_SMALL).max(0.0),
+        (row.w - NAME_X - BUTTON_SMALL).max(0.0),
         row.h,
     );
     let count = app.terminal.tabs[i].pane_count();
@@ -270,7 +282,7 @@ fn draw_pane_row(
     };
     let hovered = matches!(app.pointer.hover, Hover::TerminalHeader(HeaderHit::Pane(j, k) | HeaderHit::ClosePane(j, k)) if (j, k) == (i, at));
     // 连线：竖线从组名下面接到这一行（不是最后一个时穿过这一行），横线接到序号前。
-    let trunk = (row.x + 14.0).round();
+    let trunk = (row.x + TRUNK_X).round();
     let cy = (row.y + row.h / 2.0).round();
     let bottom = if last { cy } else { row.bottom() };
     let guide = p.indent_guide;
@@ -280,7 +292,7 @@ fn draw_pane_row(
         guide,
         clip,
     );
-    frame.rect_clipped(Rect::new(trunk, cy, 6.0, 1.0), 0.0, guide, clip);
+    frame.rect_clipped(Rect::new(trunk, cy, 5.0, 1.0), 0.0, guide, clip);
     let body = Rect::new(row.x + 22.0, row.y, (row.w - 22.0).max(0.0), row.h);
     if focused || hovered {
         let color = if focused { p.selected } else { p.hover };
@@ -327,7 +339,8 @@ fn draw_pane_row(
     } else {
         p.text_muted
     };
-    let label = truncate_end(frame, pane.label(), app.fonts.ui, text.w);
+    let label_text = app.terminal_tab_label(pane);
+    let label = truncate_end(frame, &label_text, app.fonts.ui, text.w);
     ui_text(
         frame,
         app,
@@ -384,10 +397,23 @@ fn draw_row(
             clip,
         );
     }
+    let color = if tab.ended.is_some() {
+        p.text_dim
+    } else if active {
+        p.text
+    } else {
+        p.text_muted
+    };
+    icons::terminal(
+        frame,
+        (row.x + ICON_CENTER_X, row.y + row.h / 2.0),
+        color,
+        clip,
+    );
     let text = Rect::new(
-        row.x + 12.0,
+        row.x + NAME_X,
         row.y,
-        (row.w - 12.0 - BUTTON_SMALL).max(0.0),
+        (row.w - NAME_X - BUTTON_SMALL).max(0.0),
         row.h,
     );
     if let Some((_, field)) = rename.filter(|(id, _)| *id == tab.id) {
@@ -404,14 +430,8 @@ fn draw_row(
             app.ime.cursor = Some(caret);
         }
     } else {
-        let color = if tab.ended.is_some() {
-            p.text_dim
-        } else if active {
-            p.text
-        } else {
-            p.text_muted
-        };
-        let label = truncate_end(frame, tab.label(), app.fonts.ui, text.w);
+        let label_text = app.terminal_tab_label(tab);
+        let label = truncate_end(frame, &label_text, app.fonts.ui, text.w);
         ui_text(
             frame,
             app,
@@ -423,12 +443,9 @@ fn draw_row(
         );
         let dot = tab.group_mark().map(|mark| super::mark_color(p, mark));
         if let Some(color) = dot {
-            frame.rect_clipped(
-                Rect::new(row.x + 5.0, row.y + row.h / 2.0 - 2.0, 4.0, 4.0),
-                2.0,
-                color,
-                clip,
-            );
+            let w = frame.measure(Font::ui(app.fonts.ui), &label);
+            let dot = Rect::new(text.x + w + 6.0, row.y + row.h / 2.0 - 2.0, 4.0, 4.0);
+            frame.rect_clipped(dot, 2.0, color, clip);
         }
         if hovered {
             let close = Rect::new(

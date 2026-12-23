@@ -157,7 +157,7 @@ impl App {
             };
             (text.to_owned(), false)
         } else if setting == Setting::TerminalTabPosition {
-            let text = if self.config.terminal_vertical_tabs == Some(true) {
+            let text = if self.terminal_vertical_tabs() {
                 t!("settings-terminal-tab-position-right")
             } else {
                 t!("settings-terminal-tab-position-top")

@@ -1117,11 +1117,24 @@ impl App {
                 entries
             }
             MenuTarget::TerminalShells => {
+                let folders = self.terminal_folder_list().len();
                 let shells = self.terminal_menu_shells().len();
-                let mut entries: Vec<_> = (0..shells)
-                    .filter(|_| shells > 1)
-                    .map(|i| MenuEntry::Item(MenuCommand::NewTerminalShell(i), true))
-                    .collect();
+                let mut entries = Vec::new();
+                if folders > 1 {
+                    entries.extend(
+                        (0..folders)
+                            .map(|i| MenuEntry::Item(MenuCommand::NewTerminalFolder(i), true)),
+                    );
+                }
+                if shells > 1 {
+                    if !entries.is_empty() {
+                        entries.push(MenuEntry::Separator);
+                    }
+                    entries.extend(
+                        (0..shells)
+                            .map(|i| MenuEntry::Item(MenuCommand::NewTerminalShell(i), true)),
+                    );
+                }
                 if self.remote_enabled() {
                     if !entries.is_empty() {
                         entries.push(MenuEntry::Separator);

@@ -562,6 +562,8 @@ impl App {
         self.remember_window();
         self.stage_closed_workspace();
         self.close_all_terminal_tabs();
+        // 和关闭目录一样收起终端面板：重开窗口是开始页，不再保留关闭前的展开状态。
+        self.set_terminal_open(false);
         self.remove_all_tabs();
         self.discard_debugging();
         if self.editor.workspace.is_some() {

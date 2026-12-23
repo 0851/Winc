@@ -106,10 +106,10 @@ fn draw_horizontal(
     for tab in &app.terminal.tabs {
         // 正在改名字的标签跟着输入的字变宽。
         let label = match &app.terminal.rename {
-            Some((id, field)) if *id == tab.id => field.text(),
-            _ => tab.label(),
+            Some((id, field)) if *id == tab.id => field.text().to_owned(),
+            _ => app.terminal_tab_label(tab),
         };
-        let text = frame.measure(Font::ui(app.fonts.ui), label);
+        let text = frame.measure(Font::ui(app.fonts.ui), &label);
         app.terminal.strip.wanted.push(tab_width(text, TAB_TEXT_X));
     }
     let strip = &mut app.terminal.strip;

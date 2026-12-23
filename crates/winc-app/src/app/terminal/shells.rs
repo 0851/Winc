@@ -1,5 +1,6 @@
-//! 新建终端时可选的 shell：「+」右侧的下拉菜单，列出终端所在主机上存在的 shell，默认 shell
-//! 排在最前。打开的目录在远端主机上时列出那台主机的 shell（[`remote_shells`]），否则是本机的。
+//! 新建终端时可选的 shell 与项目目录：「+」右侧的下拉菜单，列出终端所在主机上存在的 shell，默认
+//! shell 排在最前；项目有多个目录时先列出各目录，选一个目录在它下面新建终端。打开的目录在
+//! 远端主机上时列出那台主机的 shell（[`remote_shells`]），否则是本机的。
 //!
 //! 首次启动终端或打开设置时在后台线程检测：需要逐个查找 `PATH` 等目录中的程序。
 //! 启动命令按空白分词，双引号括起的部分不拆开（[`command_words`]），含空白的路径加上双引号。
@@ -8,6 +9,8 @@
     clippy::disallowed_methods,
     reason = "只访问本机：列出本机安装的 shell；远端的由连接上的命令列出"
 )]
+
+use std::path::PathBuf;
 
 use super::HeaderHit;
 use crate::app::input::context_menu::{MenuButton, MenuTarget, menu_below};
@@ -419,10 +422,11 @@ impl App {
         }
     }
 
-    /// 「+」右边的菜单是否显示：能选的 shell 不止一个，或远程模块开着（菜单里有「在 SSH 主机上
-    /// 新建终端」）。
+    /// 「+」右边的菜单是否显示：能选多个 shell、多个项目目录，或可以新建 SSH 终端。
     pub(crate) fn terminal_menu_shown(&self) -> bool {
-        self.terminal_menu_shells().len() > 1 || self.remote_enabled()
+        self.terminal_menu_shells().len() > 1
+            || self.terminal_folder_list().len() > 1
+            || self.remote_enabled()
     }
 
     /// 打开「+」右边的 shell 菜单。
@@ -443,4 +447,42 @@ impl App {
             self.new_terminal_tab_with(cwd.unwrap_or_default(), Some(shell.command));
         }
     }
+
+    /// 工作区有多个目录时，新建终端菜单可选的目录：根目录在前，其后为附加目录。
+    pub(crate) fn terminal_folder_list(&self) -> Vec<TerminalFolderChoice> {
+        let Some(workspace) = &self.editor.workspace else {
+            return Vec::new();
+        };
+        if workspace.extra_folders().is_empty() {
+            return Vec::new();
+        }
+        (workspace.folders())
+            .map(|folder| TerminalFolderChoice {
+                name: workspace
+                    .folder_label(folder)
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| winc_editor::display_name(folder).into_owned()),
+                path: winc_editor::display_path(folder, None),
+                dir: folder.to_path_buf(),
+            })
+            .collect()
+    }
+
+    /// 在项目目录列表中的第 `index` 个目录新建终端标签，使用默认 shell。
+    pub(in crate::app) fn new_terminal_in_project_folder(&mut self, index: usize) {
+        if let Some(folder) = self.terminal_folder_list().into_iter().nth(index) {
+            self.new_terminal_tab_in(super::helper::os_bytes(folder.dir.as_os_str()));
+        }
+    }
+}
+
+/// 新建终端菜单里可选的一个项目目录。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct TerminalFolderChoice {
+    /// 显示的名称：项目配置的目录名，未配置时是目录名。
+    pub name: String,
+    /// 显示在名称下方的路径。
+    pub path: String,
+    /// 目录在工作区中的路径。
+    pub dir: PathBuf,
 }

@@ -326,7 +326,7 @@ impl App {
     /// 设置终端标签的位置：`right` 为右侧，否则为顶部。
     pub(in crate::app) fn set_terminal_tab_position(&mut self, right: bool) {
         self.settings.selected = Setting::TerminalTabPosition;
-        if right == (self.config.terminal_vertical_tabs == Some(true)) {
+        if right == self.terminal_vertical_tabs() {
             return;
         }
         self.config.terminal_vertical_tabs = Some(right);

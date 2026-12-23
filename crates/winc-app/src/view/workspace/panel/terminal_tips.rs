@@ -15,19 +15,29 @@ pub(super) fn header_tip(app: &App, hit: HeaderHit) -> Option<(Rect, String)> {
             let rect = app.terminal_hovered_hit(hit)?;
             Some((rect, t!("terminal-new").to_owned()))
         }
-        // 标签：程序报告了状态时是那句话，竖向列表里没有时是标签名（可能被截短）。
+        // 标签：显示工作目录的完整路径；程序报告了状态时附在下一行。
         hit @ HeaderHit::Tab(i) => {
             let rect = app.terminal_hovered_hit(hit)?;
             let tab = app.terminal_hovered_tab(i)?;
-            let text = tab.group_status_text();
-            let text = text.or_else(|| app.terminal_tab_list().map(|_| tab.label().to_owned()));
-            Some((rect, text?))
+            let text = match (tab.cwd_full_path(), tab.group_status_text()) {
+                (Some(path), Some(status)) => format!("{path}\n{status}"),
+                (Some(path), None) => path,
+                (None, Some(status)) => status,
+                (None, None) => app.terminal_tab_label(tab),
+            };
+            Some((rect, text))
         }
         hit @ HeaderHit::Pane(i, at) => {
             let rect = app.terminal_hovered_hit(hit)?;
             let tab = app.terminal_hovered_tab(i)?;
             let pane = *tab.split_order().get(at)?;
-            Some((rect, pane.status_text()?))
+            let text = match (pane.cwd_full_path(), pane.status_text()) {
+                (Some(path), Some(status)) => format!("{path}\n{status}"),
+                (Some(path), None) => path,
+                (None, Some(status)) => status,
+                (None, None) => app.terminal_tab_label(pane),
+            };
+            Some((rect, text))
         }
         hit @ HeaderHit::ShellMenu => {
             let rect = app.terminal_hovered_hit(hit)?;

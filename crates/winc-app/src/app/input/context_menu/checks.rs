@@ -342,9 +342,7 @@ impl App {
                 self.config.outline_position.unwrap_or_default() == position
             }
             MenuCommand::TerminalPosition(right) => self.terminal_right() == right,
-            MenuCommand::TerminalTabPosition(right) => {
-                (self.config.terminal_vertical_tabs == Some(true)) == right
-            }
+            MenuCommand::TerminalTabPosition(right) => self.terminal_vertical_tabs() == right,
             MenuCommand::Zoom(i) => {
                 crate::app::settings::ZOOM_STEPS.get(i) == Some(&self.config.ui_zoom.unwrap_or(100))
             }

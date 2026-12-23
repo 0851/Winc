@@ -107,6 +107,10 @@ pub(super) fn draw_tooltip(app: &mut App, frame: &mut Frame<'_>) {
     use crate::app::git::log::LogTarget;
     let place = match app.pointer.hover {
         Hover::RulerChange(_) | Hover::MarkdownInsert(..) => TipPlace::Beside,
+        // 竖向终端列表里的标签：提示从鼠标处开始，显示完整路径。
+        Hover::TerminalHeader(
+            crate::app::terminal::HeaderHit::Tab(_) | crate::app::terminal::HeaderHit::Pane(..),
+        ) if app.terminal_tab_list().is_some() => TipPlace::Pointer,
         // 列表的一行：提示从开始悬停时鼠标的位置开始。
         Hover::Log(
             LogTarget::Row(_)

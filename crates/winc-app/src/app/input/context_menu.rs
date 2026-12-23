@@ -320,6 +320,8 @@ pub enum MenuCommand {
     DebugSelect(usize),
     /// 用第几个 shell 新建终端。
     NewTerminalShell(usize),
+    /// 用默认 shell 在项目的第几个目录中新建终端（`App::terminal_folder_list` 中的序号）。
+    NewTerminalFolder(usize),
     /// 终端面板「+」菜单：选一台 SSH 主机，在其上新建终端。
     NewSshTerminal,
     /// 打开运行配置文件。

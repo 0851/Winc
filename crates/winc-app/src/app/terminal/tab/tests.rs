@@ -95,3 +95,55 @@ fn pruning_keeps_the_selection_and_the_rows_near_the_view() {
     assert!(!tab.cache.contains_key(&119) && !tab.cache.contains_key(&151));
     assert!(tab.cache.contains_key(&499));
 }
+
+/// 标签显示自定义名称（或项目目录名）加工作目录最后一段；完整路径区分远端主机与路径。
+#[test]
+fn tab_label_combines_name_and_last_path_segment() {
+    let size = Size {
+        cols: 80,
+        rows: 24,
+        width: 0,
+        height: 0,
+    };
+    let target = winc_backend::Target::new("example-host").unwrap();
+    let mut tab = TermTab::new(1, size);
+    tab.cwd = winc_backend::virtual_path(&target, b"/workspace/projects/example-project")
+        .to_string_lossy()
+        .into_owned()
+        .into_bytes();
+    assert_eq!(tab.display_label(None), "example-project");
+    assert_eq!(
+        tab.display_label(Some("example-project")),
+        "example-project"
+    );
+    assert_eq!(
+        tab.display_label(Some("example-workspace")),
+        "example-workspace · example-project"
+    );
+    tab.set_remote_target(Some(target.clone()));
+    tab.set_host_shown(true);
+    let with_host = tab.display_label(Some("example-workspace"));
+    assert!(with_host.contains("example-workspace · example-project"));
+    assert_eq!(with_host.matches("example-host").count(), 1);
+    tab.set_host_shown(false);
+    assert_eq!(
+        tab.display_label(Some("example-workspace")),
+        "example-workspace · example-project"
+    );
+    assert_eq!(
+        tab.cwd_full_path().as_deref(),
+        Some("example-host:/workspace/projects/example-project")
+    );
+    tab.name = "custom-tab".into();
+    assert_eq!(
+        tab.display_label(Some("example-workspace")),
+        "custom-tab · example-project"
+    );
+    // 根目录没有最后一段：只剩自定义名称。
+    tab.cwd = winc_backend::virtual_path(&target, b"/")
+        .to_string_lossy()
+        .into_owned()
+        .into_bytes();
+    assert_eq!(tab.display_label(None), "custom-tab");
+    assert_eq!(tab.cwd_full_path().as_deref(), Some("example-host:/"));
+}

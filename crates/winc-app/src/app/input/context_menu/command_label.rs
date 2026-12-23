@@ -129,6 +129,7 @@ pub(super) fn command_label(command: MenuCommand) -> &'static str {
         | MenuCommand::RunSelect(_)
         | MenuCommand::DebugSelect(_)
         | MenuCommand::NewTerminalShell(_)
+        | MenuCommand::NewTerminalFolder(_)
         | MenuCommand::NewEditorTerminalShell(_)
         | MenuCommand::OpenRecentFile(_)
         | MenuCommand::PickSearchHistory(_)

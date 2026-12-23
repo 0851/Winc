@@ -180,7 +180,7 @@ impl Strip {
 impl App {
     /// 排版前记录标签位置变化：先按显示比例让出宽度，内容使用与侧栏相同的淡入、淡出曲线。
     pub(crate) fn note_terminal_tab_position(&mut self) {
-        let vertical = self.config.terminal_vertical_tabs == Some(true);
+        let vertical = self.terminal_vertical_tabs();
         let animate = self.animations_on();
         let position = &self.terminal.strip.position;
         let clock = if animate
@@ -262,8 +262,8 @@ impl App {
             return;
         };
         let clock = fade.then(TAB_SLIDE);
+        let label = self.terminal_tab_label(&self.terminal.tabs[index]);
         let t = &mut self.terminal;
-        let label = t.tabs[index].label().to_owned();
         for ghost in &mut t.strip.closing {
             if ghost.at > index {
                 ghost.at -= 1;
@@ -318,8 +318,13 @@ impl App {
             self.relayout();
         }
         let tab = &self.terminal.tabs[index];
+        let name = if tab.name.is_empty() {
+            self.terminal_tab_label(tab)
+        } else {
+            tab.name.clone()
+        };
         let mut field = TextField::default();
-        field.set_text(tab.label());
+        field.set_text(&name);
         field.select_all();
         self.terminal.rename = Some((tab.id, field));
         self.terminal.strip.drag = None;
@@ -337,11 +342,20 @@ impl App {
         let Some((id, field)) = self.terminal.rename.take() else {
             return;
         };
-        if keep && let Some(tab) = self.terminal.tabs.iter_mut().find(|t| t.id == id) {
-            let name = field.text().trim();
-            // 没有自定名字、输入框里仍是自动的名字：不改，标签继续跟随标题和进程变化。
-            if !tab.name.is_empty() || name != tab.label() {
-                tab.name = name.to_owned();
+        if keep {
+            let name = field.text().trim().to_owned();
+            let current = self.terminal.tabs.iter().find(|t| t.id == id).map(|tab| {
+                if tab.name.is_empty() {
+                    self.terminal_tab_label(tab)
+                } else {
+                    tab.name.clone()
+                }
+            });
+            // 没有自定名字、输入框里仍是自动显示的名字：不改，标签继续跟随项目目录和工作目录变化。
+            if current.as_deref() != Some(name.as_str())
+                && let Some(tab) = self.terminal.tabs.iter_mut().find(|t| t.id == id)
+            {
+                tab.name = name;
             }
         }
         if self.focus == Focus::TerminalRename {

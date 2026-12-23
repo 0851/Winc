@@ -176,6 +176,8 @@ impl Hover {
                         | terminal::HeaderHit::Panel
                         | terminal::HeaderHit::Split
                         | terminal::HeaderHit::ShellMenu
+                        | terminal::HeaderHit::Tab(_)
+                        | terminal::HeaderHit::Pane(..)
                         | terminal::HeaderHit::Find(_)
                         | terminal::HeaderHit::Hide
                         | terminal::HeaderHit::Run(_),

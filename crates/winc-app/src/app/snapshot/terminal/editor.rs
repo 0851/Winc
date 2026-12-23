@@ -185,3 +185,36 @@ fn the_enter_after_pasted_python_code_is_sent_once_it_is_due() {
 
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+/// macOS 上关闭窗口后再从程序坞打开：开始页不自动开一个终端；之后打开原目录时按现场恢复。
+#[cfg(target_os = "macos")]
+#[test]
+fn showing_the_window_again_does_not_open_a_terminal_on_the_start_page() {
+    let dir = sample_folder("terminal-close-window");
+    let mut app = app_with(&dir.join("short.rs"), false);
+    show_terminal(&mut app, "$ ");
+    app.terminal.tabs[0].cwd = b"/tmp".to_vec();
+    app.terminal.tabs[0].name = "server".into();
+    let folder = app.editor.root().unwrap().to_path_buf();
+
+    app.request_close_window();
+    assert!(app.window.hidden);
+    assert!(app.editor.workspace.is_none() && app.editor.documents.is_empty());
+    assert!(!app.terminal.primary.open && app.terminal.tabs.is_empty());
+
+    // 点程序坞图标回来：开始页，不再补建终端，也没有面板展开状态。
+    app.show_window();
+    assert!(!app.window.hidden);
+    assert!(!app.terminal.primary.open);
+    assert!(app.terminal.tabs.is_empty() && app.terminal.want.is_empty());
+
+    // 再打开原目录：终端面板和标签按现场回来。
+    app.attach_idle_helper();
+    app.open_folder_now(&folder);
+    app.relayout();
+    assert!(app.terminal.primary.open);
+    assert_eq!(app.terminal.tabs.len(), 1);
+    assert_eq!(app.terminal.tabs[0].label(), "server");
+
+    std::fs::remove_dir_all(&dir).unwrap();
+}

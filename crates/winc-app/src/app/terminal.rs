@@ -333,7 +333,14 @@ impl TerminalPanel {
             for tab in self.group_tabs(at) {
                 tab.group_mark().hash(&mut hasher);
                 if self.group_shown(at) || self.editor_at(at).is_some() {
-                    (tab.id, tab.label(), tab.ended).hash(&mut hasher);
+                    (
+                        tab.id,
+                        tab.name.as_str(),
+                        tab.cwd.as_slice(),
+                        tab.label(),
+                        tab.ended,
+                    )
+                        .hash(&mut hasher);
                 }
             }
         }
@@ -543,6 +550,11 @@ impl App {
     /// 终端模块开着没有。
     pub(crate) fn terminal_enabled(&self) -> bool {
         self.config.terminal_enabled.unwrap_or(false)
+    }
+
+    /// 是否使用竖向终端标签：默认使用，`terminal.verticalTabs` 为 `false` 时排在顶部。
+    pub(crate) fn terminal_vertical_tabs(&self) -> bool {
+        self.config.terminal_vertical_tabs != Some(false)
     }
 
     /// 对比度保护的最低对比度（`terminal.minimumContrast`，0 表示关）。

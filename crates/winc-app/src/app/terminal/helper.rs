@@ -1086,6 +1086,26 @@ impl App {
             FromHelper::Remote { .. } => {}
         }
     }
+
+    /// 终端标签上显示的名字：自定义名称（没有时用所在项目目录的显示名）加工作目录最后一段；
+    /// 都没有时退回程序标题、进程名等。完整路径见 [`TermTab::cwd_full_path`]。
+    pub(crate) fn terminal_tab_label(&self, tab: &TermTab) -> String {
+        let folder = if tab.cwd.is_empty() {
+            None
+        } else {
+            let cwd = bytes_path(&tab.cwd);
+            self.editor.workspace.as_ref().and_then(|workspace| {
+                let folder = workspace.folder_of(&cwd)?;
+                Some(
+                    workspace
+                        .folder_label(folder)
+                        .map(str::to_owned)
+                        .unwrap_or_else(|| winc_editor::display_name(folder).into_owned()),
+                )
+            })
+        };
+        tab.display_label(folder.as_deref())
+    }
 }
 
 // 测试用 sh 脚本冒充辅助进程。

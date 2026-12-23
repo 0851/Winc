@@ -122,7 +122,8 @@ fn draw_tab_drop(app: &App, frame: &mut Frame<'_>) {
     let Some(tab) = tab else {
         return;
     };
-    let name = super::ellipsize(frame, tab.label(), app.fonts.ui, 240.0);
+    let label = app.terminal_tab_label(tab);
+    let name = super::ellipsize(frame, &label, app.fonts.ui, 240.0);
     // 终端标签只能挪，不能复制：卡片上不注明按住 ⌥ 复制。
     let (card, icon_x, cy) = super::draw_move_card(app, frame, &name);
     icons::terminal(frame, (icon_x + 6.0, cy), p.text_muted, card);
@@ -332,7 +333,7 @@ fn draw_group(app: &mut App, frame: &mut Frame<'_>, card: Rect) {
         .terminal
         .strip
         .position
-        .opacity(app.config.terminal_vertical_tabs == Some(true));
+        .opacity(app.terminal_vertical_tabs());
     if opacity > 0.0 {
         frame.with_opacity(opacity, |frame| list::draw_list(app, frame));
     }
@@ -1021,7 +1022,7 @@ fn run_buttons(app: &App, frame: &mut Frame<'_>, left: f32, end: f32, y: f32) ->
         .terminal
         .strip
         .position
-        .share(app.config.terminal_vertical_tabs == Some(true));
+        .share(app.terminal_vertical_tabs());
     let last = Rect::new(end - BUTTON, y, BUTTON, BUTTON);
     let Some(config) = app.run.current() else {
         let (title, button) = if vertical {
@@ -1165,6 +1166,7 @@ fn draw_terminal_tab(
     }
     let active = i == app.terminal.active && !app.aux_tab_shown_in_group(app.terminal.group_at);
     let hovered = matches!(app.pointer.hover, Hover::TerminalHeader(HeaderHit::Tab(j) | HeaderHit::Close(j)) if j == i);
+    let label = app.terminal_tab_label(tab);
     // 字色和编辑区的标签一样：正在看的用正文色，不管焦点在不在面板上。
     let color = match (active, tab.ended.is_some()) {
         (_, true) => p.text_dim,
@@ -1181,14 +1183,14 @@ fn draw_terminal_tab(
         } else {
             p.text_muted
         };
-        draw_tab_label(app, frame, rect, clip, tab.label(), TAB_TEXT_X, color);
+        draw_tab_label(app, frame, rect, clip, &label, TAB_TEXT_X, color);
     } else {
         draw_tab(
             app,
             frame,
             rect,
             clip,
-            (tab.label(), TAB_TEXT_X),
+            (&label, TAB_TEXT_X),
             (active, hovered),
             color,
         );

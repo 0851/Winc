@@ -209,6 +209,14 @@ impl App {
                     tooltip: None,
                 }
             }
+            MenuCommand::NewTerminalFolder(i) => {
+                let folder = self.terminal_folder_list().into_iter().nth(i);
+                MenuLabel {
+                    title: folder.as_ref().map(|f| f.name.clone()).unwrap_or_default(),
+                    subtitle: folder.map(|f| f.path),
+                    tooltip: None,
+                }
+            }
             MenuCommand::Zoom(i) => MenuLabel {
                 title: (crate::app::settings::ZOOM_STEPS.get(i))
                     .map(|zoom| format!("{zoom}%"))

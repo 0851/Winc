@@ -608,8 +608,8 @@ impl TermTab {
         (!process.is_empty() && !SHELLS.contains(&process)).then_some(process)
     }
 
-    /// 标签上显示的名字：用户起的名字、程序设的标题、前台进程名，都没有时是「终端」。远端主机
-    /// 上的终端在名字之后带着主机。
+    /// 终端基础的名字：用户起的名字、程序设的标题、前台进程名，都没有时是「终端」。
+    /// 标签上显示的组合名称见 [`TermTab::display_label`]。
     pub fn label(&self) -> &str {
         if !self.name.is_empty() {
             &self.name
@@ -660,6 +660,59 @@ impl TermTab {
             }
             _ => String::new(),
         };
+    }
+
+    /// 工作目录最后一段的名字；没有记下目录、或是根目录时为 `None`。
+    pub fn cwd_name(&self) -> Option<String> {
+        if self.cwd.is_empty() {
+            return None;
+        }
+        let path = super::helper::bytes_path(&self.cwd);
+        let name = winc_editor::file_name(&path)?;
+        (!name.is_empty()).then(|| name.into_owned())
+    }
+
+    /// 工作目录的完整写法：本机是绝对路径，远端主机上是 `主机:/路径`；没有记下目录时为 `None`。
+    pub fn cwd_full_path(&self) -> Option<String> {
+        if self.cwd.is_empty() {
+            return None;
+        }
+        let path = super::helper::bytes_path(&self.cwd);
+        Some(match winc_backend::display(&path) {
+            Some(remote) => remote,
+            None => path.to_string_lossy().into_owned(),
+        })
+    }
+
+    /// 标签上显示的短名字：自定义名称（没有时用项目目录的显示名）加工作目录最后一段；
+    /// 都没有时退回 [`TermTab::label`]。未重命名的远端标签仍遵循显示主机的设置。
+    pub fn display_label(&self, folder: Option<&str>) -> String {
+        let name = self.name.trim();
+        let name = if name.is_empty() {
+            folder.map(str::trim).filter(|name| !name.is_empty())
+        } else {
+            Some(name)
+        };
+        let label = match (name, self.cwd_name()) {
+            (Some(name), Some(leaf)) if name == leaf => name.to_owned(),
+            (Some(name), Some(leaf)) => format!("{name} · {leaf}"),
+            (Some(name), None) => name.to_owned(),
+            (None, Some(leaf)) => leaf,
+            (None, None) => return self.label().to_owned(),
+        };
+        if self.name.is_empty()
+            && self.host_shown
+            && let Some(target) = &self.remote_target
+            && !label.contains(&*target.host())
+        {
+            winc_i18n::t!(
+                "terminal-tab-remote",
+                name = label.as_str(),
+                host = target.as_str()
+            )
+        } else {
+            label
+        }
     }
 
     /// 网格上显示几行。

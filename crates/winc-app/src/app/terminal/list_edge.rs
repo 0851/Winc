@@ -31,7 +31,7 @@ impl App {
             .terminal
             .strip
             .position
-            .share(self.config.terminal_vertical_tabs == Some(true));
+            .share(self.terminal_vertical_tabs());
         if shown <= 0.0 {
             return None;
         }

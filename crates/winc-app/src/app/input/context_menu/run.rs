@@ -797,6 +797,7 @@ impl App {
             },
             MenuTarget::TerminalShells => match command {
                 MenuCommand::NewTerminalShell(i) => self.new_terminal_with_shell(i),
+                MenuCommand::NewTerminalFolder(i) => self.new_terminal_in_project_folder(i),
                 MenuCommand::NewSshTerminal => self.open_terminal_host_picker(),
                 _ => {}
             },

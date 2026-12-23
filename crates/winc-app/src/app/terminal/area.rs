@@ -97,8 +97,8 @@ impl App {
         }
     }
 
-    /// 编辑区中的终端标签显示终端的名字（[`TermTab::label`]）：自定名称、程序设的标题或前台
-    /// 进程变化后调用；返回是否有标签的名字变了。
+    /// 编辑区中的终端标签显示终端标签名（[`App::terminal_tab_label`]）：自定名称、项目目录或
+    /// 工作目录变化后调用；返回是否有标签的名字变了。
     pub(in crate::app) fn sync_terminal_editor_titles(&mut self) -> bool {
         let mut changed = false;
         for at in 0..self.terminal.group_count() {
@@ -108,12 +108,12 @@ impl App {
             let Some(tab) = self.terminal.group_tabs(at).first() else {
                 continue;
             };
+            let name = self.terminal_tab_label(tab);
             let Some(doc) = self.editor.document_mut(document) else {
                 continue;
             };
-            let name = tab.label();
-            if doc.title.as_deref() != Some(name) {
-                doc.title = Some(name.to_owned());
+            if doc.title.as_deref() != Some(name.as_str()) {
+                doc.title = Some(name);
                 changed = true;
             }
         }
@@ -301,8 +301,9 @@ impl App {
             Some(tab)
         });
         let Some(tab) = tab else { return };
+        let title = self.terminal_tab_label(&tab);
         self.make_room_for_editor();
-        let index = self.editor.new_terminal(tab.label());
+        let index = self.editor.new_terminal(&title);
         let document = self.editor.documents[index].id;
         if self.terminal.groups.is_empty() {
             self.terminal.groups.push(TermGroup::empty(1.0));
