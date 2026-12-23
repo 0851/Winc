@@ -54,9 +54,9 @@ use windows_sys::Win32::UI::Shell::{
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     FE_FONTSMOOTHINGCLEARTYPE, FE_FONTSMOOTHINGORIENTATIONBGR, FE_FONTSMOOTHINGORIENTATIONRGB,
-    FE_FONTSMOOTHINGSTANDARD, SPI_GETFONTSMOOTHING, SPI_GETFONTSMOOTHINGORIENTATION,
-    SPI_GETFONTSMOOTHINGTYPE, SPI_GETWHEELSCROLLCHARS, SPI_GETWHEELSCROLLLINES,
-    SystemParametersInfoW,
+    FE_FONTSMOOTHINGSTANDARD, GetSystemMetrics, SM_CXSMICON, SM_CYSMICON, SPI_GETFONTSMOOTHING,
+    SPI_GETFONTSMOOTHINGORIENTATION, SPI_GETFONTSMOOTHINGTYPE, SPI_GETWHEELSCROLLCHARS,
+    SPI_GETWHEELSCROLLLINES, SystemParametersInfoW,
 };
 use windows_sys::w;
 
@@ -73,6 +73,16 @@ pub fn set_app_user_model_id() {
     unsafe {
         let _ = SetCurrentProcessExplicitAppUserModelID(w!("DEEIX.Winc"));
     }
+}
+
+/// 返回系统小图标尺寸（`SM_CXSMICON × SM_CYSMICON`），供窗口图标与任务管理器使用。
+#[allow(unsafe_code)] // GetSystemMetrics
+pub(crate) fn small_icon_size() -> Option<winit::dpi::PhysicalSize<u32>> {
+    // SAFETY: `GetSystemMetrics` 仅读取系统指标常量，无内存安全前提。
+    let (w, h) = unsafe { (GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON)) };
+    let w = u32::try_from(w).ok().filter(|&v| v > 0)?;
+    let h = u32::try_from(h).ok().filter(|&v| v > 0)?;
+    Some(winit::dpi::PhysicalSize::new(w, h))
 }
 
 /// 读取 Windows 系统的字体平滑与 `ClearType` 子像素排列设置。
