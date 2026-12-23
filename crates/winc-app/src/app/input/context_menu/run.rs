@@ -289,7 +289,7 @@ impl App {
                 MenuCommand::SaveProjectAs | MenuCommand::SaveProject => self.ask_save_project(),
                 MenuCommand::ChangeProjectIcon => self.pick(Pick::ProjectIcon),
                 MenuCommand::ResetProjectIcon => self.reset_project_icon(),
-                MenuCommand::OpenProject => self.choose_project_to_open(),
+                MenuCommand::OpenProject => self.choose_remote_or_pick(Pick::OpenProject),
                 MenuCommand::OpenGroup(i) => self.open_group(i),
                 MenuCommand::GroupFolder(i, j) => self.open_group_folder(i, j),
                 MenuCommand::OpenWslFolder(i) => {
@@ -774,7 +774,7 @@ impl App {
             },
             MenuTarget::NewTabContext => match command {
                 MenuCommand::NewUntitled => self.new_file(),
-                MenuCommand::OpenFile => self.choose_file_to_open(),
+                MenuCommand::OpenFile => self.choose_remote_or_pick(crate::app::Pick::Open),
                 MenuCommand::OpenFolder => self.choose_folder_to_open(),
                 MenuCommand::NewEditorTerminal => self.new_editor_terminal(None),
                 MenuCommand::OpenRecentFile(i) => {

@@ -46,19 +46,11 @@ impl App {
         }
     }
 
-    /// 选择要打开的文件：当前文档或打开着的目录在远端时在同一主机上用内置面板浏览，否则用系统面板。
-    pub(in crate::app) fn choose_file_to_open(&mut self) {
+    /// 选择要打开的文件或项目：当前文档或打开着的目录在远端时在同一主机上用内置面板浏览，否则用系统面板。
+    pub(in crate::app) fn choose_remote_or_pick(&mut self, kind: Pick) {
         match self.remote_file_dir() {
-            Some((target, dir)) => self.browse_remote_to_pick(target, dir, Pick::Open),
-            None => self.pick(Pick::Open),
-        }
-    }
-
-    /// 选择要打开的项目文件：当前文档或打开着的目录在远端时在同一主机上用内置面板浏览，否则用系统面板。
-    pub(in crate::app) fn choose_project_to_open(&mut self) {
-        match self.remote_file_dir() {
-            Some((target, dir)) => self.browse_remote_to_pick(target, dir, Pick::OpenProject),
-            None => self.pick(Pick::OpenProject),
+            Some((target, dir)) => self.browse_remote_to_pick(target, dir, kind),
+            None => self.pick(kind),
         }
     }
 
@@ -74,12 +66,9 @@ impl App {
     /// 当前活动文档或打开着的目录在远端时，返回其主机和起始浏览目录（活动文档的父目录或工作区根目录）。
     fn remote_file_dir(&self) -> Option<(winc_backend::Target, String)> {
         if let Some(path) = self.editor.active().and_then(|doc| doc.path.as_deref())
-            && let Some(at) = winc_backend::locate(path)
+            && let Some(parent) = remote_parent(path)
         {
-            let full = String::from_utf8_lossy(&at.path);
-            let parent = full.rsplit_once('/').map_or("/", |(up, _)| up);
-            let dir = if parent.is_empty() { "/" } else { parent };
-            return Some((at.target, dir.to_owned()));
+            return Some(parent);
         }
         let at = winc_backend::locate(self.editor.root()?)?;
         let dir = String::from_utf8_lossy(&at.path).into_owned();
@@ -89,11 +78,7 @@ impl App {
 
     /// 打开着的目录在远端时，返回其主机和上级目录（远端的路径）。
     fn remote_root_parent(&self) -> Option<(winc_backend::Target, String)> {
-        let at = winc_backend::locate(self.editor.root()?)?;
-        let path = String::from_utf8_lossy(&at.path).into_owned();
-        let parent = path.rsplit_once('/').map_or("/", |(up, _)| up);
-        let dir = if parent.is_empty() { "/" } else { parent };
-        Some((at.target, dir.to_owned()))
+        remote_parent(self.editor.root()?)
     }
 
     /// 把目录 `path` 加为附加的目录；不能添加时说明原因。
@@ -647,4 +632,13 @@ impl App {
         self.save_config();
         self.request_redraw();
     }
+}
+
+/// 路径 `path` 在远端时，返回其主机和上级目录（远端路径）。
+fn remote_parent(path: &Path) -> Option<(winc_backend::Target, String)> {
+    let at = winc_backend::locate(path)?;
+    let full = String::from_utf8_lossy(&at.path);
+    let parent = full.rsplit_once('/').map_or("/", |(up, _)| up);
+    let dir = if parent.is_empty() { "/" } else { parent };
+    Some((at.target, dir.to_owned()))
 }

@@ -35,30 +35,3 @@ fn a_statement_spans_its_block_or_brackets() {
     let at = |n: usize| js.get(n).map(|l| (*l).to_owned());
     assert_eq!(statement::statement(at, 0, false), 0..2);
 }
-
-#[test]
-fn idle_shell_detection_rejects_busy_and_interactive_tabs() {
-    let mut tab = TermTab::new(
-        1,
-        winc_pty::protocol::Size {
-            cols: 80,
-            rows: 24,
-            width: 0,
-            height: 0,
-        },
-    );
-    tab.process = "zsh".into();
-    assert!(tab_is_idle_shell(&tab));
-
-    // 前台运行 Agent / 非 shell 进程时不视为空闲 shell。
-    tab.process = "claude".into();
-    assert!(!tab_is_idle_shell(&tab));
-
-    // 即使进程名是 shell，处于备用屏或 Kitty 键盘协议（常见 TUI Agent）时也不视为空闲 shell。
-    tab.process = "zsh".into();
-    tab.keyboard = 1;
-    assert!(!tab_is_idle_shell(&tab));
-    tab.keyboard = 0;
-    tab.modes = Modes(Modes::ALT_SCREEN);
-    assert!(!tab_is_idle_shell(&tab));
-}

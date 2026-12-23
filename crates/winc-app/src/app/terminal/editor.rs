@@ -286,20 +286,9 @@ impl App {
     }
 }
 
-/// 终端标签是否处于空闲的交互式 shell（未退出、非任务终端、没有前台程序或 TUI 交互模式）。
+/// 终端标签是否处于空闲的交互式 shell（无前台程序且未进入 TUI 交互模式）。
 fn tab_is_idle_shell(tab: &TermTab) -> bool {
-    tab.ended.is_none()
-        && tab.run.is_none()
-        && tab.busy().is_none()
-        && tab.keyboard == 0
-        && ![
-            Modes::ALT_SCREEN,
-            Modes::MOUSE_PRESS,
-            Modes::MOUSE_DRAG,
-            Modes::MOUSE_MOTION,
-        ]
-        .into_iter()
-        .any(|mode| tab.modes.has(mode))
+    tab.is_plain_shell() && tab.busy().is_none()
 }
 
 mod statement;
