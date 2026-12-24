@@ -842,21 +842,30 @@ impl Workspace {
     /// 在 `from` 已于磁盘上移动到 `to` 之后更新文件树：展开状态随之迁移，重新读取树，
     /// 展开到新位置并选中它。
     pub fn relocated(&mut self, from: &Path, to: &Path) {
-        let moved: Vec<PathBuf> = self
-            .expanded
-            .iter()
-            .filter(|p| p.starts_with(from))
-            .cloned()
-            .collect();
-        for old in moved {
-            self.expanded.remove(&old);
-            if let Ok(rest) = old.strip_prefix(from) {
-                self.expanded.insert(to.join(rest));
+        self.relocated_all(&[(from.to_path_buf(), to.to_path_buf())]);
+    }
+
+    /// 同 [`Workspace::relocated`]，一次处理移到同一目录的多项 `(原路径, 新路径)`，只重新读取
+    /// 一次树，选中最后一项。
+    pub fn relocated_all(&mut self, pairs: &[(PathBuf, PathBuf)]) {
+        let Some((_, last)) = pairs.last() else {
+            return;
+        };
+        for (from, to) in pairs {
+            let moved: Vec<PathBuf> = (self.expanded.iter())
+                .filter(|p| p.starts_with(from))
+                .cloned()
+                .collect();
+            for old in moved {
+                self.expanded.remove(&old);
+                if let Ok(rest) = old.strip_prefix(from) {
+                    self.expanded.insert(to.join(rest));
+                }
             }
         }
 
         self.refresh();
-        self.reveal(to);
+        self.reveal(last);
     }
 
     /// 按展开状态重新拍平可见行。
