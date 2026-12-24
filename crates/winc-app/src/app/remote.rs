@@ -1178,7 +1178,7 @@ impl App {
         let integrate = self.config.terminal_shell_integration != Some(false);
         self.spawn_blocking_then(UserEvent::RemoteConnected, move || {
             // 首次连接也要在启动 ssh -G 之前取到登录环境，避免与窗口启动或恢复现场竞速。
-            if cfg!(unix) && std::env::var_os("TERM").is_none() {
+            if cfg!(unix) && !winc_editor::shell::started_from_terminal() {
                 shell.resolve();
             }
             // 端点只在连接期间存在，`listener` 在任务结束时被丢弃。

@@ -212,6 +212,14 @@ impl Shell {
     }
 }
 
+/// 本进程是否从终端启动，环境继承自终端中的 shell。
+///
+/// `TERM` 为 `linux` 时是在 Linux 的虚拟控制台登录后启动的图形会话：其中的程序都继承这个值，但
+/// 没有 `.zshrc` 等交互式 shell 的设置，不算从终端启动。
+pub fn started_from_terminal() -> bool {
+    std::env::var_os("TERM").is_some_and(|term| term != "linux")
+}
+
 /// 命令名是否按路径解析：含路径分隔符，或在 Windows 上含盘符前缀。
 ///
 /// Windows 上的 `C:server` 相对于 C 盘的当前目录，不能作为程序名在 `PATH` 中查找。
