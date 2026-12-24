@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use winc_lsp::{InteractiveRequest, InteractiveResponse, Request, Response};
 
-use super::features::{Feature, Part};
+use super::features::{Feature, Lane, Part};
 use super::*;
 
 /// 编辑后重新请求折叠范围的等待时间（毫秒，300）。
@@ -37,6 +37,17 @@ impl App {
         }
         state.due = None;
         state.seen = None;
+        // 新的请求取消其他文档尚未应答的请求，这些文档再次显示时重新请求。
+        let cancelled: Vec<DocumentId> = (self.lsp.sessions.values())
+            .filter_map(|session| session.requests.get(&Lane::Folding))
+            .map(|request| request.doc)
+            .filter(|&id| id != key.0)
+            .collect();
+        for id in cancelled {
+            if let Some(doc) = self.editor.document_mut(id) {
+                doc.reset_lsp_folds_asked();
+            }
+        }
         if self.request_lsp(Feature::Folding, |_, caps| {
             (caps.interactive.folding).then_some(Request::Interactive(InteractiveRequest::Folding))
         }) && let Some(doc) = self.editor.active_mut()

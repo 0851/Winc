@@ -35,9 +35,8 @@ pub(super) struct ServerFolds {
 impl ServerFolds {
     /// 服务器 `server` 的跟踪结束或重建：丢弃它的应答，并允许在当前版本上重新请求。
     pub(super) fn forget(&mut self, server: u64) {
-        if self.drop_answer(server) {
-            self.asked = None;
-        }
+        self.drop_answer(server);
+        self.asked = None;
     }
 
     /// 丢弃服务器 `server` 的应答，返回是否有应答被丢弃。
@@ -99,6 +98,13 @@ impl Document {
         let revision = self.revision;
         if let Some(lsp) = &mut self.lsp {
             lsp.folds.asked = Some(revision);
+        }
+    }
+
+    /// 当前版本上的请求没有得到应答就被取消，允许再次请求。
+    pub fn reset_lsp_folds_asked(&mut self) {
+        if let Some(lsp) = &mut self.lsp {
+            lsp.folds.asked = None;
         }
     }
 
