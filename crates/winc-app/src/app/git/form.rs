@@ -1233,10 +1233,10 @@ impl App {
         }
         match self.dialog_part_at(x, y) {
             Some(part @ (DialogPart::Branch | DialogPart::Second | DialogPart::Third)) => {
-                self.set_focus(Focus::Dialog);
                 if let Some(dialog) = &mut self.overlays.form_dialog {
                     dialog.focus = part;
                 }
+                self.set_focus(Focus::Dialog);
                 self.click_field(x, y);
             }
             Some(part) => self.press_form_part(part),
