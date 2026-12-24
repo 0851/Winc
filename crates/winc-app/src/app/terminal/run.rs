@@ -950,14 +950,14 @@ impl App {
             self.focus_terminal_group(at);
         }
         if let Some((_, id, true)) = old {
-            let t = &mut self.terminal;
-            if let Some(index) = t.index_of(id) {
-                t.active = index;
+            if let Some(index) = self.terminal.index_of(id) {
+                self.activate_terminal_tab(index);
             }
             if entry.install.is_some() {
                 self.reveal_run_panel(Some(id));
                 return;
             }
+            let t = &mut self.terminal;
             if let Some(tab) = t.by_id(id) {
                 tab.rerun = true;
                 // 退出后按这一次的配置启动：配置文件在运行期间可能已修改。
