@@ -1131,7 +1131,10 @@ impl App {
         let quiet = after == After::Restore;
         // 用户自己发起的连接解除「不再自动重试」。
         self.remote.paused &= quiet;
-        remote::set_identity(&target, self.state.remote_key(target.as_str()));
+        // 容器经它所在的主机登录，密钥文件按主机记录。
+        if let Some(host) = target.ssh_target() {
+            remote::set_identity(&host, self.state.remote_key(host.as_str()));
+        }
         let stage = Arc::clone(&self.remote.stage);
         *stage.lock().unwrap_or_else(PoisonError::into_inner) = None;
         let progress = Arc::clone(&self.remote.download_progress);
