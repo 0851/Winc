@@ -268,8 +268,9 @@ impl Port {
         self.y = self.y.clamp(0., f64::from(self.max));
     }
 
-    /// 应用外层容器保存的偏移和待处理的跳转，`covered` 为视口上沿被查找条遮挡的高度。
-    pub fn sync(&mut self, book: &Book, area: Rect, scroll: f32, covered: f32) {
+    /// 应用外层容器保存的偏移和待处理的跳转。`covered` 为视口上沿被查找条遮挡的高度，`head` 表示
+    /// 是否为此在首页上方留白：高度固定的视图随页面滚动，遮挡的高度不断变化，不留白。
+    pub fn sync(&mut self, book: &Book, area: Rect, scroll: f32, (covered, head): (f32, bool)) {
         if self.y as f32 != scroll {
             self.down = f64::from(scroll) > self.y;
             self.y = f64::from(scroll);
@@ -279,7 +280,7 @@ impl Port {
         }
         self.area = area;
         let covered = f64::from(covered);
-        let head = (covered - PAD).max(0.);
+        let head = if head { (covered - PAD).max(0.) } else { 0. };
         if head != self.head {
             // 留白变化时已显示的内容保持在原位。
             self.y += head - self.head;
