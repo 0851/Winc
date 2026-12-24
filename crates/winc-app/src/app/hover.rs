@@ -345,6 +345,7 @@ impl Hover {
                         )
                         | CommitTarget::Sync
                         | CommitTarget::Location
+                        | CommitTarget::StashLayout
                         | CommitTarget::StashDropAll
                         | CommitTarget::WorktreeNew
                         | CommitTarget::WorktreeRow(_)

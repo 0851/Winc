@@ -515,6 +515,19 @@ impl App {
                 self.request_redraw();
             }
             Drag::Scrollbar {
+                bar: Scrollbar::CommitStashes,
+                grab,
+            } => {
+                let max = self.stash_max_scroll();
+                if let Some(rows) = self.stash_rows_area()
+                    && let Some(thumb) = scrollbar_thumb(rows, 0.0, max + rows.h)
+                {
+                    let scroll = scroll_for_thumb(rows.y, rows.h, thumb.h, y, grab, max);
+                    self.set_pane_scroll(ScrollTarget::CommitStashes, scroll);
+                }
+                self.request_redraw();
+            }
+            Drag::Scrollbar {
                 bar: Scrollbar::Outline,
                 grab,
             } => {

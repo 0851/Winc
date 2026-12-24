@@ -8,11 +8,6 @@ use winc_editor::git::CommitFile;
 
 use super::*;
 
-/// 正在查看的储藏或提交下面最多列出的文件行数（行），包括「还有 N 个文件」：再多时上方的
-/// 改动列表高度过小。列出的一段总包含正在查看的文件，其余文件通过差异标签里的上一个、下一个
-/// 文件切换。
-const PEEK_FILE_ROWS: usize = 6;
-
 /// 正在预览标签里查看的一条储藏或一个提交。
 #[derive(Debug, Clone)]
 pub(crate) struct PeekView {
@@ -27,19 +22,6 @@ pub(crate) struct PeekView {
     pub files: Vec<(CommitFile, Option<String>, String)>,
     /// 现在查看的是第几个文件。
     pub at: usize,
-}
-
-impl PeekView {
-    /// 返回这一行下面列出的文件（`files` 的下标范围）和没有列出的文件个数。
-    pub(crate) fn listed(&self) -> (Range<usize>, usize) {
-        let count = self.files.len();
-        if count <= PEEK_FILE_ROWS {
-            return (0..count, 0);
-        }
-        let room = PEEK_FILE_ROWS - 1;
-        let start = self.at.saturating_sub(room / 2).min(count - room);
-        (start..start + room, count - room)
-    }
 }
 
 /// 后台取回的储藏或提交改动的文件，或者失败的原因。
@@ -157,6 +139,7 @@ impl App {
         let explicit_root = view.root.clone();
         let name = winc_editor::display_name(&file.path).into_owned();
         let title = format!("{name} · {}", view.name);
+        self.reveal_stash_file(at);
         let request = self.next_peek_request();
         let sender = self.git.commit.results.0.clone();
         let indent_heuristic = self.editor.diff_indent_heuristic;

@@ -145,6 +145,8 @@ pub struct State {
     pub log_files_tree: Option<bool>,
     /// 从 Git 日志打开的差异左侧文件栏是否按目录分组，规则同 `log_files_tree`。
     pub diff_files_tree: Option<bool>,
+    /// 提交视图储藏面板展开的文件是否按目录排成树，规则同 `log_files_tree`。
+    pub stash_files_tree: Option<bool>,
     /// 侧栏搜索的结果是否按目录排成树显示。
     ///
     /// `false`（默认）时平铺，每个文件一行。所有窗口共用，下次启动沿用。
@@ -628,6 +630,7 @@ impl State {
         state.log_details = root.get("logDetails").and_then(Json::as_bool);
         state.log_files_tree = root.get("logFilesTree").and_then(Json::as_bool);
         state.diff_files_tree = root.get("diffFilesTree").and_then(Json::as_bool);
+        state.stash_files_tree = root.get("stashFilesTree").and_then(Json::as_bool);
         state.search_tree = (root.get("searchTree").and_then(Json::as_bool)).unwrap_or(false);
         state.log_columns = (root.get("logColumns").and_then(Json::as_array)).map(|columns| {
             let names = columns.iter().filter_map(Json::as_str);
@@ -869,6 +872,9 @@ impl State {
         }
         if let Some(tree) = self.diff_files_tree {
             fields.push(("diffFilesTree", Json::Bool(tree)));
+        }
+        if let Some(tree) = self.stash_files_tree {
+            fields.push(("stashFilesTree", Json::Bool(tree)));
         }
         if self.search_tree {
             fields.push(("searchTree", Json::Bool(true)));

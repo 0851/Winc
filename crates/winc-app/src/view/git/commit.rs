@@ -174,6 +174,20 @@ pub(in crate::view) fn draw_commit(app: &mut App, frame: &mut Frame<'_>) -> Opti
     }
     draw_worktrees(app, frame, &parts, &mut hits);
     draw_stashes(app, frame, &parts, &mut hits);
+    if let Some(rows) = app.stash_rows_area() {
+        let scroll = drawn_scroll(app.git.commit.stashes.scroll);
+        let content = app.stash_max_scroll() + rows.h;
+        let track = rows.intersect(app.layout.sidebar);
+        draw_scrollbar(
+            app,
+            frame,
+            ScrollArea::CommitStashes,
+            0,
+            track,
+            scroll,
+            content,
+        );
+    }
     draw_undo(app, frame, &parts, &mut hits);
     let caret = draw_compose(app, frame, &parts, wrap, &mut hits);
     app.hits.commit = hits;

@@ -657,6 +657,8 @@ pub enum Scrollbar {
     LocalHistoryPanel,
     /// 提交视图中历史面板的竖直滚动条（哪个面板）。
     CommitHistory(HistorySlot),
+    /// 提交视图中储藏面板的竖直滚动条。
+    CommitStashes,
     /// Git 面板中日志提交列表的竖直滚动条。
     GitPanel,
     /// Git 日志左侧的分支面板。

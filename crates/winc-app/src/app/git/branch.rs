@@ -343,20 +343,6 @@ pub(crate) fn stash_ops(index: usize, busy: bool) -> Vec<MenuEntry> {
     ops
 }
 
-/// 全部储藏的菜单，每条一个子菜单（见 [`stash_ops`]）：提交视图里储藏多到列不下时弹出。
-pub(crate) fn stash_menu(stashes: &[Stash], busy: bool) -> Vec<MenuEntry> {
-    let mut menu: Vec<_> = stashes
-        .iter()
-        .enumerate()
-        .map(|(i, stash)| MenuEntry::Submenu(stash_title(stash), stash_ops(i, busy)))
-        .collect();
-    if !stashes.is_empty() {
-        menu.push(MenuEntry::Separator);
-        menu.push(MenuEntry::Item(MenuCommand::GitDropAllStashes, !busy));
-    }
-    menu
-}
-
 /// 分支选择器里第 `index` 个分支的操作菜单：按 `BranchOp::GROUPS` 分组，组之间有分隔线。
 ///
 /// `branches` 是本地分支在前、远程分支在后的列表，当前分支只能从它新建分支、拉取、推送、

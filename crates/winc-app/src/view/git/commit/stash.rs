@@ -1,10 +1,21 @@
-//! 贮藏列表及其中文件行的绘制，标题悬停时显示批量删除按钮。
+//! 贮藏列表及其中目录/文件行的绘制，支持树形与列表显示切换、组内滚动与批量删除。
 
 use super::*;
 
-/// 绘制改动列表下面的储藏一组：上沿一条分隔线；标题是箭头、「储藏」和数量；展开时下面每条储藏一行，
-/// 右端淡色写储藏时的分支和时间，悬停时换成「应用」和「⋯」；正在预览标签里看的那一条底色同选中。
-/// 储藏太多时最后一行是「还有 N 条」。
+/// 储藏文件树中第 `depth` 层目录箭头的中心横坐标（逻辑像素）：第 0 层在储藏名右移 4 处，
+/// 每深一层缩进 `INDENT`，缩进参考线与目录箭头同列。
+fn stash_tree_arrow_x(row_x: f32, depth: usize) -> f32 {
+    row_x + STASH_TITLE + 4.0 + depth as f32 * INDENT
+}
+
+/// 储藏文件树中第 `depth` 层目录图标（及对齐的文件图标区域）左边缘的横坐标（逻辑像素）。
+fn stash_tree_icon_x(row_x: f32, depth: usize) -> f32 {
+    stash_tree_arrow_x(row_x, depth) + 8.0
+}
+
+/// 绘制改动列表下面的储藏一组：上沿一条分隔线和拖动抓手；标题是箭头、「储藏」、树形/列表切换和
+/// 数量（悬停时换成树形/列表切换与批量删除）；展开时列出全部储藏，正在查看的那条下面完整列出
+/// 改动的文件（支持树形目录折叠和平铺列表），内容超出高度时在组内滚动并绘制上下渐隐。
 pub(super) fn draw_stashes(
     app: &App,
     frame: &mut Frame<'_>,
@@ -32,18 +43,33 @@ pub(super) fn draw_stashes(
         },
         clip,
     );
+    // 顶部居中拖动抓手：提示用户可上下拖动调整储藏面板高度（双击恢复自动高度）。
+    let grip_w = if active_divider { 36.0 } else { 24.0 };
+    let grip_h = if active_divider { 3.0 } else { 2.0 };
+    let grip = Rect::new(
+        area.x + (area.w - grip_w) / 2.0,
+        area.y + 1.0,
+        grip_w,
+        grip_h,
+    );
+    frame.rect_clipped(
+        grip,
+        grip_h / 2.0,
+        if active_divider { p.accent } else { p.text_dim },
+        clip,
+    );
+
     let size = app.fonts.ui_small;
-    let band = |row: usize| {
-        let y = area.y + crate::app::DRAWER_TOP + row as f32 * COMMIT_ROW;
-        Rect::new(area.x + 8.0, y, area.w - 16.0, COMMIT_ROW)
-    };
+    let band = |y: f32| Rect::new(area.x + 8.0, y, area.w - 16.0, COMMIT_ROW);
     let shade = |band: Rect| Rect::new(band.x, band.y + 1.0, band.w, band.h - 2.0);
 
-    // 标题：和改动列表的组标题一样，小一号的次要色字，右端一个写数量的徽标。
-    let head = band(0);
+    // 标题：和改动列表的组标题一样，小一号的次要色字，右端写数量的徽标；展开或悬停时显示树形/列表切换。
+    let head = band(area.y + crate::app::DRAWER_TOP);
     let on_title = matches!(
         app.pointer.hover,
-        Hover::Commit(CommitTarget::Stashes | CommitTarget::StashDropAll)
+        Hover::Commit(
+            CommitTarget::Stashes | CommitTarget::StashLayout | CommitTarget::StashDropAll
+        )
     );
     if on_title {
         frame.rect_clipped(shade(head), RADIUS_ROW, p.hover, clip);
@@ -61,22 +87,35 @@ pub(super) fn draw_stashes(
         p.text_muted,
         clip,
     );
+    let flat = app.stash_files_flat();
     if on_title && !app.git.stashes.is_empty() {
-        let button = end_slot(head);
+        let drop = end_slot(head);
         let enabled = app.git.branch.running.is_none();
         let on = enabled && app.pointer.hover == Hover::Commit(CommitTarget::StashDropAll);
-        draw_button(frame, p, button, clip, on, false);
+        draw_button(frame, p, drop, clip, on, false);
         let color = match (enabled, on) {
             (_, true) => p.text,
             (true, false) => p.text_muted,
             (false, false) => p.text_dim,
         };
-        icons::trash(frame, center(button), color, clip);
-        hits.push((button.intersect(clip), CommitTarget::StashDropAll));
+        icons::trash(frame, center(drop), color, clip);
+        hits.push((drop.intersect(clip), CommitTarget::StashDropAll));
+
+        let layout = Rect::new(drop.x - ACTION - 2.0, drop.y, ACTION, ACTION);
+        draw_stash_layout_button(app, frame, layout, flat, false, clip, hits);
     } else {
-        draw_count_pill(app, frame, head, &app.git.stashes.len().to_string(), clip);
+        let count = app.git.stashes.len().to_string();
+        draw_count_pill(app, frame, head, &count, clip);
+        if app.git.commit.stashes.open && !app.git.stashes.is_empty() {
+            let slot = end_slot(head);
+            let tail = count_tail(app, frame, &count);
+            let right = slot.x.min(head.right() - END_PAD - tail) - 2.0;
+            let layout = Rect::new(right - ACTION, slot.y, ACTION, ACTION);
+            draw_stash_layout_button(app, frame, layout, flat, true, clip, hits);
+        }
     }
     hits.push((head, CommitTarget::Stashes));
+
     // 展开、收起的途中各行跟着标题移动，露出多少由一组的范围裁掉；这时行还没停稳，不响应点击。
     let moving = app.git.commit.stashes.motion.is_some();
     if !app.git.commit.stashes.open && !moving {
@@ -85,58 +124,38 @@ pub(super) fn draw_stashes(
     let mut still = Vec::new();
     let hits = if moving { &mut still } else { hits };
 
+    let Some(rows) = app.stash_rows_area() else {
+        return;
+    };
+    let rows_clip = clip.intersect(rows);
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs() as i64);
     let viewing = app.viewed_peek();
     let listed = app.listed_peek();
-    let rows_top = area.y + crate::app::DRAWER_TOP + COMMIT_ROW;
-    let rows_clip = clip.intersect(Rect::new(
-        area.x,
-        rows_top,
-        area.w,
-        (area.bottom() - rows_top).max(0.0),
-    ));
     let scroll = app.git.commit.stashes.scroll;
     for (n, line) in app.stash_lines().into_iter().enumerate() {
-        let mut row = band(n + 1);
-        row.y -= scroll;
+        let row = band(rows.y + n as f32 * COMMIT_ROW - scroll);
         if row.bottom() <= rows_clip.y || row.y >= rows_clip.bottom() {
             continue;
         }
         let hit_row = row.intersect(rows_clip);
         let i = match line {
             StashLine::Stash(i) => i,
-            StashLine::File(at) => {
+            StashLine::Dir {
+                label, depth, open, ..
+            } => {
+                let hovered = app.pointer.hover == Hover::Commit(CommitTarget::StashDir(n));
+                draw_stash_dir(app, frame, (row, &label, depth, open), hovered, rows_clip);
+                hits.push((hit_row, CommitTarget::StashDir(n)));
+                continue;
+            }
+            StashLine::File { index: at, depth } => {
                 if let Some(view) = listed {
                     let hovered = app.pointer.hover == Hover::Commit(CommitTarget::StashFile(at));
-                    draw_peek_file(
-                        app,
-                        frame,
-                        (row, row.x + STASH_FILE),
-                        view,
-                        at,
-                        hovered,
-                        rows_clip,
-                    );
+                    draw_peek_file(app, frame, (row, depth, flat), view, at, hovered, rows_clip);
                     hits.push((hit_row, CommitTarget::StashFile(at)));
                 }
-                continue;
-            }
-            StashLine::MoreFiles(count) => {
-                let text = t!("git-peek-more-files", count = count);
-                let x = row.x + STASH_FILE;
-                ui_text_small(frame, app, x, row, &text, p.text_dim, rows_clip);
-                continue;
-            }
-            StashLine::MoreStashes(rest) => {
-                if app.pointer.hover == Hover::Commit(CommitTarget::StashMore) {
-                    frame.rect_clipped(shade(row), RADIUS_ROW, p.hover, rows_clip);
-                }
-                let text = t!("git-stash-more", count = rest);
-                let x = row.x + STASH_TITLE;
-                ui_text_small(frame, app, x, row, &text, p.text_muted, rows_clip);
-                hits.push((hit_row, CommitTarget::StashMore));
                 continue;
             }
         };
@@ -151,6 +170,16 @@ pub(super) fn draw_stashes(
         if let Some(color) = row_color(p, selected, false, hovered) {
             frame.rect_clipped(shade(row), RADIUS_ROW, color, rows_clip);
         }
+        let expanded = listed.is_some_and(|view| view.oid == stash.oid);
+        let turned = f32::from(u8::from(expanded)) * FRAC_PI_2;
+        icons::chevron_turned(
+            frame,
+            (row.x + ARROW, row.y + row.h / 2.0),
+            5.0,
+            turned,
+            p.text_dim,
+            rows_clip,
+        );
         // 右端：平时是分支和时间，悬停时换成「应用」和「⋯」。
         let mut right = row.right() - END_PAD;
         if hovered {
@@ -195,14 +224,89 @@ pub(super) fn draw_stashes(
         label(frame, app, app.fonts.ui, (x, row), &name, p.text, room);
         hits.push((hit_row, CommitTarget::Stash(i)));
     }
+    draw_stash_fades(app, frame, rows_clip);
 }
 
-/// 绘制正在查看的储藏或提交下面的一个文件：从 `x` 起依次是文件图标、文件名、淡色的所在目录，
-/// 右端是状态字母；正在查看的文件铺选中的底色。
+/// 绘制储藏标题行右端的树形/列表显示切换按钮。
+fn draw_stash_layout_button(
+    app: &App,
+    frame: &mut Frame<'_>,
+    button: Rect,
+    flat: bool,
+    quiet: bool,
+    clip: Rect,
+    hits: &mut Vec<(Rect, CommitTarget)>,
+) {
+    let p = &*app.palette;
+    let on = app.pointer.hover == Hover::Commit(CommitTarget::StashLayout);
+    draw_button(frame, p, button, clip, on, false);
+    let color = if on {
+        p.text
+    } else if quiet {
+        p.text_dim
+    } else {
+        p.text_muted
+    };
+    let at = center(button);
+    if flat {
+        icons::tree_view(frame, at, color, clip);
+    } else {
+        icons::list_view(frame, at, color, clip);
+    }
+    hits.push((button.intersect(clip), CommitTarget::StashLayout));
+}
+
+/// 绘制储藏文件树上级各层的缩进参考线。
+fn draw_stash_guides(app: &App, frame: &mut Frame<'_>, row: Rect, depth: usize, clip: Rect) {
+    for level in 0..depth {
+        let x = stash_tree_arrow_x(row.x, level).round();
+        let guide = Rect::new(x, row.y, 1.0, row.h);
+        frame.rect_clipped(guide, 0.0, app.palette.indent_guide, clip);
+    }
+}
+
+/// 绘制储藏文件树中的一个目录行：上级缩进参考线、折叠箭头、文件夹图标与目录名。
+fn draw_stash_dir(
+    app: &App,
+    frame: &mut Frame<'_>,
+    (row, name, depth, open): (Rect, &str, usize, bool),
+    hovered: bool,
+    clip: Rect,
+) {
+    let p = &*app.palette;
+    if hovered {
+        let shade = Rect::new(row.x, row.y + 1.0, row.w, row.h - 2.0);
+        frame.rect_clipped(shade, RADIUS_ROW, p.hover, clip);
+    }
+    draw_stash_guides(app, frame, row, depth, clip);
+    let cy = row.y + row.h / 2.0;
+    let arrow = stash_tree_arrow_x(row.x, depth);
+    let turned = f32::from(u8::from(open)) * FRAC_PI_2;
+    icons::chevron_turned(frame, (arrow, cy), 5.0, turned, p.text_dim, clip);
+    let icon_x = stash_tree_icon_x(row.x, depth);
+    icons::folder(frame, (icon_x, (cy - 6.0).round()), open, p.folder, clip);
+    let text_x = icon_x + icons::FOLDER_WIDTH + LABEL_GAP;
+    let right = row.right() - END_PAD;
+    let room = (right - text_x).max(0.0);
+    let shown = fit(frame, name, app.fonts.ui, room, true);
+    let area = clip.intersect(Rect::new(text_x, row.y, room, row.h));
+    label(
+        frame,
+        app,
+        app.fonts.ui,
+        (text_x, row),
+        &shown,
+        p.text,
+        area,
+    );
+}
+
+/// 绘制正在查看的储藏下面的一个文件：树形模式下按层级缩进并绘制参考线，平铺模式下在文件名后
+/// 淡色写出相对仓库根目录的所在目录；右端是状态字母，正在查看的文件铺选中的底色。
 pub(super) fn draw_peek_file(
     app: &App,
     frame: &mut Frame<'_>,
-    (row, x): (Rect, f32),
+    (row, depth, flat): (Rect, usize, bool),
     view: &PeekView,
     at: usize,
     hovered: bool,
@@ -216,31 +320,67 @@ pub(super) fn draw_peek_file(
     if let Some(color) = row_color(p, at == view.at, false, hovered) {
         frame.rect_clipped(shade, RADIUS_ROW, color, clip);
     }
+    if !flat {
+        draw_stash_guides(app, frame, row, depth, clip);
+    }
     let size = app.fonts.ui_small;
     let cy = row.y + row.h / 2.0;
     let name = winc_editor::display_name(&file.path).into_owned();
-    draw_file_icon(frame, p, (x, cy), &name, clip);
+    let (icon_x, text_x) = if flat {
+        let x = row.x + STASH_FILE;
+        (x, x + icons::FILE_WIDTH + 6.0)
+    } else {
+        let slot = stash_tree_icon_x(row.x, depth);
+        let x = slot + (icons::FOLDER_WIDTH - icons::FILE_WIDTH) / 2.0;
+        (x, slot + icons::FOLDER_WIDTH + LABEL_GAP)
+    };
+    draw_file_icon(frame, p, (icon_x, cy), &name, clip);
     let letter = file.change.letter().to_string();
     let letter_w = frame.measure(Font::ui(size), &letter);
     let right = row.right() - END_PAD;
     let ink = git_color(p, file.change);
     ui_text_small(frame, app, right - letter_w, row, &letter, ink, clip);
-    let text_x = x + icons::FILE_WIDTH + 6.0;
     let room = (right - letter_w - 8.0 - text_x).max(0.0);
     let name_w = frame.measure(Font::ui(app.fonts.ui), &name).min(room);
     let shown = fit(frame, &name, app.fonts.ui, room, false);
     let area = clip.intersect(Rect::new(text_x, row.y, room, row.h));
     label(frame, app, app.fonts.ui, (text_x, row), &shown, ink, area);
-    // 所在目录相对仓库根目录，写在名字后面，放不下时截短。
-    let dir = app.editor.root().and_then(|root| {
-        let parent = file.path.parent()?.strip_prefix(root).ok()?;
-        let dir = parent.to_string_lossy().into_owned();
-        (!dir.is_empty()).then_some(dir)
-    });
-    if let Some(dir) = dir {
-        let dir_x = text_x + name_w + 6.0;
-        let dir_room = (text_x + room - dir_x).max(0.0);
-        let dir = fit(frame, &dir, size, dir_room, false);
-        ui_text_small(frame, app, dir_x, row, &dir, p.text_dim, clip);
+    if flat {
+        // 平铺模式下所在目录相对仓库根目录写在文件名后面，放不下时截短。
+        let dir = app.stash_peek_root(view).and_then(|root| {
+            let parent = file.path.parent()?.strip_prefix(root).ok()?;
+            let dir = parent.to_string_lossy().into_owned();
+            (!dir.is_empty()).then_some(dir)
+        });
+        if let Some(dir) = dir {
+            let dir_x = text_x + name_w + 6.0;
+            let dir_room = (text_x + room - dir_x).max(0.0);
+            let dir = fit(frame, &dir, size, dir_room, false);
+            ui_text_small(frame, app, dir_x, row, &dir, p.text_dim, clip);
+        }
     }
+}
+
+/// 组内的行上下有内容未露出时，在 `rows` 的上沿、下沿画渐隐，表明可以滚动。
+fn draw_stash_fades(app: &App, frame: &mut Frame<'_>, rows: Rect) {
+    use crate::view::workspace::top_bar::TAB_FADE;
+    let height = TAB_FADE.min(rows.h / 2.0);
+    if height <= 0.0 {
+        return;
+    }
+    let scroll = app.git.commit.stashes.scroll;
+    let below = app.stash_max_scroll() - scroll;
+    let color = app.palette.sidebar_bg;
+    frame.within(rows, |frame| {
+        let top = Rect::new(rows.x, rows.y, rows.w, height);
+        let strength = (scroll / TAB_FADE).min(1.0);
+        if strength > 0.0 {
+            frame.with_opacity(strength, |frame| fade_down(app, frame, top, color));
+        }
+        let bottom = Rect::new(rows.x, rows.bottom() - height, rows.w, height);
+        let strength = (below / TAB_FADE).min(1.0);
+        if strength > 0.0 {
+            frame.with_opacity(strength, |frame| fade_up(app, frame, bottom, color));
+        }
+    });
 }
