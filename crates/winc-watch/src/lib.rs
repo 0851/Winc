@@ -51,15 +51,13 @@ struct Throttle {
 
 /// 监视 `root` 并把变化写到标准输出。
 ///
-/// `commands` 为真时从标准输入读取命令，标准输入结束时返回（发行版内的用法：winc 退出时随之
-/// 退出）。为假时不读标准输入，一直监视到进程被结束（远端主机上的用法：标准输入在启动时就已
-/// 关闭，由服务进程在连接断开或不再需要时结束本进程）。
+/// 从标准输入读取命令，标准输入结束时返回（winc 退出或不再需要监视时随之退出）。
 ///
 /// # Errors
 ///
 /// 无法创建监视器或无法监视 `root` 时返回 `notify::Error`；超出系统允许的监视数量时先报告
 /// `E` 再返回错误。
-pub fn run(root: &Path, commands: bool) -> notify::Result<()> {
+pub fn run(root: &Path) -> notify::Result<()> {
     let throttle = Arc::new(Mutex::new(Throttle::default()));
     // 不跟随符号链接：文件树不展开链接到的目录，监视它们只会多占监视名额。
     let config = notify::Config::default().with_follow_symlinks(false);
@@ -79,12 +77,6 @@ pub fn run(root: &Path, commands: bool) -> notify::Result<()> {
         return Err(error);
     }
     send(b"S\0");
-    if !commands {
-        // 监视在 `notify` 自己的线程上进行；这里只需保持 `watcher` 存活。
-        loop {
-            std::thread::park();
-        }
-    }
 
     let mut input = io::stdin().lock();
     let mut line = Vec::new();

@@ -171,7 +171,8 @@ impl Watcher {
         if let Some(at) = winc_backend::locate(root) {
             let exec = winc_backend::remote::Exec::this_server()
                 .arg("watch")
-                .arg(&at.path);
+                .arg(&at.path)
+                .keep_stdin();
             let running = winc_backend::remote::spawn(root, &exec).map_err(notify::Error::io)?;
             let target = at.target;
             let to_local = move |path: &str| winc_backend::virtual_path(&target, path.as_bytes());
