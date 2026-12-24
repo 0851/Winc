@@ -489,6 +489,10 @@ impl App {
                 return Err(Failure::Changed);
             }
             process.edit_grant = None;
+            // 片段会话只在焦点位于编辑区时保留。
+            if editor_or_page(self.focus) {
+                self.set_focus(Focus::Editor);
+            }
             self.insert_snippet_once(&snippet, span, others)
                 .ok_or(Failure::Changed)?;
             self.reset_blink();
