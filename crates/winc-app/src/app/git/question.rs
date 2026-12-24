@@ -421,6 +421,12 @@ impl App {
             // 同一张卡片换了一页：旧的一页淡出，询问淡入。
             self.turn_card(crate::app::animation::Card::Dialog);
         }
+        // 克隆的表单让位给询问，克隆继续进行：关闭正在等待的表单会取消它。
+        if let Some(dialog) = &mut self.overlays.form_dialog
+            && matches!(dialog.kind, FormKind::Clone(_))
+        {
+            dialog.running = None;
+        }
         self.close_form_dialog();
         let (name, focus) = match &prompt {
             Prompt::Username { .. } => (TextField::default(), DialogPart::Branch),
