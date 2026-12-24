@@ -55,9 +55,10 @@ use windows_sys::Win32::UI::Shell::{
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     FE_FONTSMOOTHINGCLEARTYPE, FE_FONTSMOOTHINGORIENTATIONBGR, FE_FONTSMOOTHINGORIENTATIONRGB,
-    FE_FONTSMOOTHINGSTANDARD, GetSystemMetrics, SM_CXSMICON, SM_CYSMICON, SPI_GETFONTSMOOTHING,
-    SPI_GETFONTSMOOTHINGORIENTATION, SPI_GETFONTSMOOTHINGTYPE, SPI_GETWHEELSCROLLCHARS,
-    SPI_GETWHEELSCROLLLINES, SystemParametersInfoW,
+    FE_FONTSMOOTHINGSTANDARD, GetSystemMetrics, SM_CXSMICON, SM_CYSMICON,
+    SPI_GETCLIENTAREAANIMATION, SPI_GETFONTSMOOTHING, SPI_GETFONTSMOOTHINGORIENTATION,
+    SPI_GETFONTSMOOTHINGTYPE, SPI_GETWHEELSCROLLCHARS, SPI_GETWHEELSCROLLLINES,
+    SystemParametersInfoW,
 };
 
 /// 本应用在 Windows 任务栏与快捷方式中使用的显式应用用户模型标识（AppUserModelID）。
@@ -161,6 +162,16 @@ pub fn wheel_scroll_amounts() -> (Option<u32>, u32) {
         (lines != PAGE).then_some(lines),
         read(SPI_GETWHEELSCROLLCHARS),
     )
+}
+
+/// 系统设置中的「动画效果」是否开启；读取失败时视为开启。
+#[allow(unsafe_code)] // SystemParametersInfoW
+pub fn client_area_animation() -> bool {
+    let mut value: i32 = 1;
+    // SAFETY: 该设置向 `pvparam` 指向的位置写入一个 `BOOL`，`value` 在调用期间有效。
+    let ok =
+        unsafe { SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, (&raw mut value).cast(), 0) };
+    ok == 0 || value != 0
 }
 
 /// 把多个文件或目录一次性移到回收站（`SHFileOperationW` 单次批量调用），避免批量回滚或
