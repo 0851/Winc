@@ -9,6 +9,11 @@ use std::sync::PoisonError;
 use super::*;
 use crate::app::NoticeKind;
 
+/// 仓库是否有本地更改，或存在领先/落后于上游的提交。
+fn status_active(status: &winc_editor::git::Status) -> bool {
+    !status.entries.is_empty() || status.ahead > 0 || status.behind > 0
+}
+
 /// 多仓库时其他仓库一节里的一组。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum OtherGroup {
@@ -251,7 +256,7 @@ impl App {
         let commit = &self.git.commit;
         let version = self.git.summaries_version();
         let staging = commit.staging();
-        let current_changed = self.current_changed();
+        let current_changed = self.current_active();
         let mut cache = commit.other_rows.borrow_mut();
         if let Some((key, rows)) = cache.as_ref()
             && key.version == version
@@ -280,17 +285,17 @@ impl App {
         rows
     }
 
-    /// 当前仓库是否有更改。
-    fn current_changed(&self) -> bool {
-        (self.git.status.as_ref()).is_some_and(|status| !status.entries.is_empty())
+    /// 当前仓库是否有本地更改，或存在领先/落后于上游的提交。
+    fn current_active(&self) -> bool {
+        (self.git.status.as_ref()).is_some_and(status_active)
     }
 
-    /// 「没有更改的仓库」一组是否展开：没有选过时，只在所有仓库都没有更改时展开。
-    pub(crate) fn quiet_repositories_open(&self, any_changed: bool) -> bool {
-        self.git.commit.quiet_open.unwrap_or(!any_changed)
+    /// 「没有更改的仓库」一组是否展开：没有选过时，只在所有仓库都没有更改且均已同步时展开。
+    pub(crate) fn quiet_repositories_open(&self, any_active: bool) -> bool {
+        self.git.commit.quiet_open.unwrap_or(!any_active)
     }
 
-    /// 排出 [`App::commit_other_rows`] 的各行：先是有更改的仓库，之后是没有更改的仓库一组。
+    /// 排出 [`App::commit_other_rows`] 的各行：先是有更改或待同步的仓库，之后是没有更改的仓库一组。
     ///
     /// 状态尚未读到的仓库暂时排在没有更改的一组里。
     pub(super) fn build_other_rows(&self) -> Vec<OtherRow> {
@@ -301,19 +306,32 @@ impl App {
         let mut rows = Vec::new();
         let mut quiet = Vec::new();
         let mut listed = false;
+        let mut any_active = false;
         for (i, repo) in self.git.repositories.iter().enumerate() {
             if Some(repo.as_path()) == root {
                 listed = true;
-                match self.current_changed() {
-                    true => rows.push(OtherRow::Current),
-                    false => quiet.push(OtherRow::Current),
+                if self.current_active() {
+                    any_active = true;
+                    rows.push(OtherRow::Current);
+                } else {
+                    quiet.push(OtherRow::Current);
                 }
                 continue;
             }
-            let Some(status) = summaries.get(repo).filter(|s| !s.entries.is_empty()) else {
+            let Some(status) = summaries.get(repo) else {
                 quiet.push(OtherRow::Quiet(i));
                 continue;
             };
+            if status.entries.is_empty() {
+                if status.ahead > 0 || status.behind > 0 {
+                    any_active = true;
+                    rows.push(OtherRow::Quiet(i));
+                } else {
+                    quiet.push(OtherRow::Quiet(i));
+                }
+                continue;
+            }
+            any_active = true;
             rows.push(OtherRow::Repository(i));
             if folded.contains(&(repo.clone(), None)) {
                 continue;
@@ -364,27 +382,25 @@ impl App {
         if !listed {
             rows.insert(0, OtherRow::Current);
         }
-        let others = rows.iter().any(|r| matches!(r, OtherRow::Repository(_)));
-        let any_changed = others || self.current_changed();
         if !quiet.is_empty() {
             rows.push(OtherRow::QuietGroup);
-            if self.quiet_repositories_open(any_changed) {
+            if self.quiet_repositories_open(any_active) {
                 rows.extend(quiet);
             }
         }
         rows
     }
 
-    /// 返回没有更改的仓库数，以及是否另有仓库有更改。
+    /// 返回没有更改且无需同步的仓库数，以及是否另有仓库有更改或待同步。
     pub(crate) fn quiet_repositories(&self) -> (usize, bool) {
         let root = self.git.root.as_deref();
         let summaries = (self.git.summaries.lock()).unwrap_or_else(PoisonError::into_inner);
-        let changed = |repo: &PathBuf| match Some(repo.as_path()) == root {
-            true => self.current_changed(),
-            false => summaries.get(repo).is_some_and(|s| !s.entries.is_empty()),
+        let active = |repo: &PathBuf| match Some(repo.as_path()) == root {
+            true => self.current_active(),
+            false => summaries.get(repo).is_some_and(status_active),
         };
-        let changed = self.git.repositories.iter().filter(|r| changed(r)).count();
-        (self.git.repositories.len() - changed, changed > 0)
+        let active = self.git.repositories.iter().filter(|r| active(r)).count();
+        (self.git.repositories.len() - active, active > 0)
     }
 
     /// 其他仓库中是否有仓库有更改。
