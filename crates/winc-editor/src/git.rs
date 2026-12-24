@@ -794,6 +794,9 @@ impl Git {
     ///
     /// `git` 报错时返回它的说明。
     pub fn skip_operation(&self, root: &Path, operation: Operation) -> Result<String, String> {
+        if operation == Operation::Rebase && self.require_trust(root).is_ok() {
+            self.drop_reword(root)?;
+        }
         self.operate(root, &[operation.command(), "--skip"])
     }
 
