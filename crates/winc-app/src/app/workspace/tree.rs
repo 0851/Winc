@@ -1095,8 +1095,15 @@ impl App {
             Some(_) => EntryKind::File,
             None => entry.kind,
         };
+        let saves = entry.save.is_some();
         let create = move || {
-            winc_editor::create_at(&root, &dir, &name, kind, contents.as_deref().unwrap_or(&[]))
+            let contents = contents.as_deref().unwrap_or(&[]);
+            let path = winc_editor::create_at(&root, &dir, &name, kind, contents)?;
+            // 远端的文件由后台的保存写入文档的内容，保存之前要核对文件的信息。
+            let found = (saves && winc_backend::is_remote(&path))
+                .then(|| winc_backend::fs::metadata(&path).ok())
+                .flatten();
+            Ok((path, found))
         };
         let at = entry.dir.clone();
         self.file_work(&at, create, move |app, created| {
@@ -1109,10 +1116,10 @@ impl App {
         &mut self,
         mut entry: NameInput,
         input: &str,
-        created: std::io::Result<PathBuf>,
+        created: std::io::Result<(PathBuf, Option<winc_backend::fs::Metadata>)>,
     ) {
         match created {
-            Ok(path) => {
+            Ok((path, found)) => {
                 if let Some(ws) = &mut self.editor.workspace {
                     ws.created(&path);
                     if let Some(index) = ws.selected {
@@ -1132,9 +1139,11 @@ impl App {
 
                 if let Some(id) = entry.save {
                     // 新建的空文件由文档的内容写入：新建时已确认名字没有被占用。
-                    if self.save_document(id, Some(path.clone()))
-                        && let Some(index) = self.editor.index_of(id)
-                    {
+                    let saved = match winc_backend::is_remote(&path) {
+                        true => self.save_to_remote(id, path.clone(), found.as_ref()),
+                        false => self.save_document(id, Some(path.clone())),
+                    };
+                    if saved && let Some(index) = self.editor.index_of(id) {
                         self.activate_tab(index);
                     }
                 } else if entry.kind == EntryKind::File {

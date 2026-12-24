@@ -276,6 +276,37 @@ impl App {
         }
     }
 
+    /// 把未命名的文档 `id` 保存为远端主机上的文件 `path`，在后台写出，返回是否已经开始写。
+    ///
+    /// `found` 是在后台取得的该文件的信息，文件不存在时为 `None`。写入失败时文档仍对应该文件，
+    /// 内容仍未保存，可以再次保存。
+    pub(in crate::app) fn save_to_remote(
+        &mut self,
+        id: DocumentId,
+        path: PathBuf,
+        found: Option<&winc_backend::fs::Metadata>,
+    ) -> bool {
+        // 同一个文件已在其他标签中打开时，规则与另存为相同。
+        let other = (self.editor.documents.iter())
+            .find(|doc| doc.id != id && doc.path.as_ref() == Some(&path))
+            .map(|doc| (doc.id, doc.is_dirty()));
+        match other {
+            Some((_, true)) => {
+                let name = winc_editor::display_name(&path);
+                let message = t!("workspace-save-as-dirty-elsewhere", name = name);
+                self.notify(NoticeKind::Error, message);
+                return false;
+            }
+            Some((other, false)) => self.close_documents(&[other]),
+            None => {}
+        }
+        let Some(doc) = self.editor.document_mut(id).filter(|d| d.path.is_none()) else {
+            return false;
+        };
+        doc.assign_path(path, found);
+        self.write_document_with(id, None, false, true)
+    }
+
     /// 同步保存和插件事务写入成功后，统一通知文档订阅者和工作区。
     pub(in crate::app) fn document_written(
         &mut self,
