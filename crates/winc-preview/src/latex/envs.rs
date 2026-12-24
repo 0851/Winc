@@ -282,7 +282,7 @@ impl<'a> Conv<'a> {
                     true => text,
                     false => text.replace('|', "\\|"),
                 });
-                row.extend(std::iter::repeat_n(String::new(), span.saturating_sub(1)));
+                row.extend(std::iter::repeat_n(String::new(), span - 1));
             }
             if row.iter().any(|c| !c.is_empty()) {
                 rows.push(row);
@@ -380,13 +380,10 @@ fn split_rows(body: &str) -> Vec<Vec<&str>> {
     rows
 }
 
-/// 单元格 `\multicolumn{n}{…}{…}` 横跨的列数；不是时为 1。
+/// 单元格 `\multicolumn{n}{…}{…}` 横跨的列数，不是时为 1。上限见 [`crate::convert::span`]。
 fn multicolumn(cell: &str) -> usize {
-    cell.trim()
-        .strip_prefix("\\multicolumn{")
-        .and_then(|rest| rest.split('}').next())
-        .and_then(|n| n.trim().parse().ok())
-        .unwrap_or(1)
+    let rest = cell.trim().strip_prefix("\\multicolumn{");
+    crate::convert::span(rest.and_then(|rest| rest.split('}').next()))
 }
 
 /// 返回列格式 `spec` 中各列的对齐（`l`、`c`、`r`，其余为 `-`）。
