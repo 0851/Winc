@@ -1043,11 +1043,11 @@ impl Git {
         prepare: impl FnOnce(&mut Command),
         control: Control,
     ) -> Result<String, String> {
-        let mut command = self.command(root);
+        let online = online(args.iter().map(AsRef::as_ref));
+        let mut command = self.command_with(root, online);
         self.ask_through(root, &mut command);
         // 本机的 `git`（不是远端主机和 WSL 里的）在联网的命令上跟随系统的代理设置；暂存、提交
         // 这些不联网的命令不读系统设置，不为它们多跑一个进程。
-        let online = online(args.iter().map(AsRef::as_ref));
         if online && !winc_backend::is_remote(root) {
             if self.plugin {
                 crate::proxy::apply(&mut command);
@@ -1168,6 +1168,12 @@ impl Git {
     }
 
     fn command(&self, root: &Path) -> Command {
+        self.command_with(root, false)
+    }
+
+    /// 同 [`Git::command`]。`online` 表示命令本身就要访问网络（获取、推送、克隆），不受下面对
+    /// 不可信配置的联网限制，调用方已完成信任检查或不使用 `root` 的配置。
+    fn command_with(&self, root: &Path, online: bool) -> Command {
         let mut command = self.at(root);
         command
             // 不获取可选的锁（例如刷新索引）：后台运行的 `git` 不能和用户在同一仓库里运行的
@@ -1185,13 +1191,20 @@ impl Git {
             .args(["-c", "log.showSignature=false"]);
         // 配置不可信：fsmonitor 和仓库里定义的过滤器都不运行；必需的过滤器被清空命令后 `git` 会
         // 报错，不会把没经过过滤的内容当成结果。会改仓库的操作在此之前已经被拒绝，剩下的只读命令
-        // 中只有 `diff.*.textconv` 会运行仓库配置的命令，`blame`、`diff` 总是带 `--no-textconv`。
+        // 还会运行 `diff.*.textconv`，`blame`、`diff` 总是带 `--no-textconv`。
         if let Some(risks) = self.untrusted(root) {
             command.args(["-c", "core.fsmonitor=false"]);
             for name in &risks.filters {
                 for key in ["clean", "smudge", "process"] {
                     command.arg("-c").arg(format!("filter.{name}.{key}="));
                 }
+            }
+            // 部分克隆的仓库缺少对象时，只读命令也会连接远程补取，运行 `core.sshCommand`、
+            // `remote.*.uploadpack`。不识别前一个变量的 `git` 由后一个变量禁用全部协议。
+            if !online {
+                command
+                    .env("GIT_NO_LAZY_FETCH", "1")
+                    .env("GIT_ALLOW_PROTOCOL", "none");
             }
         }
         command
