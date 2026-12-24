@@ -55,8 +55,18 @@ pub(super) fn folder_path(path: &Path) -> io::Result<(PathBuf, Option<PathBuf>)>
     if winc_backend::is_remote(path) {
         return Ok((path.to_path_buf(), None));
     }
-    let real = winc_config::files::canonicalize(path)?;
     let given = crate::given_path(path);
+    let real = match winc_config::files::canonicalize(path) {
+        Ok(real) => real,
+        // 没有向 Windows 的装载管理器登记的磁盘（部分内存盘）取不到真实路径，只报
+        // `ERROR_INVALID_FUNCTION`，其中的目录仍可以读取。
+        Err(e)
+            if cfg!(windows) && e.raw_os_error() == Some(1) && winc_backend::fs::is_dir(path) =>
+        {
+            return Ok((given, None));
+        }
+        Err(e) => return Err(e),
+    };
     Ok(match given == real {
         true => (given, None),
         false => (given, Some(real)),
