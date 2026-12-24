@@ -2,6 +2,15 @@
 
 use super::*;
 use crate::app::git::diffs::may_share_name;
+use winc_editor::diff_view::ImageSide;
+
+/// 比较结果 `view` 的两侧是否都已读到。连接中断时读取可能失败，图片的一侧单独记下失败的原因。
+pub(super) fn read_fully(view: &Result<DiffView, String>) -> bool {
+    view.as_ref().is_ok_and(|view| {
+        let sides = view.image.as_ref().map(|image| &image.sides);
+        !sides.is_some_and(|sides| sides.iter().any(|s| matches!(s, ImageSide::Unavailable(_))))
+    })
+}
 
 impl App {
     /// 右侧跟着的编辑器文档有了新版本、需要重新比较的段（见 `App::sync_diff_source`）：每帧

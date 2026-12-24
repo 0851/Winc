@@ -34,6 +34,7 @@ use commit::Arrival;
 pub(crate) use commit::Source;
 
 use find::FindText;
+use sync::read_fully;
 
 /// 同时在后台比较的段数（取自调参）：看得见的段很快出来，又不让许多文件同时读进内存。
 const RUNNING: usize = 2;
@@ -827,6 +828,8 @@ impl App {
                 ),
                 Err(e) => Err(unusable(e)),
             };
+            // 远端的内容没有读全时不记大小和修改时间：文件没有变，下次刷新仍重新读取。
+            let stamp = stamp.filter(|_| !winc_backend::is_remote(&path) || read_fully(&view));
             let _ = sender.send(Arrival::Compared(Compared {
                 root,
                 path,
