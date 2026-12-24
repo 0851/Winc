@@ -82,7 +82,6 @@ const ALLOWED: &[Action] = &[
     Action::MarkdownCodeBlock,
     Action::MarkdownMathBlock,
     Action::MarkdownTable,
-    Action::MarkdownTypewriterMode,
     Action::DeleteLine,
     Action::DeleteAllLeft,
     Action::DeleteAllRight,
@@ -249,8 +248,15 @@ fn when_name(when: When) -> Json {
 }
 
 impl App {
+    /// 现在能否执行插件的命令和按键：焦点在编辑区或插件页面，没有模态浮层，不在就地重命名的
+    /// 名称输入中，当前文档不在 `.git` 目录内。
     fn code_command_surface_ready(&self) -> bool {
-        editor_or_page(self.focus) && !self.overlays.has_dialog() && !self.modal_open()
+        let active = self.editor.active().map(|doc| doc.id);
+        editor_or_page(self.focus)
+            && !self.overlays.has_dialog()
+            && !self.modal_open()
+            && self.lsp_rename_state() != Some(false)
+            && active.is_none_or(|id| self.code_git_document(id).is_none())
     }
 
     /// 处理插件 `plugin` 的请求 `id`（方法 `method`），当场应答。

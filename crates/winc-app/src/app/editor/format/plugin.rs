@@ -58,6 +58,10 @@ impl App {
     ) -> Result<(), FormatError> {
         let doc = self.editor.document(id).ok_or(FormatError::Cancelled)?;
         let sent = doc.format_source().map_err(FormatError::Unavailable)?;
+        if let Some(target) = self.code_git_document(id) {
+            let text = t!("plugin-log-code-in-git-folder", target = target);
+            return Err(FormatError::Unavailable(text));
+        }
         if sent.len_bytes() > winc_editor::shell::PLUGIN_TEXT_LIMIT {
             return Err(FormatError::Unavailable(
                 t!("format-file-too-large").to_owned(),

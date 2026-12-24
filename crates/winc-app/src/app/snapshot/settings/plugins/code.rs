@@ -632,6 +632,31 @@ fn run_command_needs_the_grant_and_refuses_listed_commands() {
     delete_for_test(&dir).unwrap();
 }
 
+/// 当前文档在 `.git` 目录内时，插件的命令不能修改它。
+#[test]
+fn commands_leave_documents_in_the_git_folder_alone() {
+    use winc_config::plugin::Permission;
+    let dir = sample_folder("settings-plugin-command-git");
+    let (mut app, ..) = editor_with_plugin(&dir);
+    app.code_fake_grants("acme.a", &[Permission::AllFiles, Permission::Commands]);
+    let file = dir.join(".git/COMMIT_EDITMSG");
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(&file, "one\ntwo\n").unwrap();
+    app.open_path(&file);
+    app.focus = crate::app::Focus::Editor;
+    let params = Json::object([("command", text("deleteLine"))]);
+    app.code_message(
+        "acme.a",
+        &request(Json::Number(1.0), "winc/runCommand", params),
+    );
+    let ran = last_reply(&mut app)
+        .get("result")
+        .and_then(|r| r.get("ran").cloned());
+    assert_eq!(ran, Some(Json::Bool(false)));
+    assert_eq!(whole_text(&app), "one\ntwo\n");
+    delete_for_test(&dir).unwrap();
+}
+
 /// 只有 `file` 权限或没有用户操作时，插件不能用 `winc/openFolder` 换工作区。
 #[test]
 fn open_folder_needs_unlimited_files_and_an_interaction() {
