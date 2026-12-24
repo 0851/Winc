@@ -474,7 +474,7 @@ pub(super) fn draw_peek_file(
         let x = slot + (icons::FOLDER_WIDTH - icons::FILE_WIDTH) / 2.0;
         (x, slot + icons::FOLDER_WIDTH + LABEL_GAP)
     };
-    draw_file_icon(frame, p, (icon_x, cy), &name, clip);
+    draw_file_icon(frame, app, (icon_x, cy), &name, clip);
     let letter = file.change.letter().to_string();
     let letter_w = frame.measure(Font::ui(size), &letter);
     let right = row.right() - END_PAD;

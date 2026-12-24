@@ -589,6 +589,8 @@ struct Screen {
     saved: Option<Saved>,
     /// Kitty 键盘协议的标志位栈，主屏与备用屏各一个。
     keyboard: Vec<u8>,
+    /// xterm `modifyOtherKeys` 的当前级别（0 关、1 或 2），主屏与备用屏各一个。
+    modify_other_keys: u8,
 }
 
 impl Screen {
@@ -598,6 +600,7 @@ impl Screen {
             cursor: Pos::default(),
             saved: None,
             keyboard: Vec::new(),
+            modify_other_keys: 0,
         }
     }
 }
@@ -870,8 +873,13 @@ impl Emulator {
         modes
     }
 
-    fn keyboard(&self) -> u8 {
+    fn kitty_keyboard(&self) -> u8 {
         self.screen().keyboard.last().copied().unwrap_or(0)
+    }
+
+    fn keyboard(&self) -> u8 {
+        self.kitty_keyboard()
+            | (self.screen().modify_other_keys << crate::host::input::MODIFY_OTHER_KEYS_SHIFT)
     }
 
     fn reset_tabs(&mut self) {

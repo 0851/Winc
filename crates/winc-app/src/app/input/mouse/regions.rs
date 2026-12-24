@@ -58,6 +58,9 @@ impl App {
                     .map_or(Hover::None, Hover::LocalHistoryPanel),
             );
         }
+        if let Some(index) = self.section_header_at(x, y) {
+            return Some(Hover::Section(index));
+        }
 
         // 提交视图：输入框之外按绘制时记下的位置找。
         if self.commit_shown() && y >= self.panel_rect().y {
@@ -564,6 +567,10 @@ impl App {
                 return false;
             }
             self.click_outline(x, y);
+            return true;
+        }
+        if let Some(index) = self.section_header_at(x, y) {
+            self.toggle_section(index);
             return true;
         }
 

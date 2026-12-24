@@ -506,3 +506,63 @@ fn recent_folders_and_files_keep_separate_limits() {
         Some(&files[files.len() - MAX_RECENT_FILES])
     );
 }
+
+#[test]
+fn panel_sizes_and_plugin_sections_round_trip() {
+    let mut state = State::default();
+    state.panel_sizes = PanelSizes {
+        outline: 120.5,
+        terminal_height: 200.0,
+        terminal_width: 0.0,
+        terminal_list: 90.0,
+    };
+    let section = SessionSection {
+        plugin: "acme.notes".into(),
+        page: "notes".into(),
+    };
+    state.section_heights.insert(section.clone(), 80.0);
+    state.set_session(Session {
+        folder: PathBuf::from("/p"),
+        sections: vec![section.clone()],
+        ..Session::default()
+    });
+    let back = State::parse(&state.to_json());
+    assert_eq!(back.panel_sizes, state.panel_sizes);
+    assert_eq!(back.section_heights.get(&section), Some(&80.0));
+    assert_eq!(
+        back.session_for(Path::new("/p")).unwrap().sections,
+        [section]
+    );
+
+    // 默认大小不写入；无效的高度被略去。
+    assert!(!State::default().to_json().contains("panelSizes"));
+    let invalid = State::parse(
+        r#"{"sectionHeights":[{"plugin":"a","page":"b","height":0},
+            {"plugin":"a","page":"c","height":-2},
+            {"plugin":"a","page":"d","height":10},
+            {"plugin":"a","height":10}]}"#,
+    );
+    assert_eq!(invalid.section_heights.len(), 1);
+    assert!(
+        invalid
+            .section_heights
+            .values()
+            .all(|height| *height == 10.0)
+    );
+
+    // 没有 panelSizes 的旧状态：沿用现场中记下的大小。
+    let legacy = State::parse(
+        r#"{"sessions":[{"folder":"/p","outlineHeight":66,
+            "terminal":{"height":120,"width":300,"listWidth":77},
+            "aux":{"height":88,"width":99}}]}"#,
+    );
+    assert_eq!(
+        legacy.panel_sizes,
+        PanelSizes {
+            outline: 66.0,
+            terminal_height: 120.0,
+            terminal_width: 300.0,
+            terminal_list: 77.0,
+        }
+    );
+}

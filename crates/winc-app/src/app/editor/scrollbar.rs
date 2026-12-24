@@ -100,6 +100,8 @@ pub(crate) enum ScrollArea {
     SearchPreview,
     /// 插件输入与选择安装插件对话框的列表滚动条。
     PluginInput,
+    /// 窗口内提示框的正文滚动条。
+    Alert,
 }
 
 impl ScrollArea {
@@ -114,7 +116,8 @@ impl ScrollArea {
 
 impl ScrollArea {
     /// 全部区域，遍历时用。浮在其他区域之上的选择面板和查找对话框排在前面，悬停时先匹配。
-    const ALL: [ScrollArea; 38] = [
+    const ALL: [ScrollArea; 39] = [
+        ScrollArea::Alert,
         ScrollArea::PluginInput,
         ScrollArea::Picker,
         ScrollArea::SearchResults,
@@ -193,7 +196,8 @@ impl ScrollArea {
             | ScrollArea::LspTip
             | ScrollArea::LspHint
             | ScrollArea::LspDoc
-            | ScrollArea::PluginInput => None,
+            | ScrollArea::PluginInput
+            | ScrollArea::Alert => None,
         }
     }
 
@@ -359,8 +363,9 @@ impl App {
         let active = area.bar().is_some_and(|bar| self.scrollbar_active(bar));
         let held = self.scroll.bars.hovered == Some(area) || active;
         let mut reveal = self.scroll.bars.reveals[area.index()];
-        // 插件输入对话框的列表在悬停时也加深滑块。
-        let heated = active || (area == ScrollArea::PluginInput && held);
+        // 模态对话框（插件输入、窗口内提示框）的滚动条在悬停时也加深滑块。
+        let heated =
+            active || (matches!(area, ScrollArea::PluginInput | ScrollArea::Alert) && held);
         let look = self.thumb_look(&mut reveal, owner, scroll, rect, held, heated);
         self.scroll.bars.reveals[area.index()] = reveal;
         look
@@ -435,12 +440,12 @@ impl App {
         let covered = self.overlays.has_dialog() || self.modal_open();
         let hovered = ScrollArea::ALL.into_iter().find(|&area| {
             let in_settings = matches!(area, ScrollArea::Settings | ScrollArea::SettingsNav);
-            // 插件输入/选择对话框与对话框基准面板盖在模态层之上，其滚动条照常响应。
-            let plugin_input =
-                area == ScrollArea::PluginInput && self.overlays.plugin_input.is_some();
+            // 窗口内提示框、插件输入/选择对话框与对话框基准面板盖在模态层之上，其滚动条照常响应。
+            let modal_dialog = (area == ScrollArea::Alert && self.overlays.alert.is_some())
+                || (area == ScrollArea::PluginInput && self.overlays.plugin_input.is_some());
             let above =
-                plugin_input || (area == ScrollArea::Picker && self.picker_chooses_form_base());
-            if (covered && !above) || (!plugin_input && settings != in_settings) {
+                modal_dialog || (area == ScrollArea::Picker && self.picker_chooses_form_base());
+            if (covered && !above) || (!modal_dialog && settings != in_settings) {
                 return false;
             }
             // 鼠标在展开了完整名称的一行上：不唤出文件树的滚动条。
