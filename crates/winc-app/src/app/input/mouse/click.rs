@@ -313,26 +313,33 @@ impl App {
         if self.tabs.rename.is_some() && self.field_at(x, y) != Some(Focus::TabRename) {
             self.finish_tab_rename(true);
         }
+        // 快速打开面板和查找对话框画在取色器、筛选弹窗、引用弹窗和改动卡片上面。
+        let on_panel = self.on_floating_panel(x, y);
+        let under_panel = self.panel_covers(x, y);
         if self.overlays.color_picker.is_some() {
-            if button == MouseButton::Left && self.press_color_picker(x, y) {
+            if button == MouseButton::Left && !on_panel && self.press_color_picker(x, y) {
                 return;
             }
-            if button != MouseButton::Left {
+            if button != MouseButton::Left || on_panel {
                 self.close_color_picker(false);
             }
         }
         if self.preview.table_layout.filter_popover.is_some() {
-            if button == MouseButton::Left && self.press_table_filter(x, y) {
+            if button == MouseButton::Left && !under_panel && self.press_table_filter(x, y) {
                 return;
             }
-            if button != MouseButton::Left {
+            if button != MouseButton::Left || under_panel {
                 self.close_table_filter();
             }
         }
         if self.git.log.refs_popover.is_some() && button == MouseButton::Left {
-            let double = self.click_count(x, y) == 2;
-            if self.click_log_refs_popover(x, y, double) {
-                return;
+            if on_panel {
+                self.close_log_refs_popover();
+            } else {
+                let double = self.click_count(x, y) == 2;
+                if self.click_log_refs_popover(x, y, double) {
+                    return;
+                }
             }
         }
 
@@ -453,11 +460,12 @@ impl App {
         // 改动卡片：点按钮执行；点卡片里的其他位置什么都不做；点卡片外面关掉卡片，
         // 该事件仍然向下传递。
         if let Some(card) = self.hits.changes_card {
-            if let Some(target) = hit(&self.hits.changes, x, y) {
+            let covered = under_panel || self.settings.open || self.overlays.has_dialog();
+            if !covered && let Some(target) = hit(&self.hits.changes, x, y) {
                 self.press_change(target);
                 return;
             }
-            if card.contains(x, y) {
+            if !covered && card.contains(x, y) {
                 return;
             }
             self.git.changes.popup = None;
