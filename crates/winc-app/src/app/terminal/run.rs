@@ -428,6 +428,7 @@ fn run_launch_mode(
             "/C".into(),
             format!("\"{line}\""),
         ],
+        ShellKind::Cmd if windows => vec!["/S".into(), "/C".into(), format!("\"{line}\"")],
         ShellKind::Cmd => vec!["/C".into(), line],
         ShellKind::Wsl => {
             let script = if terminal {
@@ -461,7 +462,8 @@ fn run_launch_mode(
         }
     };
     launch.args.extend(args.into_iter().map(String::into_bytes));
-    if plugin && windows && kind == ShellKind::Cmd {
+    // cmd 不识别 `\"`，命令行原样传递，不按参数的规则加引号。
+    if windows && kind == ShellKind::Cmd {
         let index = launch.args.len() - 1;
         launch
             .args
