@@ -578,7 +578,7 @@ impl Parser {
             }
             "texttt" => Node::Sym(unescape_text(&self.group_text()), Class::Ord, Font::Mono),
             "operatorname" | "operatorname*" => {
-                let text = self.group_text();
+                let text = unescape_text(&self.group_text());
                 // 不带星号的上下标写在右边，带星号的和 `\lim` 一样。
                 Node::Op(text, false, (!name.ends_with('*')).then_some(false))
             }
@@ -842,7 +842,7 @@ fn restyle(node: Node, font: Font) -> Node {
     }
 }
 
-/// 解码 `\text{...}` 等文本命令中的 LaTeX 常见转义字符与不换行空格 `~`。
+/// 解码 `\text{...}` 等文本命令中的 LaTeX 常见转义字符、间距命令与不换行空格 `~`。
 fn unescape_text(raw: &str) -> String {
     let mut out = String::with_capacity(raw.len());
     let mut chars = raw.chars();
@@ -851,6 +851,8 @@ fn unescape_text(raw: &str) -> String {
             '~' => out.push(' '),
             '\\' => match chars.next() {
                 Some(esc @ ('%' | '&' | '$' | '#' | '_' | '{' | '}' | ' ')) => out.push(esc),
+                Some(',' | ':' | ';') => out.push(' '),
+                Some('!') => {}
                 Some(other) => {
                     out.push('\\');
                     out.push(other);
