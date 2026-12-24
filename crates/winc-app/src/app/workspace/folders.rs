@@ -246,6 +246,7 @@ impl App {
     }
 
     /// 恢复会话 `session` 中记下的附加目录和这一组的名字；已不可用的目录不恢复，并说明是哪些。
+    /// 它们仍记在会话中，再次打开时重新尝试。
     ///
     /// 会话属于某个项目文件、且该文件的第一个目录仍是这个目录时，按项目文件恢复。
     pub(in crate::app) fn restore_group(&mut self, session: Option<&winc_config::Session>) {
@@ -260,12 +261,15 @@ impl App {
             return;
         }
         let mut skipped = Vec::new();
-        for folder in &session.folders {
-            if let Some(workspace) = &mut self.editor.workspace
-                && workspace.add_folder(folder).is_err()
-            {
-                skipped.push(winc_editor::display_name(folder).into_owned());
+        if let Some(workspace) = &mut self.editor.workspace {
+            let mut unavailable = Vec::new();
+            for (index, folder) in session.folders.iter().enumerate() {
+                if workspace.add_folder(folder).is_err() {
+                    skipped.push(winc_editor::display_name(folder).into_owned());
+                    unavailable.push((index + 1, folder.clone()));
+                }
             }
+            workspace.set_unavailable(unavailable);
         }
         if !skipped.is_empty() {
             let names = skipped.join(t!("common-list-separator"));

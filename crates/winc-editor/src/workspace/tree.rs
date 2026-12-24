@@ -150,6 +150,8 @@ pub struct Workspace {
     alias: Option<String>,
     /// 这组目录所属的项目文件；见 [`Workspace::set_project`]。
     project: Option<PathBuf>,
+    /// 项目文件或会话列出而无法打开的文件夹，以及它们的序号，见 [`Workspace::listed_folders`]。
+    unavailable: Vec<(usize, PathBuf)>,
     /// 附加的文件夹（写法同 [`Self::root`]），按添加的顺序；见 [`Workspace::add_folder`]。
     extra: Vec<PathBuf>,
     /// 写法与真实路径不同的文件夹。
@@ -267,6 +269,7 @@ impl Workspace {
             name,
             alias: None,
             project: None,
+            unavailable: Vec::new(),
             extra: Vec::new(),
             links: FolderLinks(Vec::from_iter(real.map(|real| (real, root.clone())))),
             selected: None,
