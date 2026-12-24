@@ -17,7 +17,7 @@ use crate::editing::folding::Tracked;
 
 /// 编辑命令推算行首状态时最多推算的行数：超出时，查找内嵌代码的语言按整个文件的语言，判断
 /// 结束引号按不在字符串中。
-const STATE_SCAN: usize = 20_000;
+pub(super) const STATE_SCAN: usize = 20_000;
 
 /// 编辑命令。
 ///
@@ -208,6 +208,18 @@ pub enum Command {
 }
 
 impl Command {
+    /// 命令是否按选区所在嵌入代码的语言处理注释。
+    pub(super) fn uses_comment_scope(&self) -> bool {
+        matches!(
+            self,
+            Command::ToggleComment
+                | Command::ToggleBlockComment
+                | Command::Newline
+                | Command::LineBreakInsert
+                | Command::OpenLine { .. }
+        )
+    }
+
     /// 是否会修改文本。
     ///
     /// 只读文档拒绝返回真值的命令。
@@ -528,14 +540,14 @@ impl Document {
         }
     }
 
-    /// 把编辑类命令转换为事务；命令没有产生修改时返回 `None`。`brackets` 是一次命令的各个光标
-    /// 共用的括号统计，只有一个光标时为 `None`。
+    /// 把编辑类命令转换为事务；命令没有产生修改时返回 `None`。`batch` 是一次命令的各个光标
+    /// 共用的括号统计和推算行首状态的行数上限，只有一个光标时为 `None`。
     pub(crate) fn transaction(
         &self,
         command: &Command,
         tab_width: usize,
         auto_pairs: AutoPairs,
-        brackets: Option<&BracketMemo>,
+        batch: Option<(&BracketMemo, usize)>,
     ) -> Option<Transaction> {
         let text = &self.text;
         let sel = self.selection;
@@ -550,13 +562,11 @@ impl Document {
                 auto_pairs,
             ));
         }
-        let (comment_target, code) = match command {
-            Command::ToggleComment
-            | Command::ToggleBlockComment
-            | Command::Newline
-            | Command::LineBreakInsert
-            | Command::OpenLine { .. } => self.highlighter.comment_scope(text, sel, STATE_SCAN),
-            _ => (Some(sel), language),
+        let (comment_target, code) = if command.uses_comment_scope() {
+            let scan = batch.map_or(STATE_SCAN, |(_, scan)| scan);
+            self.highlighter.comment_scope(text, sel, scan)
+        } else {
+            (Some(sel), language)
         };
         let options = EditOptions {
             tab_width,
@@ -567,7 +577,7 @@ impl Document {
             line_comment: code.comment_prefix(),
             block_comment: code.block_comments.first().copied(),
             single_quote_string: language.single_quote_string,
-            brackets,
+            brackets: batch.map(|(brackets, _)| brackets),
         };
 
         match command {

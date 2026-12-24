@@ -23,7 +23,7 @@ use winc_i18n::t;
 use crate::Document;
 use crate::document::content::Content;
 use crate::document::measure;
-use crate::editing::command::Command;
+use crate::editing::command::{Command, STATE_SCAN};
 use crate::editing::folding::{Tracked, settle};
 use crate::editing::search::MAX_MATCHES;
 
@@ -708,15 +708,22 @@ impl Document {
         // 从后往前处理，前面的选区通常不受后面修改的影响；向上移动行时反过来，否则前一组
         // 移上去时会换到已经处理过的那一组上。
         let upward = matches!(command, Command::MoveLines { down: false });
-        // 各选区的当前位置：每应用一处修改，其余选区都随之移动。
-        let mut current = Positions::new(all, upward);
         let mut changes = Vec::new();
         let mut typing = true;
         let mut first = usize::MAX;
         // 改动之前的文本，与文档共用节点。
         let old = self.text.rope().cloned();
         let brackets = BracketMemo::default();
+        let mut scan = STATE_SCAN;
+        if all.len() > 1 && command.uses_comment_scope() {
+            let lines: Vec<usize> = (all.iter())
+                .map(|sel| self.text.line_of(sel.from()))
+                .collect();
+            scan = (self.highlighter).prepare_comment_scopes(&self.text, &lines, scan);
+        }
 
+        // 各选区的当前位置：每应用一处修改，其余选区都随之移动。
+        let mut current = Positions::new(all, upward);
         let order: Vec<&Unit> = if upward {
             units.iter().collect()
         } else {
@@ -746,7 +753,7 @@ impl Document {
                 None => &command,
             };
             let Some(transaction) =
-                self.transaction(command, tab_width, auto_pairs, Some(&brackets))
+                self.transaction(command, tab_width, auto_pairs, Some((&brackets, scan)))
             else {
                 continue;
             };
