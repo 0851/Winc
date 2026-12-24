@@ -41,7 +41,7 @@ pub(super) fn optional_worktree_text(
 }
 
 /// 提交视图打开的差异比较哪两份内容。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub(crate) enum DiffKind {
     /// 上次提交 ↔ 工作区：勾选式，以及暂存区视图中未跟踪、有冲突的文件。
     #[default]

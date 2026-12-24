@@ -589,11 +589,15 @@ impl App {
             .filter_map(|(at, hits)| Some((tab.sections.get(at)?.id, hits)))
             .collect();
         let before: Vec<u32> = tab.sections.iter().map(|s| s.id).collect();
-        let mut old = std::mem::take(&mut tab.sections);
+        let mut old: HashMap<_, VecDeque<_>> = HashMap::new(); // 停止跟踪的文件有两段键相同。
+        for s in std::mem::take(&mut tab.sections) {
+            let key = (s.path.clone(), s.kind);
+            old.entry(key).or_default().push_back(s);
+        }
         let entries = entries.into_iter().zip(revisions).zip(stamps);
         for (((path, kind, change), revision), stamp) in entries {
-            let found = old.iter().position(|s| s.path == path && s.kind == kind);
-            let section = match found.map(|i| old.swap_remove(i)) {
+            let same_key = old.get_mut(&(path.clone(), kind));
+            let section = match same_key.and_then(VecDeque::pop_front) {
                 // 提交号和状态都没变，比较的是编辑器里的同一个版本、或者磁盘上没改过的文件：
                 // 内容不会变，不必重新比较。有一侧是暂存区的总是重新比较：暂存区可能在别处改变，
                 // 同差异标签。
