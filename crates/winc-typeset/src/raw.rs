@@ -48,8 +48,15 @@ impl Cx<'_, '_> {
                 if matches!(block, Block::Paragraph(_) | Block::Heading(..))
                     && let Some(raw) = self.raw.as_ref().filter(|r| r.kind == RawKind::Prose)
                 {
-                    let (revealed, blanks, placed) = reveal(raw);
+                    let (mut revealed, blanks, placed) = reveal(raw);
                     self.preedit |= placed;
+                    // 外层 HTML 标签的对齐不在这一段原文里，取自解析结果。
+                    if let Block::Paragraph(from) | Block::Heading(_, from) = block
+                        && let Block::Paragraph(to) | Block::Heading(_, to) = &mut revealed
+                        && to.align == Align::None
+                    {
+                        to.align = from.align;
+                    }
                     return RawState::Reveal(Box::new(revealed), blanks);
                 }
                 if matches!(block, Block::Rule(_)) {
