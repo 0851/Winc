@@ -505,7 +505,9 @@ impl App {
         } else {
             from - edit.before
         };
-        let b = (to + edit.after).min(rope.len_bytes());
+        // 修改包含行末的换行时换到下一行的行首，`\r\n` 整个替换。
+        let joined = (edit.after > after.len()).then(|| rope.line_to_byte(to_line + 1));
+        let b = joined.unwrap_or(to + edit.after);
         // 有序列表中续出一项：其后同一层各项的序号顺延，与新增的一项在同一次修改中完成，
         // 撤销一步即可恢复。
         let item = edit.text.rsplit('\n').next().unwrap_or_default();
