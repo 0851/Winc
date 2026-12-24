@@ -529,3 +529,20 @@ impl App {
         self.editor.active().and_then(|d| d.path.clone())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ropey::Rope;
+
+    /// 选区停在下一行行首时不算下一行，选区覆盖到下一行内容时才包含它。
+    #[test]
+    fn selected_lines_exclude_a_selection_stopping_at_the_next_line_start() {
+        let text = Rope::from_str("one\ntwo\nthree\nfour\n");
+        let at = |line: usize| text.line_to_char(line);
+        assert_eq!(selected_lines(&text, (at(1), at(1))), (1, 1));
+        assert_eq!(selected_lines(&text, (0, at(2))), (0, 1));
+        assert_eq!(selected_lines(&text, (at(2), 0)), (0, 1));
+        assert_eq!(selected_lines(&text, (0, at(2) + 1)), (0, 2));
+    }
+}

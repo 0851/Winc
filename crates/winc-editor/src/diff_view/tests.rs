@@ -129,3 +129,44 @@ fn continuous_inline_changes_keep_full_lines_between_partial_endpoints() {
     let replaced = marks("old\ntext\n", "new\ncode\n");
     assert!(replaced.continuous.iter().flatten().all(|keep| !keep));
 }
+
+#[test]
+fn a_left_line_maps_to_the_right_file_through_changes() {
+    let old = "line 0\nline 1\nline 2\nline 3\nline 4\nline 5\n";
+    let new = "line 0\nline 1a\nline 1b\nline 2\nline 3\nline 5\n";
+    let mut v = view(old, new);
+    assert_eq!(v.new_line_of(0), 0);
+    // 一行换成两行：旧版本中这一行对应右侧该段的第一行。
+    assert_eq!(v.new_line_of(1), 1);
+    // 前面改动多出的行把后面的对应行向后移。
+    assert_eq!(v.new_line_of(2), 3);
+    assert_eq!(v.new_line_of(3), 4);
+    // 删除的行指向右侧删除处（即原来下一行所在的位置）。
+    assert_eq!(v.new_line_of(4), 5);
+    assert_eq!(v.new_line_of(5), 5);
+    // 右侧文件不存在时行号不变。
+    v.new.missing = true;
+    assert_eq!(v.new_line_of(4), 4);
+}
+
+#[test]
+fn aligned_rows_keep_both_sides_together_at_hunk_padding() {
+    let old = "a\nb\nc\nd\n";
+    let new = "a\nb1\nb2\nb3\nc\nd\n";
+    let mut v = view(old, new);
+    v.aligned = true;
+    assert_eq!(v.hunks.len(), 1);
+    // 改动占 3 行，左侧较短，这一侧在改动内先停在自己的行，随后从下一处未改动的行开始。
+    assert_eq!(v.pos_of(LEFT, 1.0), 1.0);
+    assert_eq!(v.pos_of(LEFT, 2.0), 4.0);
+    assert_eq!(v.pos_of(RIGHT, 3.0), 3.0);
+    assert_eq!(v.row_at(LEFT, 3.0), 2.0);
+    assert_eq!(v.row_at(LEFT, 4.0), 2.0);
+    assert_eq!(v.row_at(RIGHT, 3.0), 3.0);
+    // 按改动对齐时不按视口中线对齐，滚动位置的换算与单栏一致。
+    assert_eq!(v.side_scroll(LEFT, 2.5, 10.0), v.row_at(LEFT, 2.5));
+    assert_eq!(v.side_scroll(RIGHT, 2.5, 10.0), v.row_at(RIGHT, 2.5));
+    assert_eq!(v.pos_of_top(RIGHT, 3.0, 10.0), v.pos_of(RIGHT, 3.0));
+    // 可见行区间只含左侧改动中的那一行。
+    assert_eq!(v.aligned_rows(LEFT, 1.0, 4.0), 1..2);
+}

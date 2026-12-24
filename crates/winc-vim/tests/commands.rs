@@ -279,3 +279,12 @@ fn mappings_wait_for_more_keys_and_do_not_recurse() {
         ("Y", "three")
     );
 }
+
+/// 普通模式下的 `K` 请求宿主显示光标处名字的语言服务器悬停信息。
+#[test]
+fn normal_mode_k_requests_lsp_hover_from_the_host() {
+    let mut s = Session::new("name");
+    s.keys("K");
+    assert_eq!(s.host.apps, [AppCommand::Hover]);
+    assert!(s.messages().is_empty());
+}

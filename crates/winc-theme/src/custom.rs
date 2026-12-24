@@ -543,4 +543,42 @@ mod tests {
         assert_eq!(theme.palette.syntax_constant, Color::hex(0x555555));
         assert_eq!(theme.palette.syntax_operator, Color::hex(0x666666));
     }
+
+    #[test]
+    fn tinted_rows_override_switches_to_a_neutral_selection() {
+        let (theme, problems) =
+            parse_theme("neutral", r#"{"base":"winc-day","tintedRows":false}"#).unwrap();
+        assert!(problems.is_empty(), "{problems:?}");
+        let base = BuiltIn::by_id("winc-day").unwrap();
+        assert_eq!(
+            theme.palette,
+            base.build(Tokens {
+                tinted_rows: false,
+                ..base.tokens
+            })
+        );
+        assert_ne!(theme.palette.selected, WINC_DAY.selected);
+        assert_ne!(
+            theme.palette.selected_unfocused,
+            WINC_DAY.selected_unfocused
+        );
+
+        // 写回的模板保留这个选择。
+        let base = BuiltIn::by_id("winc-day").unwrap();
+        let template = theme_file(
+            "neutral",
+            "winc-day",
+            &Tokens {
+                tinted_rows: false,
+                ..base.tokens
+            },
+        );
+        assert!(template.contains(r#""tintedRows": false"#), "{template}");
+
+        // 类型不对时报告字段路径并保留默认值。
+        let (theme, problems) = parse_theme("bad", r#"{"tintedRows":"no"}"#).unwrap();
+        assert_eq!(problems.len(), 1, "{problems:?}");
+        assert!(problems[0].contains("tintedRows"));
+        assert_eq!(theme.palette, WINC_DAY);
+    }
 }

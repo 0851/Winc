@@ -474,3 +474,35 @@ fn stash_files_tree_roundtrips_in_state_json() {
     let invalid = State::parse(r#"{"stashFilesTree":"yes"}"#);
     assert_eq!(invalid.stash_files_tree, None);
 }
+
+/// 最近目录与最近文件各有独立上限：目录保留 150 条，文件保留 50 条，新记录在前。
+#[test]
+fn recent_folders_and_files_keep_separate_limits() {
+    assert_eq!((MAX_RECENT, MAX_RECENT_FILES), (150, 50));
+    let mut state = State::default();
+    let folders: Vec<_> = (0..MAX_RECENT + 25)
+        .map(|i| PathBuf::from(format!("/p/{i}")))
+        .collect();
+    for folder in &folders {
+        state.remember(folder);
+    }
+    assert_eq!(state.recent.len(), MAX_RECENT);
+    assert_eq!(state.recent.first(), folders.last());
+    assert_eq!(
+        state.recent.last(),
+        Some(&folders[folders.len() - MAX_RECENT])
+    );
+
+    let files: Vec<_> = (0..MAX_RECENT_FILES + 25)
+        .map(|i| PathBuf::from(format!("/f/{i}")))
+        .collect();
+    for (i, file) in files.iter().enumerate() {
+        state.remember_file(file, i as u64 + 1);
+    }
+    assert_eq!(state.recent_files.len(), MAX_RECENT_FILES);
+    assert_eq!(state.recent_files.first(), files.last());
+    assert_eq!(
+        state.recent_files.last(),
+        Some(&files[files.len() - MAX_RECENT_FILES])
+    );
+}

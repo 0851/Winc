@@ -152,3 +152,67 @@ fn shoot_git_diff() {
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
+
+/// 差异视图中复制代码引用：左侧旧版本的行号换算成右侧对应行，右侧使用文件中的行号。
+#[test]
+fn copy_reference_in_a_diff_maps_old_lines_to_the_new_file() {
+    use winc_editor::diff_view::{DiffSide, DiffView, LEFT, RIGHT, ReadSelection};
+
+    let dir = sample_folder("diff-copy-reference");
+    let path = dir.join("a.txt");
+    let old = "first\nremoved\nsecond\nthird\n";
+    let new = "first\nsecond changed\nthird\n";
+    std::fs::write(&path, new).unwrap();
+    let mut app = app_with(&dir, false);
+    let language = winc_syntax::detect("a.txt");
+    let mut diff = DiffView::new(
+        DiffSide::new("old", old, None, language),
+        DiffSide::new("new", new, Some(path.clone()), language),
+    );
+
+    // 左侧旧版本选中的两行都已改动，引用指向右侧改动所在的第 2 行。
+    let (start, end) = (diff.old.text.line_to_char(1), diff.old.text.line_to_char(3));
+    diff.read_selection = Some(ReadSelection {
+        side: LEFT,
+        range: (start, end),
+    });
+    app.editor.show_diff("a.txt", diff);
+    app.copy_reference(false);
+    assert_eq!(app.clipboard.copied.as_deref(), Some("a.txt:2"));
+
+    // 右侧选区停在下一行行首时只算前一行。
+    let view = app
+        .editor
+        .active_mut()
+        .unwrap()
+        .diff
+        .as_deref_mut()
+        .unwrap();
+    let (start, end) = (view.new.text.line_to_char(1), view.new.text.line_to_char(2));
+    view.read_selection = Some(ReadSelection {
+        side: RIGHT,
+        range: (start, end),
+    });
+    app.copy_reference(false);
+    assert_eq!(app.clipboard.copied.as_deref(), Some("a.txt:2"));
+
+    // 选区覆盖下一行内容时引用给出起止两行。
+    let view = app
+        .editor
+        .active_mut()
+        .unwrap()
+        .diff
+        .as_deref_mut()
+        .unwrap();
+    let (start, end) = (
+        view.new.text.line_to_char(1),
+        view.new.text.line_to_char(2) + 1,
+    );
+    view.read_selection = Some(ReadSelection {
+        side: RIGHT,
+        range: (start, end),
+    });
+    app.copy_reference(false);
+    assert_eq!(app.clipboard.copied.as_deref(), Some("a.txt:2-3"));
+    std::fs::remove_dir_all(dir).unwrap();
+}

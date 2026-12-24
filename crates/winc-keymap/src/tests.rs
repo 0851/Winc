@@ -297,3 +297,28 @@ fn narrower_scope_coexists_with_global_while_same_scope_yields() {
         vec![When::Editor]
     );
 }
+
+/// 三个预设的文件树都能用剪切快捷键；「转到最后一个标签页」在动作列表中并带有显示名。
+#[test]
+fn tree_cut_shortcuts_and_last_tab_action_are_available() {
+    let cmd_x = parse_spec("cmd+x").unwrap();
+    let ctrl_x = parse_spec("ctrl+x").unwrap();
+    for preset in Preset::ALL {
+        let mac = Custom::default().apply(preset, Os::Mac);
+        assert_eq!(
+            lookup(&mac, cmd_x.0, cmd_x.1, Context::Tree),
+            Lookup::Run(vec![Action::Cut]),
+            "{preset:?}"
+        );
+        let linux = Custom::default().apply(preset, Os::Linux);
+        assert_eq!(
+            lookup(&linux, ctrl_x.0, ctrl_x.1, Context::Tree),
+            Lookup::Run(vec![Action::Cut]),
+            "{preset:?}"
+        );
+    }
+    assert!(crate::ACTIONS.contains(&Action::SelectLastTab));
+    assert!(!Action::SelectLastTab.title().is_empty());
+    assert!(!Action::SelectLastTab.english().is_empty());
+    assert!(!Action::SelectLastTab.pinyin().is_empty());
+}

@@ -331,4 +331,44 @@ mod tests {
         assert_eq!(layout.display_height(), 0.0);
         assert_eq!(layout.storage, size_of::<PageLayout>());
     }
+
+    fn field_with_geometry() -> FieldPaint {
+        FieldPaint {
+            geometry: Some(Arc::new(crate::field::FieldView::default())),
+            ..FieldPaint::default()
+        }
+    }
+
+    #[test]
+    fn trim_fields_settles_by_the_current_cache_size() {
+        let id = |name: &str| Arc::<str>::from(name);
+        let mut layout = test_layout();
+        layout.wraps.insert("a".into(), field_with_geometry());
+        layout.wraps.insert("b".into(), field_with_geometry());
+        layout.resident = vec![id("a"), id("b")];
+        let one = layout.wraps["a"].bytes();
+        assert!(one > 0);
+
+        // 上一帧记下的占用小于缓存现在的大小：仍按当前大小结算，放不下的字段释放掉。
+        layout.details = 1;
+        layout.trim_fields(one);
+        assert_eq!(layout.resident, [id("a")]);
+        assert_eq!(layout.details, one);
+        assert!(layout.wraps["b"].geometry.is_none());
+
+        // 空间足够时保留全部字段，并按当前大小累加占用。
+        layout.wraps.insert("b".into(), field_with_geometry());
+        layout.resident = vec![id("a"), id("b")];
+        layout.details = 1;
+        layout.trim_fields(one * 2);
+        assert_eq!(layout.resident, [id("a"), id("b")]);
+        assert_eq!(layout.details, one * 2);
+
+        // 空间不足当前占用的任一字段时全部释放，占用归零。
+        layout.details = 1;
+        layout.trim_fields(one - 1);
+        assert!(layout.resident.is_empty());
+        assert_eq!(layout.details, 0);
+        assert!(layout.wraps.values().all(|field| field.geometry.is_none()));
+    }
 }

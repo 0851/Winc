@@ -187,3 +187,18 @@ fn preview_selected_reuses_the_preview_tab() {
     assert_eq!(app.focus, Focus::Tree);
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+/// 「转到最后一个标签页」切到当前窗格的最后一个标签。
+#[test]
+fn select_last_tab_focuses_the_last_tab() {
+    use winc_keymap::Action;
+    let dir = sample_folder("select-last-tab");
+    let mut app = app_with(&dir.join("a.txt"), false);
+    app.open_path(&dir.join("short.rs"));
+    app.open_path(&dir.join("Cargo.toml"));
+    app.activate_tab(0);
+    assert_eq!(app.editor.active().unwrap().name(), "a.txt");
+    assert!(app.run_action(Action::SelectLastTab));
+    assert_eq!(app.editor.active().unwrap().name(), "Cargo.toml");
+    std::fs::remove_dir_all(dir).unwrap();
+}

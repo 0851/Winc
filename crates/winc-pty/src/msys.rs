@@ -123,4 +123,52 @@ mod tests {
         msys.temp = None;
         assert_eq!(path(&msys, "/tmp/x"), r"D:\Git\tmp\x");
     }
+
+    /// 进入 shell 的目录要换算成 shell 中的写法，否则集成脚本写不进正确的位置。
+    #[test]
+    fn drive_paths_become_posix_paths_for_the_shell() {
+        assert_eq!(
+            posix_path(r"C:\Users\me\a b").as_deref(),
+            Some("/c/Users/me/a b")
+        );
+        assert_eq!(posix_path("D:/src").as_deref(), Some("/d/src"));
+        assert_eq!(posix_path(r"C:\").as_deref(), Some("/c/"));
+        assert_eq!(posix_path("C:"), None);
+        assert_eq!(posix_path(r"\\server\share"), None);
+        assert_eq!(posix_path("/already/posix"), None);
+    }
+
+    /// 只识别不带参数进入交互式 shell 的 zsh、bash、fish，包括 `env.exe 变量=值 程序`。
+    #[test]
+    fn shell_start_commands_are_recognised_and_other_commands_are_rejected() {
+        let args = |items: &[&str]| {
+            items
+                .iter()
+                .map(|item| item.as_bytes().to_vec())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            shell(br"C:\Program Files\Git\bin\BASH.EXE", &args(&["-li"])),
+            Some((b"bash".as_slice(), 0))
+        );
+        assert_eq!(
+            shell(
+                b"env.exe",
+                &args(&[
+                    "LANG=C",
+                    r"PATH=/usr/bin",
+                    r"C:\Git\usr\bin\zsh.exe",
+                    "--login"
+                ]),
+            ),
+            Some((b"zsh".as_slice(), 3))
+        );
+        assert_eq!(
+            shell(b"fish.exe", &args(&["-i"])),
+            Some((b"fish".as_slice(), 0))
+        );
+        assert_eq!(shell(b"bash.exe", &args(&["-c", "echo hi"])), None);
+        assert_eq!(shell(b"sh.exe", &[]), None);
+        assert_eq!(shell(b"env.exe", &args(&["A=B"])), None);
+    }
 }
