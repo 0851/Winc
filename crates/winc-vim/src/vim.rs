@@ -261,6 +261,11 @@ impl Vim {
         self.parser.is_operator_pending()
     }
 
+    /// 下一个按键是否为写入文本或在行内查找的字符，而不是命令。
+    pub fn awaits_text(&self) -> bool {
+        self.parser.awaits_text()
+    }
+
     /// 是否正在插入模式中执行一条普通模式的命令：命令结束后回到插入模式，期间光标可以停在
     /// 行尾之后。
     pub fn is_suspended(&self) -> bool {

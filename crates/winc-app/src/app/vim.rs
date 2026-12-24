@@ -152,8 +152,8 @@ fn us_shifted(c: char) -> char {
 /// 时返回 `None`。
 ///
 /// `logical` 是按键产生的键，`plain` 是不计修饰键时产生的键，`physical` 是物理键位。`Ctrl`
-/// 组合按不含修饰键的字符识别；`latin` 为真时（普通与可视模式），产生非 ASCII 字符的键按物理
-/// 键位取美式布局的字符，使非拉丁布局下命令仍然可用。
+/// 组合按不含修饰键的字符识别。`latin` 为真时（普通与可视模式下的命令），产生非 ASCII 字符的键
+/// 按物理键位取美式布局的字符，使非拉丁布局下命令仍然可用。
 pub(crate) fn convert(
     logical: &Key,
     plain: &Key,
@@ -709,12 +709,13 @@ impl App {
         if escape && self.git.changes.popup.is_some() {
             return false;
         }
+        let literal = (self.vim.as_ref()).is_some_and(|state| state.vim.awaits_text());
         let key = convert(
             &event.logical_key,
             &event.key_without_modifiers(),
             event.physical_key,
             self.pointer.modifiers,
-            mode != Mode::Insert,
+            mode != Mode::Insert && !literal,
         );
         let Some(key) = key else {
             return false;
