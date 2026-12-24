@@ -397,11 +397,12 @@ impl Inline {
         }
         let text = self.text[start..end].to_owned();
         self.map.replace(0..start, 0);
+        self.map.truncate(text.len());
         let runs = self
             .runs()
             .filter_map(|(range, style)| {
                 let (from, to) = (range.start.max(start), range.end.min(end));
-                (from < to).then_some(Run {
+                (from < to).then(|| Run {
                     end: to - start,
                     style,
                 })
