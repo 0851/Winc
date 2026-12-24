@@ -846,6 +846,8 @@ pub(crate) struct CommitState {
     other_rows: RefCell<Option<(others::OtherRowsKey, OtherRows)>>,
     /// 上一次见到的 `HEAD`：变化（切换分支、在别处提交）时按处的勾选作废，记下的行号不再对应。
     head: Option<String>,
+    /// 刚在这里提交的新提交的短提交号：`HEAD` 变为该提交时按处的勾选仍然有效。
+    own_head: Option<String>,
     /// 等待写入暂存区的操作，按顺序逐个执行（见 [`App::pump_staging`]）。
     staging_queue: VecDeque<StageJob>,
     /// 是否有写入暂存区的操作正在后台执行。
@@ -1057,6 +1059,7 @@ impl Default for CommitState {
             quiet_open: None,
             other_rows: Default::default(),
             head: None,
+            own_head: None,
             staging_queue: VecDeque::new(),
             staging_running: false,
             history_seeded: false,

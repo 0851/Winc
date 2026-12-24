@@ -569,9 +569,16 @@ impl CommitState {
     }
 
     /// `HEAD` 现在是 `oid`：变了时按块的勾选全部作废。
+    ///
+    /// 变为刚在这里提交的提交时保留：没有提交的文件在 `HEAD` 中的内容不变。提交进行中时尚不知道
+    /// 新的 `HEAD` 是否来自这次提交，留到提交结束后的刷新处理。
     pub(in crate::app) fn head_is(&mut self, oid: Option<&str>) {
-        if self.head.as_deref() != oid {
-            self.head = oid.map(str::to_owned);
+        if self.head.as_deref() == oid || self.busy {
+            return;
+        }
+        self.head = oid.map(str::to_owned);
+        let own = self.own_head.take();
+        if !(own.zip(oid)).is_some_and(|(own, oid)| oid.starts_with(&own)) {
             self.picks.clear_skips();
         }
     }

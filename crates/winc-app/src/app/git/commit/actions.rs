@@ -1181,6 +1181,7 @@ impl App {
                                     self.persist_changelists(&root);
                                 }
                                 self.git.commit.picks.committed(&committed);
+                                self.git.commit.own_head = Some(oid.clone());
                                 self.git.commit.restore_other_checks();
                             } else {
                                 self.git.commit.reset_checks();

@@ -74,9 +74,11 @@ impl Checks {
         self.kept = Some(kept);
     }
 
-    /// 整个提交了 `paths`：它们的勾选回到默认，其余文件的不变。
+    /// 整个提交了 `paths`：它们的勾选回到默认。只提交了一部分改动的文件仍然勾上，取消勾选的各处
+    /// 改动作废。其余文件的不变。
     pub(in crate::app::git) fn committed(&mut self, paths: &[PathBuf]) {
         let version = self.version + 1;
+        let partial = std::mem::take(&mut self.skipped);
         if let Some(kept) = self.kept.take() {
             *self = *kept;
         }
@@ -84,6 +86,8 @@ impl Checks {
         for path in paths {
             self.excluded.remove(path);
             self.included.remove(path);
+        }
+        for path in paths.iter().chain(partial.keys()) {
             self.skipped.remove(path);
         }
     }
