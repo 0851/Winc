@@ -397,8 +397,13 @@ impl Git {
         self.subjects(root, &range, limit, expected)
     }
 
-    /// 以完整引用名读取远程跟踪分支，避免计算标题、总数和推送条件时各自解析可变的分支名。
-    fn tracking_tip(&self, root: &Path, remote: &str, branch: &str) -> Result<String, String> {
+    /// 以完整引用名读取远程跟踪分支，避免计算标题、总数和推送条件时各自解析可变的分支名。没有该
+    /// 分支时返回空串。
+    ///
+    /// # Errors
+    ///
+    /// `branch` 是分支以外的引用，或 `git` 运行失败时返回原因。
+    pub fn tracking_tip(&self, root: &Path, remote: &str, branch: &str) -> Result<String, String> {
         let branch = match branch.strip_prefix("refs/heads/") {
             Some(name) => name,
             None if branch.starts_with("refs/") => {
@@ -513,7 +518,7 @@ impl Git {
     }
 
     /// 返回当前分支的名字；分离头指针时为 `None`。
-    pub(super) fn current_branch(&self, root: &Path, cancel: &Cancel) -> Option<String> {
+    pub fn current_branch(&self, root: &Path, cancel: &Cancel) -> Option<String> {
         self.head_ref(root, cancel)
             .ok()?
             .strip_prefix("refs/heads/")
