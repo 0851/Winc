@@ -65,6 +65,8 @@ pub(crate) struct RunEntry {
     pub plugin: Option<Box<crate::app::plugins::PluginCommand>>,
     /// 由调试模块启动，与同名的项目配置区分。
     pub debug: bool,
+    /// 由代码插件经 `winc/openTerminal` 打开，不是任何运行配置，也不能再次运行。
+    pub code: bool,
 }
 
 impl RunEntry {
@@ -78,12 +80,16 @@ impl RunEntry {
         self.install.is_none()
             && self.plugin.is_none()
             && !self.debug
+            && !self.code
             && self.folder == folder
             && self.config.name == name
     }
 
     /// 是否与 `entry` 是同一个项目配置，或同一个由调试模块启动的命令。
     fn matches(&self, entry: &Self) -> bool {
+        if self.code || entry.code {
+            return false;
+        }
         if self.debug && entry.debug {
             return self.folder == entry.folder && self.config.name == entry.config.name;
         }
@@ -206,6 +212,7 @@ fn load_folders(folders: &[PathBuf]) -> (Vec<RunEntry>, Vec<DebugEntry>, Vec<Con
             install: None,
             plugin: None,
             debug: false,
+            code: false,
         }));
         debug.extend(debugs.into_iter().map(|config| DebugEntry {
             folder: folder.clone(),
@@ -746,6 +753,7 @@ impl App {
                         install: None,
                         plugin: None,
                         debug: false,
+                        code: false,
                     })
                     .collect()
             })
@@ -1115,6 +1123,7 @@ impl App {
         if run.install.is_some()
             || run.plugin.is_some()
             || run.debug
+            || run.code
             || !self
                 .run
                 .list

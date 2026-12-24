@@ -7,7 +7,7 @@
 //! 查看输出。
 
 use winc_config::plugin::{Permission, changes_tool_setup};
-use winc_pty::protocol::Line;
+use winc_pty::protocol::{Line, Marks};
 
 use super::messages::{self, MAX_INTEGER, MAX_TITLE, Reason, Request};
 use super::place::{FileRef, read_file_ref};
@@ -427,10 +427,12 @@ impl App {
         let path = self
             .code_reach(&open.cwd)
             .map_err(|error| (host::UNREACHABLE, error.text()))?;
-        if !grants.contains(&Permission::AllFiles) {
+        let path = if grants.contains(&Permission::AllFiles) {
+            path
+        } else {
             let root = self.code_workspace_dir(&path)?;
-            scope::canonical_inside(&path, &root)?;
-        }
+            scope::canonical_inside(&path, &root)?
+        };
         if !winc_backend::fs::is_dir(&path) {
             let target = path.to_string_lossy();
             let text = t!("plugin-log-code-terminal-cwd", target = target.as_ref());
@@ -785,8 +787,9 @@ impl App {
         let read = &mut terminals.reads[at];
         if !std::mem::replace(&mut read.started, true) {
             read.cut = start > 0;
-            // 从头取回时第一行是命令行；更早的行已被回滚缓冲舍弃时它也不在了。
-            read.banner = start == 0;
+            // 从头取回时第一行是命令行。更早的行已被回滚缓冲舍弃，或程序清空过终端时它不在。
+            read.banner = start == 0
+                && (lines.first()).is_some_and(|line| line.marks.flags & Marks::PROMPT != 0);
         }
         read.push(&lines);
         if !last {

@@ -357,7 +357,10 @@ impl App {
             return;
         };
         if let Some(config) = tab.run.clone() {
-            self.start_run(config);
+            // 代码插件打开的程序由插件重新打开，标签留着供插件读取输出。
+            if !config.code {
+                self.start_run(config);
+            }
             return;
         }
         let (cwd, name, old, shell) =
@@ -883,6 +886,7 @@ impl App {
                 } else {
                     t.client = None;
                     t.error = Some(winc_i18n::t!("terminal-helper-version-mismatch").into());
+                    self.code_terminals_lost();
                 }
             }
             FromHelper::Frame { tab: id, frame } => {
@@ -1100,7 +1104,7 @@ impl App {
                         t.active = t.active.saturating_sub(1);
                     }
                     self.tidy_terminal_groups();
-                    if self.terminal.tab_count() == 0 {
+                    if self.terminal.tab_count() == 0 && self.focus.in_terminal() {
                         self.set_focus(Focus::Editor);
                     }
                     self.relayout();
