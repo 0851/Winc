@@ -222,6 +222,7 @@ pub fn open(path: impl AsRef<Path>, sniff: usize) -> io::Result<Opened> {
             prefix: (prefix, complete),
         });
     }
+    super::check_readable(path)?;
     let mut file = std::fs::File::open(path)?;
     let metadata = Metadata::from(&file.metadata()?);
     let mut head = Vec::with_capacity(sniff);
