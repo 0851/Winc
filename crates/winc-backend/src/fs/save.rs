@@ -13,7 +13,9 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use super::Metadata;
-use crate::local::{create_temporary, is_desktop, replace_file, sync_dir, sync_file};
+use crate::local::{
+    create_temporary, is_desktop, replace_file, restore_permissions, sync_dir, sync_file,
+};
 use crate::{locate, remote};
 
 /// UTF-8 的字节序标记。
@@ -347,7 +349,7 @@ fn write_local(
                 let _ = std::os::unix::fs::fchown(&file, None, Some(metadata.gid()));
             }
             // 临时文件新建时只给自己读写，写完再换成原文件的权限，写的过程中其他用户读不到内容。
-            file.set_permissions(metadata.permissions())?;
+            restore_permissions(&file, metadata.permissions())?;
             #[cfg(target_vendor = "apple")]
             copy_extended_attributes(path, &file);
             if let Some(before_replace) = options.before_replace {

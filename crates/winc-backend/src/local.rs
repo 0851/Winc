@@ -360,6 +360,21 @@ pub fn create_temporary(
     Err(last.unwrap_or_else(|| std::io::Error::from(ErrorKind::AlreadyExists)))
 }
 
+/// 把原文件的权限 `permissions` 设到替换它的 `file` 上，文件系统不支持修改权限时保持不变。
+///
+/// # Errors
+///
+/// 其他原因的失败返回对应的 `io::Error`。
+pub fn restore_permissions(
+    file: &std::fs::File,
+    permissions: std::fs::Permissions,
+) -> std::io::Result<()> {
+    match file.set_permissions(permissions) {
+        Err(e) if e.kind() == std::io::ErrorKind::Unsupported => Ok(()),
+        result => result,
+    }
+}
+
 /// 把文件内容写入磁盘，保证其后的 `rename` 不会先于文件内容持久化。
 ///
 /// macOS 上标准库的 `sync_all` 使用 `F_FULLFSYNC`，要等磁盘控制器清空写缓存，外置磁盘和网络卷上
