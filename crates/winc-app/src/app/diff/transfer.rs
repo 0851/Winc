@@ -571,21 +571,23 @@ impl App {
         self.request_redraw();
     }
 
-    /// `from`（文件或目录）移到 `to` 之后，更新复制记录中的路径，与 [`FilePair::paths`] 保持相同。
+    /// `from`（文件或目录）移到 `to` 之后，更新等待中的复制和复制记录中的路径，与
+    /// [`FilePair::paths`] 保持相同。
     pub(in crate::app) fn file_copies_moved(&mut self, from: &Path, to: &Path) {
-        let transfers = &mut self.disk.compares.transfers;
-        if transfers.undo.is_empty() && transfers.redo.is_empty() {
+        let transfers = &self.disk.compares.transfers;
+        if transfers.pending.is_none() && transfers.undo.is_empty() && transfers.redo.is_empty() {
             return;
         }
         let (from, to) = (
             self.editor.document_path(from),
             self.editor.document_path(to),
         );
-        for step in transfers.undo.iter_mut().chain(&mut transfers.redo) {
-            for path in &mut step.paths {
-                if let Some(moved) = winc_editor::rebase(path, &from, &to) {
-                    *path = moved;
-                }
+        let transfers = &mut self.disk.compares.transfers;
+        let steps = transfers.undo.iter_mut().chain(&mut transfers.redo);
+        let pending = transfers.pending.iter_mut().map(|t| &mut t.paths);
+        for path in steps.map(|step| &mut step.paths).chain(pending).flatten() {
+            if let Some(moved) = winc_editor::rebase(path, &from, &to) {
+                *path = moved;
             }
         }
     }
