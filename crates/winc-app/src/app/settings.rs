@@ -273,7 +273,7 @@ impl App {
         if !in_plugins || self.settings.listed.plugin_tab != winc_layout::PluginTab::Marketplace {
             return false;
         }
-        if self.community_loading() {
+        if self.community_loading() || self.downloading_registry_plugin().is_some() {
             return true;
         }
         matches!(

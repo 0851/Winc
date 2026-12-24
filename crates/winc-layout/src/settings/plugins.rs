@@ -50,6 +50,8 @@ pub struct CommunityPluginRow {
 pub enum CommunityAction {
     /// 未安装：点击安装。
     Install,
+    /// 正在内联下载：再次点击取消。
+    Downloading,
     /// 存在同名/替换来源：点击替换安装。
     Replace,
     /// 已安装：点击打开对应已安装插件序号。
@@ -63,6 +65,7 @@ impl CommunityAction {
     pub fn label(self) -> &'static str {
         match self {
             Self::Install => t!("settings-plugin-community-install"),
+            Self::Downloading => t!("settings-plugin-registry-downloading"),
             Self::Replace => t!("cmd-replace"),
             Self::Open(_) => t!("common-open"),
             Self::Update(_) => t!("settings-plugin-update"),

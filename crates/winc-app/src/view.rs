@@ -643,8 +643,11 @@ fn field_box(
             let (x, y) = (snap(rect.x), snap(rect.y));
             let inner = Rect::new(x, y, snap(rect.right()) - x, snap(rect.bottom()) - y);
             let ring = scale.round().max(1.0) / scale;
-            frame.rounded(inner.inset(-ring, -ring), RADIUS_ROW + ring, color);
+            // 外圈用描边而不是铺底后再遮住，淡入淡出途中不透出强调色。
             frame.rounded(inner, RADIUS_ROW, p.editor_bg);
+            let half = ring / 2.0;
+            let shapes = Stroke::rounded_rect(inner.inset(-half, -half), RADIUS_ROW + half);
+            frame.stroke(&shapes, ring, color, inner.inset(-ring - 1.0, -ring - 1.0));
         }
         None => frame.rounded(rect, RADIUS_ROW, workspace::panel::over(base, p.hover)),
     }
@@ -1022,26 +1025,52 @@ fn draw_card(frame: &mut Frame<'_>, p: &Palette, rect: Rect, radius: f32, backgr
     frame.rounded(rect, radius, background);
 }
 
-/// 绘制卡片外侧的阴影与细边框（`rect` 内部不绘制）；细边框画在一圈卡片底色上，不透出下方的
-/// 内容。
+/// 绘制带旋转图标的进行中按钮（如「正在下载…」「正在克隆…」）。
+fn draw_busy_pill(app: &App, frame: &mut Frame<'_>, rect: Rect, label: &str) {
+    let p = &*app.palette;
+    let text = ellipsize(frame, label, app.fonts.ui, (rect.w - 28.0).max(0.0));
+    frame.rounded(rect, RADIUS_ROW, p.accent.alpha(0.12));
+    let tw = frame.measure(Font::ui(app.fonts.ui), &text);
+    let start = (center(rect).0 - (18.0 + tw) / 2.0).max(rect.x + 8.0);
+    icons::refresh_turned(
+        frame,
+        (start + 6.0, center(rect).1),
+        icons::spin_turn(),
+        p.accent,
+        rect,
+    );
+    ui_text(frame, app, start + 18.0, rect, &text, p.accent, rect);
+}
+
+/// 用 1 逻辑像素描边绘制预合成好的卡片细边框（不铺底、不与圆角底色叠加）。
+fn stroke_card_border(frame: &mut Frame<'_>, p: &Palette, rect: Rect, radius: f32, clip: Rect) {
+    let border = workspace::panel::over(p.popup_bg, p.popup_border);
+    let shapes = Stroke::rounded_rect(rect, radius.max(0.0));
+    frame.stroke(&shapes, 1.0, border, clip);
+}
+
+/// 绘制卡片外侧的阴影与细边框（`rect` 内部不绘制）；细边框用描边绘制在卡片外侧，淡入淡出
+/// 途中不与圆角处的底色叠加。
 fn draw_card_frame(frame: &mut Frame<'_>, p: &Palette, rect: Rect, radius: f32) {
     let covered = frame.covered(rect, radius);
     frame.shadow(rect, radius, 16.0, 4.0, p.shadow, Some(covered));
-    let edge = rect.inset(-1.0, -1.0);
-    frame.rect_except(edge, radius + 1.0, p.popup_bg, covered);
-    frame.rect_except(edge, radius + 1.0, p.popup_border, covered);
+    stroke_card_border(
+        frame,
+        p,
+        rect.inset(-0.5, -0.5),
+        radius + 0.5,
+        rect.inset(-2.0, -2.0),
+    );
 }
 
-/// 绘制浮在预览内容上的工具栏或卡片 `rect`（含细边框）：阴影、细边框和底色，裁剪到 `clip`；
-/// 细边框画在卡片底色上，不透出下方的内容。
+/// 绘制浮在预览内容上的工具栏或卡片 `rect`（含细边框）：阴影、底色和细边框，裁剪到 `clip`；
+/// 细边框用描边绘制，淡入淡出途中不重复叠加底色。
 fn draw_floating_bar(frame: &mut Frame<'_>, p: &Palette, rect: Rect, clip: Rect) {
     frame.within(clip, |frame| {
         let covered = frame.covered(rect, RADIUS_POPUP);
         frame.shadow(rect, RADIUS_POPUP, 12.0, 4.0, p.shadow, Some(covered));
         frame.rect_clipped(rect, RADIUS_POPUP, p.popup_bg, clip);
-        frame.rect_clipped(rect, RADIUS_POPUP, p.popup_border, clip);
-        let inner = rect.inset(1.0, 1.0);
-        frame.rect_clipped(inner, RADIUS_POPUP - 1.0, p.popup_bg, clip);
+        stroke_card_border(frame, p, rect.inset(0.5, 0.5), RADIUS_POPUP - 0.5, clip);
     });
 }
 

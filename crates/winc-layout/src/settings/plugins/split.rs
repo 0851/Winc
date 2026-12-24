@@ -165,15 +165,15 @@ impl PluginSplit {
     fn toolbar(
         &mut self,
         tabs: &[(&str, SettingsPart)],
-        primary: Option<(&str, SettingsPart)>,
+        primary: Option<(&str, f32, SettingsPart)>,
         menu: SettingsPart,
         measure: &mut dyn FnMut(&str, SettingsText) -> f32,
     ) {
         let x = self.detail.x + DETAIL_PAD_X;
         let room = (self.detail.w - 2.0 * DETAIL_PAD_X).max(0.0);
         let h = SETTINGS_CONTROL_H;
-        let button_w = primary.map_or(0.0, |(label, _)| {
-            (measure(label, SettingsText::Label).ceil() + 24.0)
+        let button_w = primary.map_or(0.0, |(label, icon_w, _)| {
+            (measure(label, SettingsText::Label).ceil() + 24.0 + icon_w)
                 .max(68.0)
                 .min((room - h - 6.0).max(0.0))
         });
@@ -215,7 +215,7 @@ impl PluginSplit {
         };
         let menu_rect = Rect::new(x + room - h, action_y, h, h);
         self.detail_actions.push((menu_rect, menu));
-        if let Some((_, part)) = primary {
+        if let Some((_, _, part)) = primary {
             self.detail_actions.push((
                 Rect::new(menu_rect.x - 6.0 - button_w, action_y, button_w, h),
                 part,
@@ -394,7 +394,15 @@ fn layout_marketplace(
                         SettingsPart::MarketDetailTab(MarketDetailTab::Contents),
                     ),
                 ],
-                Some((item.action.label(), action)),
+                Some((
+                    item.action.label(),
+                    if item.action == CommunityAction::Downloading {
+                        18.0
+                    } else {
+                        0.0
+                    },
+                    action,
+                )),
                 SettingsPart::CommunityMenu(selected),
                 measure,
             );
@@ -567,6 +575,7 @@ fn layout_installed(
             &items,
             info.update.then_some((
                 t!("settings-plugin-update"),
+                0.0,
                 SettingsPart::PluginUpdate(selected),
             )),
             SettingsPart::PluginMenu(selected),

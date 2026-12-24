@@ -499,17 +499,26 @@ impl App {
                 Some(target) => t!("menu-git-push-publish-to", branch = here, target = target),
                 None => t!("menu-git-push-set-upstream", branch = here),
             }),
-            // 平时的拉取写明这次是合并还是变基（设置 `git.pull`）。
-            (MenuCommand::GitPull, Some(up)) => {
+            // 拉取写明上游和待拉取提交数；默认拉取额外标出合并还是变基（设置 `git.pull`）。
+            (
+                cmd @ (MenuCommand::GitPull
+                | MenuCommand::GitPullRebase
+                | MenuCommand::GitPullMerge),
+                Some(up),
+            ) => {
                 let detail = match behind {
                     0 => t!("menu-git-pull-from", upstream = up),
                     _ => t!("menu-git-pull-behind", count = behind, upstream = up),
                 };
-                let mode = match self.pulls_with_rebase() {
-                    true => t!("menu-git-pull-mode-rebase"),
-                    false => t!("menu-git-pull-mode-merge"),
-                };
-                Some(t!("menu-git-pull-mode", detail = detail, mode = mode))
+                Some(if cmd == MenuCommand::GitPull {
+                    let mode = match self.pulls_with_rebase() {
+                        true => t!("menu-git-pull-mode-rebase"),
+                        false => t!("menu-git-pull-mode-merge"),
+                    };
+                    t!("menu-git-pull-mode", detail = detail, mode = mode)
+                } else {
+                    detail
+                })
             }
             (
                 MenuCommand::GitPull | MenuCommand::GitPullRebase | MenuCommand::GitPullMerge,
