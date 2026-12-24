@@ -1302,6 +1302,10 @@ impl App {
         self.vim_swap_options();
         if config != self.config {
             self.store.config_rev += 1;
+            // Vim 模式随之关闭时 `:set` 的改动不再保留。
+            if config.vim_enabled != Some(true) {
+                self.vim_sync_kept(Default::default());
+            }
             self.adopt_config(config);
         }
         self.vim_swap_options();
