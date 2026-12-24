@@ -99,7 +99,7 @@ fn git_location(menu: &MenuTarget) -> Option<MenuLocation> {
         MenuTarget::CommitFile(..) | MenuTarget::LogFile(..) => MenuLocation::Change,
         MenuTarget::BranchOps(_) => MenuLocation::Branch,
         MenuTarget::TagOps(_) => MenuLocation::Tag,
-        MenuTarget::StashRow(_) => MenuLocation::Stash,
+        MenuTarget::StashRow(_) | MenuTarget::OtherStashRow(..) => MenuLocation::Stash,
         MenuTarget::Repository(_) => MenuLocation::Repository,
         _ => return None,
     })
@@ -184,6 +184,11 @@ impl App {
                 let stash = stashes.get(*index)?;
                 let (name, subject) = (stash.name.clone(), stash.message.clone());
                 (root()?, GitObject::Stash { name, subject })
+            }
+            MenuTarget::OtherStashRow(root, index) => {
+                let stash = stashes.get(*index)?;
+                let (name, subject) = (stash.name.clone(), stash.message.clone());
+                (root.clone(), GitObject::Stash { name, subject })
             }
             MenuTarget::Repository(root) => (root.clone(), GitObject::Repository),
             _ => return None,

@@ -5,6 +5,134 @@ use crate::app::StashLine;
 use crate::app::scroll::ScrollTarget;
 
 #[test]
+fn stashes_are_grouped_by_repository_when_showing_all_repositories() {
+    let Some((mut app, a, b)) = super::others::two_repositories("git-stash-multi-repo", false)
+    else {
+        return;
+    };
+    // 当前仓库与其他仓库各有一条储藏。
+    git_in(&a, &["stash", "push", "-u", "-qm", "current repo stash"]);
+    git_in(&b, &["stash", "push", "-u", "-qm", "other repo stash"]);
+    app.state.commit_all_repositories = Some(true);
+    app.git_refresh();
+    app.run_action(Action::ShowCommit);
+    history_wait(&mut app, |app| {
+        app.git.stashes.len() == 1
+            && app
+                .git
+                .other_stashes
+                .get(&b)
+                .is_some_and(|stashes| stashes.len() == 1)
+    });
+    paint(&mut app);
+
+    // 储藏面板出现并显示两个仓库的总数；展开面板。
+    let (head, _) = app
+        .hits
+        .commit
+        .iter()
+        .find(|(_, target)| *target == CommitTarget::Stashes)
+        .copied()
+        .unwrap();
+    click(&mut app, (head.x + 12.0, head.y + head.h / 2.0));
+    app.git.commit.stashes.motion = None;
+    paint(&mut app);
+
+    let b_repo = app
+        .git
+        .repositories
+        .iter()
+        .position(|root| root == &b)
+        .unwrap();
+    let lines = app.stash_lines();
+    assert!(
+        matches!(
+            lines.first(),
+            Some(StashLine::Repo {
+                repo: None,
+                open: true,
+                count: 1
+            })
+        ),
+        "当前仓库应排在最前并单独成节：{lines:?}"
+    );
+    assert!(lines.iter().any(|line| matches!(line, StashLine::Stash(0))));
+    assert!(lines.iter().any(|line| matches!(
+        line,
+        StashLine::Repo {
+            repo: Some(repo),
+            open: true,
+            count: 1
+        } if *repo == b_repo
+    )));
+    assert!(lines.iter().any(|line| matches!(
+        line,
+        StashLine::OtherStash { repo, index: 0 } if *repo == b_repo
+    )));
+
+    // 点击另一个仓库的储藏行：预览标签记录所在仓库，其文件列在这一行下面。
+    let (other_row, _) = app
+        .hits
+        .commit
+        .iter()
+        .find(|(_, target)| *target == CommitTarget::OtherStash(b_repo, 0))
+        .copied()
+        .unwrap();
+    click(
+        &mut app,
+        (other_row.x + 12.0, other_row.y + other_row.h / 2.0),
+    );
+    history_wait(&mut app, |app| {
+        app.listed_peek().is_some_and(|view| {
+            view.root.as_deref() == Some(b.as_path())
+                && app
+                    .git
+                    .other_stashes
+                    .get(&b)
+                    .is_some_and(|stashes| stashes.first().is_some_and(|s| s.oid == view.oid))
+        })
+    });
+    app.git.commit.stashes.motion = None;
+    paint(&mut app);
+    assert!(
+        app.hits
+            .commit
+            .iter()
+            .any(|(_, target)| *target == CommitTarget::StashFile(0)),
+        "另一个仓库的储藏文件应列在行下面并可命中"
+    );
+
+    // 点击仓库分节标题折叠这一节，该仓库的储藏行随之隐藏。
+    let (repo_head, _) = app
+        .hits
+        .commit
+        .iter()
+        .find(|(_, target)| *target == CommitTarget::StashRepo(Some(b_repo)))
+        .copied()
+        .unwrap();
+    click(
+        &mut app,
+        (repo_head.x + 12.0, repo_head.y + repo_head.h / 2.0),
+    );
+    let folded = app.stash_lines();
+    assert!(folded.iter().any(|line| matches!(
+        line,
+        StashLine::Repo {
+            repo: Some(repo),
+            open: false,
+            count: 1
+        } if *repo == b_repo
+    )));
+    assert!(
+        !folded
+            .iter()
+            .any(|line| matches!(line, StashLine::OtherStash { .. })),
+        "折叠后不应再列出该仓库的储藏"
+    );
+    let _ = std::fs::remove_dir_all(a.parent().unwrap());
+}
+
+#[test]
 fn drop_all_stashes_confirms_the_list_and_leaves_a_new_stash() {
     let Some((mut app, root)) = git_app("git-drop-stashes", false) else {
         return;

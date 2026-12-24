@@ -131,8 +131,8 @@ impl App {
             MenuTarget::SearchDock(index)
         } else if let Some(value) = self.debug_variable_at(x, y) {
             MenuTarget::DebugVariable(value)
-        } else if let Some(i) = self.stash_context_target(x, y) {
-            MenuTarget::StashRow(i)
+        } else if let Some(target) = self.stash_context_target(x, y) {
+            target
         } else if let Some(target) = self.history_context_target(x, y) {
             target
         } else if let Some(root) = self.commit_repository_target(x, y) {
@@ -1110,6 +1110,9 @@ impl App {
             MenuTarget::StashRow(i) => {
                 crate::app::git::branch::stash_ops(*i, self.git.branch.running.is_some())
             }
+            MenuTarget::OtherStashRow(_, i) => {
+                crate::app::git::branch::stash_ops(*i, self.git.branch.running.is_some())
+            }
             MenuTarget::CommitButton => self.commit_button_menu(),
             MenuTarget::LastCommit => self.last_commit_menu(),
             MenuTarget::TreeTools => self.tree_tools_menu(),
@@ -1490,6 +1493,14 @@ impl App {
                 (self.git.branches.clone(), Vec::new())
             }
             MenuTarget::StashRow(_) => (Vec::new(), self.git.stashes.clone()),
+            MenuTarget::OtherStashRow(ref root, _) => (
+                Vec::new(),
+                self.git
+                    .other_stashes
+                    .get(root)
+                    .cloned()
+                    .unwrap_or_default(),
+            ),
             _ => Default::default(),
         };
         let tags = if matches!(target, MenuTarget::TagOps(_)) {

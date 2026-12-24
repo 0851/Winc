@@ -1037,8 +1037,14 @@ impl App {
     pub(in crate::app) fn poll_commit(&mut self) {
         while let Ok(outcome) = self.git.commit.results.1.try_recv() {
             match outcome {
-                Outcome::PeekFiles(request, oid, name, files) => {
-                    self.peek_files_arrived(request, oid, name, files);
+                Outcome::PeekFiles(request, root, oid, name, files) => {
+                    self.peek_files_arrived(request, root, oid, name, files);
+                }
+                Outcome::OtherStashes(serial, root, stashes) => {
+                    if serial == self.git.other_stashes_serial {
+                        self.git.other_stashes.insert(root, stashes);
+                        self.request_redraw();
+                    }
                 }
                 Outcome::PeekDiff(request, title, view) => {
                     self.peek_diff_arrived(request, title, view);
@@ -1249,6 +1255,7 @@ impl App {
         self.git.commit.generating = old.generating.carried();
         // 保留底部各组的展开状态和高度、卡片和「上一次提交」的显示比例：切换仓库后从原状态过渡。
         self.git.commit.quiet_open = old.quiet_open;
+        self.git.commit.stash_repo_folds = old.stash_repo_folds;
         self.git.commit.stashes = Drawer {
             motion: None,
             ..old.stashes

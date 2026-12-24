@@ -19,6 +19,11 @@ impl App {
                 | CommitTarget::DirRevert(_)
                 | CommitTarget::StashDropAll
                 | CommitTarget::Stash(_)
+                | CommitTarget::StashRepo(_)
+                | CommitTarget::OtherStash(..)
+                | CommitTarget::OtherStashApply(..)
+                | CommitTarget::OtherStashMenu(..)
+                | CommitTarget::OtherStashDropAll(_)
                 | CommitTarget::StashDir(_)
                 | CommitTarget::StashFile(_)
                 | CommitTarget::StashApply(_)
@@ -51,6 +56,11 @@ impl App {
             | CommitTarget::StashLayout
             | CommitTarget::StashDropAll
             | CommitTarget::Stash(_)
+            | CommitTarget::StashRepo(_)
+            | CommitTarget::OtherStash(..)
+            | CommitTarget::OtherStashApply(..)
+            | CommitTarget::OtherStashMenu(..)
+            | CommitTarget::OtherStashDropAll(_)
             | CommitTarget::StashDir(_)
             | CommitTarget::StashFile(_)
             | CommitTarget::StashApply(_)
@@ -345,7 +355,10 @@ impl App {
             CommitTarget::Stashes => self.toggle_stashes(),
             CommitTarget::StashLayout => self.toggle_stash_files_layout(),
             CommitTarget::StashDropAll => self.confirm_drop_all_stashes(),
+            CommitTarget::StashRepo(repo) => self.toggle_stash_repo(repo),
+            CommitTarget::OtherStashDropAll(repo) => self.confirm_drop_other_stashes(repo),
             CommitTarget::Stash(i) => self.show_stash(i),
+            CommitTarget::OtherStash(repo, index) => self.show_other_stash(repo, index),
             CommitTarget::StashDir(row) => {
                 self.toggle_stash_dir(row, self.pointer.modifiers.alt_key());
             }
@@ -355,6 +368,21 @@ impl App {
                     self.run_stash_op(super::super::branch::StashOp::Apply, stash);
                 }
             }
+            CommitTarget::OtherStashApply(repo, index) => {
+                let Some(root) = self.git.repositories.get(repo).cloned() else {
+                    return;
+                };
+                let Some(stash) = self
+                    .git
+                    .other_stashes
+                    .get(&root)
+                    .and_then(|stashes| stashes.get(index))
+                    .cloned()
+                else {
+                    return;
+                };
+                self.run_stash_op_in(root, super::super::branch::StashOp::Apply, stash);
+            }
             CommitTarget::StashMenu(i) => {
                 let Some(&(rect, _)) =
                     (self.hits.commit.iter()).find(|(_, t)| *t == CommitTarget::StashMenu(i))
@@ -362,6 +390,17 @@ impl App {
                     return;
                 };
                 self.open_context_menu(MenuTarget::StashRow(i), menu_below(rect));
+            }
+            CommitTarget::OtherStashMenu(repo, index) => {
+                let Some(&(rect, _)) = (self.hits.commit.iter())
+                    .find(|(_, t)| *t == CommitTarget::OtherStashMenu(repo, index))
+                else {
+                    return;
+                };
+                let Some(root) = self.git.repositories.get(repo).cloned() else {
+                    return;
+                };
+                self.open_context_menu(MenuTarget::OtherStashRow(root, index), menu_below(rect));
             }
             // 其余目标由 [`Self::press_commit`] 交给别的函数。
             _ => {}

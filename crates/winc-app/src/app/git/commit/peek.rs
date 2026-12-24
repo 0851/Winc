@@ -47,15 +47,19 @@ impl App {
             .then_some(view)
     }
 
-    /// 当前标签是预览标签、并且仍在查看时，返回所查看的储藏或提交号；绘制时据此铺选中的底色。
-    pub(crate) fn viewed_peek(&self) -> Option<&str> {
-        self.viewing_peek().map(|view| view.oid.as_str())
+    /// 当前标签是预览标签、正在查看仓库 `root` 中的储藏或提交 `oid`。
+    pub(crate) fn viewing_peek_in(&self, root: Option<&Path>, oid: &str) -> bool {
+        self.viewing_peek()
+            .is_some_and(|view| view.oid == oid && self.stash_peek_root(view) == root)
     }
 
-    /// 点击了提交号为 `oid` 的储藏或提交：正在查看它时收起或展开它下面的文件，返回 `true`；
-    /// 否则返回 `false`，由调用方在后台读取它的文件。
-    pub(super) fn refold_peek(&mut self, oid: &str) -> bool {
-        if !self.previewed_peek().is_some_and(|view| view.oid == oid) {
+    /// 点击了仓库 `root` 中提交号为 `oid` 的储藏或提交：正在查看它时收起或展开它下面的文件，
+    /// 返回 `true`；否则返回 `false`，由调用方在后台读取它的文件。
+    pub(super) fn refold_peek(&mut self, root: Option<&Path>, oid: &str) -> bool {
+        let same = self
+            .previewed_peek()
+            .is_some_and(|view| view.oid == oid && self.stash_peek_root(view) == root);
+        if !same {
             return false;
         }
         self.git.commit.peek_folded = !self.git.commit.peek_folded;
@@ -68,11 +72,12 @@ impl App {
         self.git.commit.peek_request
     }
 
-    /// 后台取回了储藏或提交 `oid`（名字是 `name`）改动的文件：打开第一个；没有能看的文件时
-    /// 说明。`request` 不是最近的请求时丢弃。
+    /// 后台取回了仓库 `root` 中的储藏或提交 `oid`（名字是 `name`）改动的文件：打开第一个；
+    /// 没有能看的文件时说明。`request` 不是最近的请求时丢弃。
     pub(in crate::app) fn peek_files_arrived(
         &mut self,
         request: u64,
+        root: Option<PathBuf>,
         oid: String,
         name: String,
         files: PeekFiles,
@@ -89,7 +94,7 @@ impl App {
         }
         self.git.commit.peek_folded = false;
         self.git.commit.peek = Some(PeekView {
-            root: self.git.root.clone(),
+            root,
             oid,
             name,
             files,

@@ -66,7 +66,7 @@ use std::time::{Duration, Instant};
 
 use cpui_render::Rect;
 use winc_editor::DocumentId;
-use winc_editor::git::{Entry, Git, Head, LastCommit, Operation, Status};
+use winc_editor::git::{Entry, Git, Head, LastCommit, Operation, Stash, Status};
 use winc_i18n::t;
 use winit::event::KeyEvent;
 use winit::keyboard::{Key, NamedKey};
@@ -543,6 +543,17 @@ pub enum CommitTarget {
     StashDropAll,
     /// 第几条储藏（`GitState::stashes` 的下标）那一行：在预览标签里看它的改动。
     Stash(usize),
+    /// 多仓库时储藏面板中一个仓库一节的标题行：仓库在 `GitState::repositories` 中的下标，
+    /// `None` 为当前仓库。
+    StashRepo(Option<usize>),
+    /// 多仓库时另一个仓库的一条储藏（仓库下标、该仓库储藏列表中的下标）。
+    OtherStash(usize, usize),
+    /// 悬停另一个仓库的储藏行时右端的「应用」，参数同 [`CommitTarget::OtherStash`]。
+    OtherStashApply(usize, usize),
+    /// 悬停另一个仓库的储藏行时右端的「⋯」，参数同 [`CommitTarget::OtherStash`]。
+    OtherStashMenu(usize, usize),
+    /// 删除另一个仓库一节中的全部储藏（仓库下标）。
+    OtherStashDropAll(usize),
     /// 正在查看的储藏下面按树形列出的一个目录（`App::stash_lines` 的下标）：收起或展开。
     StashDir(usize),
     /// 正在查看的储藏下面列出的一个文件（`PeekView::files` 的下标）：在预览标签里看它。
@@ -719,8 +730,11 @@ enum Outcome {
     /// 回滚完成：回滚的文件数，或者失败的原因；在哪个仓库里回滚的；其中只放弃了勾上的改动的
     /// 文件，成功后取消勾选。
     RolledBack(Result<usize, String>, PathBuf, Vec<PathBuf>),
-    /// 取回了一条储藏或一个提交改动的文件：请求序号（`peek_request`）、提交号、名字。
-    PeekFiles(u64, String, String, peek::PeekFiles),
+    /// 取回了一条储藏或一个提交改动的文件：请求序号（`peek_request`）、所在仓库（`None` 时
+    /// 沿用当前仓库）、提交号、名字。
+    PeekFiles(u64, Option<PathBuf>, String, String, peek::PeekFiles),
+    /// 读到了另一个仓库的储藏列表：发起读取时的代数、仓库根目录、储藏。
+    OtherStashes(u64, PathBuf, Vec<Stash>),
     /// 写入暂存区的一步操作完成，或者失败的原因；在哪个仓库里进行的。
     Staged(Result<(), String>, PathBuf),
     /// 提交前检查完了新增的内容：其中 TODO、FIXME 的处数，在哪个仓库里检查的。
@@ -935,6 +949,8 @@ pub(crate) struct CommitState {
     pub(crate) labels: CommitLabels,
     /// 储藏一组的展开状态和高度的过渡，默认收起。
     pub(crate) stashes: Drawer,
+    /// 多仓库时储藏面板中折叠着的仓库（按仓库根目录）。
+    pub(crate) stash_repo_folds: HashSet<PathBuf>,
     /// 储藏文件树里收起的目录（按储藏提交号隔离）。
     pub(crate) stash_folds: crate::app::git::log::FileFolds,
     /// 正在查看的储藏中排好的文件/目录各行缓存（树形或平铺），避免单帧重复构树。
@@ -1100,6 +1116,7 @@ impl Default for CommitState {
             refreshed: None,
             labels: CommitLabels::default(),
             stashes: Drawer::new(false),
+            stash_repo_folds: HashSet::new(),
             stash_folds: Default::default(),
             stash_peek_rows: RefCell::new(None),
             worktrees: Drawer::new(true),

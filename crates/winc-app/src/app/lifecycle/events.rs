@@ -841,7 +841,13 @@ impl App {
                 self.latex_rc_approved(doc, &dir, &text);
             }
             UserEvent::GitLogConfirmed(root, op) => {
-                if self.git.root.as_ref() == Some(&root) {
+                if matches!(
+                    &op,
+                    crate::app::git::log::LogConfirmed::DropStashIn(_)
+                        | crate::app::git::log::LogConfirmed::DropStashesIn(_)
+                ) {
+                    self.run_log_confirmed_in(root, op);
+                } else if self.git.root.as_ref() == Some(&root) {
                     self.run_log_confirmed(op);
                 }
             }

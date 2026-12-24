@@ -413,6 +413,12 @@ pub(crate) struct GitState {
     pub pull_rebase: bool,
     /// 储藏，最新的在前，与状态一起刷新。
     pub stashes: Vec<Stash>,
+    /// 多仓库储藏面板中其他仓库的储藏列表（按仓库根目录），只在「显示全部仓库」下读取。
+    pub(in crate::app) other_stashes: HashMap<PathBuf, Vec<Stash>>,
+    /// 最近一次开始读取其他仓库储藏的代数，只采用这一次的结果。
+    pub(in crate::app) other_stashes_serial: u64,
+    /// 正在读取其他仓库储藏的后台任务；重新读取时取消。
+    pub(in crate::app) other_stashes_running: Option<Cancel>,
     /// 最近切换到过的分支名，最近的在前，与状态一起刷新。
     pub recent_branches: Vec<String>,
     /// 仓库的工作树，主工作树在最前，与状态一起刷新；只有一个工作树时为空。
@@ -561,6 +567,9 @@ impl Default for GitState {
             push_target: None,
             pull_rebase: false,
             stashes: Vec::new(),
+            other_stashes: HashMap::new(),
+            other_stashes_serial: 0,
+            other_stashes_running: None,
             recent_branches: Vec::new(),
             worktrees: Vec::new(),
             home: None,
@@ -681,6 +690,11 @@ impl GitState {
         self.push_target = None;
         self.pull_rebase = false;
         self.stashes.clear();
+        if let Some(cancel) = self.other_stashes_running.take() {
+            cancel.cancel();
+        }
+        self.other_stashes.clear();
+        self.other_stashes_serial += 1;
         self.worktrees.clear();
         self.home = None;
         self.authors.clear();
@@ -1032,6 +1046,7 @@ impl App {
                         let before = std::mem::replace(&mut self.git.branches, refs.branches);
                         self.prune_favorite_branches();
                         self.git.stashes = refs.stashes;
+                        self.refresh_other_stashes();
                         self.git.tags = refs.tags;
                         self.git.recent_branches = refs.recent_branches;
                         self.git.refs_version += 1;
