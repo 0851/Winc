@@ -430,6 +430,7 @@ git-commit-push-others = { $count ->
 }
 git-push-others-failed = Pushed the current repository; other repositories failed: { $failed }
 git-commit-not-pushed = Committed but not pushed: another Git operation was running
+git-commit-not-pushed-in = Committed in “{ $name }” but not pushed: the repository was switched during the commit
 git-commit-not-folded = Committed but not combined with the earlier commit: another Git operation was running
 git-commit-partial = committed in { $done }; { $name }: { $error }
 git-commit-others-left = Committed. { $count ->

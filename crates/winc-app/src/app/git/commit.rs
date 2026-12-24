@@ -703,8 +703,8 @@ pub(crate) struct CommitParts {
 enum Outcome {
     /// 提交完成：新提交的提交号，或者失败的原因。
     ///
-    /// 第二项是提交的信息，第三项是在哪个仓库里提交的。
-    Committed(Result<String, String>, String, PathBuf),
+    /// 第二项是提交的信息，第三项是在哪个仓库里提交的，第四项是成功以后是否继续推送。
+    Committed(Result<String, String>, String, PathBuf, bool),
     /// 取到了上一次提交的信息（打开「修改上一次提交」时）。
     LastMessage(String),
     /// 取到了 `HEAD` 指向的提交（`HEAD` 变了以后），第二项是在哪个仓库里取的。

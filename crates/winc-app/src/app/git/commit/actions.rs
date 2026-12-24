@@ -708,6 +708,7 @@ impl App {
         let sender = self.git.commit.results.0.clone();
         self.git.commit.busy = true;
         self.git.commit.stage_all = StageAll::Unasked;
+        let pushes = self.git.commit.push_after;
         self.run_git_job(move |git, root| {
             // 先提交当前仓库，再依次提交其他仓库暂存的内容；其中一个失败就停下，已经提交的保留。
             let result = git.and_then(|git| {
@@ -729,7 +730,8 @@ impl App {
                 }
                 Ok(done.first.unwrap_or_default())
             });
-            let _ = sender.send(Outcome::Committed(result, message, root.to_path_buf()));
+            let root = root.to_path_buf();
+            let _ = sender.send(Outcome::Committed(result, message, root, pushes));
         });
     }
 
@@ -1106,13 +1108,27 @@ impl App {
                         self.git.commit.message.set_caret(message.len(), false);
                     }
                 }
-                Outcome::Committed(result, message, root) => {
-                    // 提交的时候已经换到了别的仓库：只说一声结果，不推送（会推到现在这个仓库）、
-                    // 也不动现在这个仓库的提交视图（换的时候已经清过，见 `reset_commit_view`）。
+                Outcome::Committed(result, message, root, pushes) => {
+                    // 提交的时候已经换到了别的仓库：只说一声结果，不推送（会推到现在这个仓库），
+                    // 现在这个仓库的提交视图除带过来的提交信息外不动（换的时候已经清过，见
+                    // `reset_commit_view`）。
                     if self.git.root.as_deref() != Some(root.as_path()) {
                         let name = winc_editor::display_name(&root);
                         match result {
-                            Ok(oid) => self.flash(t!("git-commit-done-in", name = name, oid = oid)),
+                            Ok(oid) => {
+                                // 多仓库时换仓库带着提交信息：已经提交的清掉。
+                                if self.commit_shows_others()
+                                    && self.git.commit.commit_message() == message
+                                {
+                                    self.git.commit.message.set_text("");
+                                }
+                                if pushes {
+                                    let text = t!("git-commit-not-pushed-in", name = name);
+                                    self.notify(NoticeKind::Warning, text);
+                                } else {
+                                    self.flash(t!("git-commit-done-in", name = name, oid = oid));
+                                }
+                            }
                             Err(e) => {
                                 let message = t!("git-commit-failed-in", name = name, error = e);
                                 let action = self.git_trust_action(Some(&root));
@@ -1148,7 +1164,6 @@ impl App {
                             let subject = message.lines().next().unwrap_or_default();
                             // 提交期间开始了别的分支操作：后续的推送、并入没有进行，最后说明。
                             let blocked = self.git.branch.running.is_some();
-                            let pushes = self.git.commit.push_after;
                             // 「提交并推送」「提交并同步」已经确认过，推送、同步不再询问。没有上游
                             // 时同步无从谈起，与推送一样发布到远程。
                             let sync = std::mem::take(&mut self.git.commit.sync_after);
