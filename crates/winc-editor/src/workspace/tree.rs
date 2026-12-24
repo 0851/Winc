@@ -1125,7 +1125,12 @@ pub fn create_at(
             if let Some(parent) = path.parent() {
                 winc_backend::fs::create_dir_all(parent)?;
             }
-            winc_backend::fs::create_new(&path, contents)?;
+            winc_backend::fs::create_new(&path, contents).map_err(|error| match error.kind() {
+                io::ErrorKind::InvalidInput => {
+                    io::Error::new(error.kind(), t!("workspace-tree-invalid-name"))
+                }
+                _ => error,
+            })?;
         }
     }
     Ok(path)
