@@ -504,7 +504,7 @@ impl App {
     /// 在 `from`（文件或目录）移到 `to` 之后，同步更新各处的记录。
     ///
     /// 已打开的文档、`⌘P` 面板的最近文件、已关闭标签（`⇧⌘T`）的记录和后退前进历史都换成新路径；
-    /// `⌘P` 的文件表只更新 `from` 和 `to` 这两项；全局搜索结果重新搜索。
+    /// `⌘P` 的文件表只更新 `from` 和 `to` 这两项；全局搜索的结果涉及 `from` 时重新搜索。
     pub(in crate::app) fn paths_moved(
         &mut self,
         from: &Path,
@@ -542,7 +542,7 @@ impl App {
             self.update_state(move |state| state.move_places(&old, &new));
         }
         self.picker_touched(vec![from.to_path_buf(), to.to_path_buf()]);
-        self.files_changed_under_results();
+        self.result_paths_changed(&[from.to_path_buf()], false);
     }
 
     /// 在后台重新读取 `under` 之下已打开的远端文档适用的 `.editorconfig`，读完之前不写出文档。

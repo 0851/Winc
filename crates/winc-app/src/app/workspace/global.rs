@@ -598,10 +598,24 @@ impl App {
         self.request_redraw();
     }
 
-    /// 文件被改名、移动或删除之后调用，有结果时按当前条件重新搜索一遍。
+    /// 文件或目录 `paths` 被改名、移动或删除（`deleted`）之后调用。
     ///
-    /// 结果中仍记录着旧路径：点击会打开不存在的文件，替换也会作用到旧路径上。
-    pub(in crate::app) fn files_changed_under_results(&mut self) {
+    /// 结果中仍记录着旧路径：点击会打开不存在的文件，替换也会作用到旧路径上。不涉及结果中的文件
+    /// 时不处理，删除时只移除其中的结果，其余情况重新搜索一遍。
+    pub(in crate::app) fn result_paths_changed(&mut self, paths: &[PathBuf], deleted: bool) {
+        if !self.panels.global.engine.lists_under(paths) {
+            return;
+        }
+        let selected = self.panels.global.selected_row();
+        if deleted && self.panels.global.engine.remove_under(paths) {
+            self.engine_results_changed(selected);
+        } else {
+            self.files_changed_under_results();
+        }
+    }
+
+    /// 不能确定哪些文件有变化时调用，有结果时按当前条件重新搜索一遍。
+    pub(super) fn files_changed_under_results(&mut self) {
         if self.panels.global.engine.query().is_some() {
             self.run_global_search();
         }

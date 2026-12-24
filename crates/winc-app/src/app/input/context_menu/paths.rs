@@ -485,8 +485,8 @@ impl App {
             many => t!("common-trash-moved-items", count = many.len()),
         };
         self.forget_recent(&deleted);
+        self.result_paths_changed(&deleted, true);
         self.picker_touched(deleted);
-        self.files_changed_under_results();
         self.flash(message);
         self.relayout();
         self.request_redraw();
