@@ -19,6 +19,7 @@ impl<'a> Conv<'a> {
             "document" => {
                 if std::mem::take(&mut self.preamble) {
                     self.bufs.truncate(1);
+                    self.single_line = false;
                 }
             }
             "itemize" => self.list(name, ListKind::Bullet),
@@ -248,21 +249,39 @@ impl<'a> Conv<'a> {
         self.blank_line();
     }
 
-    /// 转换表格，第一行作表头；`spec` 是列格式。
+    /// 与已读过的 `\begin{name}` 配对的 `\end{name}` 的位置。内层的同名环境没有写完时取第一个
+    /// `\end{name}`，没有时为原文的末尾。
+    fn env_end(&self, name: &str) -> usize {
+        let (open, close) = (format!("\\begin{{{name}}}"), format!("\\end{{{name}}}"));
+        let rest = self.rest();
+        let (mut from, mut depth) = (0, 0usize);
+        while let Some(i) = rest[from..].find(&close) {
+            depth += rest[from..from + i].matches(&open).count();
+            if depth == 0 {
+                return self.pos + from + i;
+            }
+            depth -= 1;
+            from += i + close.len();
+        }
+        self.pos + rest.find(&close).unwrap_or(rest.len())
+    }
+
+    /// 转换表格，第一行作表头，`spec` 是列格式。结果合成一行时各行以 `<br>` 分隔。
     fn table(&mut self, name: &str, spec: &str) {
-        let close = format!("\\end{{{name}}}");
-        let end = self
-            .rest()
-            .find(&close)
-            .map_or(self.src.len(), |i| self.pos + i);
+        let end = self.env_end(name);
         let body = &self.src[self.pos..end];
-        self.advance_to((end + close.len()).min(self.src.len()));
+        let close = "\\end{}".len() + name.len();
+        self.advance_to((end + close).min(self.src.len()));
         let mut rows: Vec<Vec<String>> = Vec::new();
         for raw in split_rows(body) {
             let mut row = Vec::new();
             for cell in raw {
                 let span = multicolumn(cell);
-                row.push(self.fragment(cell).replace('|', "\\|"));
+                let text = self.fragment(cell);
+                row.push(match self.single_line {
+                    true => text,
+                    false => text.replace('|', "\\|"),
+                });
                 row.extend(std::iter::repeat_n(String::new(), span.saturating_sub(1)));
             }
             if row.iter().any(|c| !c.is_empty()) {
@@ -270,6 +289,11 @@ impl<'a> Conv<'a> {
             }
         }
         if rows.is_empty() {
+            return;
+        }
+        if self.single_line {
+            let lines: Vec<String> = rows.iter().map(|row| row.join(" ")).collect();
+            self.push_raw(&lines.join("<br>"));
             return;
         }
         let aligns = alignments(spec);
@@ -327,7 +351,15 @@ fn split_rows(body: &str) -> Vec<Vec<&str>> {
                 start = i;
                 continue;
             }
-            b'\\' => i += 1,
+            b'\\' => {
+                // 单元格里的环境自成一体，其中的 `&`、`\\` 不分列、不分行。
+                if body[i..].starts_with("\\begin{") {
+                    depth += 1;
+                } else if body[i..].starts_with("\\end{") {
+                    depth = depth.saturating_sub(1);
+                }
+                i += 1;
+            }
             b'%' => {
                 // 注释留给转换时去掉。
                 i = body[i..].find('\n').map_or(bytes.len(), |n| i + n);
