@@ -53,6 +53,7 @@ fn to_helper() -> Vec<ToHelper> {
             banner: Vec::new(),
             replay: b"\x1b[0;1mok\x1b[0m\r\n".to_vec(),
             record: Some("/tmp/记录/1".into()),
+            detect_ports: true,
         },
         ToHelper::Spawn {
             tab: 8,
@@ -67,6 +68,7 @@ fn to_helper() -> Vec<ToHelper> {
             banner: b"\x1b[2m> run\x1b[0m\r\n".to_vec(),
             replay: Vec::new(),
             record: None,
+            detect_ports: false,
         },
         ToHelper::Input {
             tab: 1,
@@ -109,6 +111,7 @@ fn to_helper() -> Vec<ToHelper> {
             banner: Vec::new(),
             replay: b"ok\r\n".to_vec(),
             record: Some("/tmp/记录/2".into()),
+            detect_ports: true,
         },
         remote(RemoteEvent::Output(vec![0xff, 0])),
         remote(RemoteEvent::Written(1 << 20)),
@@ -228,6 +231,13 @@ fn from_helper() -> Vec<FromHelper> {
         FromHelper::Event {
             tab: 1,
             event: Event::Link(2, "https://example.com".into()),
+        },
+        FromHelper::Event {
+            tab: 1,
+            event: Event::PortDetected {
+                host: "localhost".into(),
+                port: 5173,
+            },
         },
         FromHelper::Event {
             tab: 1,

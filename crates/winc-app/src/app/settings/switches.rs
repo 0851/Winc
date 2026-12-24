@@ -135,6 +135,7 @@ impl App {
             }
             Setting::RemoteRememberPasswords => self.config.remote_remember_passwords == Some(true),
             Setting::RemoteGitIdentity => self.config.remote_git_identity == Some(true),
+            Setting::RemoteAutoForwardPorts => self.config.remote_auto_forward_ports != Some(false),
             Setting::ExplorerMenu => self.settings.integration.menu,
             Setting::FileAssociations => self.settings.integration.types,
             Setting::TerminalCursorBlinking => self.terminal_cursor_blinks(),
@@ -360,6 +361,7 @@ impl App {
                 return self.set_plugin_value(setting, winc_config::Json::Bool(on));
             }
             Setting::RemoteGitIdentity => self.config.remote_git_identity = Some(on),
+            Setting::RemoteAutoForwardPorts => self.config.remote_auto_forward_ports = Some(on),
             Setting::RemoteRememberPasswords => {
                 self.config.remote_remember_passwords = Some(on);
                 if !on {

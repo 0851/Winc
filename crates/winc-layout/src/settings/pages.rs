@@ -548,7 +548,7 @@ impl SettingsPage {
                     group(t!("settings-group-git"), vec![S::RemoteGitIdentity]),
                     group(
                         t!("settings-group-remote-defaults"),
-                        vec![S::RemoteServerDir],
+                        vec![S::RemoteAutoForwardPorts, S::RemoteServerDir],
                     ),
                     group(
                         t!("settings-group-remote-env"),
@@ -890,7 +890,9 @@ impl Setting {
             | S::PluginsModule
             | S::DebugModule => SettingsPage::Modules,
             S::DebugAdapter(_) => SettingsPage::Debug,
-            S::RemoteRememberPasswords | S::RemoteGitIdentity => SettingsPage::Remote,
+            S::RemoteRememberPasswords | S::RemoteGitIdentity | S::RemoteAutoForwardPorts => {
+                SettingsPage::Remote
+            }
             S::RemoteServerDir
             | S::RemoteEnv(_)
             | S::AddRemoteEnv

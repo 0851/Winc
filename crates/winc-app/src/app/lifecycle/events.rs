@@ -722,6 +722,7 @@ impl App {
             UserEvent::RemoteHealth => self.request_redraw(),
             UserEvent::RemoteClosed(target) => self.remote_closed(&target),
             UserEvent::PortForwarded(done) => self.port_forwarded(*done),
+            UserEvent::AutoPortsPruned(pruned) => self.auto_ports_pruned(*pruned),
             UserEvent::RemoteShells => {
                 self.relayout();
                 self.request_redraw();

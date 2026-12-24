@@ -235,6 +235,8 @@ impl App {
     /// 辅助进程意外退出了：标签和主程序这边的最后一屏留着，标签栏上写「终端组件已退出」，按 ↩
     /// 或点「重新启动」重来（[`App::restart_terminal_tab`]）。
     pub(in crate::app) fn terminal_helper_gone(&mut self) {
+        self.terminal
+            .for_each_pane_mut(TermTab::release_auto_forwards);
         let t = &mut self.terminal;
         t.client = None;
         t.ready = false;
@@ -674,6 +676,7 @@ impl App {
                     banner: Vec::new(),
                     replay,
                     record,
+                    detect_ports: host.is_some(),
                 };
                 channel::start(client, launch.remote, spawn);
                 let mut typed = false;
@@ -761,6 +764,7 @@ impl App {
                 }
                 t.next_id = t.next_id.wrapping_add(1);
                 let id = t.next_id;
+                let run_host = winc_backend::locate(&start.entry.folder).map(|at| at.target);
                 let spawn = ToHelper::Spawn {
                     tab: id,
                     program: start.launch.program,
@@ -774,11 +778,13 @@ impl App {
                     banner: start.banner,
                     replay: Vec::new(),
                     record: None,
+                    detect_ports: run_host.is_some(),
                 };
                 channel::start(client, start.launch.remote, spawn);
                 let mut tab = TermTab::new(id, size);
                 tab.slack = slack;
                 tab.name = start.label;
+                tab.set_remote_target(run_host);
                 tab.run = Some(start.entry);
                 t.place_tab(group, tab, None);
                 t.focus_sent = false;
@@ -1003,6 +1009,9 @@ impl App {
                     line,
                     col,
                 } => self.terminal_open(id, &path, directory, line, col),
+                Event::PortDetected { host, port } => {
+                    self.terminal_port_detected(id, host, port);
+                }
                 // 命令边界由辅助进程切成块再发（`Blocks`）。
                 Event::Command(_) => {}
             },
@@ -1022,6 +1031,7 @@ impl App {
                 let t = &mut self.terminal;
                 if let Some(tab) = t.by_id(id) {
                     tab.ended = Some(TabEnd::Exited(code));
+                    tab.release_auto_forwards();
                     if std::mem::take(&mut tab.rerun) {
                         again.clone_from(&tab.run);
                     }
@@ -1046,6 +1056,7 @@ impl App {
                 let seen = t.group_shown(t.group_at) && t.index_of(id) == Some(t.active);
                 if let Some(tab) = t.by_id(id) {
                     tab.ended = Some(TabEnd::Disconnected);
+                    tab.release_auto_forwards();
                     if !seen {
                         tab.unseen = Some(true);
                     }

@@ -377,7 +377,7 @@ impl TerminalPanel {
     }
 
     /// 编号为 `id` 的终端，可以是拆分出的。
-    fn by_id(&mut self, id: u16) -> Option<&mut TermTab> {
+    pub(in crate::app) fn by_id(&mut self, id: u16) -> Option<&mut TermTab> {
         Self::find_tab(&mut self.tabs, id)
     }
 

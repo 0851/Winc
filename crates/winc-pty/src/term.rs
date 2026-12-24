@@ -11,6 +11,7 @@ mod editing;
 mod graphics;
 mod history;
 mod perform;
+mod ports;
 mod record;
 mod reflow;
 mod row;
@@ -425,6 +426,11 @@ impl Terminal {
         self.emu.nonce = Some(nonce);
     }
 
+    /// 开启或关闭输出日志的回环监听端口自动识别（仅远端终端启用）。
+    pub fn set_port_detection(&mut self, enabled: bool) {
+        self.emu.ports.set_enabled(enabled);
+    }
+
     /// 列数。
     pub fn cols(&self) -> usize {
         self.emu.cols
@@ -458,6 +464,17 @@ impl Terminal {
 
     /// 取出积攒的事件，取走后列表清空。
     pub fn take_events(&mut self) -> Vec<Event> {
+        if !self.emu.alt && self.emu.ports.is_enabled() {
+            let row = self.emu.primary.cursor.row;
+            let abs_line = self.emu.history.range().1 + row as u64;
+            self.emu.ports.scan_live(
+                &self.emu.primary.rows,
+                row,
+                abs_line,
+                &mut self.emu.events,
+            );
+            self.emu.ports.finish_batch();
+        }
         std::mem::take(&mut self.emu.events)
     }
 
@@ -751,6 +768,8 @@ struct Emulator {
     status: status::Records,
     /// Kitty 图形协议状态。
     graphics: graphics::Graphics,
+    /// 远端输出日志回环端口扫描器。
+    ports: ports::PortScanner,
 }
 
 impl Emulator {
@@ -799,6 +818,7 @@ impl Emulator {
             titles: Vec::new(),
             status: status::Records::default(),
             graphics: graphics::Graphics::default(),
+            ports: ports::PortScanner::default(),
         };
         emu.reset_tabs();
         emu.damage.clear(rows);

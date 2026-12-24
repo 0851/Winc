@@ -360,6 +360,7 @@ workspace-port-retry = Forward Again
 workspace-port-forget = Don’t Remember
 workspace-port-entry-manual = { $remote } → { $local } (Manual)
 workspace-port-entry-link = { $remote } → { $local } (Terminal Link)
+workspace-port-entry-auto = { $remote } → { $local } (Auto)
 workspace-port-entry-failed = { $remote } (Not Forwarded)
 workspace-port-dialog-title = Forward a Port
 workspace-port-dialog-host = Host

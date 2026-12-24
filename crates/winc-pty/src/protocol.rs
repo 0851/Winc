@@ -19,7 +19,7 @@ pub const MAGIC: [u8; 8] = *b"winc-pty";
 /// 协议版本号。
 ///
 /// 消息的格式每变化一次加一。
-pub const VERSION: u32 = 14;
+pub const VERSION: u32 = 15;
 /// 一条消息的长度上限（字节，64 MiB）。
 ///
 /// 超过上限的消息视为对方出错并断开连接，避免一个错误的长度使对端分配数 GB 内存。
@@ -411,6 +411,13 @@ pub enum Event {
     },
     /// Kitty 图形协议事件（传图、放置、删除）。
     Graphics(GraphicsEvent),
+    /// 远端终端输出日志中识别到监听地址与端口，供自动建立端口转发。
+    PortDetected {
+        /// 监听主机（回环地址，不带方括号，如 `localhost`、`127.0.0.1`、`0.0.0.0`、`::1`、`::`）。
+        host: String,
+        /// 监听端口（1..=65535）。
+        port: u16,
+    },
 }
 
 /// Kitty 图形协议传输的像素格式。
@@ -703,6 +710,8 @@ pub enum ToHelper {
         replay: Vec<u8>,
         /// 保存最近输出的文件：收到 [`ToHelper::Record`] 或主程序退出时写入；为 `None` 时不保存。
         record: Option<Vec<u8>>,
+        /// 是否在输出日志中自动识别远端回环监听端口（仅远端终端启用）。
+        detect_ports: bool,
     },
     /// 写进伪终端的字节（按键已经编码好）。
     Input {
@@ -797,6 +806,8 @@ pub enum ToHelper {
         replay: Vec<u8>,
         /// 保存最近输出的文件。
         record: Option<Vec<u8>>,
+        /// 是否在输出日志中自动识别远端回环监听端口。
+        detect_ports: bool,
     },
     /// 远端的终端有了变化。终端已经关闭时忽略。
     Remote {

@@ -567,6 +567,8 @@ pub enum Setting {
     RemoteRememberPasswords,
     /// 在远端主机上提交时，主机上没有的 Git 用户名和邮箱取本机的设置（`remote.gitIdentity`）。
     RemoteGitIdentity,
+    /// 自动识别远端终端日志中的监听端口并转发到本机（`remote.autoForwardPorts`）。
+    RemoteAutoForwardPorts,
     /// 所有远端主机默认的服务程序安装目录（`remote.serverDir`）。
     RemoteServerDir,
     /// 所有远端主机默认的环境变量（`remote.env` 中的一项），右侧填写值。

@@ -93,3 +93,199 @@ fn concurrent_keep_alive_tunnels_complete_without_hanging() {
     let _ = srv.join();
     let _ = backend_thread.join();
 }
+
+/// 多个终端共用同一个自动转发端口时按引用计数回收；最后一个租约释放后才停止本机监听。
+#[test]
+fn auto_forward_owners_refcount_and_revoke() {
+    let (client_in, server_out) = io::pipe().unwrap();
+    let (server_in, client_out) = io::pipe().unwrap();
+    let srv = thread::spawn(move || {
+        let _ = super::super::serve(server_in, server_out);
+    });
+    let conn = Arc::new(Connection::over(client_in, client_out).unwrap());
+    let target = Target::new("test-auto-refcount").unwrap();
+    let owner_a = ForwardOwner::next();
+    let owner_b = ForwardOwner::next();
+
+    let (local, listeners) = bind_listeners(None, 0).unwrap();
+    let (addrs, stopped, active) = spawn_listeners(listeners, &conn, "127.0.0.1", local);
+    lock().push(Forward {
+        target: target.clone(),
+        remote: ("localhost".into(), local),
+        local,
+        origin: Origin::Auto,
+        owners: vec![owner_a, owner_b],
+        generation: next_generation(),
+        stopped: Arc::clone(&stopped),
+        addrs,
+        conn: Arc::clone(&conn),
+        active,
+    });
+
+    // 释放 owner_a：owner_b 仍在持有，转发不应停止。
+    assert!(release_auto_forwards(owner_a).is_empty());
+    assert!(!stopped.load(Ordering::Relaxed));
+    assert_eq!(port_forwards(&target).len(), 1);
+    assert!(is_revoked(owner_a));
+
+    // 已撤销的 owner 再调用 forward_auto 直接返回 Interrupted，不产生孤儿转发。
+    let err = forward_auto(&target, "localhost", local, owner_a).unwrap_err();
+    assert_eq!(err.kind(), io::ErrorKind::Interrupted);
+
+    // 释放 owner_b：无剩余持有者，立即标记停止并移出转发列表。
+    let released = release_auto_forwards(owner_b);
+    assert_eq!(released.len(), 1);
+    assert_eq!(released[0].2, local);
+    assert!(stopped.load(Ordering::Relaxed));
+    assert!(port_forwards(&target).is_empty());
+
+    drop(conn);
+    let _ = srv.join();
+}
+
+/// `bind_listeners`/`spawn_listeners` 之后、`commit_auto_forward` 之前 `owner` 被撤销时，
+/// 必须拒绝写入 `FORWARDS` 并立即停止刚建立的本机监听，防止孤儿转发。
+#[test]
+fn commit_auto_forward_rejects_revoked_owner_and_stops_listeners() {
+    let (client_in, server_out) = io::pipe().unwrap();
+    let (server_in, client_out) = io::pipe().unwrap();
+    let srv = thread::spawn(move || {
+        let _ = super::super::serve(server_in, server_out);
+    });
+    let conn = Arc::new(Connection::over(client_in, client_out).unwrap());
+    let target = Target::new("test-commit-revoked").unwrap();
+    let owner = ForwardOwner::next();
+
+    let (local, listeners) = bind_listeners(None, 0).unwrap();
+    let (addrs, stopped, active) = spawn_listeners(listeners, &conn, "127.0.0.1", local);
+    let candidate = Forward {
+        target: target.clone(),
+        remote: ("localhost".into(), local),
+        local,
+        origin: Origin::Auto,
+        owners: vec![owner],
+        generation: next_generation(),
+        stopped: Arc::clone(&stopped),
+        addrs,
+        conn: Arc::clone(&conn),
+        active,
+    };
+
+    // 模拟在绑定与入表窗口内终端关闭触发 release_auto_forwards。
+    assert!(release_auto_forwards(owner).is_empty());
+
+    let err = commit_auto_forward(candidate, owner).unwrap_err();
+    assert_eq!(err.kind(), io::ErrorKind::Interrupted);
+    assert!(stopped.load(Ordering::Relaxed));
+    assert!(port_forwards(&target).is_empty());
+
+    drop(conn);
+    let _ = srv.join();
+}
+
+/// 同一远端端口的不同回环主机别名（`0.0.0.0` / `localhost` / `127.0.0.1` / `::1` / `::`）
+/// 复用同一条转发，不创建重复本机监听。
+#[test]
+fn auto_forward_reuses_loopback_aliases_without_duplicate_listener() {
+    let (client_in, server_out) = io::pipe().unwrap();
+    let (server_in, client_out) = io::pipe().unwrap();
+    let srv = thread::spawn(move || {
+        let _ = super::super::serve(server_in, server_out);
+    });
+    let conn = Arc::new(Connection::over(client_in, client_out).unwrap());
+    let target = Target::new("test-loopback-aliases").unwrap();
+    let owner_a = ForwardOwner::next();
+    let owner_b = ForwardOwner::next();
+
+    let (local, listeners) = bind_listeners(None, 0).unwrap();
+    let (addrs, stopped, active) = spawn_listeners(listeners, &conn, "127.0.0.1", local);
+    lock().push(Forward {
+        target: target.clone(),
+        remote: ("0.0.0.0".into(), local),
+        local,
+        origin: Origin::Auto,
+        owners: vec![owner_a],
+        generation: next_generation(),
+        stopped: Arc::clone(&stopped),
+        addrs,
+        conn: Arc::clone(&conn),
+        active,
+    });
+
+    for alias in ["localhost", "127.0.0.1", "::1", "::"] {
+        let reused = forward_auto(&target, alias, local, owner_b).unwrap();
+        assert_eq!(reused, AutoForward { local, created: false });
+    }
+    assert_eq!(port_forwards(&target).len(), 1);
+
+    // owner_b 已被计入引用计数：释放 owner_a 不停止，释放 owner_b 后停止。
+    assert!(release_auto_forwards(owner_a).is_empty());
+    assert!(!stopped.load(Ordering::Relaxed));
+    assert_eq!(release_auto_forwards(owner_b).len(), 1);
+    assert!(stopped.load(Ordering::Relaxed));
+
+    drop(conn);
+    let _ = srv.join();
+}
+
+/// `prune_auto_forwards` 在探活期间若同端口已被新启动的服务通过 `forward_auto` 续约（推进
+/// `generation`），过期的探测结果不得误删该转发；代次未变时则按引用计数正确回收。
+#[test]
+fn prune_auto_forwards_respects_generation_and_refcount() {
+    let (client_in, server_out) = io::pipe().unwrap();
+    let (server_in, client_out) = io::pipe().unwrap();
+    let srv = thread::spawn(move || {
+        let _ = super::super::serve(server_in, server_out);
+    });
+    let conn = Arc::new(Connection::over(client_in, client_out).unwrap());
+    let target = Target::new("test-prune-generation").unwrap();
+    let owner = ForwardOwner::next();
+
+    let (local, listeners) = bind_listeners(None, 0).unwrap();
+    let (addrs, stopped, active) = spawn_listeners(listeners, &conn, "127.0.0.1", local);
+    let stale_gen = next_generation();
+    lock().push(Forward {
+        target: target.clone(),
+        remote: ("localhost".into(), local),
+        local,
+        origin: Origin::Auto,
+        owners: vec![owner],
+        generation: stale_gen,
+        stopped: Arc::clone(&stopped),
+        addrs,
+        conn: Arc::clone(&conn),
+        active,
+    });
+
+    // 模拟探活期间用户快速重启服务：`forward_auto` 命中快速路径并推进租约代次。
+    let renewed = forward_auto(&target, "127.0.0.1", local, owner).unwrap();
+    assert_eq!(renewed, AutoForward { local, created: false });
+
+    // 过期的 prune 结果携带旧代次，不能误删刚续约的映射。
+    let pruned = apply_pruned_auto_forwards(
+        owner,
+        &[(target.clone(), "localhost".into(), local, stale_gen)],
+    );
+    assert!(pruned.is_empty());
+    assert!(!stopped.load(Ordering::Relaxed));
+    assert_eq!(port_forwards(&target).len(), 1);
+
+    // 携带最新代次的 prune 结果正常回收并停止本机监听。
+    let current_gen = lock()
+        .iter()
+        .find(|f| f.target == target && f.remote.1 == local)
+        .unwrap()
+        .generation;
+    assert_ne!(current_gen, stale_gen);
+    let pruned = apply_pruned_auto_forwards(
+        owner,
+        &[(target.clone(), "localhost".into(), local, current_gen)],
+    );
+    assert_eq!(pruned, vec![("localhost".into(), local)]);
+    assert!(stopped.load(Ordering::Relaxed));
+    assert!(port_forwards(&target).is_empty());
+
+    drop(conn);
+    let _ = srv.join();
+}
+

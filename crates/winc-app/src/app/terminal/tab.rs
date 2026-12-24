@@ -5,14 +5,63 @@
 //! 清屏以后行号全部重来（帧的 `full`），选区和缓存一起清掉；网格上的行按「显示行」数，折起的命令块
 //! 只占一行（[`ViewRow`]），`scroll` 是往上翻的显示行数。
 
-use std::collections::BTreeMap;
-use std::time::Instant;
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::time::{Duration, Instant};
 
+use winc_backend::remote::ForwardOwner;
 use winc_i18n::t;
 use winc_pty::protocol::{
     Attrs, Block, Cursor, Frame, Line, Modes, ProgramStatus, Size, StatusState,
 };
 use winc_pty::width::cells;
+
+/// 同一终端对同一 `(host, port)` 重复触发自动探活的最小间隔（5 秒）。
+const AUTO_PORT_COOLDOWN: Duration = Duration::from_secs(5);
+/// 单个终端记录的冷却项上限，防止刷出大量端口时无限增长。
+const MAX_COOLDOWN_ENTRIES: usize = 64;
+
+/// 单个终端持有的自动端口转发租约：终端销毁时自动回收关联的 `Origin::Auto` 转发。
+///
+/// 仅在确实发起过自动转发后（`used == true`）才会在回收时触碰后端表，本地终端和无端口
+/// 日志的终端销毁时零锁开销。
+pub(crate) struct AutoForwardLease {
+    owner: ForwardOwner,
+    used: bool,
+}
+
+impl AutoForwardLease {
+    fn new() -> Self {
+        AutoForwardLease {
+            owner: ForwardOwner::next(),
+            used: false,
+        }
+    }
+
+    pub(crate) fn owner(&self) -> ForwardOwner {
+        self.owner
+    }
+
+    pub(crate) fn mark_used(&mut self) {
+        self.used = true;
+    }
+
+    pub(crate) fn is_used(&self) -> bool {
+        self.used
+    }
+
+    /// 立即释放当前租约并置为未用（终端退出或辅助进程崩溃但标签仍留在界面上时调用）。
+    pub(crate) fn release(&mut self) {
+        if std::mem::take(&mut self.used) {
+            winc_backend::remote::release_auto_forwards(self.owner);
+        }
+    }
+}
+
+impl Drop for AutoForwardLease {
+    fn drop(&mut self) {
+        self.release();
+    }
+}
 
 /// 看回滚时在可见范围上下各多缓存几屏的历史行（屏）：向上滚动时先有一段已缓存的
 /// 行，不必每行都等辅助进程回答。
@@ -265,6 +314,12 @@ pub(crate) struct TermTab {
     pub scrollbars: crate::app::Scrollbars,
     /// 终端内联图片（Kitty 图形协议）的缓存与放置列表。
     pub(crate) images: crate::app::terminal::images::TermImages,
+    /// 本终端持有的自动端口转发租约，销毁时自动回收。
+    pub(crate) forward_lease: AutoForwardLease,
+    /// 本终端最近已探测过的 `port -> 探测时刻`，按端口号归一化合并回环别名并用于短窗口去重。
+    auto_port_cooldown: HashMap<u16, Instant>,
+    /// 本终端内用户通过菜单手动停止过的自动转发端口，避免当前命令继续刷日志时反复重建。
+    suppressed_auto_ports: HashSet<u16>,
 }
 
 /// 一个终端标签拆分出的其余终端。
@@ -383,7 +438,57 @@ impl TermTab {
             split: None,
             scrollbars: Default::default(),
             images: Default::default(),
+            forward_lease: AutoForwardLease::new(),
+            auto_port_cooldown: HashMap::new(),
+            suppressed_auto_ports: HashSet::new(),
         }
+    }
+
+    /// 检查是否应该对 `port` 发起自动端口转发探活：未手动屏蔽且不在冷却窗口内时记录时间并返回真。
+    ///
+    /// 自动转发仅针对回环地址，按端口号归一化去重，避免 `0.0.0.0` 与 `localhost` 双行日志重复触发。
+    pub(crate) fn should_probe_auto_port(&mut self, port: u16, now: Instant) -> bool {
+        if self.suppressed_auto_ports.contains(&port) {
+            return false;
+        }
+        if let Some(&last) = self.auto_port_cooldown.get(&port)
+            && now.saturating_duration_since(last) < AUTO_PORT_COOLDOWN
+        {
+            return false;
+        }
+        if self.auto_port_cooldown.len() >= MAX_COOLDOWN_ENTRIES {
+            self.auto_port_cooldown
+                .retain(|_, &mut at| now.saturating_duration_since(at) < AUTO_PORT_COOLDOWN);
+            if self.auto_port_cooldown.len() >= MAX_COOLDOWN_ENTRIES {
+                self.auto_port_cooldown.clear();
+            }
+        }
+        self.auto_port_cooldown.insert(port, now);
+        self.forward_lease.mark_used();
+        true
+    }
+
+    /// 端口被回收后移除其冷却记录，保证同一服务再次启动时立即重建映射。
+    pub(crate) fn clear_auto_port_cooldown(&mut self, port: u16) {
+        self.auto_port_cooldown.remove(&port);
+    }
+
+    /// 用户手动停止了某条自动转发：当前命令运行期间屏蔽该端口，防止继续刷日志时反复弹回。
+    pub(crate) fn suppress_auto_port(&mut self, port: u16) {
+        self.suppressed_auto_ports.insert(port);
+        self.auto_port_cooldown.remove(&port);
+    }
+
+    /// 一条命令结束后清空当前命令期的手动屏蔽，保证用户下次启动同端口服务时可正常自动映射。
+    pub(crate) fn clear_suppressed_auto_ports(&mut self) {
+        self.suppressed_auto_ports.clear();
+    }
+
+    /// 释放本终端的自动转发租约并清空冷却与屏蔽状态。
+    pub(crate) fn release_auto_forwards(&mut self) {
+        self.forward_lease.release();
+        self.auto_port_cooldown.clear();
+        self.suppressed_auto_ports.clear();
     }
 
     /// 应用一帧。

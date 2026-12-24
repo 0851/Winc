@@ -52,12 +52,20 @@ impl Helper {
         banner: &[u8],
         replay: &[u8],
         record: Option<PathBuf>,
+        detect_ports: bool,
     ) {
         if self.refuse_duplicate(id) {
             return;
         }
         let nonce = integration::set_remote_nonce(&mut command);
-        let term = self.terminal(size, scrollback, banner, (replay, false), nonce);
+        let term = self.terminal(
+            size,
+            scrollback,
+            banner,
+            (replay, false),
+            nonce,
+            detect_ports,
+        );
         let mut tab = Tab::new(term, None, !banner.is_empty(), record);
         tab.remote = Some(Remote {
             requests: vec![RemoteRequest::Start { command, size }],

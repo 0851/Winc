@@ -303,6 +303,7 @@ workspace-port-retry = 重新转发
 workspace-port-forget = 不再记住
 workspace-port-entry-manual = { $remote } → { $local }（手动）
 workspace-port-entry-link = { $remote } → { $local }（终端链接）
+workspace-port-entry-auto = { $remote } → { $local }（自动）
 workspace-port-entry-failed = { $remote }（未转发）
 workspace-port-dialog-title = 转发端口
 workspace-port-dialog-host = 主机

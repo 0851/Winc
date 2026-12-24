@@ -206,6 +206,7 @@ impl Setting {
             S::LspModule => "lsp.enabled",
             S::RemoteRememberPasswords => "remote.rememberPasswords",
             S::RemoteGitIdentity => "remote.gitIdentity",
+            S::RemoteAutoForwardPorts => "remote.autoForwardPorts",
             S::RemoteServerDir => "remote.serverDir",
             // 全局和各台主机的环境变量与主机设置按项改写。
             S::RemoteEnv(_)
@@ -527,6 +528,7 @@ impl Setting {
             Setting::LspModule => t!("settings-lsp-module"),
             Setting::RemoteRememberPasswords => t!("settings-remote-remember-passwords"),
             Setting::RemoteGitIdentity => t!("settings-remote-git-identity"),
+            Setting::RemoteAutoForwardPorts => t!("settings-remote-auto-forward-ports"),
             Setting::RemoteServerDir => t!("settings-host-server-dir"),
             Setting::RemoteEnv(name) | Setting::DebugAdapter(name) => name,
             Setting::AddRemoteEnv => t!("settings-host-env-add"),
