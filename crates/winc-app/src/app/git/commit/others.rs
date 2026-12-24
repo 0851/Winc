@@ -1110,7 +1110,8 @@ impl App {
     }
 
     /// 暂存（`on` 为真）或取消暂存仓库 `root` 中 `wanted` 选出的文件：界面立即变化，命令在后台
-    /// 按顺序执行。冲突中的文件不处理。
+    /// 按顺序执行。冲突中的文件不处理。暂存前先保存这些文件在编辑器中未保存的修改，有一个保存失败
+    /// 时都不暂存。
     fn stage_other_entries(
         &mut self,
         root: &Path,
@@ -1118,16 +1119,39 @@ impl App {
         on: bool,
     ) {
         let root = root.to_path_buf();
+        // 保存期间后台可能换入新的状态，各项的序号随之变化：先换成路径。
+        let (mut paths, mut unsaved) = (HashSet::new(), Vec::new());
+        {
+            let summaries = (self.git.summaries.lock()).unwrap_or_else(PoisonError::into_inner);
+            let Some(status) = summaries.get(&root) else {
+                return;
+            };
+            let entries = status.entries.iter().enumerate();
+            for (_, e) in entries.filter(|(i, e)| wanted(*i, e) && !e.conflicted()) {
+                paths.insert(e.path.clone());
+                if on && staging::stages_disk_content(e) {
+                    unsaved.push(e.path.clone());
+                }
+            }
+        }
+        if !self.save_dirty_documents(&unsaved) {
+            return;
+        }
         let mut touched = Vec::new();
         {
             let mut summaries = (self.git.summaries.lock()).unwrap_or_else(PoisonError::into_inner);
             let Some(status) = summaries.get_mut(&root) else {
                 return;
             };
-            let entries = status.entries.iter_mut().enumerate();
-            let wanted = entries.filter(|(i, e)| wanted(*i, e) && !e.conflicted());
-            for (_, e) in wanted {
+            let entries = status.entries.iter_mut();
+            for e in entries.filter(|e| paths.contains(&e.path) && !e.conflicted()) {
                 staging::flip_staged(e, on, &mut touched);
+            }
+            // 进行中的读取可能开始于暂存之前，不采用其结果，暂存写完后重新读取。
+            if !touched.is_empty()
+                && let Some(cancel) = self.git.summaries_running.take()
+            {
+                cancel.cancel();
             }
         }
         self.git.summaries_changed();

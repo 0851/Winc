@@ -1,5 +1,6 @@
 //! 提交和回滚：先保存要提交的文件、请用户确认回滚，在后台运行 git 并收下结果。
 
+use std::ffi::OsString;
 use std::sync::{Arc, PoisonError};
 
 use crate::app::git::{PushPreview, PushRepoEntry};
@@ -721,7 +722,19 @@ impl App {
     ///
     /// 有一个保存失败就停下；失败的原因保存时已经说明了。
     pub(in crate::app) fn save_dirty_documents(&mut self, paths: &[PathBuf]) -> bool {
-        for path in paths {
+        // 换成文档路径要访问磁盘：只处理与某个未保存的文档同名的路径。不区分大小写的文件系统上写法
+        // 可以不同，非 ASCII 的名字还可能是另一种规范化形式，后者不按名字排除。
+        let names: Vec<OsString> = (self.editor.documents.iter())
+            .filter(|d| d.is_dirty())
+            .filter_map(|d| Some(d.path.as_deref()?.file_name()?.to_owned()))
+            .collect();
+        let named = |path: &&PathBuf| {
+            path.file_name().is_some_and(|name| {
+                (names.iter())
+                    .any(|n| n.eq_ignore_ascii_case(name) || !(n.is_ascii() || name.is_ascii()))
+            })
+        };
+        for path in paths.iter().filter(named) {
             let canonical = self.editor.document_path(path);
             let dirty = self
                 .editor

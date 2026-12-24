@@ -113,14 +113,28 @@ impl App {
     /// 暂存（`on` 为真）或取消暂存 `paths` 中的文件：勾选框立即变化，命令在后台执行。
     ///
     /// 已经处于该状态的文件跳过；仍有冲突标记的文件不暂存，否则 `git` 将其视为已解决。
+    /// 暂存前先保存这些文件在编辑器中未保存的修改，有一个保存失败时都不暂存。
     pub(in crate::app) fn stage_paths(&mut self, paths: &[PathBuf], on: bool) {
+        let Some(status) = self.git.status.as_ref() else {
+            return;
+        };
+        // 暂存整个目录、全部暂存时路径成千上万：按集合查找，不逐条比较。
+        let wanted: HashSet<&PathBuf> = paths.iter().collect();
+        if on {
+            let unsaved: Vec<PathBuf> = (status.entries.iter())
+                .filter(|e| wanted.contains(&e.path) && stages_disk_content(e))
+                .filter(|e| !(e.conflicted() && status.unresolved.contains(&e.path)))
+                .map(|e| e.path.clone())
+                .collect();
+            if !self.save_dirty_documents(&unsaved) {
+                return;
+            }
+        }
         let Some(status) = self.git.status.as_mut() else {
             return;
         };
         let mut touched = Vec::new();
         let mut unresolved = 0;
-        // 暂存整个目录、全部暂存时路径成千上万：按集合查找，不逐条比较。
-        let wanted: HashSet<&PathBuf> = paths.iter().collect();
         for entry in (status.entries.iter_mut()).filter(|e| wanted.contains(&e.path)) {
             let pending = on && entry.unstaged.is_some();
             if pending && entry.conflicted() && status.unresolved.contains(&entry.path) {
@@ -536,6 +550,13 @@ impl App {
             self.git.commit.set_index_text(path, text);
         }
     }
+}
+
+/// 暂存文件 `entry` 时是否读取它在磁盘上的内容。已删除的文件不读取：保存其文档会重新建立文件。
+pub(super) fn stages_disk_content(entry: &Entry) -> bool {
+    entry
+        .unstaged
+        .is_some_and(|change| change != Change::Deleted)
 }
 
 /// 把 `entry` 改写为暂存（`on` 为真）或取消暂存之后的状态，要写入暂存区的路径加到 `touched`。
