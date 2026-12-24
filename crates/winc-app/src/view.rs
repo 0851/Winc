@@ -1022,14 +1022,16 @@ fn draw_card(frame: &mut Frame<'_>, p: &Palette, rect: Rect, radius: f32, backgr
     frame.rounded(rect, radius, background);
 }
 
-/// 绘制卡片外侧的阴影与细边框（`rect` 内部不绘制）；细边框画在一圈卡片底色上，不透出下方的
-/// 内容。
+/// 绘制卡片外侧的阴影与细边框（`rect` 内部不绘制）；细边框用描边绘制在卡片外侧，淡入淡出
+/// 途中不与圆角处的底色叠加。
 fn draw_card_frame(frame: &mut Frame<'_>, p: &Palette, rect: Rect, radius: f32) {
     let covered = frame.covered(rect, radius);
     frame.shadow(rect, radius, 16.0, 4.0, p.shadow, Some(covered));
-    let edge = rect.inset(-1.0, -1.0);
-    frame.rect_except(edge, radius + 1.0, p.popup_bg, covered);
-    frame.rect_except(edge, radius + 1.0, p.popup_border, covered);
+    let border = workspace::panel::over(p.popup_bg, p.popup_border);
+    let edge = rect.inset(-0.5, -0.5);
+    let clip = rect.inset(-2.0, -2.0);
+    let shapes = Stroke::rounded_rect(edge, radius + 0.5);
+    frame.stroke(&shapes, 1.0, border, clip);
 }
 
 /// 绘制浮在预览内容上的工具栏或卡片 `rect`（含细边框）：阴影、细边框和底色，裁剪到 `clip`；
