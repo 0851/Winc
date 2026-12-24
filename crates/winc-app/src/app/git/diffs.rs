@@ -689,6 +689,12 @@ impl App {
             let combined = self.combined_tab().map(|tab| tab.doc);
             let index = match prepared.target {
                 Target::Refresh(id) => {
+                    // 标签在读取期间换成了别的差异：结果不再属于它。
+                    if (self.git.diff_tabs.get(&id))
+                        .is_none_or(|shown| shown.path != tab.path || shown.kind != tab.kind)
+                    {
+                        continue;
+                    }
                     // 替换内容，保留滚动位置。
                     if let Some(index) = self.editor.replace_diff(id, &title, view) {
                         self.git.diff_tabs.insert(id, tab);
