@@ -522,6 +522,7 @@ impl App {
                     clip,
                     messages: Vec::new(),
                     pattern: &mut state.pattern,
+                    matched: None,
                     deferred: Vec::new(),
                     preview: None,
                 };
@@ -583,6 +584,7 @@ impl App {
             clip,
             messages: Vec::new(),
             pattern: &mut state.pattern,
+            matched: None,
             deferred: Vec::new(),
             preview,
         };

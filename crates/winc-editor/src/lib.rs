@@ -47,7 +47,7 @@ pub use editing::command::Command;
 pub use editing::cursors::MAX_CURSORS;
 pub use editing::folding::{FinishWrap, Fold, FoldCommand, Folds, LineWindow, WrapJob, WrapResult};
 pub use editing::long_lines::LineSpan;
-pub use editing::modal::ModalPattern;
+pub use editing::modal::{ModalLine, ModalPattern};
 pub use editing::search::{
     FIRST_SLICE as FIRST_SEARCH_SLICE, MAX_MATCHES, SLICE as SEARCH_SLICE, Search, TextSearch,
 };
