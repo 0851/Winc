@@ -179,9 +179,11 @@ impl App {
             let c0 = (length * splits[0])
                 .round()
                 .clamp(min, (length - 2.0 * min).max(min));
+            // 上界不小于下界，三等分的舍入误差不会使两者颠倒。
+            let low = (c0 + min).min(length);
             let c1 = (length * splits[1])
                 .round()
-                .clamp((c0 + min).min(length), (length - min).max(c0));
+                .clamp(low, (length - min).max(low));
             let cuts = [0.0, c0, c1, length];
             let panes = std::array::from_fn(|i| {
                 Rect::new(
