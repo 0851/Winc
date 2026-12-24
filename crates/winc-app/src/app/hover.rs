@@ -8,6 +8,8 @@ pub enum Hover {
     None,
     /// 文件视图底部大纲里的一处（符号行、行首箭头、标题行及其右端的按钮）。
     Outline(OutlineTarget),
+    /// 文件视图底部「本地历史」分节里的一处（标题行、打开完整历史按钮、版本行或行内操作按钮）。
+    LocalHistoryPanel(LocalHistoryPanelTarget),
     /// 文件视图顶部「已打开的编辑器」里的一处（标题行、标签行或关闭按钮）。
     OpenEditor(OpenEditorTarget),
     /// 编辑区右侧的缩略图。
@@ -81,6 +83,8 @@ pub enum Hover {
     GitPanel(git::panel::PanelHit),
     /// 文件视图中大纲标题行的上沿（上下拖动可调整大纲的高度）。
     OutlineDivider,
+    /// 文件视图中「本地历史」分节标题行的上沿（上下拖动可调整高度）。
+    LocalHistoryPanelDivider,
     /// 调试面板中的按钮或行。
     Debug(debug::DebugHit),
     /// 问题面板中的第几条诊断。
@@ -214,6 +218,11 @@ impl Hover {
                 | Hover::BarButton(_)
                 | Hover::ViewTab(_)
                 | Hover::Outline(OutlineTarget::FoldAll)
+                | Hover::LocalHistoryPanel(
+                    LocalHistoryPanelTarget::OpenFull
+                        | LocalHistoryPanelTarget::RowCompare(_)
+                        | LocalHistoryPanelTarget::RowRestore(_)
+                )
                 | Hover::Debug(
                     debug::DebugHit::Start
                         | debug::DebugHit::Pause

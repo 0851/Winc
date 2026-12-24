@@ -3329,6 +3329,7 @@ dependencies = [
  "winc-core",
  "winc-editor",
  "winc-emoji",
+ "winc-history",
  "winc-i18n",
  "winc-keymap",
  "winc-layout",
@@ -3406,6 +3407,16 @@ dependencies = [
 [[package]]
 name = "winc-emoji"
 version = "0.0.0"
+
+[[package]]
+name = "winc-history"
+version = "0.0.0"
+dependencies = [
+ "flate2",
+ "ignore",
+ "winc-config",
+ "winc-core",
+]
 
 [[package]]
 name = "winc-i18n"

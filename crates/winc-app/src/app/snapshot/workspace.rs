@@ -8,6 +8,7 @@ pub(super) mod folders;
 #[cfg(unix)]
 mod links;
 pub(super) mod loading;
+mod local_history;
 mod new_files;
 mod panes;
 pub(super) mod picker;

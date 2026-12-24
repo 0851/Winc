@@ -1,0 +1,18 @@
+[package]
+name = "winc-history"
+description = "本地文件与目录的增量修改历史存储、过滤、差异对比与恢复引擎。"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+
+[dependencies]
+winc-config.workspace = true
+winc-core.workspace = true
+ignore.workspace = true
+flate2.workspace = true
+
+[lints]
+workspace = true

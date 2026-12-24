@@ -1075,6 +1075,7 @@ impl App {
     ) {
         match created {
             Ok(path) => {
+                self.local_history_entry_created(&path, entry.kind == EntryKind::Dir);
                 if let Some(ws) = &mut self.editor.workspace {
                     ws.created(&path);
                     if let Some(index) = ws.selected {

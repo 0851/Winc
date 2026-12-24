@@ -272,6 +272,11 @@ fn draw_surface(app: &mut App, frame: &mut Frame<'_>) -> Option<usize> {
         super::git::log::draw_log(app, frame, id);
         return None;
     }
+    if app.editor.documents[index].local_history {
+        let id = app.editor.documents[index].id;
+        super::local_history::draw_local_history(app, frame, id);
+        return None;
+    }
     if app.combined_active() {
         diff::combined::draw_combined(app, frame, index);
         return None;

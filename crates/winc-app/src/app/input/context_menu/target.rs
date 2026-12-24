@@ -23,6 +23,8 @@ pub enum MenuTarget {
     SearchDock(usize),
     /// 文件树下方大纲的标题行。
     OutlineHeader,
+    /// 文件树下方「本地历史」分节（可选命中的版本行下标）。
+    LocalHistoryPanel(Option<usize>),
     /// 文件树中的一项，`None` 表示空白处，即根目录。
     Tree(Option<PathBuf>),
     /// 标签栏中的一个标签。

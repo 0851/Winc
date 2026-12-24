@@ -35,6 +35,7 @@ mod editor;
 mod fields;
 mod find_bar;
 mod git;
+mod local_history;
 mod overlays;
 mod plugin_input;
 mod popover;

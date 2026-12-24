@@ -472,6 +472,9 @@ impl App {
             Fix => self.fix_active(),
             CompareWithClipboard => self.compare_with_clipboard(),
             CompareWithSaved => self.compare_with_saved(),
+            LocalHistory => self.open_active_file_local_history(),
+            LocalHistoryFolder => self.open_active_folder_local_history(),
+            LocalHistoryPutLabel => self.local_history_put_label(),
 
             // 日志里 `⌘F` 是提交筛选输入框，不进入分支、标签搜索。
             Find if self.log_find_target() => {

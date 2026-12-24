@@ -536,6 +536,10 @@ impl App {
             self.log_key(event.key);
             return;
         }
+        if self.local_history_active() {
+            let _ = self.local_history_key(event.key, event.text, cmd);
+            return;
+        }
         let diff = self.combined_active() || self.editor.active().is_some_and(|d| d.diff.is_some());
         // 差异中查找条开着时 `Esc` 先关查找条（同普通编辑区），之后才收起选区、结束编辑或回到日志。
         if diff && self.bars.find.open && *event.key == Key::Named(NamedKey::Escape) {

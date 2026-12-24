@@ -66,6 +66,22 @@ impl Setting {
             Setting::TreeIndentGuides => Some(t!("settings-tree-indent-guides-desc")),
             Setting::ExpandLongNames => Some(t!("settings-expand-long-names-desc")),
             Setting::FilesExclude => Some(t!("settings-files-exclude-desc")),
+            Setting::LocalHistoryEnabled => Some(t!("settings-local-history-enabled-desc")),
+            Setting::LocalHistoryStorageDir => Some(t!("settings-local-history-storage-dir-desc")),
+            Setting::LocalHistoryRetentionDays => {
+                Some(t!("settings-local-history-retention-days-desc"))
+            }
+            Setting::LocalHistoryMaxSizeMb => Some(t!("settings-local-history-max-size-mb-desc")),
+            Setting::LocalHistoryMaxFileSizeKb => {
+                Some(t!("settings-local-history-max-file-size-kb-desc"))
+            }
+            Setting::LocalHistoryTrackExternal => {
+                Some(t!("settings-local-history-track-external-desc"))
+            }
+            Setting::LocalHistoryRespectGitignore => {
+                Some(t!("settings-local-history-respect-gitignore-desc"))
+            }
+            Setting::LocalHistoryExclude => Some(t!("settings-local-history-exclude-desc")),
             Setting::AutoReveal => Some(t!("settings-auto-reveal-desc")),
             Setting::ConfirmDragAndDrop => Some(t!("settings-confirm-drag-and-drop-desc")),
             Setting::PreviewOnClick => Some(t!("settings-preview-on-click-desc")),

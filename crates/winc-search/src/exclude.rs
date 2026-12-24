@@ -17,6 +17,7 @@ pub const DEFAULT_EXCLUDE: &[&str] = &[
     ".svn",
     ".hg",
     ".idea",
+    ".winc-history",
     ".DS_Store",
     "__pycache__",
     ".mypy_cache",

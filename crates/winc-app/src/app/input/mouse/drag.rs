@@ -259,6 +259,13 @@ impl App {
                 }
             }
             Drag::OutlineDivider { start, size } => self.drag_outline_divider(start, size, y),
+            Drag::LocalHistoryPanelDivider {
+                start,
+                size,
+                outline_size,
+            } => {
+                self.drag_local_history_panel_divider(start, size, outline_size, y);
+            }
             Drag::CommitDrawerDivider {
                 drawer,
                 start,
@@ -504,6 +511,18 @@ impl App {
                 let max = self.outline_max_scroll();
                 if let Some(thumb) = scrollbar_thumb(list, 0.0, max + list.h) {
                     self.panels.outline.scroll =
+                        scroll_for_thumb(list.y, list.h, thumb.h, y, grab, max);
+                }
+                self.request_redraw();
+            }
+            Drag::Scrollbar {
+                bar: Scrollbar::LocalHistoryPanel,
+                grab,
+            } => {
+                let list = self.local_history_panel_list();
+                let max = self.local_history_panel_max_scroll();
+                if let Some(thumb) = scrollbar_thumb(list, 0.0, max + list.h) {
+                    self.local_history.panel.scroll =
                         scroll_for_thumb(list.y, list.h, thumb.h, y, grab, max);
                 }
                 self.request_redraw();

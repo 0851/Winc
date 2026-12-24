@@ -60,7 +60,8 @@ pub use workspace::copying::Copying;
 pub use workspace::picker::{FileIndex, IndexedFile, MAX_RESULTS as PICKER_MAX_RESULTS};
 pub use workspace::project_search::{
     FileResult, LineMatch, MAX_RESULTS, MAX_THREADS as MAX_SEARCH_THREADS, ProjectSearch, Query,
-    ReplacePreview, Untitled, replace_in_document, replace_in_file, untitled_id, untitled_key,
+    ReplacePreview, Untitled, replace_in_document, replace_in_file, replace_in_file_with_capture,
+    untitled_id, untitled_key,
 };
 pub use workspace::prompt::{
     MAX_PROMPT_BYTES, MAX_PROMPT_FILES, Prompt, PromptFile, prompt, prompt_folder_paths,
@@ -655,6 +656,24 @@ impl Editor {
         let index = self.insert_tab(Document::log(id, title, git::log::LogView::new()));
         self.active = Some(index);
         (index, true)
+    }
+
+    /// 切换到标题为 `title` 的本地历史标签，没有时新建，返回标签序号与文档标识。
+    pub fn show_local_history(&mut self, title: &str) -> (usize, DocumentId) {
+        if let Some(index) = self
+            .documents
+            .iter()
+            .position(|d| d.local_history && d.title.as_deref() == Some(title))
+        {
+            let index = self.bring(index);
+            self.active = Some(index);
+            let id = self.documents[index].id;
+            return (index, id);
+        }
+        let id = self.allocate_id();
+        let index = self.insert_tab(Document::local_history(id, title));
+        self.active = Some(index);
+        (index, id)
     }
 
     /// 把已有的文档 `document`（例如从编辑区以外移回来的日志）放在前台窗格中同类标签的末尾并设为

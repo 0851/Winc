@@ -188,6 +188,7 @@ impl App {
             self.sync_documents(|p| p == path);
         }
         self.diff_source_loaded(index);
+        self.local_history_note_opened(id);
         // 不是当前标签时记录的动作保留，再次切到该标签时由 `run_when_loaded` 执行。
         if self.editor.active == Some(index) {
             self.loaded_active();

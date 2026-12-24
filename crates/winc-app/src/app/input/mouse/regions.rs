@@ -47,6 +47,17 @@ impl App {
             return Some(hit(&self.hits.outline, x, y).map_or(Hover::None, Hover::Outline));
         }
 
+        // 文件视图底部的「本地历史」分节：按绘制时记下的位置找。
+        if self.layout.local_history_panel.contains(x, y) {
+            if self.panels.sidebar.visible && self.layout.splitter.contains(x, y) {
+                return None;
+            }
+            return Some(
+                hit(&self.hits.sidebar_local_history, x, y)
+                    .map_or(Hover::None, Hover::LocalHistoryPanel),
+            );
+        }
+
         // 提交视图：输入框之外按绘制时记下的位置找。
         if self.commit_shown() && y >= self.panel_rect().y {
             // 分隔条由 `Target::Splitter` 处理，写全名的那一行除外（见 `on_sidebar_splitter`）。
@@ -547,6 +558,16 @@ impl App {
                 return false;
             }
             self.click_outline(x, y);
+            return true;
+        }
+
+        if self.layout.local_history_panel.contains(x, y) {
+            if self.panels.sidebar.visible && self.layout.splitter.contains(x, y) {
+                return false;
+            }
+            if let Some(target) = hit(&self.hits.sidebar_local_history, x, y) {
+                self.press_local_history_panel(target);
+            }
             return true;
         }
 

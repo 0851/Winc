@@ -644,6 +644,14 @@ pub enum MenuCommand {
     GitRevertHunk,
     /// 文件树、标签上的文件：打开它的 Git 历史。
     FileHistory,
+    /// 文件树的文件/目录或标签：打开本地修改历史。
+    LocalHistory,
+    /// 左侧本地历史分节：将所选版本与当前本地内容对比。
+    LocalHistoryCompare,
+    /// 左侧本地历史分节：将所选版本与上一版本对比。
+    LocalHistoryDiffPrev,
+    /// 左侧本地历史分节：回退到此历史版本。
+    LocalHistoryRestore,
     /// 状态栏的位置菜单：切换到第几个位置。
     StatusPlace(usize),
     /// 推送对话框的远程：远程列表里第几个。

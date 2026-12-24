@@ -1267,6 +1267,9 @@ impl App {
             }
             return true;
         }
+        if to.is_none() {
+            self.local_history_prepare_save(id);
+        }
         let Some(doc) = self.editor.document_mut(id) else {
             return false;
         };
@@ -1312,6 +1315,14 @@ impl App {
                 }
                 self.blame_saved(id);
                 self.git_document_saved(id);
+                self.local_history_document_saved(
+                    id,
+                    if quiet {
+                        winc_history::ChangeSource::AutoSave
+                    } else {
+                        winc_history::ChangeSource::Save
+                    },
+                );
                 self.latex_saved(id);
                 let lost_origin = saved_as && self.forget_saved_lsp_origin(id);
                 self.lsp_saved(id);

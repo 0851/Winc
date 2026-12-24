@@ -53,7 +53,16 @@ impl App {
         let compact = old.compact_folders != new.compact_folders;
         let tree_sort_order = old.tree_sort_order != new.tree_sort_order;
         let tree_details = old.tree_show_details != new.tree_show_details;
-        let exclude = old.files_exclude != new.files_exclude;
+        let exclude = old.files_exclude != new.files_exclude
+            || old.local_history_storage_dir != new.local_history_storage_dir;
+        let local_history_changed = old.local_history_enabled != new.local_history_enabled
+            || old.local_history_storage_dir != new.local_history_storage_dir
+            || old.local_history_retention_days != new.local_history_retention_days
+            || old.local_history_max_size_mb != new.local_history_max_size_mb
+            || old.local_history_max_file_size_kb != new.local_history_max_file_size_kb
+            || old.local_history_track_external != new.local_history_track_external
+            || old.local_history_respect_gitignore != new.local_history_respect_gitignore
+            || old.local_history_exclude != new.local_history_exclude;
         let diff_layout = old.diff_inline != new.diff_inline;
         let diff_collapse = old.diff_collapse_unchanged != new.diff_collapse_unchanged;
         let diff_indent = old.diff_indent_heuristic != new.diff_indent_heuristic;
@@ -213,6 +222,9 @@ impl App {
         }
         if old.word_separators != self.config.word_separators {
             winc_core::movement::set_word_separators(self.config.word_separators.as_deref());
+        }
+        if local_history_changed {
+            self.local_history_config_changed();
         }
         if images {
             self.preview.markdown.forget_images();

@@ -83,11 +83,14 @@ impl App {
 
     /// 按已知的项目配置为 `root` 登记规则，返回规则是否与之前不同。
     fn apply_exclude(&mut self, root: &Path) -> bool {
-        let (project, color) = if winc_backend::is_remote(root) {
-            let config = self.remote_project(root);
+        let (project_cfg, project, color) = if winc_backend::is_remote(root) {
+            let config = self.remote_project(root).cloned();
             (
-                config.and_then(|config| config.files_exclude.clone()),
-                config.and_then(|config| config.window_color),
+                config.clone(),
+                config
+                    .as_ref()
+                    .and_then(|config| config.files_exclude.clone()),
+                config.as_ref().and_then(|config| config.window_color),
             )
         } else {
             let started = self.lsp_enabled().then(std::time::SystemTime::now);
@@ -120,7 +123,9 @@ impl App {
                     );
                 }
             }
-            config.map_or((None, None), |c| (c.files_exclude, c.window_color))
+            let exclude = config.as_ref().and_then(|c| c.files_exclude.clone());
+            let color = config.as_ref().and_then(|c| c.window_color);
+            (config, exclude, color)
         };
         let previous = match color {
             Some(rgb) => self.status.colors.insert(root.to_owned(), rgb),
@@ -129,12 +134,29 @@ impl App {
         if previous != color {
             self.request_redraw();
         }
-        let patterns = match (&self.config.files_exclude, project) {
-            (None, None) => None,
-            (user, project) => {
+        self.local_history
+            .set_project_config(root, project_cfg.clone());
+        let history_rel = (!winc_backend::is_remote(root))
+            .then(|| {
+                winc_history::HistorySettings::from_config(&self.config, project_cfg.as_ref())
+                    .relative_exclude_pattern(root)
+            })
+            .flatten();
+        let custom_history = history_rel
+            .as_deref()
+            .filter(|rel| *rel != winc_history::DEFAULT_STORAGE_DIR);
+        let patterns = match (&self.config.files_exclude, project, custom_history) {
+            (None, None, None) => None,
+            (user, project, _) => {
                 let default = || DEFAULT_EXCLUDE.iter().map(|p| (*p).to_owned()).collect();
                 let mut all: Vec<String> = user.clone().unwrap_or_else(default);
                 all.extend(project.unwrap_or_default());
+                if let Some(rel) = &history_rel {
+                    let anchored = format!("/{rel}");
+                    if !all.iter().any(|p| p == rel || p == &anchored) {
+                        all.push(anchored);
+                    }
+                }
                 Some(all)
             }
         };

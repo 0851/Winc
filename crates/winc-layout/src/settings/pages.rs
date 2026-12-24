@@ -346,6 +346,19 @@ impl SettingsPage {
                     ],
                 ),
                 group(
+                    t!("settings-group-local-history"),
+                    vec![
+                        S::LocalHistoryEnabled,
+                        S::LocalHistoryStorageDir,
+                        S::LocalHistoryRetentionDays,
+                        S::LocalHistoryMaxSizeMb,
+                        S::LocalHistoryMaxFileSizeKb,
+                        S::LocalHistoryTrackExternal,
+                        S::LocalHistoryRespectGitignore,
+                        S::LocalHistoryExclude,
+                    ],
+                ),
+                group(
                     t!("settings-group-outline"),
                     vec![S::Outline, S::OutlinePosition],
                 ),
@@ -734,6 +747,14 @@ impl Setting {
             | S::TreeIndentGuides
             | S::ExpandLongNames
             | S::FilesExclude
+            | S::LocalHistoryEnabled
+            | S::LocalHistoryStorageDir
+            | S::LocalHistoryRetentionDays
+            | S::LocalHistoryMaxSizeMb
+            | S::LocalHistoryMaxFileSizeKb
+            | S::LocalHistoryTrackExternal
+            | S::LocalHistoryRespectGitignore
+            | S::LocalHistoryExclude
             | S::CompactFolders
             | S::ConfirmDragAndDrop
             | S::CopyPathSeparator

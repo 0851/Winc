@@ -532,3 +532,6 @@ cmd-new-plugin = 插件：新建插件…
 cmd-edit-snippets = 编辑代码片段
 cmd-edit-project-snippets = 编辑项目代码片段
 completion-kind-snippet = 代码片段
+cmd-local-history = 本地历史：查看当前文件历史
+cmd-local-history-folder = 本地历史：查看目录历史
+cmd-local-history-put-label = 本地历史：添加标签检查点

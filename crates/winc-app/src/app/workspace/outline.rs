@@ -34,7 +34,7 @@ pub(crate) const OUTLINE_HEADER: f32 = OUTLINE_TOP + TREE_ROW + OUTLINE_GAP;
 const OUTLINE_HEIGHT: f32 = 10.0 * TREE_ROW;
 /// 拖动调整高度时，符号列表和上面的文件树各自至少保留的高度（逻辑像素）：三行，仍能看出列表
 /// 里有几项。
-const OUTLINE_MIN: f32 = 3.0 * TREE_ROW;
+pub(crate) const OUTLINE_MIN: f32 = 3.0 * TREE_ROW;
 
 /// 同一文档的内容变化后，到重新提取符号之间的等待时长。
 ///
@@ -335,14 +335,20 @@ impl App {
         Rect::new(o.x, o.y, o.w, h.min(o.h))
     }
 
-    /// 拖动调整大纲高度的一条：标题行的上沿（上下各 3 逻辑像素）；大纲收起、不显示或在辅助栏
-    /// 中（大小随面板）时为空。
+    /// 拖动调整大纲高度的一条：标题行的上沿（上 4、下 3 共 7 逻辑像素，贴合标题文字上沿不遮挡
+    /// 点击）；大纲收起、不显示或在辅助栏中（大小随面板）时为空。
     pub(crate) fn outline_divider(&self) -> Rect {
         let o = self.layout.outline;
         if !self.panels.outline.open || self.outline_docked() || o.h <= 0.0 || o.w <= 0.0 {
             return Rect::default();
         }
-        Rect::new(o.x, o.y - 3.0, o.w, 6.0)
+        Rect::new(o.x, o.y - 4.0, o.w, 7.0)
+    }
+
+    /// 返回侧栏大纲上沿分隔线当前是否处于悬停或拖动状态。
+    pub(crate) fn outline_divider_active(&self) -> bool {
+        matches!(self.pointer.drag, Drag::OutlineDivider { .. })
+            || self.pointer.hover == Hover::OutlineDivider
     }
 
     /// 开始拖动 [`Self::outline_divider`]：返回鼠标的纵坐标和符号列表现在的高度。
@@ -354,9 +360,23 @@ impl App {
     /// 纵坐标 `y`。向上拖动使大纲变高。
     pub(in crate::app) fn drag_outline_divider(&mut self, start: f32, size: f32, y: f32) {
         // 记下排版后实际的大小：超出范围时停在边界上，再往回拖立即生效。
+        self.panels.outline.motion = None;
         self.panels.outline.height = size - (y - start);
         self.relayout();
         self.panels.outline.height = self.outline_list().h;
+        self.request_redraw();
+    }
+
+    /// 双击 [`Self::outline_divider`]：恢复侧栏大纲的默认高度并记入会话。
+    pub(in crate::app) fn reset_outline_height(&mut self) {
+        if !self.panels.outline.open || self.outline_docked() {
+            return;
+        }
+        let from = self.outline_list().h;
+        self.panels.outline.height = OUTLINE_HEIGHT;
+        self.panels.outline.motion = self.clock(TREE_ANIMATION).map(|clock| (from, clock));
+        self.relayout();
+        self.remember_session();
         self.request_redraw();
     }
 

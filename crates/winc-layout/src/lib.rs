@@ -84,6 +84,8 @@ pub struct Layout {
     pub open_editors: Rect,
     /// 文件视图底部的大纲：标题行连同展开时的符号列表；不在文件视图时为空。
     pub outline: Rect,
+    /// 文件视图底部的「本地历史」分节：标题行连同展开时的时间线列表；未开启或不在文件视图时为空。
+    pub local_history_panel: Rect,
     /// 文件树上方的过滤框；关着时为空。
     pub tree_filter: Rect,
     /// 侧栏和编辑区之间可拖动的分隔条。
@@ -259,6 +261,7 @@ impl Layout {
             tree,
             open_editors: Rect::default(),
             outline: Rect::default(),
+            local_history_panel: Rect::default(),
             tree_filter: Rect::default(),
             splitter,
             sidebar_button,
@@ -642,6 +645,8 @@ pub enum Scrollbar {
     Commit,
     /// 文件视图底部大纲符号列表的竖直滚动条。
     Outline,
+    /// 文件视图底部「本地历史」列表的竖直滚动条。
+    LocalHistoryPanel,
     /// 提交视图中历史面板的竖直滚动条（哪个面板）。
     CommitHistory(HistorySlot),
     /// Git 面板中日志提交列表的竖直滚动条。

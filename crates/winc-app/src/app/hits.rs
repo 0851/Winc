@@ -146,6 +146,8 @@ pub struct Hits {
     pub(crate) tabs: Vec<TabHit>,
     /// 绘制时记下的可点击位置。
     pub(crate) outline: Vec<(Rect, OutlineTarget)>,
+    /// 左侧文件面板「本地历史」分节绘制时记下的可点击位置。
+    pub(crate) sidebar_local_history: Vec<(Rect, LocalHistoryPanelTarget)>,
     /// 「已打开的编辑器」绘制时记下的可点击位置。
     pub(crate) open_editors: Vec<(Rect, OpenEditorTarget)>,
     /// 调试面板中的可点击区域，绘制时更新。
@@ -285,6 +287,7 @@ impl Hits {
             picker_parts,
             tabs,
             outline,
+            sidebar_local_history,
             open_editors,
             debug,
             problems,
@@ -370,6 +373,7 @@ impl Hits {
         picker_parts.clear();
         tabs.clear();
         outline.clear();
+        sidebar_local_history.clear();
         open_editors.clear();
         debug.clear();
         problems.clear();

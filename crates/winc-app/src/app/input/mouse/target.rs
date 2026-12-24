@@ -113,6 +113,7 @@ impl App {
             l.search,
             self.hits.project,
             self.outline_divider(),
+            self.local_history_panel_divider(),
         ];
         // 不由应用绘制标题栏时没有窗口按钮，`window_control_areas` 返回的矩形不对应任何控件。
         if self.window.controls {
@@ -236,6 +237,7 @@ impl App {
                 | Target::TerminalDivider(_)
                 | Target::GitPanel(crate::app::git::panel::PanelHit::Divider)
                 | Target::OutlineDivider
+                | Target::LocalHistoryPanelDivider
                 | Target::CommitDrawerDivider(_)
                 | Target::SplitDivider
                 | Target::PaneDivider(_)
@@ -387,6 +389,7 @@ impl App {
             Target::TerminalDivider(dock) => Hover::TerminalDivider(dock),
             Target::GitPanel(hit) => Hover::GitPanel(hit),
             Target::OutlineDivider => Hover::OutlineDivider,
+            Target::LocalHistoryPanelDivider => Hover::LocalHistoryPanelDivider,
             Target::CommitDrawerDivider(drawer) => Hover::CommitDrawerDivider(drawer),
             Target::SplitDivider => Hover::SplitDivider,
             Target::PaneDivider(index) => Hover::PaneDivider(index),
@@ -582,6 +585,7 @@ impl App {
                     | Scrollbar::CommitHistory(_)
                     | Scrollbar::GitPanel
                     | Scrollbar::Outline
+                    | Scrollbar::LocalHistoryPanel
                     | Scrollbar::LogBranches
                     | Scrollbar::Debug(_)
                     | Scrollbar::Problems
@@ -596,6 +600,9 @@ impl App {
         // 大纲标题行的上沿跨在文件树和大纲之间，先于两者判定。
         if self.outline_divider().contains(x, y) {
             return Target::OutlineDivider;
+        }
+        if self.local_history_panel_divider().contains(x, y) {
+            return Target::LocalHistoryPanelDivider;
         }
         // 提交视图中提交历史、工作树与储藏区域的上沿分隔线，先于标题行和相邻列表判定。
         if let Some(drawer) = self.commit_drawer_divider_at(x, y) {
@@ -956,6 +963,15 @@ impl App {
                 let content = self.git.log.branches_max + list.h;
                 let thumb = scrollbar_thumb(list, self.git.log.branches_scroll, content)?;
                 return Some((Scrollbar::LogBranches, grab(y, thumb.y, thumb.h)));
+            }
+        }
+        // 左侧「本地历史」分节列表。
+        if self.local_history_panel_shown() {
+            let list = self.local_history_panel_list();
+            if list.contains(x, y) && x >= list.right() - SCROLLBAR_HIT {
+                let content = self.local_history_panel_max_scroll() + list.h;
+                let thumb = scrollbar_thumb(list, self.local_history.panel.scroll, content)?;
+                return Some((Scrollbar::LocalHistoryPanel, grab(y, thumb.y, thumb.h)));
             }
         }
         // 大纲的符号列表。
@@ -1361,6 +1377,8 @@ pub(super) enum Target {
     GitPanel(crate::app::git::panel::PanelHit),
     /// 文件视图中大纲标题行的上沿。
     OutlineDivider,
+    /// 文件视图中「本地历史」分节标题行的上沿。
+    LocalHistoryPanelDivider,
     /// 提交视图中提交历史、工作树或储藏区域的上沿分隔线。
     CommitDrawerDivider(crate::app::git::commit::CommitDrawer),
     /// 分栏预览中间的分隔线。

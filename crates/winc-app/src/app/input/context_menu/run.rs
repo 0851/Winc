@@ -222,6 +222,22 @@ impl App {
                     self.set_outline_position(position);
                 }
             }
+            MenuTarget::LocalHistoryPanel(row) => match (command, row) {
+                (MenuCommand::LocalHistoryCompare, Some(i)) => {
+                    self.local_history.panel.selected = Some(i);
+                    self.local_history_panel_compare_row(i);
+                }
+                (MenuCommand::LocalHistoryDiffPrev, Some(i)) => {
+                    self.local_history.panel.selected = Some(i);
+                    self.local_history_panel_diff_prev_row(i);
+                }
+                (MenuCommand::LocalHistoryRestore, Some(i)) => {
+                    self.local_history.panel.selected = Some(i);
+                    self.local_history_panel_restore_row(i);
+                }
+                (MenuCommand::LocalHistory, _) => self.local_history_panel_open_full(),
+                _ => {}
+            },
             MenuTarget::TerminalTab(id) => {
                 let Some(index) = self.activate_terminal_menu_target(id) else {
                     return;
@@ -916,6 +932,17 @@ impl App {
                     self.git_file_history(path);
                 }
             }
+            MenuCommand::LocalHistory => {
+                if let Some(path) = path.as_deref() {
+                    if self.is_folder(path) {
+                        self.open_local_history_for_dir(path);
+                    } else {
+                        self.open_local_history_for_file(path);
+                    }
+                } else if let Some(root) = self.editor.root().map(Path::to_path_buf) {
+                    self.open_local_history_for_dir(&root);
+                }
+            }
             MenuCommand::GitIgnore(file, kind) => self.git_ignore(&target, file, kind),
             MenuCommand::CompareWithPrevious => {
                 if let Some(path) = path {
@@ -1126,6 +1153,11 @@ impl App {
             MenuCommand::FileHistory => {
                 if let Some(path) = path {
                     self.git_file_history(&path);
+                }
+            }
+            MenuCommand::LocalHistory => {
+                if let Some(path) = path {
+                    self.open_local_history_for_file(&path);
                 }
             }
             MenuCommand::CompareWithPrevious => {

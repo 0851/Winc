@@ -23,7 +23,7 @@ mod transfer;
 mod user_themes;
 mod values;
 
-pub(crate) use lists::{exclude_text, rulers_text};
+pub(crate) use lists::{exclude_text, local_history_exclude_text, rulers_text};
 use stepper::step;
 pub(in crate::app) use transfer::{EXPORTED_SETTINGS, SETTINGS_EXTENSIONS};
 pub(crate) use values::ProxyMode;

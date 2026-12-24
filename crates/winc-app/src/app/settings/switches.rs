@@ -10,6 +10,13 @@ impl App {
                 self.config.files_trim_trailing_whitespace == Some(true)
             }
             Setting::InsertFinalNewline => self.config.files_insert_final_newline == Some(true),
+            Setting::LocalHistoryEnabled => self.config.local_history_enabled == Some(true),
+            Setting::LocalHistoryTrackExternal => {
+                self.config.local_history_track_external != Some(false)
+            }
+            Setting::LocalHistoryRespectGitignore => {
+                self.config.local_history_respect_gitignore != Some(false)
+            }
             Setting::FormatOnSave => (self.config.format_on_save)
                 .unwrap_or_else(|| !self.plugin_format_on_save_languages().is_empty()),
             Setting::FixOnSave => self.config.fix_on_save == Some(true),
@@ -166,6 +173,25 @@ impl App {
                 self.config.files_trim_trailing_whitespace = Some(on)
             }
             Setting::InsertFinalNewline => self.config.files_insert_final_newline = Some(on),
+            Setting::LocalHistoryEnabled => {
+                self.config.local_history_enabled = Some(on);
+                self.local_history_config_changed();
+                self.refresh_exclude();
+                if on {
+                    let ids: Vec<DocumentId> = self.editor.documents.iter().map(|d| d.id).collect();
+                    for id in ids {
+                        self.local_history_note_opened(id);
+                    }
+                }
+            }
+            Setting::LocalHistoryTrackExternal => {
+                self.config.local_history_track_external = Some(on);
+                self.local_history_config_changed();
+            }
+            Setting::LocalHistoryRespectGitignore => {
+                self.config.local_history_respect_gitignore = Some(on);
+                self.local_history_config_changed();
+            }
             Setting::FormatOnSave => self.config.format_on_save = Some(on),
             Setting::FixOnSave => self.config.fix_on_save = Some(on),
             Setting::LspAutoStart => {

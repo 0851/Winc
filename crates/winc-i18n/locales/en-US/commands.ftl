@@ -553,3 +553,6 @@ cmd-new-plugin = Plugins: New Plugin…
 cmd-edit-snippets = Edit Snippets
 cmd-edit-project-snippets = Edit Project Snippets
 completion-kind-snippet = Snippet
+cmd-local-history = Local History: Show File History
+cmd-local-history-folder = Local History: Show Folder History
+cmd-local-history-put-label = Local History: Put Label Checkpoint

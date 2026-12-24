@@ -1008,6 +1008,9 @@ impl App {
             #[cfg(not(target_os = "macos"))]
             UserEvent::CommandMenu(_) => {}
             UserEvent::Delete(paths, permanent) => self.delete_entries(&paths, permanent),
+            UserEvent::LocalHistoryRestoreDir(root, dir_rel, rev_id) => {
+                self.local_history_execute_dir_restore(&root, &dir_rel, rev_id);
+            }
             UserEvent::DeleteTheme(path) => self.delete_theme(&path),
             UserEvent::Formatted => self.poll_formatting(),
             UserEvent::HttpDone => self.poll_http(),
