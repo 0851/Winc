@@ -140,29 +140,35 @@ impl App {
     /// 同步当前分支，之后把一并提交了的其他仓库 `others` 推送出去（见 [`push_with_others`]）。
     /// 当前分支需要先确认强制推送时，`others` 不等确认，失败的原因随询问一起交回。
     fn run_git_sync_with(&mut self, others: Vec<PathBuf>, force: bool) {
+        let Some(root) = self.git.root.clone() else {
+            return;
+        };
         let rebase = self.pull_mode();
-        let declined = Arc::clone(&self.git.branch.declined);
-        self.git_operate_then(t!("git-op-sync").into(), move |git, root| {
-            let synced = keep_changes(git, root, t!("git-op-sync"), |git| {
-                git.sync(root, force, rebase)
-            });
-            let (own, then) = match synced {
-                Ok((Synced::NeedsForce(count), _)) => {
-                    let failed = push_others(git, &others, &declined);
-                    let warning = match failed.is_empty() {
-                        true => String::new(),
-                        false => {
-                            let error = failed.join(t!("common-list-separator"));
-                            t!("git-op-failed", what = t!("git-op-push"), error = error)
-                        }
-                    };
-                    return Ok((warning, Then::ConfirmForcePush(count)));
-                }
-                Ok((Synced::Done(summary), then)) => (Ok(summary), then),
-                Err(error) => (Err(error), Then::Nothing),
-            };
-            push_with_others(git, root, own, &others, &declined).map(|summary| (summary, then))
-        });
+        self.git_operate_declinable(
+            root,
+            t!("git-op-sync").into(),
+            move |git, root, declined| {
+                let synced = keep_changes(git, root, t!("git-op-sync"), |git| {
+                    git.sync(root, force, rebase)
+                });
+                let (own, then) = match synced {
+                    Ok((Synced::NeedsForce(count), _)) => {
+                        let failed = push_others(git, &others, declined);
+                        let warning = match failed.is_empty() {
+                            true => String::new(),
+                            false => {
+                                let error = failed.join(t!("common-list-separator"));
+                                t!("git-op-failed", what = t!("git-op-push"), error = error)
+                            }
+                        };
+                        return Ok((warning, Then::ConfirmForcePush(count)));
+                    }
+                    Ok((Synced::Done(summary), then)) => (Ok(summary), then),
+                    Err(error) => (Err(error), Then::Nothing),
+                };
+                push_with_others(git, root, own, &others, declined).map(|summary| (summary, then))
+            },
+        );
     }
 
     /// 发布、推送或同步当前分支前用提示框确认，写明推到哪个远程仓库；配置项 `git.confirmPush`
@@ -452,20 +458,26 @@ impl App {
     /// 按 `intent` 推送当前分支，之后把一并提交了的其他仓库 `others` 推送出去（见
     /// [`push_with_others`]）。
     fn run_push_with(&mut self, intent: PushIntent, others: Vec<PathBuf>) {
-        let declined = Arc::clone(&self.git.branch.declined);
-        match intent {
-            PushIntent::Publish(remote) => {
-                self.git_operate(t!("git-op-push").into(), move |git, root| {
-                    let own = git.publish(root, &remote);
-                    push_with_others(git, root, own, &others, &declined)
-                });
-            }
-            PushIntent::Push => self.git_operate(t!("git-op-push").into(), move |git, root| {
-                let own = git.push(root, true);
-                push_with_others(git, root, own, &others, &declined)
-            }),
-            PushIntent::Sync => self.run_git_sync_with(others, false),
-        }
+        let remote = match intent {
+            PushIntent::Publish(remote) => Some(remote),
+            PushIntent::Push => None,
+            PushIntent::Sync => return self.run_git_sync_with(others, false),
+        };
+        let Some(root) = self.git.root.clone() else {
+            return;
+        };
+        self.git_operate_declinable(
+            root,
+            t!("git-op-push").into(),
+            move |git, root, declined| {
+                let own = match remote {
+                    Some(remote) => git.publish(root, &remote),
+                    None => git.push(root, true),
+                };
+                let pushed = push_with_others(git, root, own, &others, declined);
+                pushed.map(|summary| (summary, Then::Nothing))
+            },
+        );
     }
 
     /// 提示没有推送成功的其他仓库，`warning` 为空时不提示。
@@ -1175,16 +1187,17 @@ impl App {
                                     Some(intent) => self.run_push_with(intent, others),
                                     // 当前仓库没有远程，已经说明：只推送其他仓库。
                                     None if !others.is_empty() => {
-                                        let declined = Arc::clone(&self.git.branch.declined);
-                                        self.git_operate(t!("git-op-push").into(), move |git, _| {
-                                            let failed = push_others(git, &others, &declined);
+                                        let what = t!("git-op-push").into();
+                                        let push = move |git: &Git, _: &Path, declined: &_| {
+                                            let failed = push_others(git, &others, declined);
                                             match failed.is_empty() {
-                                                true => Ok(String::new()),
+                                                true => Ok((String::new(), Then::Nothing)),
                                                 false => {
                                                     Err(failed.join(t!("common-list-separator")))
                                                 }
                                             }
-                                        })
+                                        };
+                                        self.git_operate_declinable(root.clone(), what, push)
                                     }
                                     None => {}
                                 }

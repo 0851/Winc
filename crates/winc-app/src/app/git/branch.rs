@@ -7,7 +7,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::{Receiver, Sender, channel};
 
 use winc_editor::git::{Branch, BranchDeleted, Carried, Git, Operation, Remote, Stash};
@@ -1155,6 +1155,16 @@ impl App {
         what: String,
         work: impl FnOnce(&Git, &Path) -> Result<(String, Then), String> + Send + 'static,
     ) {
+        self.git_operate_declinable(dir, what, |git, dir, _| work(git, dir));
+    }
+
+    /// 和 [`App::git_operate_in`] 一样，`work` 另外收到用户是否取消了这个操作的输入请求。
+    pub(super) fn git_operate_declinable(
+        &mut self,
+        dir: PathBuf,
+        what: String,
+        work: impl FnOnce(&Git, &Path, &AtomicBool) -> Result<(String, Then), String> + Send + 'static,
+    ) {
         if self.git.branch.running.is_some() {
             self.flash(t!("git-op-busy"));
             return;
@@ -1163,7 +1173,9 @@ impl App {
         let sender = self.git.branch.results.0.clone();
         self.git.branch.running = Some(what.clone());
         self.git.branch.finished = None;
-        self.git.branch.declined.store(false, Ordering::Relaxed);
+        // 每个操作各用一个标记：换仓库前的操作可能仍在进行。
+        let declined = Arc::<AtomicBool>::default();
+        self.git.branch.declined = Arc::clone(&declined);
         self.git.branch.started += 1;
         let id = self.git.branch.started;
         let wake = self.link.proxy.clone();
@@ -1178,7 +1190,7 @@ impl App {
                     let listener =
                         wake.and_then(|proxy| question::listen(proxy, questions, id, remember));
                     let askpass = listener.as_ref().and_then(Listener::askpass);
-                    let result = work(&git.with_askpass(askpass), &dir);
+                    let result = work(&git.with_askpass(askpass), &dir, &declined);
                     if let Some(listener) = &listener {
                         // 部分失败以提醒返回，其中带有失败原因，按失败处理。
                         listener.finish(match &result {
@@ -1257,7 +1269,7 @@ impl App {
                     Err(e) => {
                         let what = done.what;
                         let message = t!("git-op-failed-in", name = name, what = &what, error = e);
-                        self.report_git_failure(Some(&root), &what, message);
+                        self.report_git_failure(done.id, Some(&root), &what, message);
                     }
                 }
                 continue;
@@ -1299,7 +1311,7 @@ impl App {
                 Err(e) => {
                     let what = done.what;
                     let message = t!("git-op-failed", what = &what, error = e);
-                    self.report_git_failure(done.root.as_deref(), &what, message);
+                    self.report_git_failure(done.id, done.root.as_deref(), &what, message);
                 }
             }
             // 切换分支、拉取、合并都会改工作区里的文件。

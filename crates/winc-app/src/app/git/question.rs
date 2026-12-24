@@ -558,15 +558,17 @@ impl App {
         }
     }
 
-    /// 报告在仓库 `root` 中的操作失败：用户取消输入时提示已取消，否则显示 `message` 并提供查看
-    /// 完整输出的按钮；因仓库的配置不可信而被拒绝时改为提供信任的按钮。
+    /// 报告第 `id` 个操作在仓库 `root` 中失败：用户取消输入时提示已取消，否则显示 `message` 并
+    /// 提供查看完整输出的按钮；因仓库的配置不可信而被拒绝时改为提供信任的按钮。
     pub(in crate::app) fn report_git_failure(
         &mut self,
+        id: u64,
         root: Option<&Path>,
         what: &str,
         message: String,
     ) {
-        if self.git.branch.declined.swap(false, Ordering::Relaxed) {
+        let branch = &self.git.branch;
+        if branch.started == id && branch.declined.swap(false, Ordering::Relaxed) {
             self.flash(t!("git-op-canceled", what = what));
         } else {
             let action = self
