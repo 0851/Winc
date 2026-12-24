@@ -24,6 +24,15 @@ pub(super) fn checked_text(
     })
 }
 
+/// 去掉 `text` 开头的 BOM，返回原来是否有 BOM。
+pub(super) fn strip_bom(text: &mut String) -> bool {
+    let bom = text.starts_with('\u{feff}');
+    if bom {
+        text.remove(0);
+    }
+    bom
+}
+
 /// 读取工作区中的文件 `path` 的文字；文件不存在时为 `None`。
 pub(super) fn optional_worktree_text(
     path: &Path,
