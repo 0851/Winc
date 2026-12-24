@@ -573,7 +573,10 @@ impl App {
     /// 面板外时把焦点放进去。
     pub(super) fn toggle_terminal(&mut self) {
         let in_terminal = self.focus.in_terminal();
-        if !self.terminal.primary.open || !self.terminal.dock_visible(Dock::Primary) {
+        if !self.terminal.primary.open
+            || !self.terminal.dock_visible(Dock::Primary)
+            || self.shown_aux_tab_in(Dock::Primary).is_some()
+        {
             self.open_terminal_panel();
         } else if in_terminal
             && self.terminal.group_dock(self.terminal.group_at) == Dock::Primary

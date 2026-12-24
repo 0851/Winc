@@ -325,11 +325,12 @@ impl App {
                 });
     }
 
-    /// 状态栏上的终端按钮和 ⌘J：默认面板开着就收起，收起时就打开（没有标签时开一个）。
+    /// 状态栏上的终端按钮和 ⌘J：默认面板正显示终端时收起，收起或正显示辅助标签（问题、调试等）
+    /// 时切换到终端（没有标签时开一个）。
     ///
     /// 与焦点位置无关，收起时焦点在面板外的留在原处。
     pub(in crate::app) fn click_terminal_button(&mut self) {
-        if self.terminal.primary.open {
+        if self.terminal.primary.open && self.shown_aux_tab_in(Dock::Primary).is_none() {
             self.set_terminal_open(false);
         } else {
             self.open_terminal_panel();

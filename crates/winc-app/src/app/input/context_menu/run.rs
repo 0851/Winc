@@ -1089,6 +1089,7 @@ impl App {
             MenuCommand::CompareWithBranch => {
                 self.open_compare_branch_picker(root.to_path_buf());
             }
+            MenuCommand::OpenInNewWindow => self.new_window(Some(root.to_path_buf())),
             MenuCommand::Reveal => self.reveal_in_file_manager(root),
             MenuCommand::OpenInTerminal => self.open_in_terminal(Some(root)),
             MenuCommand::CopyPath => self.copy_path(root, false),

@@ -293,10 +293,10 @@ impl Document {
 
     /// 只显示 `shown` 列出的行（「只显示匹配的行」），`None` 表示都显示；返回是否应用了筛选。
     ///
-    /// `searched` 是已搜索到的行号（从 0 起），其后尚未搜索的行仍然显示。不能折叠的文档（大文件等）
-    /// 不能筛选，返回 `false`。
+    /// `searched` 是已搜索到的行号（从 0 起），其后尚未搜索的行仍然显示。按匹配行直接构造
+    /// 隐藏区间（`O(|shown|)`），大文件同样可用；非文本文档（图片等）不能筛选，返回 `false`。
     pub fn filter_lines(&mut self, shown: Option<&[usize]>, searched: usize) -> bool {
-        if !self.can_fold() {
+        if !self.shows_text() {
             return false;
         }
         let line_count = self.text.line_count();
