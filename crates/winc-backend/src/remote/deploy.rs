@@ -537,6 +537,7 @@ impl Connection {
         // 自成一个进程组：中止时连同它启动的进程一起结束（见 `abandon`）。
         #[cfg(unix)]
         std::os::unix::process::CommandExt::process_group(&mut command, 0);
+        let wsl = command.get_program() == "wsl.exe";
         let mut child = command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -572,10 +573,14 @@ impl Connection {
             inner: &mut output,
             watch: &watch,
         };
+        let mut kept = Kept {
+            inner: &mut input,
+            tail: Vec::new(),
+        };
         let step = match windows {
-            None => bootstrap(&mut input, &mut sending, deploy, &report),
-            Some(shell) => read_line(&mut input).and_then(|line| {
-                let step = follow(line, &mut input, &mut sending, deploy, &report)?;
+            None => bootstrap(&mut kept, &mut sending, deploy, &report),
+            Some(shell) => read_line(&mut kept).and_then(|line| {
+                let step = follow(line, &mut kept, &mut sending, deploy, &report)?;
                 // 脚本报告的是 Windows 的系统名；登录 shell 由调用方给出。
                 Ok(match step {
                     Step::Ready(_, arch) => Step::Ready(Host::Windows(shell), arch),
@@ -583,6 +588,7 @@ impl Connection {
                 })
             }),
         };
+        let printed = kept.tail;
         let Some(child) = abort.take() else {
             return Err(ConnectError::Aborted);
         };
@@ -608,7 +614,12 @@ impl Connection {
                 if watch.fired() {
                     return Err(ConnectError::TimedOut);
                 }
-                return Err(ConnectError::Failed(errors.wait()));
+                let mut reason = errors.wait();
+                // `wsl.exe` 把自身的错误写到标准输出，错误输出中只有警告。
+                if wsl {
+                    reason = format!("{}\n{reason}", unmarked(&printed));
+                }
+                return Err(ConnectError::Failed(reason.trim().to_owned()));
             }
         };
         // 引导阶段已读入缓冲区的内容属于服务进程的应答，连同缓冲区一起交出。
@@ -766,6 +777,60 @@ fn read_line(input: &mut impl BufRead) -> io::Result<Option<String>> {
             return Ok(Some(String::from_utf8_lossy(text).trim_end().to_owned()));
         }
     }
+}
+
+/// 引导阶段读取的标准输出，留下读过的末尾 [`MESSAGE_MAX`] 字节，用于说明失败的原因。
+struct Kept<'a, R> {
+    inner: &'a mut R,
+    tail: Vec<u8>,
+}
+
+impl<R: BufRead> Read for Kept<'_, R> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let read = self.fill_buf()?.read(buf)?;
+        self.consume(read);
+        Ok(read)
+    }
+}
+
+impl<R: BufRead> BufRead for Kept<'_, R> {
+    fn fill_buf(&mut self) -> io::Result<&[u8]> {
+        self.inner.fill_buf()
+    }
+
+    fn consume(&mut self, amount: usize) {
+        // 缓冲区中还有内容时 `fill_buf` 只返回它，不再读取。
+        if amount > 0
+            && let Ok(buffer) = self.inner.fill_buf()
+        {
+            self.tail.extend_from_slice(&buffer[..amount]);
+            // 按偶数个字节截去，UTF-16 的内容不会错位。
+            let excess = self.tail.len().saturating_sub(MESSAGE_MAX);
+            self.tail.drain(..excess.next_multiple_of(2));
+        }
+        self.inner.consume(amount);
+    }
+}
+
+/// 返回 `output` 中不属于引导脚本的各行；不支持 `WSL_UTF8` 的 `wsl.exe` 以 UTF-16 输出，含有
+/// NUL 时按 UTF-16LE 解码。
+fn unmarked(output: &[u8]) -> String {
+    let text: Vec<u8> = output
+        .split_inclusive(|&byte| byte == b'\n')
+        .filter(|line| !line.starts_with(MARKER))
+        .flatten()
+        .copied()
+        .collect();
+    if !text.contains(&0) {
+        return String::from_utf8_lossy(&text).into_owned();
+    }
+    let units: Vec<u16> = text
+        .as_chunks()
+        .0
+        .iter()
+        .map(|&unit| u16::from_le_bytes(unit))
+        .collect();
+    String::from_utf16_lossy(&units)
 }
 
 /// 结束并回收没有成为连接的子进程，连同它启动的进程。
