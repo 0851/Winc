@@ -98,6 +98,17 @@ impl App {
         }
     }
 
+    /// 是否正在连接远端主机，以打开目录 `folder`。
+    pub(crate) fn connecting_to(&self, folder: &Path) -> bool {
+        let Some(target) = &self.remote.connecting else {
+            return false;
+        };
+        self.remote.after == After::Open
+            && winc_backend::locate(folder).is_some_and(|at| {
+                at.target == *target && at.path == self.remote.connecting_folder.as_bytes()
+            })
+    }
+
     /// 命令「断开 SSH 连接」：关闭打开的远端目录，并断开到该主机的连接。
     ///
     /// 连接是进程内各窗口共用的：其他窗口打开着同一主机上的目录时，它们会提示连接已断开。

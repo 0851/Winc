@@ -590,7 +590,7 @@ impl Winc {
     /// 连接后打开。
     ///
     /// 第一个窗口在开始页上时（上次的当前窗口没开目录），第一个目录就开在它里面，不多留一个空
-    /// 窗口。新窗口在事件循环开始以后建。
+    /// 窗口。它有单独打开的文件或正在连接远端目录时不占用。新窗口在事件循环开始以后建。
     pub fn restore_windows(&mut self, folders: &[PathBuf]) {
         let Some(slot) = self.windows.first_mut() else {
             return;
@@ -611,7 +611,8 @@ impl Winc {
             .collect::<Vec<_>>()
             .into_iter()
             .peekable();
-        if root.is_none()
+        if slot.app.is_blank()
+            && !slot.app.is_remote_window()
             && let Some(folder) = folders.next()
         {
             slot.app.open_folder_now(folder);
@@ -1066,8 +1067,8 @@ impl Winc {
         }
     }
 
-    /// 打开 `ssh://` 参数指定的远端项目 `open`：开着该目录的窗口、停在开始页上的空窗口或新建的
-    /// 窗口在后台连接并打开它（见 [`App::open_remote`]）。远端的路径在界面线程上不查询。
+    /// 打开 `ssh://` 参数指定的远端项目 `open`：开着该目录或正在连接它的窗口、停在开始页上的空窗口
+    /// 或新建的窗口在后台连接并打开它（见 [`App::open_remote`]）。远端的路径在界面线程上不查询。
     ///
     /// `token` 同 [`Self::open_targets`]。
     fn open_remote(
@@ -1076,7 +1077,11 @@ impl Winc {
         open: crate::cli::RemoteOpen,
         mut token: Option<String>,
     ) {
-        let found = self.shared.window_with(&open.folder, None);
+        let connecting = || {
+            let slot = (self.windows.iter()).find(|slot| slot.app.connecting_to(&open.folder));
+            slot.map(|slot| slot.key)
+        };
+        let found = (self.shared.window_with(&open.folder, None)).or_else(connecting);
         let key = match found.or_else(|| self.blank_window()) {
             Some(key) => key,
             None => {
@@ -1169,10 +1174,13 @@ impl Winc {
         recent.map(|slot| slot.key)
     }
 
-    /// 什么都没开（见 [`App::is_blank`]）的窗口，当前窗口优先；没有时返回 `None`。
+    /// 什么都没开（见 [`App::is_blank`]）、也没有在连接远端主机的窗口，当前窗口优先，没有时返回
+    /// `None`。
     fn blank_window(&self) -> Option<WindowKey> {
         let active = self.active_key();
-        let blank = |slot: &&Slot| !slot.app.is_settings_window() && slot.app.is_blank();
+        let blank = |slot: &&Slot| {
+            !slot.app.is_settings_window() && !slot.app.is_remote_window() && slot.app.is_blank()
+        };
         let blanks = self.windows.iter().filter(blank);
         blanks
             .min_by_key(|slot| Some(slot.key) != active)
