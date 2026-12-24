@@ -425,8 +425,12 @@ impl App {
         .flatten()
     }
 
-    /// 当前标签是 Git 差异时比较的两份内容；其他标签为 [`DiffKind::Whole`]。
+    /// 当前标签是 Git 差异时比较的两份内容，「未提交的更改」标签中换进来的一段取这一段的，其他
+    /// 标签为 [`DiffKind::Whole`]。
     pub(crate) fn active_diff_kind(&self) -> DiffKind {
+        if let Some(section) = (self.combined_tab()).and_then(|t| t.sections.get(t.inside?)) {
+            return section.kind;
+        }
         let tab = (self.editor.active()).and_then(|d| self.git.diff_tabs.get(&d.id));
         tab.map_or(DiffKind::Whole, |tab| tab.kind)
     }
