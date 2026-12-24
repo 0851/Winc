@@ -332,6 +332,8 @@ impl App {
         new: bool,
         opened: Option<winc_editor::Opened>,
     ) {
+        let resolved = winc_editor::wsl::resolve_symlink_here(path);
+        let path = resolved.as_path();
         if self.open_in_file_page(
             path,
             preview,
@@ -356,6 +358,8 @@ impl App {
         opened: Option<winc_editor::Opened>,
         origin: Option<OpenOrigin>,
     ) {
+        let resolved = winc_editor::wsl::resolve_symlink_here(path);
+        let path = resolved.as_path();
         if self.is_folder(path) {
             self.open_folder(path);
             return;
