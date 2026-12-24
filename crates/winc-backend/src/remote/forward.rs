@@ -23,6 +23,9 @@ const LISTENING: Duration = Duration::from_secs(10);
 /// 服务进程的 `listening` 查询在各地址上都没有程序监听时的退出码。
 const NOT_LISTENING: i32 = 3;
 
+/// 接受本机连接失败之后再试之前等待的时间（100 毫秒）。
+const ACCEPT_RETRY: Duration = Duration::from_millis(100);
+
 /// 单次从本机连接读取的缓冲区大小（64 KiB）。
 const READ_CHUNK: usize = 64 << 10;
 
@@ -290,10 +293,16 @@ fn accept_loop(
     stopped: Arc<AtomicBool>,
     active: ActiveTunnels,
 ) {
-    while let Ok((stream, _)) = listener.accept() {
+    loop {
+        let accepted = listener.accept();
         if stopped.load(Ordering::Acquire) {
             break;
         }
+        // 对端提前断开或描述符用尽时只有这一次失败，端口继续监听。稍等再试，避免连续失败时空转。
+        let Ok((stream, _)) = accepted else {
+            thread::sleep(ACCEPT_RETRY);
+            continue;
+        };
         let _ = stream.set_nodelay(true);
         let (conn, address, stopped, active) = (
             Arc::clone(&conn),
