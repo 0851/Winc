@@ -676,6 +676,10 @@ impl App {
         else {
             return;
         };
+        // 重新打开期间显示的仍是原来的页，等新的页打开后再对齐。
+        if self.preview.pdf.reopening {
+            return;
+        }
         let Some(Ok(pages)) = self.preview.pdf.pages.clone() else {
             return;
         };
