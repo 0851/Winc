@@ -113,10 +113,12 @@ impl App {
     ///
     /// 差异显示的不是磁盘上的内容（放弃了未保存的修改、保存后没有再同步）时重新读取右侧。
     pub(in crate::app) fn refresh_closed_diffs(&mut self, closed: &[Document]) {
+        let mut combined = closed.iter().any(Document::is_dirty);
         for doc in closed {
             let Some(path) = doc.path.as_ref() else {
                 continue;
             };
+            combined |= self.leave_closed_sections(doc, path);
             let mut stale = Vec::new();
             for tab in &mut self.editor.documents {
                 let Some(view) = tab.diff.as_deref_mut().filter(|view| {
@@ -124,12 +126,7 @@ impl App {
                 }) else {
                     continue;
                 };
-                let Some(shown) = view.source.take() else {
-                    continue;
-                };
-                view.editing = None;
-                let unsaved = doc.is_dirty() || view.new.title == worktree_title(true);
-                if unsaved || shown != doc.revision {
+                if leave_closed(view, doc) {
                     stale.push(tab.id);
                 }
             }
@@ -138,9 +135,7 @@ impl App {
             self.read_closed_side(doc, path.clone(), tabs);
         }
         // 正换进标签的段由它自己的流程放回，此时不增减各段。
-        if closed.iter().any(Document::is_dirty)
-            && self.combined_tab().is_some_and(|tab| tab.inside.is_none())
-        {
+        if combined && self.combined_tab().is_some_and(|tab| tab.inside.is_none()) {
             self.refresh_combined();
         }
     }
@@ -602,6 +597,15 @@ impl App {
             self.hits.diff.clear();
         }
     }
+}
+
+/// 使差异 `view` 的右侧不再跟随已关闭的文档 `doc`，返回它显示的是否不是磁盘上的内容。
+pub(in crate::app) fn leave_closed(view: &mut DiffView, doc: &Document) -> bool {
+    let Some(shown) = view.source.take() else {
+        return false;
+    };
+    view.editing = None;
+    doc.is_dirty() || view.new.title == worktree_title(true) || shown != doc.revision
 }
 
 /// 在界面线程上换上各侧的新内容并重新比较；内容与显示的相同时只记下版本。

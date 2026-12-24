@@ -612,6 +612,9 @@ impl App {
                 // 内容不会变，不必重新比较。有一侧是暂存区的总是重新比较：暂存区可能在别处改变，
                 // 同差异标签。
                 Some(mut section) => {
+                    // 文档已不在本窗口时，它留下的未保存文本要换成磁盘上的内容。
+                    section.stale |= revision.is_none()
+                        && matches!(&section.body, Body::Ready(view) if view.source.is_some());
                     let unchanged = match revision {
                         Some(_) => section.revision == revision,
                         None => {

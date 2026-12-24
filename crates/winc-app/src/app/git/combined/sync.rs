@@ -1,6 +1,7 @@
 //! 合并差异各段跟随编辑器和远端文件的修改。
 
 use super::*;
+use crate::app::git::diffs::may_share_name;
 
 impl App {
     /// 右侧跟着的编辑器文档有了新版本、需要重新比较的段（见 `App::sync_diff_source`）：每帧
@@ -28,6 +29,33 @@ impl App {
                 (view.source != Some(now)).then_some(i)
             })
             .collect()
+    }
+
+    /// 文档 `doc`（路径为 `path`）关闭后，右侧跟随它的各段不再对应编辑器中的版本。返回是否有段
+    /// 需要重新比较：显示的不是磁盘上的内容，或者正在进行的比较可能用了编辑器中的内容。
+    pub(in crate::app) fn leave_closed_sections(
+        &mut self,
+        doc: &winc_editor::Document,
+        path: &Path,
+    ) -> bool {
+        let tab = self.git.combined.as_mut();
+        let Some(tab) = tab.filter(|tab| tab.source == Source::Changes) else {
+            return false;
+        };
+        let mut found = false;
+        for section in &mut tab.sections {
+            let stale = match &mut section.body {
+                Body::Ready(view) if view.new.path.as_deref() == Some(path) => {
+                    crate::app::diff::leave_closed(view, doc)
+                }
+                _ => false,
+            };
+            if stale || section.running && may_share_name(&section.path, path) {
+                section.stale = true;
+                found = true;
+            }
+        }
+        found
     }
 
     /// 在后台一次取回 `sections`（段的编号和远端文件的路径）中各文件的大小和修改时间，由

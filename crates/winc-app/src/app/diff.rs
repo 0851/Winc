@@ -22,7 +22,7 @@ pub(in crate::app) use pointer::DragView;
 mod split;
 mod sticky;
 mod transfer;
-pub(super) use transfer::{ClosedCompareSide, Transfers, with_line_ending};
+pub(super) use transfer::{ClosedCompareSide, Transfers, leave_closed, with_line_ending};
 
 use crate::app::scroll::set_scroll_line;
 use std::path::Path;
