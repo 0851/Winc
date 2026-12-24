@@ -219,7 +219,7 @@ pub struct Plan {
 impl Plan {
     /// 为格式化 `file` 创建计划：使用 `configured`（设置里写的命令），没有写则自动选择工具。
     ///
-    /// `root` 是打开的目录，命令中的相对路径从该目录起算。
+    /// `root` 是打开的目录，命令中的相对路径从该目录起算，`{winc-dir}` 替换为存放 winc 的目录。
     /// 逐级检查项目中的文件，应在后台线程调用。
     ///
     /// # Errors
@@ -290,10 +290,13 @@ impl Plan {
         let dir = file.parent().unwrap_or(Path::new("/"));
         let home = command_home(command, file);
         let mut args = command::split(command, home.as_deref()).map_err(FormatError::Failed)?;
+        let place = ToolPlace::of(file);
+        if !plugin {
+            command::expand_winc_dir(&mut args, &place)?;
+        }
         let Some(name) = args.first_mut().filter(|name| !name.is_empty()) else {
             return Err(FormatError::Failed(t!("format-command-empty").to_owned()));
         };
-        let place = ToolPlace::of(file);
         let exact_program = plugin && place.windows_programs();
         if exact_program {
             *name = winc_config::plugin::windows_program(name).into_owned();

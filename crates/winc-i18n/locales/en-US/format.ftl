@@ -140,6 +140,8 @@ format-tool-turned-off = { $task ->
        *[other] Formatting
     } is disabled for { $language } in Settings
 format-command-empty = The command is empty
+format-command-winc-dir-remote = { "{winc-dir}" } is only available for tools that run on this computer
+format-command-winc-dir-failed = Couldn’t find the folder that contains Winc
 format-command-unclosed-single-quote = Unclosed single quote in the command
 format-command-unclosed-double-quote = Unclosed double quote in the command
 format-no-formatter-installed = No { $language } formatter installed ({ $names })

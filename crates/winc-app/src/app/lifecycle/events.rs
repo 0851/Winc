@@ -1005,11 +1005,7 @@ impl App {
             }
             #[cfg(target_os = "macos")]
             UserEvent::NativeMenuClosed(id) => {
-                if self.overlays.native_menu == Some(id) {
-                    self.overlays.native_menu = None;
-                    if self.popup().is_none() {
-                        self.overlays.menu_button = None;
-                    }
+                if self.overlays.end_native_menu(id) {
                     // 系统跟踪菜单时收走了这次按下的松开：它保持的布局到此结束。
                     self.end_pane_hold_after_press();
                     self.request_redraw();
