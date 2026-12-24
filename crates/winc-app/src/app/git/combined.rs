@@ -703,15 +703,15 @@ impl App {
         old: &Rope,
     ) -> Option<&mut DiffView> {
         let tab = self.git.combined.as_mut().filter(|t| t.doc == doc)?;
+        let i = tab.sections.iter().position(|s| {
+            matches!(&s.body, Body::Ready(view)
+                if view.new.path.as_deref() == Some(path) && view.old.text == *old)
+        })?;
         tab.section_edited();
-        tab.sections.iter_mut().find_map(|s| match &mut s.body {
-            Body::Ready(view)
-                if view.new.path.as_deref() == Some(path) && view.old.text == *old =>
-            {
-                Some(&mut **view)
-            }
+        match &mut tab.sections[i].body {
+            Body::Ready(view) => Some(view),
             _ => None,
-        })
+        }
     }
 
     /// 绘制前按屏幕上的位置重新找鼠标下的那一段：滚动时鼠标没动，下面的段也会换。
