@@ -313,6 +313,23 @@ impl TerminalPanel {
         self.tabs.get(self.active)
     }
 
+    /// 没有终端、也没有等着建的终端时放掉辅助进程的连接，返回是否放掉了。
+    ///
+    /// 此时辅助进程自己会退出，关掉它的 stdin。之后新建的标签由下一个辅助进程建，不发给正在退出的
+    /// 这一个（发了也收不到，还会被当成辅助进程中止）。
+    fn release_idle_client(&mut self) -> bool {
+        let idle = self.tab_count() == 0
+            && self.want.is_empty()
+            && self.run_queue.is_empty()
+            && self.env_wait.is_empty();
+        if idle {
+            self.client = None;
+            self.ready = false;
+            self.crashed = false;
+        }
+        idle
+    }
+
     /// 正在看的标签，可变引用。
     pub fn tab_mut(&mut self) -> Option<&mut TermTab> {
         self.tabs.get_mut(self.active)
@@ -977,18 +994,7 @@ impl App {
             }
             client.send(&ToHelper::Close { tab: id });
         }
-        // 最后一个关掉了（也没有等着建的）：辅助进程自己会退出，连接马上放掉（关掉它的
-        // stdin）。之后新建的标签由下一个辅助进程建，不发给正在退出的这一个（发了也收不到，
-        // 还会被当成辅助进程中止）。
-        let last = t.tab_count() == 0
-            && t.want.is_empty()
-            && t.run_queue.is_empty()
-            && t.env_wait.is_empty();
-        if last {
-            t.client = None;
-            t.ready = false;
-            t.crashed = false;
-        }
+        let last = t.release_idle_client();
         self.forget_terminal_tab(id);
         let t = &mut self.terminal;
         if gone && (t.active > index || t.active >= t.tabs.len()) {
