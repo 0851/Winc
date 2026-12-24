@@ -7,9 +7,9 @@ use crate::app::scroll::set_scroll_line;
 
 impl App {
     /// 是否可以在当前标签中替换：右侧没有对应工作区文件的差异（例如从 Git 日志打开的提交）、
-    /// 「未提交的更改」和只读的表格预览不能替换。
+    /// 「未提交的更改」、只读的表格预览和插件页面不能替换。
     pub(crate) fn can_replace(&self) -> bool {
-        if self.table_find_subject() {
+        if self.table_find_subject() || self.searches_page() {
             return false;
         }
         let snapshot = (self.editor.active())

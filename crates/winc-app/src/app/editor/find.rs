@@ -286,11 +286,13 @@ impl App {
     fn toggle_line_filter(&mut self) {
         // 差异两侧按改动对齐，只显示匹配的行没有意义；查找 Markdown 预览或在可编辑的预览中
         // 查找原文时，同样没有可筛选的行；表格中查找的是单元格，也没有可筛选的文本行。
+        // 插件页面同样没有可筛选的行。
         if self.diff_active()
             || self.combined_active()
             || self.markdown_focused()
             || self.markdown_live()
             || self.table_find_active()
+            || self.searches_page()
         {
             return;
         }

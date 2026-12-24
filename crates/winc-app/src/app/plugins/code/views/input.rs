@@ -674,6 +674,11 @@ impl App {
         true
     }
 
+    /// 查找的是插件页面或其中的文档视图：没有可替换的文字，也没有可筛选的行。
+    pub(crate) fn searches_page(&self) -> bool {
+        self.document_findable() || self.editor.active().is_some_and(page_input::is_page)
+    }
+
     /// 当前标签中的文档是否接受查找操作。
     pub(in crate::app) fn document_findable(&self) -> bool {
         self.keyboard_page()
