@@ -424,6 +424,16 @@ impl App {
                 if self.note_minimized() {
                     return;
                 }
+                // 缩放比例改变时窗口的大小仍是原来的，winit 随后设定新的大小并发出 `Resized`，等到
+                // 两者一致时再排版。最大化和全屏的窗口大小不变，没有随后的 `Resized`。
+                #[cfg(windows)]
+                if matches!(event, WindowEvent::ScaleFactorChanged { .. })
+                    && self.window.handle.as_ref().is_some_and(|window| {
+                        !window.is_maximized() && window.fullscreen().is_none()
+                    })
+                {
+                    return;
+                }
                 // 按过小的尺寸画出的一帧会在新的大小生效前被系统拉伸到整个窗口，等新的大小再画。
                 #[cfg(windows)]
                 if restoring && self.ensure_restored_size() {
