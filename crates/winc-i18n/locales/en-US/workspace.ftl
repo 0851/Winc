@@ -15,6 +15,7 @@ workspace-tree-name-taken = An item with this name already exists
 workspace-tree-cannot-rename = This item can’t be renamed
 workspace-tree-cannot-move = This item can’t be moved
 workspace-tree-move-into-itself = Can’t move an item into itself
+workspace-tree-move-across-disks = The destination is on a different disk or file system. Copy the item there, then delete the original.
 workspace-tree-name-taken-in = “{ $folder }” already contains an item with this name
 workspace-tree-target-outside = The destination isn’t in the current folder
 workspace-tree-copy-into-itself = Can’t copy an item into itself
