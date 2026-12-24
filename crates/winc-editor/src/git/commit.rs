@@ -48,7 +48,7 @@ impl Git {
                 command.arg(source);
             }
             command.args(["--worktree", "--"]).args(batch);
-            self.run(&mut command, STATUS_TIMEOUT, &Cancel::default())?;
+            self.run(&mut command, OPERATION_TIMEOUT, &Cancel::default())?;
         }
         Ok(())
     }
@@ -74,7 +74,7 @@ impl Git {
                 command
                     .args(["rm", "--cached", "--quiet", "--"])
                     .args(batch);
-                self.run(&mut command, STATUS_TIMEOUT, &cancel)?;
+                self.run(&mut command, OPERATION_TIMEOUT, &cancel)?;
             }
         }
         if !paths.is_empty() {
@@ -82,7 +82,7 @@ impl Git {
                 let mut command = self.command(root);
                 let restore = ["restore", "--source=HEAD", "--staged", "--worktree", "--"];
                 command.args(restore).args(batch);
-                self.run(&mut command, STATUS_TIMEOUT, &cancel)?;
+                self.run(&mut command, OPERATION_TIMEOUT, &cancel)?;
             }
         }
         Ok(())
@@ -181,7 +181,7 @@ impl Git {
                 command.args(args).args(["--ignore-unmatch", "--"]);
             }
             command.args(batch);
-            self.run(&mut command, STATUS_TIMEOUT, &cancel)?;
+            self.run(&mut command, OPERATION_TIMEOUT, &cancel)?;
         }
         Ok(())
     }
@@ -393,7 +393,7 @@ impl Git {
                 OsStr::new(&format!("{mode},{oid},")),
                 &relative,
             ]));
-        self.run(&mut command, STATUS_TIMEOUT, &cancel)?;
+        self.run(&mut command, OPERATION_TIMEOUT, &cancel)?;
         Ok(())
     }
 
