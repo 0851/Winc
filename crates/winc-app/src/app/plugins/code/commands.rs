@@ -281,7 +281,8 @@ impl App {
     }
 
     /// 把按键 `keys` 交给作用于当前文本编辑区的 Vim 层。仅在焦点位于编辑区或插件页面且无
-    /// 模态浮层时执行；之后丢弃未完成的按键、中止请求期间开启的宏录制并关闭残留提示框。
+    /// 模态浮层时执行，用户正在逐处确认替换时不执行。用户和插件未完成的按键都被丢弃，两者不会
+    /// 拼成一条命令。
     fn code_send_keys(&mut self, keys: &str) -> Result<Json, (i32, String)> {
         let refused = || (NO_VIM, t!("plugin-log-code-no-vim").to_owned());
         if self.vim.is_none() || !self.editor.active().is_some_and(text_document) {
@@ -292,29 +293,19 @@ impl App {
         }
         let focus = self.focus;
         self.set_focus(Focus::Editor);
-        if self.vim_mode().is_none() {
+        if self.vim_mode().is_none() || self.vim_confirming() {
             self.set_focus(focus);
             return Err(refused());
         }
-        let was_recording = self.vim_recording();
-        let had_vim_prompt = self.vim_prompt_active();
         self.code_sending(true);
         self.vim_set_sandboxed(true);
-        self.vim_feed(keys);
+        self.vim_drop_pending();
+        self.vim_type(keys);
         self.vim_drop_pending();
         self.vim_set_sandboxed(false);
-        if was_recording.is_none() && self.vim_recording().is_some() {
-            self.vim_abort_recording();
-        }
-        if !had_vim_prompt && self.vim_prompt_active() {
-            self.vim_cancel_prompt();
-        }
         if self.focus == Focus::Prompt {
             self.close_prompt();
             self.set_focus(Focus::Editor);
-        }
-        if self.focus == Focus::Search && self.bars.find.vim.is_some() {
-            self.close_search();
         }
         if self.focus == Focus::Editor && focus != Focus::Editor {
             self.set_focus(focus);

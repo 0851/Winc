@@ -614,6 +614,17 @@ fn run_command_needs_the_grant_and_refuses_listed_commands() {
         app.editor.active().unwrap().text().substring(0, 200),
         before
     );
+    // 用户未完成的按键不与插件的按键拼成命令，失败的按键之后不再执行，用户的宏记录不受影响。
+    app.vim_feed("jd");
+    app.code_message("acme.a", &send_keys("gg"));
+    app.code_message("acme.a", &send_keys(":%d<CR>"));
+    app.vim_feed("qa");
+    app.code_message("acme.a", &send_keys("jq"));
+    app.vim_feed("q@a");
+    assert_eq!(
+        app.editor.active().unwrap().text().substring(0, 200),
+        before
+    );
     // Focus stays on a plugin page when `winc/sendKeys` runs from it.
     app.focus = crate::app::Focus::PanelPage;
     app.code_message("acme.a", &send_keys("j"));

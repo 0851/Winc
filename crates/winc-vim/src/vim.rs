@@ -197,6 +197,8 @@ pub struct Vim {
     in_global: bool,
     /// 是否正在代插件回放按键：禁用宏回放与 Ex 命令行。
     sandboxed: bool,
+    /// 沙盒模式期间搁置的宏记录，退出时恢复。
+    held: Option<macros::Recording>,
     /// 命令行中正在执行的是否为以 `|` 分隔的最后一条命令。
     ex_last: bool,
     /// 等待映射的后续按键期间保存的按键，以及各按键是否已显示在文本里。
@@ -235,6 +237,7 @@ impl Default for Vim {
             confirm: None,
             in_global: false,
             sandboxed: false,
+            held: None,
             ex_last: true,
             mapped: Vec::new(),
         }
@@ -298,6 +301,14 @@ impl Vim {
         let handled = self.key_mapped(shared, host, key);
         self.finish_key(shared, host);
         handled
+    }
+
+    /// 依次处理按键 `keys`，不经过用户的映射。插入模式下没有定义的按键作为文字输入，查找的模式
+    /// 直接取自其后的按键。某个按键失败时其余的按键不再处理。
+    pub fn feed(&mut self, shared: &mut Shared, host: &mut impl Host, keys: &[Key]) {
+        self.begin_key(shared);
+        self.play_now(shared, host, keys, false);
+        self.finish_key(shared, host);
     }
 
     /// 最外层的一次按键开始时清除失败与中止的状态。
@@ -383,14 +394,20 @@ impl Vim {
         self.mapped.clear();
     }
 
-    /// 中止当前正在录制的宏并丢弃已录按键。
-    pub fn abort_recording(&mut self) {
-        self.recording = None;
-    }
-
     /// 打开或关闭沙盒模式：插件经 `winc/sendKeys` 送入按键时启用，禁用宏回放与 Ex 命令行。
+    ///
+    /// 用户正在进行的宏记录在此期间搁置：送入的按键不进入记录，也不能结束它。期间开始的记录
+    /// 在退出时丢弃。
     pub fn set_sandboxed(&mut self, on: bool) {
+        if on == self.sandboxed {
+            return;
+        }
         self.sandboxed = on;
+        if on {
+            self.held = self.recording.take();
+        } else {
+            self.recording = self.held.take();
+        }
     }
 
     /// 回到普通模式并结束未完成的撤销分组；切换文档之前对原文档调用。
