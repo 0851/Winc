@@ -292,7 +292,7 @@ impl App {
         };
         self.with_terminal_group(at, |app| {
             if let Some(index) = app.terminal.index_of(id) {
-                app.terminal.active = index;
+                app.activate_terminal_tab(index);
                 app.restart_terminal_tab();
             }
         });

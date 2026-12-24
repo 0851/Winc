@@ -43,8 +43,8 @@ pub use host::{Host, Shell, arch, host};
 pub(crate) use registry::connection;
 use registry::{CONNECTION_EPOCH, CONNECTIONS};
 pub use registry::{
-    connected, connection_epoch, connection_state, connection_to, disconnect, disconnect_all,
-    is_connected, is_stalled, register, requests,
+    Connecting, connected, connection_epoch, connection_state, connection_to, disconnect,
+    disconnect_all, is_connected, is_stalled, register, requests,
 };
 pub use running::{Feed, Running, Stopper, spawn};
 #[cfg(feature = "test-support")]
@@ -568,26 +568,30 @@ impl Connection {
         let (id, replies) = self.link.send(kind::EXEC, &exec.encode())?;
         let mut output = Output::default();
         let mut cancelled: Option<Instant> = None;
+        let mut checked = Instant::now();
         loop {
-            let frame = match replies.recv_timeout(CANCEL_POLL) {
+            let received = replies.recv_timeout(CANCEL_POLL);
+            // 输出连续到达时等待不会超时，同样按间隔检查。
+            if checked.elapsed() >= CANCEL_POLL {
+                match cancelled {
+                    Some(at) if at.elapsed() >= CANCEL_WAIT => {
+                        self.link.forget(id);
+                        return Err(io::ErrorKind::Interrupted.into());
+                    }
+                    None if cancel() => {
+                        cancelled = Some(Instant::now());
+                        self.link.cancel(id);
+                    }
+                    _ => {}
+                }
+                checked = Instant::now();
+            }
+            let frame = match received {
                 Ok(frame) => frame,
                 Err(mpsc::RecvTimeoutError::Disconnected) => {
                     return Err(unavailable(Unavailable::Lost));
                 }
-                Err(mpsc::RecvTimeoutError::Timeout) => {
-                    match cancelled {
-                        Some(at) if at.elapsed() >= CANCEL_WAIT => {
-                            self.link.forget(id);
-                            return Err(io::ErrorKind::Interrupted.into());
-                        }
-                        None if cancel() => {
-                            cancelled = Some(Instant::now());
-                            self.link.cancel(id);
-                        }
-                        _ => {}
-                    }
-                    continue;
-                }
+                Err(mpsc::RecvTimeoutError::Timeout) => continue,
             };
             // 命令在等用户输入：答复之前它不会继续，也不会有别的输出。
             if frame.kind == kind::ASK {
@@ -723,12 +727,15 @@ impl Link {
     }
 
     /// 是否可能有别的连接经本连接的 `ssh` 进行：到同一 `ssh` 主机的连接（主机本身和其上的容器）
-    /// 共用最先登录的那一个，它结束时其余的随之中断。没有响应的连接不算：`ssh` 多半已经停滞，
-    /// 留着它会使新的登录也停滞。
+    /// 共用最先登录的那一个，它结束时其余的随之中断。正在建立的连接也算。没有响应的连接不算：
+    /// `ssh` 多半已经停滞，留着它会使新的登录也停滞。
     fn carries_others(&self) -> bool {
         let Some(host) = self.ssh_host.get().filter(|_| cfg!(unix)) else {
             return false;
         };
+        if registry::connecting_to(host) && !self.stalled.load(Ordering::Relaxed) {
+            return true;
+        }
         let all = CONNECTIONS.lock().unwrap_or_else(PoisonError::into_inner);
         all.iter().flatten().any(|(target, other)| {
             other.link.serial != self.serial

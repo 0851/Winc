@@ -19,6 +19,38 @@ pub fn connection_state(target: &Target) -> Option<(u64, bool)> {
 /// 进程中已建立的连接，按连接目标登记。
 pub(super) static CONNECTIONS: Mutex<Option<HashMap<Target, Arc<Connection>>>> = Mutex::new(None);
 
+/// 正在建立的连接所用的 `ssh` 主机，每个 [`Connecting`] 一项。
+static CONNECTING: Mutex<Vec<Target>> = Mutex::new(Vec::new());
+
+/// 一次正在建立的连接，从登录之前持有到 [`register`] 之后：其间不结束它可能复用的 `ssh`。
+#[derive(Debug)]
+pub struct Connecting(Option<Target>);
+
+impl Connecting {
+    /// 记下开始建立到 `target` 的连接。
+    pub fn begin(target: &Target) -> Self {
+        let host = target.ssh_target();
+        let mut all = CONNECTING.lock().unwrap_or_else(PoisonError::into_inner);
+        all.extend(host.clone());
+        Self(host)
+    }
+}
+
+impl Drop for Connecting {
+    fn drop(&mut self) {
+        let mut all = CONNECTING.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(at) = all.iter().position(|host| Some(host) == self.0.as_ref()) {
+            all.swap_remove(at);
+        }
+    }
+}
+
+/// 是否正在建立经 `ssh` 主机 `host` 的连接。
+pub(super) fn connecting_to(host: &Target) -> bool {
+    let all = CONNECTING.lock().unwrap_or_else(PoisonError::into_inner);
+    all.contains(host)
+}
+
 /// 登记到 `target` 的连接，此后该目标的虚拟路径经它访问；已有的连接被替换并断开，经它的
 /// 端口转发随之停止。
 /// 返回弱引用，供只属于这条连接的后台任务使用，不延长连接的寿命。

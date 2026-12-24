@@ -8,7 +8,7 @@ use std::sync::PoisonError;
 use winc_core::diff::{LineSet, Pick};
 use winc_editor::diff_view::LEFT;
 use winc_editor::format::Cancel;
-use winc_editor::git::CommitOptions;
+use winc_editor::git::{Change, CommitOptions};
 
 use super::*;
 
@@ -134,18 +134,26 @@ impl App {
         let checked: Vec<PathBuf> = (self.git.commit.picked_entries(status))
             .map(|e| e.path.clone())
             .collect();
+        let unsaved: Vec<PathBuf> = (self.git.commit.picked_entries(status))
+            .filter(|e| commits_disk_content(e))
+            .map(|e| e.path.clone())
+            .collect();
         // 修改上次提交、合并或变基暂停时只动当前仓库。
         let alone = self.git.commit.amend || status.operation.is_some();
-        if !self.save_dirty_documents(&checked) {
+        if !self.save_dirty_documents(&unsaved) {
             return;
         }
         if !alone {
-            // 改名前的路径没有勾选，不在保存之列。
-            let others = self.other_plans().into_iter().flat_map(|(_, plan, _)| {
-                let partial = plan.partial.into_iter().map(|file| file.path);
-                plan.whole.into_iter().chain(partial)
-            });
-            let others: Vec<PathBuf> = others.filter(|path| self.other_checked(path)).collect();
+            let taken = |status: &Status| -> Vec<PathBuf> {
+                (status.entries.iter())
+                    .filter(|e| self.other_checked(&e.path) && !e.conflicted())
+                    .filter(|e| commits_disk_content(e))
+                    .map(|e| e.path.clone())
+                    .collect()
+            };
+            let others: Vec<PathBuf> = (self.other_plans().iter())
+                .flat_map(|(root, ..)| self.status_in(root, taken).unwrap_or_default())
+                .collect();
             if !self.save_dirty_documents(&others) {
                 return;
             }
@@ -218,6 +226,7 @@ impl App {
         let sender = state.results.0.clone();
         let indent_heuristic = self.editor.diff_indent_heuristic;
         self.git.commit.busy = true;
+        let pushes = self.git.commit.push_after;
         self.run_git_job(move |git, root| {
             // 先提交当前仓库，再依次提交其他仓库勾上的文件；其中一个失败就停下，已经提交的保留。
             let work = |git: &Git| {
@@ -252,7 +261,8 @@ impl App {
                 Ok(done.first.unwrap_or_default())
             };
             let result = git.and_then(work);
-            let _ = sender.send(Outcome::Committed(result, message, root.to_path_buf()));
+            let root = root.to_path_buf();
+            let _ = sender.send(Outcome::Committed(result, message, root, pushes));
         });
     }
 }
@@ -302,6 +312,12 @@ impl App {
     }
 }
 
+/// 提交勾上的文件 `entry` 时是否读取它在磁盘上的内容。已删除的文件不读取：保存其文档会重新建立
+/// 文件。
+fn commits_disk_content(entry: &Entry) -> bool {
+    entry.unstaged != Some(Change::Deleted) && !entry.staged_deletion()
+}
+
 /// 把 `plan` 写入暂存区并提交，返回新提交号的前 7 位。
 ///
 /// `merging` 为真（合并、拣选、还原进行中）时暂存区里已有自动合并的结果，只加入勾上的文件，不把
@@ -318,7 +334,7 @@ fn write_picked(
     let mut partial = Vec::with_capacity(plan.partial.len());
     for file in &plan.partial {
         partial.push((
-            &file.path,
+            file.path.as_path(),
             partial_content(git, root, file, indent_heuristic)?,
         ));
     }
@@ -328,8 +344,8 @@ fn write_picked(
     if !plan.whole.is_empty() {
         git.stage(root, &plan.whole)?;
     }
-    for (path, content) in partial {
-        git.stage_content(root, path, content)?;
+    if !partial.is_empty() {
+        git.stage_contents(root, partial)?;
     }
     let result = git.commit_with(root, message, options);
     if result.is_err() && !plan.added.is_empty() {
@@ -569,9 +585,16 @@ impl CommitState {
     }
 
     /// `HEAD` 现在是 `oid`：变了时按块的勾选全部作废。
+    ///
+    /// 变为刚在这里提交的提交时保留：没有提交的文件在 `HEAD` 中的内容不变。提交进行中时尚不知道
+    /// 新的 `HEAD` 是否来自这次提交，留到提交结束后的刷新处理。
     pub(in crate::app) fn head_is(&mut self, oid: Option<&str>) {
-        if self.head.as_deref() != oid {
-            self.head = oid.map(str::to_owned);
+        if self.head.as_deref() == oid || self.busy {
+            return;
+        }
+        self.head = oid.map(str::to_owned);
+        let own = self.own_head.take();
+        if !(own.zip(oid)).is_some_and(|(own, oid)| oid.starts_with(&own)) {
             self.picks.clear_skips();
         }
     }

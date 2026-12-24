@@ -1,6 +1,5 @@
 //! 提交和回滚：先保存要提交的文件、请用户确认回滚，在后台运行 git 并收下结果。
 
-use std::ffi::OsString;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, PoisonError};
 
@@ -12,6 +11,7 @@ use super::picks::{PartialFile, discarded_content};
 use super::*;
 use crate::app::NoticeKind;
 use crate::app::git::branch::{Then, keep_changes, split_upstream};
+use crate::app::git::diffs::may_share_name;
 use crate::app::lifecycle::notice::NoticeAction;
 use winc_editor::git::{Branch, Change, Git};
 
@@ -140,29 +140,41 @@ impl App {
     /// 同步当前分支，之后把一并提交了的其他仓库 `others` 推送出去（见 [`push_with_others`]）。
     /// 当前分支需要先确认强制推送时，`others` 不等确认，失败的原因随询问一起交回。
     fn run_git_sync_with(&mut self, others: Vec<PathBuf>, force: bool) {
+        let Some(root) = self.git.root.clone() else {
+            return;
+        };
         let rebase = self.pull_mode();
-        let declined = Arc::clone(&self.git.branch.declined);
-        self.git_operate_then(t!("git-op-sync").into(), move |git, root| {
-            let synced = keep_changes(git, root, t!("git-op-sync"), |git| {
-                git.sync(root, force, rebase)
-            });
-            let (own, then) = match synced {
-                Ok((Synced::NeedsForce(count), _)) => {
-                    let failed = push_others(git, &others, &declined);
-                    let warning = match failed.is_empty() {
-                        true => String::new(),
-                        false => {
-                            let error = failed.join(t!("common-list-separator"));
-                            t!("git-op-failed", what = t!("git-op-push"), error = error)
-                        }
-                    };
-                    return Ok((warning, Then::ConfirmForcePush(count)));
+        self.git_operate_declinable(
+            root,
+            t!("git-op-sync").into(),
+            move |git, root, declined| {
+                let synced = keep_changes(git, root, t!("git-op-sync"), |git| {
+                    git.sync(root, force, rebase)
+                });
+                let (own, then) = match synced {
+                    Ok((Synced::NeedsForce(count), _)) => {
+                        let failed = push_others(git, &others, declined);
+                        let warning = match failed.is_empty() {
+                            true => String::new(),
+                            false => {
+                                let error = failed.join(t!("common-list-separator"));
+                                t!("git-op-failed", what = t!("git-op-push"), error = error)
+                            }
+                        };
+                        return Ok((warning, Then::ConfirmForcePush(count)));
+                    }
+                    Ok((Synced::Done(summary), then)) => (Ok(summary), then),
+                    Err(error) => (Err(error), Then::Nothing),
+                };
+                match (push_with_others(git, root, own, &others, declined), then) {
+                    // 未提交的更改没有恢复到工作区：与推送失败一并说明。
+                    (Err(error), Then::Warn(warning)) => {
+                        Ok((String::new(), Then::Warn(format!("{warning}\n{error}"))))
+                    }
+                    (pushed, then) => pushed.map(|summary| (summary, then)),
                 }
-                Ok((Synced::Done(summary), then)) => (Ok(summary), then),
-                Err(error) => (Err(error), Then::Nothing),
-            };
-            push_with_others(git, root, own, &others, &declined).map(|summary| (summary, then))
-        });
+            },
+        );
     }
 
     /// 发布、推送或同步当前分支前用提示框确认，写明推到哪个远程仓库；配置项 `git.confirmPush`
@@ -452,20 +464,26 @@ impl App {
     /// 按 `intent` 推送当前分支，之后把一并提交了的其他仓库 `others` 推送出去（见
     /// [`push_with_others`]）。
     fn run_push_with(&mut self, intent: PushIntent, others: Vec<PathBuf>) {
-        let declined = Arc::clone(&self.git.branch.declined);
-        match intent {
-            PushIntent::Publish(remote) => {
-                self.git_operate(t!("git-op-push").into(), move |git, root| {
-                    let own = git.publish(root, &remote);
-                    push_with_others(git, root, own, &others, &declined)
-                });
-            }
-            PushIntent::Push => self.git_operate(t!("git-op-push").into(), move |git, root| {
-                let own = git.push(root, true);
-                push_with_others(git, root, own, &others, &declined)
-            }),
-            PushIntent::Sync => self.run_git_sync_with(others, false),
-        }
+        let remote = match intent {
+            PushIntent::Publish(remote) => Some(remote),
+            PushIntent::Push => None,
+            PushIntent::Sync => return self.run_git_sync_with(others, false),
+        };
+        let Some(root) = self.git.root.clone() else {
+            return;
+        };
+        self.git_operate_declinable(
+            root,
+            t!("git-op-push").into(),
+            move |git, root, declined| {
+                let own = match remote {
+                    Some(remote) => git.publish(root, &remote),
+                    None => git.push(root, true),
+                };
+                let pushed = push_with_others(git, root, own, &others, declined);
+                pushed.map(|summary| (summary, Then::Nothing))
+            },
+        );
     }
 
     /// 提示没有推送成功的其他仓库，`warning` 为空时不提示。
@@ -708,6 +726,7 @@ impl App {
         let sender = self.git.commit.results.0.clone();
         self.git.commit.busy = true;
         self.git.commit.stage_all = StageAll::Unasked;
+        let pushes = self.git.commit.push_after;
         self.run_git_job(move |git, root| {
             // 先提交当前仓库，再依次提交其他仓库暂存的内容；其中一个失败就停下，已经提交的保留。
             let result = git.and_then(|git| {
@@ -729,7 +748,8 @@ impl App {
                 }
                 Ok(done.first.unwrap_or_default())
             });
-            let _ = sender.send(Outcome::Committed(result, message, root.to_path_buf()));
+            let root = root.to_path_buf();
+            let _ = sender.send(Outcome::Committed(result, message, root, pushes));
         });
     }
 
@@ -737,18 +757,12 @@ impl App {
     ///
     /// 有一个保存失败就停下；失败的原因保存时已经说明了。
     pub(in crate::app) fn save_dirty_documents(&mut self, paths: &[PathBuf]) -> bool {
-        // 换成文档路径要访问磁盘：只处理与某个未保存的文档同名的路径。不区分大小写的文件系统上写法
-        // 可以不同，非 ASCII 的名字还可能是另一种规范化形式，后者不按名字排除。
-        let names: Vec<OsString> = (self.editor.documents.iter())
+        // 换成文档路径要访问磁盘：只处理与某个未保存的文档同名的路径。
+        let dirty: Vec<PathBuf> = (self.editor.documents.iter())
             .filter(|d| d.is_dirty())
-            .filter_map(|d| Some(d.path.as_deref()?.file_name()?.to_owned()))
+            .filter_map(|d| d.path.clone())
             .collect();
-        let named = |path: &&PathBuf| {
-            path.file_name().is_some_and(|name| {
-                (names.iter())
-                    .any(|n| n.eq_ignore_ascii_case(name) || !(n.is_ascii() || name.is_ascii()))
-            })
-        };
+        let named = |path: &&PathBuf| dirty.iter().any(|at| may_share_name(path, at));
         for path in paths.iter().filter(named) {
             let canonical = self.editor.document_path(path);
             let dirty = self
@@ -1106,13 +1120,27 @@ impl App {
                         self.git.commit.message.set_caret(message.len(), false);
                     }
                 }
-                Outcome::Committed(result, message, root) => {
-                    // 提交的时候已经换到了别的仓库：只说一声结果，不推送（会推到现在这个仓库）、
-                    // 也不动现在这个仓库的提交视图（换的时候已经清过，见 `reset_commit_view`）。
+                Outcome::Committed(result, message, root, pushes) => {
+                    // 提交的时候已经换到了别的仓库：只说一声结果，不推送（会推到现在这个仓库），
+                    // 现在这个仓库的提交视图除带过来的提交信息外不动（换的时候已经清过，见
+                    // `reset_commit_view`）。
                     if self.git.root.as_deref() != Some(root.as_path()) {
                         let name = winc_editor::display_name(&root);
                         match result {
-                            Ok(oid) => self.flash(t!("git-commit-done-in", name = name, oid = oid)),
+                            Ok(oid) => {
+                                // 多仓库时换仓库带着提交信息：已经提交的清掉。
+                                if self.commit_shows_others()
+                                    && self.git.commit.commit_message() == message
+                                {
+                                    self.git.commit.message.set_text("");
+                                }
+                                if pushes {
+                                    let text = t!("git-commit-not-pushed-in", name = name);
+                                    self.notify(NoticeKind::Warning, text);
+                                } else {
+                                    self.flash(t!("git-commit-done-in", name = name, oid = oid));
+                                }
+                            }
                             Err(e) => {
                                 let message = t!("git-commit-failed-in", name = name, error = e);
                                 let action = self.git_trust_action(Some(&root));
@@ -1148,7 +1176,6 @@ impl App {
                             let subject = message.lines().next().unwrap_or_default();
                             // 提交期间开始了别的分支操作：后续的推送、并入没有进行，最后说明。
                             let blocked = self.git.branch.running.is_some();
-                            let pushes = self.git.commit.push_after;
                             // 「提交并推送」「提交并同步」已经确认过，推送、同步不再询问。没有上游
                             // 时同步无从谈起，与推送一样发布到远程。
                             let sync = std::mem::take(&mut self.git.commit.sync_after);
@@ -1160,16 +1187,17 @@ impl App {
                                     Some(intent) => self.run_push_with(intent, others),
                                     // 当前仓库没有远程，已经说明：只推送其他仓库。
                                     None if !others.is_empty() => {
-                                        let declined = Arc::clone(&self.git.branch.declined);
-                                        self.git_operate(t!("git-op-push").into(), move |git, _| {
-                                            let failed = push_others(git, &others, &declined);
+                                        let what = t!("git-op-push").into();
+                                        let push = move |git: &Git, _: &Path, declined: &_| {
+                                            let failed = push_others(git, &others, declined);
                                             match failed.is_empty() {
-                                                true => Ok(String::new()),
+                                                true => Ok((String::new(), Then::Nothing)),
                                                 false => {
                                                     Err(failed.join(t!("common-list-separator")))
                                                 }
                                             }
-                                        })
+                                        };
+                                        self.git_operate_declinable(root.clone(), what, push)
                                     }
                                     None => {}
                                 }
@@ -1181,6 +1209,7 @@ impl App {
                                     self.persist_changelists(&root);
                                 }
                                 self.git.commit.picks.committed(&committed);
+                                self.git.commit.own_head = Some(oid.clone());
                                 self.git.commit.restore_other_checks();
                             } else {
                                 self.git.commit.reset_checks();

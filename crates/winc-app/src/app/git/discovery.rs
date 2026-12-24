@@ -352,13 +352,15 @@ impl App {
     /// 一个都没有时不再位于仓库中。
     ///
     /// 其他程序在打开的目录中新建或删除仓库后，提交视图随之出现或消失，不需要重新打开目录。
-    pub(in crate::app) fn git_rediscover(&mut self) {
-        self.git_rediscover_with(false);
+    ///
+    /// 返回是否已开始重读全部仓库的状态。
+    pub(in crate::app) fn git_rediscover(&mut self) -> bool {
+        self.git_rediscover_with(false)
     }
 
     /// 同 [`Self::git_rediscover`]；`full_remote_scan` 为真时远端不因已知仓库仍在而提前短路，
     /// 以便发现新建或移入的子仓库。
-    pub(super) fn git_rediscover_with(&mut self, full_remote_scan: bool) {
+    pub(super) fn git_rediscover_with(&mut self, full_remote_scan: bool) -> bool {
         if self.editor.root().is_some_and(winc_backend::is_remote) {
             if self.git_scanning() {
                 self.git.scan_again =
@@ -375,15 +377,16 @@ impl App {
             {
                 self.git_start_scan(false);
             }
-            return;
+            return false;
         }
         let old_root = self.git.root.clone();
         let stale = self.git_root_stale();
         let updated = self.git_update_repositories();
         // 仓库列表没有变化时不重读：受监视的仓库有变化时已经重读，其余的由获焦时补查。
-        if (updated.as_ref()).is_some_and(|(removed, added)| {
+        let read = (updated.as_ref()).is_some_and(|(removed, added)| {
             stale || *added || !removed.is_empty() || self.git.summaries_stale
-        }) {
+        });
+        if read {
             self.git_read_summaries();
         }
         let removed = updated.map_or_else(Vec::new, |(removed, _)| removed);
@@ -398,6 +401,8 @@ impl App {
         if (stale && old_root.is_some()) || !removed.is_empty() {
             self.git_scan_repositories();
         }
+        // 清除失效仓库时会取消刚开始的读取。
+        read && !self.git.summaries_stale
     }
 
     /// 是否需要重新核对仓库：变化涉及的本机仓库已消失，或变化涉及远端仓库（由后台核对）。

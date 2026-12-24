@@ -52,7 +52,9 @@ impl App {
             return true;
         }
         let entries = self.git.status.iter().flat_map(|s| &s.entries);
-        let paths: Vec<PathBuf> = entries.map(|e| e.path.clone()).collect();
+        let paths: Vec<PathBuf> = (entries.filter(|e| stages_disk_content(e)))
+            .map(|e| e.path.clone())
+            .collect();
         // 暂存的是磁盘上的内容：编辑器中未保存的修改先保存。
         if self.save_dirty_documents(&paths) {
             self.git.commit.stage_all = StageAll::Done;

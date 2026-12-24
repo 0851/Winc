@@ -950,14 +950,14 @@ impl App {
             self.focus_terminal_group(at);
         }
         if let Some((_, id, true)) = old {
-            let t = &mut self.terminal;
-            if let Some(index) = t.index_of(id) {
-                t.active = index;
+            if let Some(index) = self.terminal.index_of(id) {
+                self.activate_terminal_tab(index);
             }
             if entry.install.is_some() {
                 self.reveal_run_panel(Some(id));
                 return;
             }
+            let t = &mut self.terminal;
             if let Some(tab) = t.by_id(id) {
                 tab.rerun = true;
                 // 退出后按这一次的配置启动：配置文件在运行期间可能已修改。
@@ -1030,16 +1030,24 @@ impl App {
         self.reveal_run_panel(replaces);
     }
 
-    /// 显示终端 `old` 所在的面板并启动辅助进程，`old` 不存在时显示默认面板，在编辑区中时不动
-    /// 面板。焦点留在原处，不打断正在进行的编辑。
+    /// 显示终端 `old` 所在的面板并启动辅助进程，`old` 不存在时显示默认面板，在编辑区中时切到它的
+    /// 标签，不动面板。焦点留在原处，不打断正在进行的编辑。
     fn reveal_run_panel(&mut self, old: Option<u16>) {
         let at = (old.and_then(|id| self.terminal.group_of(id)))
             .unwrap_or_else(|| self.ensure_terminal_panel_group());
-        if self.terminal.editor_at(at).is_none() {
-            let dock = self.terminal.group_dock(at);
-            self.reveal_terminal_dock(dock);
-            self.set_dock_open(dock, true);
-            self.hide_aux_tab(dock);
+        match self.terminal.editor_at(at) {
+            Some(document) if !self.terminal.group_shown(at) => {
+                let focus = self.focus;
+                self.focus_editor_terminal_document(document);
+                self.set_focus(focus);
+            }
+            Some(_) => {}
+            None => {
+                let dock = self.terminal.group_dock(at);
+                self.reveal_terminal_dock(dock);
+                self.set_dock_open(dock, true);
+                self.hide_aux_tab(dock);
+            }
         }
         if self.terminal.height <= 0.0 {
             self.terminal.height = super::DEFAULT_HEIGHT;

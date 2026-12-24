@@ -379,6 +379,13 @@ impl App {
 
     /// 以工作区路径找到持有文件正文的文档，跳过同路径的差异等视图。
     pub(super) fn worktree_document(&self, path: &Path) -> Option<&winc_editor::Document> {
+        // 换成文档路径要访问磁盘：没有同名的文档时不换。
+        if !(self.editor.documents.iter())
+            .filter_map(|d| d.path.as_deref())
+            .any(|at| may_share_name(path, at))
+        {
+            return None;
+        }
         let canonical = self.editor.document_path(path);
         self.editor
             .documents
@@ -746,6 +753,13 @@ impl App {
             self.request_redraw();
         }
     }
+}
+
+/// 两个路径的文件名是否可能指同一个文件。不区分大小写的文件系统上写法可以不同，非 ASCII 的
+/// 名字还可能是另一种规范化形式，后者不按名字排除。
+pub(super) fn may_share_name(a: &Path, b: &Path) -> bool {
+    (a.file_name().zip(b.file_name()))
+        .is_some_and(|(a, b)| a.eq_ignore_ascii_case(b) || !(a.is_ascii() || b.is_ascii()))
 }
 
 // 仅在 Unix 上编译测试：Git 的测试只在该平台上运行。

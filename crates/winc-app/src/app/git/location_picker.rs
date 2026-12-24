@@ -434,8 +434,11 @@ impl App {
     }
 
     /// 在后台依次读取 `repositories` 中的仓库，直到队列为空。
+    ///
+    /// 正在写入其他仓库的暂存区时不读取：可能读到写入之前的状态，覆盖界面上先行更新的结果。写完后
+    /// 重读全部仓库（见 [`App::other_staging_finished`]）。
     fn start_summaries(&mut self, repositories: VecDeque<PathBuf>) {
-        if !self.git_has_locations() {
+        if !self.git_has_locations() || self.git.commit.other_stage_running {
             return;
         }
         let cancel = Cancel::default();
@@ -459,10 +462,14 @@ impl App {
             // 各仓库的状态成批写入，减少列表重排的次数。中途取消时丢弃，避免写回已移除仓库的缓存。
             let mut read: Vec<(PathBuf, Status)> = Vec::new();
             let flush = |read: Vec<(PathBuf, Status)>| {
-                if cancel.is_cancelled() || read.is_empty() {
+                if read.is_empty() {
                     return;
                 }
+                // 界面改写状态时持有锁并取消读取：取得锁之后再检查。
                 let mut summaries = summaries.lock().unwrap_or_else(PoisonError::into_inner);
+                if cancel.is_cancelled() {
+                    return;
+                }
                 summaries.extend(read);
                 version.fetch_add(1, std::sync::atomic::Ordering::Release);
             };

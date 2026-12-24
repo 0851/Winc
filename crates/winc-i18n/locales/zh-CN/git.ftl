@@ -366,6 +366,7 @@ git-commit-failed-in = 无法在「{ $name }」中提交：{ $error }
 git-commit-push-others = 另外推送 { $count } 个仓库：{ $names }
 git-push-others-failed = 当前仓库已推送；其他仓库推送失败：{ $failed }
 git-commit-not-pushed = 已提交，但未推送：另一项 Git 操作正在进行
+git-commit-not-pushed-in = 已在「{ $name }」中提交，但未推送：提交期间切换了仓库
 git-commit-not-folded = 已提交，但未并入历史提交：另一项 Git 操作正在进行
 git-commit-partial = 已提交到 { $done }；{ $name }：{ $error }
 git-commit-others-left = 已提交。其他仓库中有 { $count } 个文件未一并提交：修改上一次提交，或该仓库正在合并、变基时只提交当前仓库

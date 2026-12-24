@@ -639,17 +639,17 @@ impl GitState {
     }
 
     /// 返回在 `git` 命令中指代分支 `name` 的写法：与标签同名时加上 `heads/` 或 `remotes/`，否则
-    /// `git` 取标签。
+    /// `git` 取标签，新建分支、工作树时则拒绝。不是分支名时原样返回。
     pub(super) fn branch_rev(&self, name: String) -> String {
         if !self.tags.contains(&name) {
             return name;
         }
         let known = |remote| (self.branches.iter()).any(|b| b.remote == remote && b.name == name);
-        let kind = match !known(false) && known(true) {
-            true => "remotes",
-            false => "heads",
-        };
-        format!("{kind}/{name}")
+        match (known(false), known(true)) {
+            (true, _) => format!("heads/{name}"),
+            (false, true) => format!("remotes/{name}"),
+            (false, false) => name,
+        }
     }
 
     /// 切换到仓库 `next` 之前清空状态。
