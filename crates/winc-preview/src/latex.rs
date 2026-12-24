@@ -158,14 +158,17 @@ impl<'a> Conv<'a> {
     }
 
     /// 把一小段原文（表格的单元格）转换成一行文字。
-    fn fragment(&self, text: &str) -> String {
+    fn fragment(&mut self, text: &str) -> String {
         if self.depth >= MAX_DEPTH {
             return escape(text);
         }
         let mut conv = Conv::new(text, self.depth + 1);
         conv.single_line = true;
         conv.theorems.clone_from(&self.theorems);
+        // 脚注与全文一起编号，内容在末尾统一写出。
+        conv.notes = std::mem::take(&mut self.notes);
         conv.run(Until::End);
+        self.notes = std::mem::take(&mut conv.notes);
         one_line(&conv.bufs.swap_remove(0).text)
     }
 

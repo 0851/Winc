@@ -243,11 +243,16 @@ impl Writer {
                 "table" => table.nested += 1,
                 "td" | "th" if table.nested == 0 => {
                     // 表格标题里没有收尾的样式先关闭：之后再关闭会改动 `at` 之前的文字。
-                    self.close_spans(0);
+                    self.end_cell();
                     let at = self.inline.len();
                     if let Some(table) = self.table.as_mut() {
                         table.cell = Some(at);
                     }
+                    return;
+                }
+                // `</td>`、`</tr>` 可以省略，下一行开始时前一行结束。
+                "tr" if table.nested == 0 => {
+                    self.end_row();
                     return;
                 }
                 "br" => {
@@ -332,6 +337,13 @@ impl Writer {
             "input" if attrs.to_ascii_lowercase().contains("checkbox") => {
                 let checked = attrs.to_ascii_lowercase().contains("checked");
                 self.inline.push_str(if checked { "[x] " } else { "[ ] " });
+            }
+            // 代码中的链接和强调只保留文字，标记在其中会原样显示。
+            "a" | "strong" | "b" | "em" | "i" | "del" | "s" | "strike" | "span"
+                if self.in_code() =>
+            {
+                let at = self.inline.len();
+                self.spans.push((Span::Plain(name.to_owned()), at));
             }
             "a" => {
                 let href = attr(attrs, "href").unwrap_or_default();
@@ -420,25 +432,15 @@ impl Writer {
             match name {
                 "table" if table.nested > 0 => table.nested -= 1,
                 "td" | "th" if table.nested == 0 => {
-                    self.close_spans(0);
-                    let Some(table) = self.table.as_mut() else {
-                        return;
-                    };
-                    if let Some(at) = table.cell.take() {
-                        let cell = self.inline.split_off(at.min(self.inline.len()));
-                        let cell = cell.trim().replace('|', "\\|").replace("\\\n", "<br>");
-                        match table.rows.last_mut() {
-                            Some(row) => row.push(cell),
-                            None => table.rows.push(vec![cell]),
-                        }
-                    }
+                    self.end_cell();
                     return;
                 }
                 "tr" if table.nested == 0 => {
-                    table.rows.push(Vec::new());
+                    self.end_row();
                     return;
                 }
                 "table" => {
+                    self.end_cell();
                     let table = self.table.take().unwrap_or_default();
                     self.inline.clear();
                     self.spans.clear();
@@ -567,6 +569,30 @@ impl Writer {
                     }
                 }
             }
+        }
+    }
+
+    /// 结束表格中尚未结束的单元格，把其内容存入当前行。
+    fn end_cell(&mut self) {
+        self.close_spans(0);
+        let Some(table) = self.table.as_mut() else {
+            return;
+        };
+        if let Some(at) = table.cell.take() {
+            let cell = self.inline.split_off(at.min(self.inline.len()));
+            let cell = cell.trim().replace('|', "\\|").replace("\\\n", "<br>");
+            match table.rows.last_mut() {
+                Some(row) => row.push(cell),
+                None => table.rows.push(vec![cell]),
+            }
+        }
+    }
+
+    /// 结束表格的当前行，之后的单元格属于新的一行。
+    fn end_row(&mut self) {
+        self.end_cell();
+        if let Some(table) = self.table.as_mut() {
+            table.rows.push(Vec::new());
         }
     }
 
@@ -725,6 +751,7 @@ impl Writer {
         if self.pre.is_some() {
             self.close("pre");
         }
+        self.end_cell();
         if let Some(table) = self.table.take() {
             self.write_table(table.rows);
         }

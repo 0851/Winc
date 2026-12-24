@@ -210,21 +210,16 @@ impl App {
         }
     }
 
-    /// 交回插件对文档 `id` 的格式化结果 `result`，由 [`App::poll_formatting`] 处理。
+    /// 在后台由 `result` 算出插件对文档 `id` 的格式化结果，由 [`App::poll_formatting`] 处理。
     pub(in crate::app) fn format_answered(
         &mut self,
         id: DocumentId,
-        result: Result<Formatted, FormatError>,
+        result: impl FnOnce() -> Result<Formatted, FormatError> + Send + 'static,
     ) {
-        if self
-            .format
-            .sender
-            .send((id, result.map(FormatOutput::Rope)))
-            .is_ok()
-            && let Some(proxy) = &self.link.proxy
-        {
-            let _ = proxy.send_event(UserEvent::Formatted);
-        }
+        let sender = self.format.sender.clone();
+        self.spawn_then(UserEvent::Formatted, move || {
+            let _ = sender.send((id, result().map(FormatOutput::Rope)));
+        });
     }
 
     /// 通知插件取消已发出、仍在等待应答的请求 `call`。

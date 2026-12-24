@@ -941,7 +941,7 @@ impl App {
             | Setting::PluginEditInputs(index)
             | Setting::PluginForgetInputs(index) => !self.settings.listed.plugin_has_inputs(index),
             Setting::PluginUpdateAll => self.settings.listed.plugin_update_count() == 0,
-            Setting::PluginCategory => self.settings.listed.plugin_categories().is_empty(),
+            Setting::PluginCategory => !self.settings.listed.has_plugin_categories(),
             Setting::PluginRun(index, run) => self.settings.listed.plugin_run(index, run).is_none(),
             setting if setting.page() == SettingsPage::Plugins => !self.plugins_enabled(),
             _ => false,
