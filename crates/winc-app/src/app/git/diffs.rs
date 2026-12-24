@@ -589,6 +589,16 @@ impl App {
         }
     }
 
+    /// 重新比较 Git 差异标签 `id` 并原地更新。`id` 不是 Git 差异标签时返回 `false`。
+    pub(in crate::app) fn refetch_diff_tab(&mut self, id: DocumentId) -> bool {
+        let Some(tab) = self.git.diff_tabs.get(&id) else {
+            return false;
+        };
+        let (path, kind) = (tab.path.clone(), tab.kind);
+        self.fetch_diff(&path, Target::Refresh(id), kind);
+        true
+    }
+
     /// 在后台读取 `path` 的 Git 改动（上次提交 ↔ 工作区），完成后按 `target` 交给界面线程。
     pub(in crate::app) fn fetch_changes(&mut self, path: &Path, target: Target) {
         self.fetch_diff(path, target, DiffKind::Whole);

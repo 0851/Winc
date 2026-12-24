@@ -106,10 +106,51 @@ impl App {
                 tabs.push((tab.id, side));
             }
         }
+        self.read_closed_side(doc, path.clone(), tabs);
+    }
+
+    /// 文件关闭后，右侧跟随它的各个差异不再对应编辑器中的版本。
+    ///
+    /// 差异显示的不是磁盘上的内容（放弃了未保存的修改、保存后没有再同步）时重新读取右侧。
+    pub(in crate::app) fn refresh_closed_diffs(&mut self, closed: &[Document]) {
+        for doc in closed {
+            let Some(path) = doc.path.as_ref() else {
+                continue;
+            };
+            let mut stale = Vec::new();
+            for tab in &mut self.editor.documents {
+                let Some(view) = tab.diff.as_deref_mut().filter(|view| {
+                    view.file_pair.is_none() && view.new.path.as_ref() == Some(path)
+                }) else {
+                    continue;
+                };
+                let Some(shown) = view.source.take() else {
+                    continue;
+                };
+                view.editing = None;
+                let unsaved = doc.is_dirty() || view.new.title == worktree_title(true);
+                if unsaved || shown != doc.revision {
+                    stale.push(tab.id);
+                }
+            }
+            stale.retain(|&id| !self.refetch_diff_tab(id));
+            let tabs = stale.into_iter().map(|id| (id, RIGHT)).collect();
+            self.read_closed_side(doc, path.clone(), tabs);
+        }
+        // 正换进标签的段由它自己的流程放回，此时不增减各段。
+        if closed.iter().any(Document::is_dirty)
+            && self.combined_tab().is_some_and(|tab| tab.inside.is_none())
+        {
+            self.refresh_combined();
+        }
+    }
+
+    /// 在后台读取已关闭的文档 `doc` 在磁盘上的内容，交给 `tabs` 中各比较标签的一侧。
+    fn read_closed_side(&mut self, doc: &Document, path: PathBuf, tabs: Vec<(DocumentId, usize)>) {
         if tabs.is_empty() {
             return;
         }
-        let path = path.clone();
+        let version = (doc.id, doc.revision);
         let encoding = doc.encoding;
         let sender = self.disk.compares.closed.0.clone();
         self.spawn_then(UserEvent::FilesCompared, move || {
@@ -140,13 +181,18 @@ impl App {
                 else {
                     continue;
                 };
-                let Some(pair) = &mut view.file_pair else {
-                    continue;
-                };
-                if pair.paths[side] != done.path || pair.versions[side] != Some(done.version) {
-                    continue;
+                match &mut view.file_pair {
+                    Some(pair)
+                        if pair.paths[side] == done.path
+                            && pair.versions[side] == Some(done.version) =>
+                    {
+                        pair.versions[side] = None;
+                    }
+                    None if view.new.path.as_ref() == Some(&done.path) && view.source.is_none() => {
+                        view.new.title = worktree_title(false).to_owned();
+                    }
+                    _ => continue,
                 }
-                pair.versions[side] = None;
                 if view.editing == Some(side) {
                     view.editing = None;
                 }

@@ -1154,6 +1154,7 @@ impl App {
         for doc in &closed {
             self.refresh_closed_compare_side(doc);
         }
+        self.refresh_closed_diffs(&closed);
     }
 
     /// 从窗口中去掉 `ids` 对应的标签，不询问，返回因此不再打开的文档。
