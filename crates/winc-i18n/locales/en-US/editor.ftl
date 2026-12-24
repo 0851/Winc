@@ -38,7 +38,6 @@ editor-no-other-match = No other matches
 editor-no-match = No matches
 editor-too-many-matches = Too many matches; selected only the first { $count }
 editor-too-many-cursors = Too many cursors; kept only { $count }
-editor-find-large-filter = The file is too large to show only matching lines
 editor-replace-none = No matches to replace
 editor-replaced = Replaced { $count ->
         [one] { $count } occurrence
