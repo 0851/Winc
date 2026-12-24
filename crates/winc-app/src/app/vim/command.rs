@@ -447,11 +447,15 @@ impl App {
                 let dirty = self.editor.active().is_some_and(|doc| doc.is_dirty());
                 match (force, active, self.editor.active) {
                     (_, Some(id), _) if write && dirty => self.vim_save_then_close(id),
-                    (true, Some(id), _) => {
-                        self.discard_tab(id);
-                        self.relayout();
+                    // 只供该差异使用的文件文档一并关闭，其中未保存的修改同样丢弃，正在保存的除外。
+                    (true, Some(id), _) if !write => {
+                        let mut ids = vec![id];
+                        let mut sources = self.unused_diff_documents(&ids);
+                        sources.retain(|&id| !self.is_formatting(id) && !self.saving(id));
+                        ids.extend(sources);
+                        self.remove_tabs(&ids);
                     }
-                    (false, _, Some(index)) => self.close_tab(index),
+                    (_, _, Some(index)) => self.close_tab(index),
                     _ => {}
                 }
             }
