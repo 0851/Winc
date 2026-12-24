@@ -17,11 +17,16 @@ pub(in crate::app) fn tag_name(reference: &Ref) -> Option<&str> {
 }
 
 impl App {
-    /// 返回当前日志详情中文件所对应的提交/版本（与工作区比较时为旧的一侧，比较两个版本时为新的一侧）。
-    pub(in crate::app) fn log_file_revision(&self) -> Option<String> {
+    /// 返回当前日志详情中文件 `path` 所对应的提交/版本：与工作区比较时为旧的一侧，比较两个版本时为
+    /// 新的一侧，合并查看不相连的几个提交时为最晚改动该文件的那一个。
+    pub(in crate::app) fn log_file_revision(&self, path: &Path) -> Option<String> {
         self.log_view().and_then(|v| match &v.compare {
             Some(c) if c.worktree => Some(c.from.clone()),
-            Some(c) => Some(c.to.clone()),
+            Some(c) if c.spans.is_empty() => Some(c.to.clone()),
+            Some(c) => {
+                let at = c.files.as_ref()?.iter().position(|f| f.path == path)?;
+                c.spans.get(at).map(|(_, new)| new.clone())
+            }
             None => v.selected_oid().map(str::to_owned),
         })
     }
@@ -32,7 +37,7 @@ impl App {
         let Some(root) = self.active_log_root().map(Path::to_path_buf) else {
             return;
         };
-        let Some(rev) = self.log_file_revision() else {
+        let Some(rev) = self.log_file_revision(&path) else {
             return;
         };
         let name = winc_editor::display_name(&path).into_owned();
@@ -57,7 +62,7 @@ impl App {
         let Some(root) = self.active_log_root().map(Path::to_path_buf) else {
             return;
         };
-        let Some(rev) = self.log_file_revision() else {
+        let Some(rev) = self.log_file_revision(&path) else {
             return;
         };
         let sender = self.git.log.results.0.clone();
