@@ -87,7 +87,7 @@ impl From<io::Error> for SaveError {
 
 /// 把 `write` 写出的内容保存到 `path`，返回写入后的文件信息。
 ///
-/// 文件所在的目录不存在时先创建。已有文件的权限和属组保留（macOS 上还有扩展属性和 ACL）；
+/// 文件所在的目录不存在时先创建。已有文件的权限和属组保留（macOS 和 Linux 上还有扩展属性和 ACL）；
 /// 新文件使用默认权限。写入失败时删除临时文件，目标文件不变。Windows 桌面上的已有文件在内容
 /// 全部在内存中时原地写入，图标保持原位。
 ///
@@ -350,7 +350,8 @@ fn write_local(
             }
             // 临时文件新建时只给自己读写，写完再换成原文件的权限，写的过程中其他用户读不到内容。
             restore_permissions(&file, metadata.permissions())?;
-            #[cfg(target_vendor = "apple")]
+            // ACL 的掩码写在权限的属组位里，所以后于恢复权限。
+            #[cfg(any(target_vendor = "apple", target_os = "linux"))]
             copy_extended_attributes(path, &file);
             if let Some(before_replace) = options.before_replace {
                 before_replace(path, &tmp)?;
@@ -472,5 +473,74 @@ fn copy_extended_attributes(source: &Path, target: &std::fs::File) {
             std::ptr::null_mut(),
             libc::COPYFILE_ACL | libc::COPYFILE_XATTR,
         );
+    }
+}
+
+/// 把 `source` 的访问 ACL、SELinux 标签和 `user.` 开头的扩展属性复制到 `target`，其余的属性属于原来
+/// 的内容或文件系统，不复制。`source` 没有访问 ACL 时去掉 `target` 从目录的默认 ACL 继承的条目。
+///
+/// 尽力而为：读不到原文件、文件系统不支持或系统拒绝时不复制，保存本身不受影响。
+#[cfg(target_os = "linux")]
+// 本函数只有对 `libc` 中读写扩展属性的函数的调用需要 `unsafe`，因此只在此处放开 `unsafe_code`。
+#[allow(unsafe_code)]
+fn copy_extended_attributes(source: &Path, target: &std::fs::File) {
+    use std::ffi::CStr;
+    use std::os::fd::AsRawFd;
+    use std::os::unix::fs::OpenOptionsExt;
+    const ACL: &CStr = c"system.posix_acl_access";
+
+    /// `call` 按给出的缓冲区和大小读取一次，大小为 0 时只返回需要的大小，失败时返回负数。
+    fn read(call: impl Fn(*mut u8, usize) -> isize) -> Option<Vec<u8>> {
+        let size = usize::try_from(call(std::ptr::null_mut(), 0)).ok()?;
+        let mut bytes = vec![0; size];
+        let size = usize::try_from(call(bytes.as_mut_ptr(), size)).ok()?;
+        bytes.truncate(size);
+        Some(bytes)
+    }
+    let Ok(source) = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(source)
+    else {
+        return;
+    };
+    if !source.metadata().is_ok_and(|meta| meta.is_file()) {
+        return;
+    }
+    let value = |file: &std::fs::File, name: &CStr| {
+        // SAFETY: 描述符有效，`name` 以 NUL 结尾，`read` 给出的指针可写 `size` 字节或大小为 0。
+        read(|to, size| unsafe {
+            libc::fgetxattr(file.as_raw_fd(), name.as_ptr(), to.cast(), size)
+        })
+    };
+    // SAFETY: 描述符有效，`read` 给出的指针可写 `size` 字节或大小为 0。
+    let names = read(|to, size| unsafe { libc::flistxattr(source.as_raw_fd(), to.cast(), size) })
+        .unwrap_or_default();
+    let user = names
+        .split_inclusive(|byte| *byte == 0)
+        .filter(|name| name.starts_with(b"user."))
+        .filter_map(|name| CStr::from_bytes_with_nul(name).ok());
+    for name in [ACL, c"security.selinux"].into_iter().chain(user) {
+        match value(&source, name) {
+            Some(new) if value(target, name).as_ref() != Some(&new) => {
+                // SAFETY: 描述符有效，`name` 以 NUL 结尾，`new` 在调用期间有效，长度与传入的一致。
+                unsafe {
+                    libc::fsetxattr(
+                        target.as_raw_fd(),
+                        name.as_ptr(),
+                        new.as_ptr().cast(),
+                        new.len(),
+                        0,
+                    );
+                }
+            }
+            None if name == ACL
+                && io::Error::last_os_error().raw_os_error() == Some(libc::ENODATA) =>
+            {
+                // SAFETY: 描述符有效，`name` 以 NUL 结尾。
+                unsafe { libc::fremovexattr(target.as_raw_fd(), name.as_ptr()) };
+            }
+            _ => {}
+        }
     }
 }
