@@ -79,7 +79,7 @@ pub(crate) struct Section {
     running: bool,
     /// 比较时编辑器中这个文件的版本号；比较的是磁盘内容时为 `None`。
     revision: Option<u64>,
-    /// 比较磁盘内容时文件的大小和修改时间（读文件之前取）；比较的是编辑器中的内容、远端的文件
+    /// 比较磁盘内容时文件的大小和修改时间（读文件之前取）。比较的是编辑器中的内容、子模块
     /// 或者取不到时为 `None`。
     stamp: Option<FileStamp>,
 }
@@ -93,13 +93,16 @@ fn same_text(a: &DiffView, b: &DiffView) -> bool {
     a.image.is_none() && b.image.is_none() && a.old.text == b.old.text && a.new.text == b.new.text
 }
 
-/// 本机文件 `path` 现在的大小和修改时间；远端的文件、取不到时为 `None`（每次都重新比较）。
+/// 本机文件 `path` 现在的大小和修改时间。远端的文件、取不到时为 `None`，不等待远端的应答。
 pub(super) fn file_stamp(path: &Path) -> Option<FileStamp> {
     if winc_backend::is_remote(path) {
         return None;
     }
-    let meta = winc_backend::fs::metadata(path).ok()?;
-    Some((meta.len, meta.modified))
+    winc_backend::fs::metadata(path).ok().map(stamp_of)
+}
+
+fn stamp_of(meta: winc_backend::fs::Metadata) -> FileStamp {
+    (meta.len, meta.modified)
 }
 
 impl Section {
@@ -599,6 +602,8 @@ impl App {
             let key = (s.path.clone(), s.kind);
             old.entry(key).or_default().push_back(s);
         }
+        // 远端的文件在后台核对，见 `check_remote_sections`。
+        let mut unchecked = Vec::new();
         let entries = entries.into_iter().zip(revisions).zip(stamps);
         for (((path, kind, change), revision), stamp) in entries {
             let same_key = old.get_mut(&(path.clone(), kind));
@@ -613,11 +618,17 @@ impl App {
                             section.revision.is_none() && stamp.is_some() && section.stamp == stamp
                         }
                     };
-                    let same = !moved
-                        && section.kind == DiffKind::Whole
-                        && section.change == change
-                        && unchanged;
-                    section.stale |= !same;
+                    let same =
+                        !moved && section.kind == DiffKind::Whole && section.change == change;
+                    let remote = revision.is_none()
+                        && section.revision.is_none()
+                        && section.stamp.is_some()
+                        && winc_backend::is_remote(&section.path);
+                    if same && remote && !section.stale {
+                        unchecked.push((section.id, section.path.clone()));
+                    } else {
+                        section.stale |= !(same && unchanged);
+                    }
                     section.change = change;
                     section
                 }
@@ -660,6 +671,7 @@ impl App {
             self.combined_restore((i, offset));
         }
         self.pump_combined();
+        self.check_remote_sections(unchecked);
         self.request_redraw();
     }
 
@@ -795,8 +807,8 @@ impl App {
         let indent_heuristic = self.editor.diff_indent_heuristic;
         self.spawn_git(UserEvent::GitCombined, move |tool| {
             // 先取大小和修改时间再读：读的时候文件又变了，下次刷新时仍看得出来。
-            let stamp = (kind == DiffKind::Whole && revision.is_none())
-                .then(|| file_stamp(&path))
+            let stamp = (kind == DiffKind::Whole && revision.is_none() && !submodule)
+                .then(|| winc_backend::fs::metadata(&path).ok().map(stamp_of))
                 .flatten();
             let view = match &tool {
                 Ok(git) => prepare(

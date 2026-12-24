@@ -1,4 +1,4 @@
-//! 合并差异各段跟随编辑器中的修改。
+//! 合并差异各段跟随编辑器和远端文件的修改。
 
 use super::*;
 
@@ -28,5 +28,35 @@ impl App {
                 (view.source != Some(now)).then_some(i)
             })
             .collect()
+    }
+
+    /// 在后台一次取回 `sections`（段的编号和远端文件的路径）中各文件的大小和修改时间，由
+    /// [`Self::remote_sections_checked`] 与上次比较时的核对。
+    pub(super) fn check_remote_sections(&mut self, sections: Vec<(u32, PathBuf)>) {
+        let Some(tab) = self.combined_tab().filter(|_| !sections.is_empty()) else {
+            return;
+        };
+        let sender = tab.results.0.clone();
+        self.spawn_then(UserEvent::GitCombined, move || {
+            let (ids, paths): (Vec<_>, Vec<_>) = sections.into_iter().unzip();
+            let found = winc_backend::fs::metadata_many(&paths).into_iter();
+            let stamps = found.map(|meta| meta.ok().map(stamp_of));
+            let _ = sender.send(Arrival::Checked(ids.into_iter().zip(stamps).collect()));
+        });
+    }
+
+    /// 重新比较大小或修改时间与上次比较时不同的段。此时比较的是编辑器中内容的段不受影响。
+    pub(super) fn remote_sections_checked(&mut self, stamps: Vec<(u32, Option<FileStamp>)>) {
+        let Some(tab) = self.git.combined.as_mut() else {
+            return;
+        };
+        for (id, stamp) in stamps {
+            if let Some(section) = tab.sections.iter_mut().find(|s| s.id == id)
+                && section.revision.is_none()
+            {
+                section.stale |= stamp.is_none() || section.stamp != stamp;
+            }
+        }
+        self.pump_combined();
     }
 }
