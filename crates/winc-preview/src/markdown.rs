@@ -471,6 +471,9 @@ struct Builder<'s> {
     code_map: SourceMap,
     root: Vec<Block>,
     stack: Vec<Container>,
+    /// 还没结束的 Markdown 容器各自在 `stack` 中的层数（从 1 起），由外到内；其余是 HTML 标签
+    /// 打开的容器。
+    marked: Vec<usize>,
     inline: Option<(Leaf, Inline)>,
     /// 行内样式的栈：强调、链接等开始时压入，结束时弹出。
     styles: Vec<Style>,
@@ -828,11 +831,7 @@ impl Builder<'_> {
     }
 
     fn finish_blocks(&mut self, source: &str) -> usize {
-        self.finish_inline();
-        // 没关上的容器（不会出现，pulldown-cmark 总是成对给出）按顺序收下。
-        while !self.stack.is_empty() {
-            self.end_any();
-        }
+        self.end_html(0);
         let main = self.root.len();
         if !self.footnotes.is_empty() {
             self.root.push(Block::Rule(None));
@@ -917,6 +916,18 @@ impl Builder<'_> {
             blank_lines: false,
             options: self.options,
         }
+    }
+
+    /// 结束第 `depth` 层之上没有写结束标签的 HTML 容器，内容按顺序收下。
+    fn end_html(&mut self, depth: usize) {
+        if !self.in_cell() {
+            self.finish_inline();
+        }
+        let in_html = std::mem::replace(&mut self.in_html, true);
+        while self.stack.len() > depth {
+            self.end_any();
+        }
+        self.in_html = in_html;
     }
 
     fn end_any(&mut self) {

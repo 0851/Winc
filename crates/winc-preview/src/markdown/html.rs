@@ -6,6 +6,12 @@ use pulldown_cmark::TagEnd;
 use super::{Align, Block, Builder, Container, Image, Inline, Leaf, Length, SourceMap, Style};
 
 impl Builder<'_> {
+    /// 最里面未结束的容器。它是 Markdown 写的容器时为 `None`，HTML 的结束标签不结束它。
+    fn html_container(&self) -> Option<&Container> {
+        let marked = self.marked.last().copied().unwrap_or(0);
+        self.stack.get(marked..)?.last()
+    }
+
     /// `</details>`：最里面未关闭的容器是 `<details>` 时结束它，生成一块。
     pub(super) fn end_details(&mut self) {
         if !matches!(self.stack.last(), Some(Container::Details(..))) {
@@ -250,7 +256,7 @@ impl Builder<'_> {
             }
             ("ul" | "ol", true) if block => {
                 self.end_html_item();
-                if matches!(self.stack.last(), Some(Container::List(..))) {
+                if matches!(self.html_container(), Some(Container::List(..))) {
                     self.end(TagEnd::List(false));
                 }
             }
@@ -267,7 +273,7 @@ impl Builder<'_> {
             }
             ("blockquote", true) if block => {
                 self.finish_html_leaf();
-                if matches!(self.stack.last(), Some(Container::Quote(..))) {
+                if matches!(self.html_container(), Some(Container::Quote(..))) {
                     self.end(TagEnd::BlockQuote(None));
                 }
             }
@@ -387,7 +393,7 @@ impl Builder<'_> {
     /// HTML 列表的一项结束（`</li>`，或者没写 `</li>` 就开始了下一项、列表结束）。
     fn end_html_item(&mut self) {
         self.finish_html_leaf();
-        if matches!(self.stack.last(), Some(Container::Item(..))) {
+        if matches!(self.html_container(), Some(Container::Item(..))) {
             self.end(TagEnd::Item);
         }
     }

@@ -7,8 +7,30 @@ use super::*;
 impl Builder<'_> {
     pub(super) fn event(&mut self, event: Event<'_>) {
         match event {
-            Event::Start(tag) => self.start(tag),
-            Event::End(tag) => self.end(tag),
+            Event::Start(tag) => {
+                let container = matches!(
+                    tag,
+                    Tag::BlockQuote(_) | Tag::List(_) | Tag::Item | Tag::FootnoteDefinition(_)
+                );
+                self.start(tag);
+                if container {
+                    self.marked.push(self.stack.len());
+                }
+            }
+            Event::End(tag) => {
+                // 其中没有写结束标签的 HTML 容器随它一起结束。
+                if matches!(
+                    tag,
+                    TagEnd::BlockQuote(_)
+                        | TagEnd::List(_)
+                        | TagEnd::Item
+                        | TagEnd::FootnoteDefinition
+                ) && let Some(depth) = self.marked.pop()
+                {
+                    self.end_html(depth);
+                }
+                self.end(tag);
+            }
             Event::Text(text) => self.text(&text, 0),
             Event::Code(text) => self.text(&text, Style::CODE),
             Event::InlineMath(text) => self.text(&text, Style::MATH),
