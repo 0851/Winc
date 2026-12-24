@@ -20,6 +20,7 @@ use winc_i18n::t;
 
 use crate::Document;
 use crate::document::content::Content;
+use crate::document::measure;
 use crate::editing::command::Command;
 use crate::editing::folding::Tracked;
 use crate::editing::search::MAX_MATCHES;
@@ -710,6 +711,8 @@ impl Document {
         let mut changes = Vec::new();
         let mut typing = true;
         let mut first = usize::MAX;
+        // 改动之前的文本，与文档共用节点。
+        let old = self.text.rope().cloned();
 
         let order: Vec<&Unit> = if upward {
             units.iter().collect()
@@ -789,8 +792,9 @@ impl Document {
             transaction.extra_before = extra_before;
             transaction.extra_after = others(&merged, primary);
         }
+        let measured = old.and_then(|old| measure(&old, &transaction.changes, false));
         self.history.push(transaction);
-        self.after_change(first);
+        self.changed(first, measured);
         self.set_selections(merged, primary);
     }
 
