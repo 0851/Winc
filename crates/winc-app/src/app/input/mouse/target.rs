@@ -220,13 +220,7 @@ impl App {
                 && (self.settings_scrollbar_at(x, y).is_some()
                     || layout.title_strip().contains(x, y));
         }
-        if self
-            .preview
-            .markdown
-            .diagram
-            .as_ref()
-            .is_some_and(|v| v.area.contains(x, y))
-        {
+        if self.on_diagram_view(x, y) {
             return false;
         }
         matches!(

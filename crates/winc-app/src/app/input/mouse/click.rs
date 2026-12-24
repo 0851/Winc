@@ -434,13 +434,7 @@ impl App {
         // 右键菜单。macOS 上 `⌃` 加单击也弹出这个菜单，这是系统约定。
         if button == MouseButton::Right || control_click {
             // 全屏查看的图上不提供右键菜单，被遮住的预览也不响应。
-            if self
-                .preview
-                .markdown
-                .diagram
-                .as_ref()
-                .is_some_and(|v| v.area.contains(x, y))
-            {
+            if self.on_diagram_view(x, y) {
                 return;
             }
             if self.right_click_table_header(x, y) {
