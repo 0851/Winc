@@ -22,6 +22,19 @@ fn auto_save_reads_its_values_and_the_old_switch() {
     assert!(!problems.is_empty());
 }
 
+/// 映射中一项写错时只略过该项，其余各项仍然读入，之后修改这个映射时不会被删去。
+#[test]
+fn a_malformed_entry_does_not_discard_the_rest_of_its_map() {
+    let (config, problems) = Config::parse(
+        r#"{"keyboard":{"shortcuts":{"save":"Ctrl+S","undo":[5],"find":["Ctrl+F"]}}}"#,
+    );
+    assert_eq!(
+        config.shortcuts,
+        BTreeMap::from([("find".to_owned(), vec!["Ctrl+F".to_owned()])])
+    );
+    assert_eq!(problems.len(), 2, "{problems:?}");
+}
+
 /// `remote.localFolders`：键规范为 `目标:/路径`（空段、`.`、`..` 与远端位置的比较方式相同），
 /// 写法不对、目标无效、规范后重复的项逐项报告。
 #[test]
