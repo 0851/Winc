@@ -80,6 +80,11 @@ pub struct SaveFormat {
 }
 
 impl SaveFormat {
+    /// 是否与 `other` 写出相同的编码和 UTF-16 BOM。
+    pub fn same_encoding(&self, other: &Self) -> bool {
+        (self.encoding, self.utf16_bom) == (other.encoding, other.utf16_bom)
+    }
+
     /// 即使关闭文档，恢复基线也会继续持有转义原貌。
     pub fn retained_bytes(&self) -> usize {
         self.escape_origin

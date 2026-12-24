@@ -8,15 +8,16 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::mpsc;
 
-use winc_editor::{SaveJob, Saved};
+use winc_editor::{SaveFormat, SaveJob, Saved};
 
 use super::*;
 
-/// 后台保存完成的结果：文档、成功时是否不提示、保存结果。
+/// 后台保存完成的结果：文档、成功时是否不提示、保存结果、发起保存时的格式。
 type Done = (
     DocumentId,
     bool,
     Saved,
+    Option<SaveFormat>,
     Option<Box<crate::app::settings::diagnostics::Checked>>,
     Option<ropey::Rope>,
 );
@@ -70,8 +71,16 @@ impl App {
         let sender = self.disk.saves.results.0.clone();
         let snapshot = self.config_snapshot(id);
         let text = self.saving_text(id);
+        let format = self.editor.document(id).map(|doc| doc.save_format());
         let save = move || {
-            let _ = sender.send((id, quiet, job.run(), snapshot.map(|s| s.check()), text));
+            let _ = sender.send((
+                id,
+                quiet,
+                job.run(),
+                format,
+                snapshot.map(|s| s.check()),
+                text,
+            ));
         };
         // 远端的文件与改名、移动、删除在同一个线程上按顺序执行。
         let remote = (self.editor.document(id))
@@ -133,7 +142,7 @@ impl App {
         })
     }
 
-    fn saved_in_background(&mut self, (id, quiet, saved, checked, text): Done) {
+    fn saved_in_background(&mut self, (id, quiet, saved, format, checked, text): Done) {
         self.disk.saves.running.remove(&id);
         let Some(doc) = self.editor.document_mut(id) else {
             return;
@@ -185,8 +194,13 @@ impl App {
             self.sync_documents(|p| p == path);
         }
         // 自动保存期间用户要求过保存：内容没有再改也写一次，整理光标所在的行并提示已保存。
+        // 保存期间换了编码时同样再写一次，写出的内容才是新的编码。
         if let Some(again) = self.disk.saves.again.remove(&id)
-            && (self.editor.document(id)).is_some_and(|d| d.is_dirty() || (quiet && !again))
+            && (self.editor.document(id)).is_some_and(|d| {
+                d.is_dirty()
+                    || (quiet && !again)
+                    || format.is_some_and(|f| !f.same_encoding(&d.save_format()))
+            })
         {
             self.write_document_with(id, None, again, true);
         }
@@ -287,6 +301,7 @@ impl App {
         let snapshot = self.config_snapshot(id);
         let owner = crate::elevated::Owner::of(self.window.handle.as_deref());
         let text = self.saving_text(id);
+        let format = self.editor.document(id).map(|doc| doc.save_format());
         self.spawn_blocking_then(UserEvent::Saved, move || {
             let result = crate::elevated::write(&copy, handed.target(), owner);
             let _ = winc_backend::fs::remove_all(&dir);
@@ -294,6 +309,7 @@ impl App {
                 id,
                 false,
                 handed.finish(result),
+                format,
                 snapshot.map(|s| s.check()),
                 text,
             ));
