@@ -1026,9 +1026,12 @@ impl Document {
     }
 
     /// 设置文档对应的路径 `path`，按新文件名重新识别语言，并从磁盘读取适用的 `.editorconfig`。
+    /// 界面线程上不能读远端的配置，沿用原有的。
     pub(super) fn set_path(&mut self, path: PathBuf) {
-        let config = editorconfig::lookup(&path);
-        self.set_path_with(path, config);
+        if let Some(config) = editorconfig::lookup_ready(&path) {
+            self.editorconfig = config;
+        }
+        self.set_file_path(path);
     }
 
     /// 和 [`Document::set_path`] 一样，但用已经读好的 `.editorconfig` 设置 `config`，不访问磁盘。
