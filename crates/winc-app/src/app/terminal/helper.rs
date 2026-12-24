@@ -1106,7 +1106,7 @@ impl App {
                     }
                 }
                 if let Some(config) = again {
-                    self.start_run(config);
+                    self.start_run_as(config, false);
                     return;
                 }
                 self.advance_compound_run(id, code);

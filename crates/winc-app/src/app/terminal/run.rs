@@ -901,13 +901,19 @@ impl App {
         };
         if let Some(stage) = next_stage {
             for sub in stage {
-                self.start_run(sub);
+                self.start_run_as(sub, false);
             }
         }
     }
 
-    /// 启动 `entry`：还在运行时先停止，退出后再启动；已退出的标签被新标签替换。
+    /// 按用户的操作启动 `entry`，见 [`App::start_run_as`]。
     pub(in crate::app) fn start_run(&mut self, entry: RunEntry) {
+        self.start_run_as(entry, true);
+    }
+
+    /// 启动 `entry`：还在运行时先停止，退出后再启动；已退出的标签被新标签替换。`asked` 为假时
+    /// 不是用户刚刚要求的（停止之后重新启动、复合任务的下一阶段），不切换编辑区的标签。
+    pub(super) fn start_run_as(&mut self, entry: RunEntry, asked: bool) {
         if entry.install.is_some() && (!self.lsp_enabled() || !self.terminal_enabled()) {
             return;
         }
@@ -946,7 +952,9 @@ impl App {
             })
         };
         let old = find(true).or_else(|| find(false));
-        if let Some((at, ..)) = old {
+        if let Some((at, ..)) = old
+            && (asked || self.terminal.editor_at(at).is_none())
+        {
             self.focus_terminal_group(at);
         }
         if let Some((_, id, true)) = old {
@@ -954,7 +962,7 @@ impl App {
                 self.activate_terminal_tab(index);
             }
             if entry.install.is_some() {
-                self.reveal_run_panel(Some(id));
+                self.reveal_run_panel(Some(id), asked);
                 return;
             }
             let t = &mut self.terminal;
@@ -967,7 +975,7 @@ impl App {
                 client.send(&ToHelper::Stop { tab: id });
             }
             self.drop_other_tab_state();
-            self.reveal_run_panel(Some(id));
+            self.reveal_run_panel(Some(id), asked);
             return;
         }
         // 运行配置不经过交互式 shell 的集成脚本，不涉及 Python 环境的加载。
@@ -1027,16 +1035,17 @@ impl App {
             instance: None,
             quiet: false,
         });
-        self.reveal_run_panel(replaces);
+        self.reveal_run_panel(replaces, asked);
     }
 
     /// 显示终端 `old` 所在的面板并启动辅助进程，`old` 不存在时显示默认面板，在编辑区中时切到它的
-    /// 标签，不动面板。焦点留在原处，不打断正在进行的编辑。
-    fn reveal_run_panel(&mut self, old: Option<u16>) {
+    /// 标签，不动面板。`switch` 为假时编辑区的标签也不动。面板中的终端不取得焦点，不打断正在进行
+    /// 的编辑。
+    fn reveal_run_panel(&mut self, old: Option<u16>, switch: bool) {
         let at = (old.and_then(|id| self.terminal.group_of(id)))
             .unwrap_or_else(|| self.ensure_terminal_panel_group());
         match self.terminal.editor_at(at) {
-            Some(document) if !self.terminal.group_shown(at) => {
+            Some(document) if switch && !self.terminal.group_shown(at) => {
                 let focus = self.focus;
                 self.focus_editor_terminal_document(document);
                 self.set_focus(focus);

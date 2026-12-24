@@ -149,7 +149,7 @@ impl App {
             }
         }
         match spec.show {
-            true => self.reveal_run_panel(None),
+            true => self.reveal_run_panel(None, true),
             false => self.start_hidden_terminal(),
         }
         if let Some(error) = self.terminal.error.clone() {
@@ -345,7 +345,7 @@ impl App {
             }
         }
         if found {
-            self.reveal_run_panel(None);
+            self.reveal_run_panel(None, true);
             self.focus_terminal_dock(Dock::Primary);
         }
         found
