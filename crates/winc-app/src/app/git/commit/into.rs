@@ -41,7 +41,6 @@ impl App {
         let Some(target) = self.git.commit.into.take() else {
             return false;
         };
-        self.git.commit.draft = None;
         let word = target.subject.split(' ').next().unwrap_or_default();
         let folds = message.starts_with(word);
         if folds {

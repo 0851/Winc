@@ -1156,7 +1156,13 @@ impl App {
                             self.git.commit.amend = false;
                             let folds = self.finish_commit_into(&message);
                             self.git.commit.no_verify = false;
-                            self.git.commit.draft = None;
+                            // 恢复进入修改上一次提交、并入历史提交之前写的信息。
+                            if let Some(draft) = self.git.commit.draft.take()
+                                && self.git.commit.message.text().is_empty()
+                                && !self.git.commit.unwritten_text(&draft)
+                            {
+                                self.git.commit.message.set_text(&draft);
+                            }
                             if left > 0 {
                                 self.notify(
                                     NoticeKind::Warning,

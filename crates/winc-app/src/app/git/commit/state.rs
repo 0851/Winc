@@ -70,9 +70,10 @@ impl CommitState {
         self.prefilled.as_deref() == Some(self.message.text())
     }
 
-    /// 用户自己写的提交信息：修改上一次提交时是打开该模式之前写的那一段，自动填入的信息不算。
+    /// 用户自己写的提交信息：修改上一次提交、并入历史提交时是打开该模式之前写的那一段，自动填入的
+    /// 信息不算。
     pub(in crate::app) fn draft_text(&self) -> String {
-        if self.amend {
+        if self.amend || self.into.is_some() {
             self.draft.clone().unwrap_or_default()
         } else if self.prefill_untouched() {
             String::new()
