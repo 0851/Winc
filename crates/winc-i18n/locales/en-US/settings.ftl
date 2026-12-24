@@ -110,7 +110,10 @@ theme-import-preview = Theme Preview
 theme-import-save = Save and Apply
 theme-import-copy = Save as a Copy and Apply
 theme-import-replace = Replace Existing Theme and Apply
-theme-import-skipped = Skipped { $count } rules or styles (e.g. language-specific colors, semantic tokens, font styles).
+theme-import-skipped = { $count ->
+    [one] Skipped { $count } rule or style (e.g. language-specific colors, semantic tokens, font styles).
+   *[other] Skipped { $count } rules or styles (e.g. language-specific colors, semantic tokens, font styles).
+}
 theme-import-invalid-file = Expected a VS Code color theme or extension manifest.
 theme-import-invalid-color = Expected a hexadecimal color.
 theme-import-too-large = The theme files exceed the import size limit.
@@ -691,7 +694,10 @@ settings-keys-skipped-title = Skipped Shortcuts
 settings-keys-import-file = Import from File…
 settings-keys-keymap-files = Keymap Files
 settings-keys-keymap-description = The default shortcuts, or import them from another editor on this computer
-settings-keys-keymap-changed = Shortcuts changed for { $count } commands
+settings-keys-keymap-changed = { $count ->
+    [one] Shortcuts changed for { $count } command
+   *[other] Shortcuts changed for { $count } commands
+}
 settings-keys-edit = Edit
 settings-keys-reset = Reset
 settings-keys-vim = View Conflict

@@ -737,6 +737,9 @@ workspace-recent-clear-detail = Only recent records will be removed. Files and f
 workspace-recent-more = More…
 workspace-recent-remote = { $name } ({ $host })
 
-workspace-picker-snippets = { $count } snippets
+workspace-picker-snippets = { $count ->
+    [one] { $count } snippet
+   *[other] { $count } snippets
+}
 workspace-picker-snippets-placeholder = Search snippets
 workspace-picker-no-matching-snippets = No matching snippets

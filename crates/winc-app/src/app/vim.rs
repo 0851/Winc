@@ -1067,7 +1067,6 @@ impl App {
 
     /// 返回提示 `message` 的文案。
     fn vim_message(&self, message: &Message) -> String {
-        let count = |count: &usize| count.to_string();
         match message {
             Message::Unsupported => t!("editor-vim-unsupported").to_owned(),
             Message::TooLarge => t!("editor-vim-too-large").to_owned(),
@@ -1099,20 +1098,16 @@ impl App {
             Message::UnknownOption(name) => t!("editor-vim-unknown-option", name = name.as_str()),
             Message::Substituted { count: done, lines } if *lines > 0 => t!(
                 "editor-vim-substituted-lines",
-                count = count(done),
-                lines = count(lines)
+                count = *done,
+                lines = *lines
             ),
             Message::Substituted { count: done, .. } => {
-                t!("editor-vim-substituted", count = count(done))
+                t!("editor-vim-substituted", count = *done)
             }
             Message::Matched {
                 count: found,
                 lines,
-            } => t!(
-                "editor-vim-matched",
-                count = count(found),
-                lines = count(lines)
-            ),
+            } => t!("editor-vim-matched", count = *found, lines = *lines),
             Message::LineDelta(delta) if *delta > 0 => {
                 t!("editor-vim-more-lines", count = delta.to_string())
             }
