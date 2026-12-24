@@ -157,20 +157,26 @@ pub enum Request {
     DropOn(WindowKey, Vec<PathBuf>, bool),
 }
 
+/// 移到其他窗口的一个文档，和对它的标签的 `--wait` 等待。
+pub struct MovedTab {
+    pub(crate) document: winc_editor::Document,
+    pub(crate) wait: crate::app::TabWait,
+}
+
 /// 从一个窗口移到另一个窗口的文档（见 [`Request::MoveToNewWindow`]）。
 ///
 /// 文档不能复制：各份请求共享同一批文档，由接收的窗口取走一次。两份相等当且仅当是同一批。
 #[derive(Clone)]
-pub struct Handoff(Rc<RefCell<Vec<winc_editor::Document>>>);
+pub struct Handoff(Rc<RefCell<Vec<MovedTab>>>);
 
 impl Handoff {
     /// 交出 `documents`。
-    pub fn new(documents: Vec<winc_editor::Document>) -> Handoff {
+    pub fn new(documents: Vec<MovedTab>) -> Handoff {
         Handoff(Rc::new(RefCell::new(documents)))
     }
 
     /// 取走交出的文档；再取时为空。
-    pub fn take(&self) -> Vec<winc_editor::Document> {
+    pub fn take(&self) -> Vec<MovedTab> {
         std::mem::take(&mut *self.0.borrow_mut())
     }
 }
