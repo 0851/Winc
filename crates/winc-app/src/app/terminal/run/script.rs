@@ -5,7 +5,7 @@ use std::path::Path;
 
 use winc_config::RunConfig;
 
-use super::{RunEntry, ShellKind, launch_kind, quote};
+use super::{RunEntry, ShellKind, launch_kind, powershell_single, quote};
 use crate::app::App;
 use crate::app::terminal::helper::{Integration, default_shell_applies, launch, os_bytes};
 
@@ -26,9 +26,11 @@ enum Script {
 ///
 /// PowerShell 和 Nushell 中带引号的路径是字符串，前面要加调用运算符。
 pub(super) fn program_word(program: &str, kind: ShellKind) -> String {
+    if kind == ShellKind::PowerShell {
+        return format!("& '{}'", powershell_single(program));
+    }
     let quoted = quote(program, kind);
     match kind {
-        ShellKind::PowerShell if quoted.starts_with('\'') => format!("& {quoted}"),
         ShellKind::Nu if quoted.starts_with('"') => format!("^{quoted}"),
         _ => quoted,
     }
