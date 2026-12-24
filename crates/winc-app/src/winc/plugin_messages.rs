@@ -56,10 +56,13 @@ impl Winc {
         }
     }
 
-    /// 把 `post` 交给除发出窗口以外的接收窗口。
+    /// 把 `post` 交给除发出窗口以外的接收窗口。设置窗口不运行插件的进程，不接收消息。
     pub(super) fn deliver_plugin_message(&mut self, post: &PluginMessage) {
         for slot in &mut self.windows {
-            if Some(slot.key) != post.from && post.to.is_none_or(|to| slot.key.number() == to) {
+            if Some(slot.key) != post.from
+                && !slot.app.is_settings_window()
+                && post.to.is_none_or(|to| slot.key.number() == to)
+            {
                 slot.app
                     .receive_plugin_message(&post.plugin, post.from, &post.message);
             }
