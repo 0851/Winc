@@ -24,6 +24,9 @@ pub(super) static CONNECTIONS: Mutex<Option<HashMap<Target, Arc<Connection>>>> =
 /// 返回弱引用，供只属于这条连接的后台任务使用，不延长连接的寿命。
 pub fn register(target: Target, connection: Connection) -> std::sync::Weak<Connection> {
     forward::stop_forwards(Some(&target));
+    if let Some(host) = target.ssh_target() {
+        let _ = connection.link.ssh_host.set(host);
+    }
     let connection = Arc::new(connection);
     let registered = Arc::downgrade(&connection);
     let mut connections = CONNECTIONS.lock().unwrap_or_else(PoisonError::into_inner);

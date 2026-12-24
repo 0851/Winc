@@ -1047,6 +1047,7 @@ impl App {
                 self.set_focus(Focus::Terminal);
             }
         }
+        self.drop_lost_debug_build();
     }
 
     /// 切到第 `index` 个标签。

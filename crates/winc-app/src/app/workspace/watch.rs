@@ -93,6 +93,8 @@ pub(crate) struct TreeScans {
     reveals: u64,
     /// 定位的路径还在等目录读好，读好选中后要滚到那里。
     scroll_to_revealed: bool,
+    /// 定位的路径选中之后要在其中新建文件的目录，为 `None` 时只定位。
+    new_file: Option<PathBuf>,
 }
 
 /// 后台为展开、定位读好的目录：要继续做的事的编号和读到的内容。
@@ -106,6 +108,7 @@ impl TreeScans {
     pub(in crate::app) fn forget_follow_ups(&mut self) {
         self.after.clear();
         self.then.clear();
+        self.new_file = None;
     }
 }
 
@@ -120,6 +123,7 @@ impl Default for TreeScans {
             then: Vec::new(),
             reveals: 0,
             scroll_to_revealed: false,
+            new_file: None,
         }
     }
 }
@@ -154,21 +158,25 @@ impl App {
         self.index_folder();
     }
 
-    /// 发行版内的监视程序监视过后退出了、发行版已恢复时重新启动监视；开始监视后程序要求重新扫描。
+    /// 发行版内的监视程序监视过后退出了、发行版已恢复时重新启动监视，附加的目录也一样。开始监视后
+    /// 程序要求重新扫描。
     pub(in crate::app) fn restart_exited_watcher(&mut self) {
-        let root = (self.disk.watcher.as_ref())
-            .filter(|watcher| watcher.exited())
-            .map(|watcher| watcher.root().to_path_buf());
-        let Some(root) = root.filter(|_| self.link.proxy.is_some()) else {
+        if self.link.proxy.is_none() {
             return;
-        };
+        }
         // 远端的监视随连接中断而结束：连接恢复后重新启动。
-        let reachable = match winc_backend::locate(&root) {
-            Some(at) => winc_backend::remote::is_connected(&at.target),
-            None => true,
+        let restarts = |watcher: &Watcher| {
+            watcher.exited()
+                && winc_backend::locate(watcher.root())
+                    .is_none_or(|at| winc_backend::remote::is_connected(&at.target))
         };
-        if reachable {
-            self.disk.watcher = None;
+        let main = self.disk.watcher.take_if(|watcher| restarts(watcher));
+        let extra = self.disk.extra_watchers.extract_if(.., |w| restarts(w));
+        // 先移除再启动：同一目录已有监视时，新启动的会被丢弃。
+        let roots: Vec<PathBuf> = (main.into_iter().chain(extra))
+            .map(|watcher| watcher.root().to_path_buf())
+            .collect();
+        for root in roots {
             self.start_watcher(root);
         }
     }
@@ -532,6 +540,7 @@ impl App {
         let scans = &mut self.panels.tree.scans;
         scans.reveals += 1;
         scans.scroll_to_revealed = false;
+        scans.new_file = None;
         scans.reveals
     }
 
@@ -543,6 +552,16 @@ impl App {
     /// 定位的路径所在的目录读好、选中它之后滚到那里。
     pub(in crate::app) fn scroll_once_revealed(&mut self) {
         self.panels.tree.scans.scroll_to_revealed = true;
+    }
+
+    /// 最近一次定位选中路径之后，在目录 `dir` 中新建文件（[`App::take_revealed_new_file`]）。
+    pub(in crate::app) fn new_file_once_revealed(&mut self, dir: PathBuf) {
+        self.panels.tree.scans.new_file = Some(dir);
+    }
+
+    /// 取走定位之后要在其中新建文件的目录。
+    pub(in crate::app) fn take_revealed_new_file(&mut self) -> Option<PathBuf> {
+        self.panels.tree.scans.new_file.take()
     }
 
     /// 收取后台重读完成的目录（见 [`TreeScans`]）并换入文件树；之后又发出过重读的目录不换。
@@ -593,6 +612,7 @@ impl App {
         }
         if revealed && std::mem::take(&mut self.panels.tree.scans.scroll_to_revealed) {
             self.scroll_to_selected_row();
+            self.start_revealed_new_file();
         }
         self.poll_tree_fetches();
     }
