@@ -956,7 +956,7 @@ impl App {
         }
         let shift: isize = other
             .iter()
-            .filter(|change| change.start < span.start)
+            .filter(|change| change.start <= span.start)
             .map(|change| {
                 change.inserted.chars().count() as isize - change.removed.chars().count() as isize
             })
