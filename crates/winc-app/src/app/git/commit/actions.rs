@@ -1011,8 +1011,10 @@ impl App {
         let Some((restore, submodules, added, trash)) = self.status_in(&root, sort) else {
             return;
         };
-        // 先等待本机正在进行的后台保存完成，避免回滚或移入废纸篓期间旧的保存晚一步把文件重新写出。
-        if !winc_backend::is_remote(&root) {
+        // 先等待正在进行的后台保存完成，避免回滚或移入废纸篓期间旧的保存晚一步把文件重新写出。
+        // 远端的保存在按顺序改动远端文件的线程上，回滚经过这个线程之后才开始。
+        let remote = winc_backend::is_remote(&root);
+        if !remote {
             self.wait_for_saves();
         }
         let current = self.git.root.as_deref() == Some(root.as_path());
@@ -1022,7 +1024,7 @@ impl App {
         self.git.commit.busy |= current && !only_trash;
         // 未跟踪和新加入的文件在后台移到废纸篓（和文件树的删除同一个入口），远端主机上的直接删除。
         // git 在删完之后执行：工作区里仍有文件时 `git rm --cached` 可能拒绝移除新加入的文件。
-        if !trash.is_empty() {
+        if remote || !trash.is_empty() {
             let (changes, mut trash) = (Some(trash.clone()), trash);
             let to_trash = self.trash;
             let remove = move || {

@@ -104,10 +104,19 @@ impl App {
 
     /// 把仓库 `root` 中的文件 `path` 恢复为版本 `rev` 的内容到工作区（见 [`Loaded::Restored`]）。
     pub(in crate::app) fn restore_file_from(&mut self, root: PathBuf, rev: String, path: PathBuf) {
-        // 正在进行的后台保存先完成，避免它在恢复之后又写回旧的内容。
-        if !winc_backend::is_remote(&root) {
+        // 正在进行的后台保存先完成，避免它在恢复之后又写回旧的内容。远端的保存在按顺序改动远端
+        // 文件的线程上，恢复经过这个线程之后才开始。
+        if winc_backend::is_remote(&root) {
+            let then = move |app: &mut App, ()| app.restore_in_git(root, rev, path);
+            self.file_work_in_background(Some(Vec::new()), || (), then);
+        } else {
             self.wait_for_saves();
+            self.restore_in_git(root, rev, path);
         }
+    }
+
+    /// 在后台用 `git` 完成 [`App::restore_file_from`] 的恢复。
+    fn restore_in_git(&mut self, root: PathBuf, rev: String, path: PathBuf) {
         let sender = self.git.log.results.0.clone();
         self.spawn_git(UserEvent::GitLog, move |tool| {
             let result = tool

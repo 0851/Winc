@@ -116,8 +116,9 @@ impl App {
 
     /// `pending` 为真期间等待后台保存完成并逐个收取。
     ///
-    /// 只剩远端的保存、而那些主机的连接都已中断或没有响应时不再等：网络停滞时保存不会返回，
-    /// 界面和退出不能一直等下去。没有写完的文档仍是未保存的，退出时仍然写入备份。
+    /// 只剩远端的保存、而那些主机都已断开、没有响应或迟迟没有写完时不再等：网络停滞或主机的
+    /// 磁盘没有响应时保存不会返回，界面和退出不能一直等下去。没有写完的文档仍是未保存的，退出时
+    /// 仍然写入备份。
     fn wait_while_saving(&mut self, pending: impl Fn(&App) -> bool) {
         while pending(self) {
             match self.disk.saves.results.1.recv_timeout(STALL_CHECK) {
@@ -129,7 +130,7 @@ impl App {
         }
     }
 
-    /// 是否正在后台保存的文档都在连接已中断或没有响应的远端主机上。
+    /// 是否正在后台保存的文档都在连接已中断、没有响应或迟迟没有写完保存的远端主机上。
     fn saves_stalled(&self) -> bool {
         use winc_backend::remote;
         self.disk.saves.running.iter().all(|id| {
@@ -138,7 +139,9 @@ impl App {
                 .document(*id)
                 .and_then(|doc| doc.path.as_deref());
             let target = path.and_then(winc_backend::locate).map(|at| at.target);
-            target.is_some_and(|t| !remote::is_connected(&t) || remote::is_stalled(&t))
+            target.is_some_and(|t| {
+                !remote::is_connected(&t) || remote::is_stalled(&t) || remote::is_save_overdue(&t)
+            })
         })
     }
 
