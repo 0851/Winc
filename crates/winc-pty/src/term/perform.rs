@@ -362,6 +362,10 @@ impl Perform for Emulator {
             }
             b"7" => {
                 if let Some(path) = params.get(1).and_then(|url| file_url_path(url)) {
+                    let path = match &self.msys {
+                        Some(msys) => msys.windows_path(&path),
+                        None => path,
+                    };
                     self.blocks.cwd = path.as_slice().into();
                     self.events.push(Event::Cwd(path));
                 }

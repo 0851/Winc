@@ -26,6 +26,8 @@ use std::time::{Duration, Instant};
 use pty::{Command, Pty};
 use remote::Remote;
 use winc_pty::Terminal;
+#[cfg(windows)]
+use winc_pty::msys::Msys;
 use winc_pty::protocol::{
     Decoder, Event, FromHelper, Line, MAGIC, Message, RemoteEvent, RemoteRequest, Size,
     StartFailure, Theme, ToHelper, VERSION,
@@ -625,14 +627,18 @@ impl Helper {
         if integration.is_some() && banner.is_empty() {
             python::activate(cwd, &path, &args, &mut env);
         }
-        // 集成脚本只适用于 Unix shell。Windows 上仅注入 WSL 发行版内的 shell，
-        // 其他 shell 不提供命令块。
+        // 集成脚本只适用于 Unix shell。Windows 上注入 WSL 发行版内的 shell 以及 Git for Windows、
+        // MSYS2 中的 shell，其他 shell 不提供命令块。
         #[cfg(unix)]
         let nonce = integration
             .and_then(|dir| integration::inject(&dir, &path, &mut args, &mut login, &mut env));
         #[cfg(windows)]
-        let nonce =
-            integration.and_then(|dir| integration::inject_wsl(&dir, &path, &mut args, &mut env));
+        let msys = integration.as_ref().and_then(|_| Msys::locate(&path));
+        #[cfg(windows)]
+        let nonce = integration.and_then(|dir| match msys {
+            Some(_) => integration::inject_msys(&dir, &path, &mut args, &mut env),
+            None => integration::inject_wsl(&dir, &path, &mut args, &mut env),
+        });
         #[cfg(not(any(unix, windows)))]
         let nonce: Option<_> = {
             let _ = (integration, &mut login, &mut args, &mut env);
@@ -672,7 +678,10 @@ impl Helper {
                 let repaints = pty.repaints_on_resize();
                 #[cfg(not(windows))]
                 let repaints = false;
-                let term = self.terminal(size, scrollback, banner, (replay, repaints), nonce);
+                #[cfg_attr(not(windows), allow(unused_mut))]
+                let mut term = self.terminal(size, scrollback, banner, (replay, repaints), nonce);
+                #[cfg(windows)]
+                term.set_msys(msys);
                 let tab = Tab::new(term, Some(pty), !banner.is_empty(), record);
                 self.tabs.insert(id, tab);
                 self.spawned = true;

@@ -201,11 +201,9 @@ pub(super) const EMBER_TOKENS: Tokens = Tokens {
     ],
 };
 
-/// 在「炭火」推算出的配色上改写查找结果、括号匹配和相同词的底色。
+/// 在「炭火」推算出的配色上改写括号匹配和相同词的底色。
 pub(super) const fn adjust_ember(palette: Palette) -> Palette {
     Palette {
-        search_match: hex(0x32593D),
-        search_current: hex(0x3F7F4E),
         match_brace: hex(0x3B514D),
         occurrence: hex(0x344134),
         ..palette

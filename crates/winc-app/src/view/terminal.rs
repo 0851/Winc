@@ -465,16 +465,16 @@ fn draw_content(app: &mut App, frame: &mut Frame<'_>, focused: bool) {
                 .iter()
                 .take_while(|(start, _)| start.line <= number);
             for (i, &(start, end)) in (first..).zip(here) {
-                let color = if find.current == Some(i) {
-                    p.search_current
-                } else {
-                    p.search_match
-                };
                 let from = if start.line == number { start.col } else { 0 };
                 let to = if end.line == number {
                     end.col
                 } else {
                     usize::from(tab.size.cols)
+                };
+                let color = if find.current == Some(i) {
+                    p.search_current
+                } else {
+                    p.search_match
                 };
                 marks.push((from, to, color));
             }
@@ -1343,7 +1343,7 @@ fn draw_find_marks(
     };
     let step = (find.matches.len() / MAX_MARKS).max(1);
     for at in (0..find.matches.len()).step_by(step) {
-        mark(frame, at, p.search_current);
+        mark(frame, at, p.search_ruler);
     }
     if let Some(current) = find.current.filter(|&i| i < find.matches.len()) {
         mark(frame, current, p.accent);

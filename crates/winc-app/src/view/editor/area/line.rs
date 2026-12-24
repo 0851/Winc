@@ -696,18 +696,14 @@ impl Screen<'_> {
                 if start == end && start > line_start + shown.end {
                     continue;
                 }
-                let color = if current == Some((start, end)) {
-                    p.search_current
-                } else {
-                    p.search_match
-                };
+                let current = current == Some((start, end));
                 self.spans(
                     row,
                     start.max(line_start),
                     end.min(line_end),
                     &mut |top, x0, x1| {
                         let rect = Rect::new(x0, top + 1.0, (x1 - x0).max(2.0), lh - 2.0);
-                        frame.rect_clipped(rect, 3.0, color, text_rect);
+                        draw_match(frame, p, rect, 3.0, current, text_rect);
                     },
                 );
             }
