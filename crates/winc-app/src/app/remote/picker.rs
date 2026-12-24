@@ -21,7 +21,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use winc_backend::Target;
+use winc_backend::{Target, remote};
 use winc_i18n::t;
 use winit::keyboard::{Key, NamedKey};
 
@@ -232,6 +232,19 @@ fn expand_home(typed: &str, home: &str) -> String {
             format!("{}{rest}", home.trim_end_matches('/'))
         }
         _ => typed.to_owned(),
+    }
+}
+
+/// 把 Windows 主机上的输入 `typed` 换成以 `/` 分隔的写法：绝对路径（`D:\work`、`D:/work`）换成
+/// `/D:/work`，保留末尾的分隔符，其他输入中的 `\` 换成 `/`。
+fn windows_input(typed: &str) -> String {
+    let path = winc_backend::host_path::from_windows_text(typed);
+    match path.and_then(|path| String::from_utf8(path).ok()) {
+        Some(path) if typed.ends_with(['/', '\\']) => path + "/",
+        Some(path) => path,
+        // 以 `\` 开头的是还没有输完的网络共享，换成 `/` 会立即进入根目录。
+        None if typed.starts_with('\\') => typed.to_owned(),
+        None => typed.replace('\\', "/"),
     }
 }
 
@@ -530,6 +543,11 @@ impl App {
                     .strip_prefix(dir.trim_end_matches('/'))
                     .and_then(|tail| tail.strip_prefix('/'))
                     .unwrap_or(&expanded);
+                let windows = (target.as_ref())
+                    .and_then(remote::host)
+                    .filter(|host| host.is_windows())
+                    .map(|_| windows_input(query));
+                let query = windows.as_deref().unwrap_or(query);
                 let filter = if let Some((path, filter)) = query.rsplit_once('/') {
                     *dir = walk(dir, home, if path.is_empty() { "/" } else { path });
                     if typed != child(&shorten(dir, home), filter) {
