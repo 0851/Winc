@@ -277,7 +277,7 @@ impl App {
             .log
             .refs_popover
             .as_ref()
-            .is_some_and(|p| p.rect.contains(x, y))
+            .is_some_and(|p| p.rect.contains(x, y) && !self.covered_by_overlay(x, y))
         {
             return Hover::None;
         }

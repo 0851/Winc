@@ -41,7 +41,7 @@ pub(super) fn optional_worktree_text(
 }
 
 /// 提交视图打开的差异比较哪两份内容。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub(crate) enum DiffKind {
     /// 上次提交 ↔ 工作区：勾选式，以及暂存区视图中未跟踪、有冲突的文件。
     #[default]
@@ -689,6 +689,12 @@ impl App {
             let combined = self.combined_tab().map(|tab| tab.doc);
             let index = match prepared.target {
                 Target::Refresh(id) => {
+                    // 标签在读取期间换成了别的差异：结果不再属于它。
+                    if (self.git.diff_tabs.get(&id))
+                        .is_none_or(|shown| shown.path != tab.path || shown.kind != tab.kind)
+                    {
+                        continue;
+                    }
                     // 替换内容，保留滚动位置。
                     if let Some(index) = self.editor.replace_diff(id, &title, view) {
                         self.git.diff_tabs.insert(id, tab);

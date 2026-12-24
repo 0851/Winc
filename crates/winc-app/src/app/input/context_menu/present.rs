@@ -1177,7 +1177,7 @@ impl App {
                     } else {
                         f.change != winc_editor::git::Change::Deleted
                     }
-                }) && self.log_file_revision().is_some();
+                }) && self.log_file_revision(path).is_some();
                 log_file_menu(
                     self.may_exist(path),
                     self.relative_path(path).is_some(),

@@ -7,7 +7,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 
 use winc_editor::git::{Branch, BranchDeleted, Carried, Git, Operation, Remote, Stash};
@@ -206,7 +206,7 @@ pub(super) enum Then {
     /// 检查完要移除的工作树：确认以后移除（[`App::confirm_remove_worktree`]），不说做完了。
     ConfirmRemove(RemoveCheck),
     /// 同步需要强制推送：确认以后推送（[`App::confirm_force_push`]），不说做完了；内容是上游将被
-    /// 替换的提交数。
+    /// 替换的提交数。随结果交回的说明不为空时是没有推送成功的其他仓库。
     ConfirmForcePush(usize),
     /// 操作已完成，但有需要用户处理的情况：显示这条提示，不说做完了。
     Warn(String),
@@ -247,7 +247,7 @@ pub(crate) struct BranchState {
     /// 正在询问的登录请求的「记住密码」标记；该请求不提供此选项时为 `None`。
     pub(in crate::app) remember: Option<Arc<AtomicBool>>,
     /// 用户是否取消了当前操作的输入请求；为真时该操作的失败不按错误提示。
-    pub(in crate::app) declined: bool,
+    pub(in crate::app) declined: Arc<AtomicBool>,
     /// 可以取消的操作（克隆）的编号及其取消标记；操作结束时清除。
     pub(in crate::app) cancel: Option<(u64, winc_editor::format::Cancel)>,
     /// 登录对话框中填写的密码、提问的来源及其远程地址，用于答复同一来源随后的密码请求，
@@ -265,7 +265,7 @@ impl Default for BranchState {
             questions: channel(),
             asking: None,
             remember: None,
-            declined: false,
+            declined: Arc::default(),
             cancel: None,
             password: None,
         }
@@ -663,10 +663,10 @@ impl App {
 
     /// 把分支 `name` 合并到当前分支。
     pub(in crate::app) fn git_merge_branch(&mut self, name: String) {
-        self.git_operate(
-            t!("git-op-merge", name = name.as_str()),
-            move |git, root| git.operate(root, &["merge", "--no-edit", "--end-of-options", &name]),
-        );
+        let (what, rev) = (t!("git-op-merge", name = &name), self.git.branch_rev(name));
+        self.git_operate(what, move |git, root| {
+            git.operate(root, &["merge", "--no-edit", "--end-of-options", &rev])
+        });
     }
 
     /// 对分支 `branch` 执行操作菜单中的 `op`。
@@ -706,10 +706,13 @@ impl App {
                 self.open_branch_dialog(Some(name), None);
             }
             BranchOp::Merge => self.git_merge_branch(name),
-            BranchOp::Rebase => self.git_operate(
-                t!("git-op-rebase-onto", name = name.as_str()),
-                move |git, root| git.operate(root, &["rebase", "--end-of-options", &name]),
-            ),
+            BranchOp::Rebase => {
+                let what = t!("git-op-rebase-onto", name = name.as_str());
+                let rev = self.git.branch_rev(name);
+                self.git_operate(what, move |git, root| {
+                    git.operate(root, &["rebase", "--end-of-options", &rev])
+                });
+            }
             BranchOp::ToggleFavorite => {
                 self.toggle_favorite_branch_key(branch.remote, branch.name);
             }
@@ -783,7 +786,7 @@ impl App {
             }
             run_switch(git, root, &branch.name, &local, track)
                 .map_err(|error| restored_error(git, root, &error))?;
-            let Err(error) = git.operate(root, &["stash", "pop"]) else {
+            let Err(error) = git.restore_stash(root) else {
                 return Ok((String::new(), Then::Nothing));
             };
             // 恢复失败不一定有冲突：未跟踪的文件在新分支上已存在时，git 不写冲突标记。
@@ -1269,7 +1272,7 @@ impl App {
         let sender = self.git.branch.results.0.clone();
         self.git.branch.running = Some(what.clone());
         self.git.branch.finished = None;
-        self.git.branch.declined = false;
+        self.git.branch.declined.store(false, Ordering::Relaxed);
         self.git.branch.started += 1;
         let id = self.git.branch.started;
         let wake = self.link.proxy.clone();
@@ -1290,6 +1293,9 @@ impl App {
                         listener.finish(match &result {
                             Err(error) => Some(error.as_str()),
                             Ok((_, Then::Warn(warning))) => Some(warning.as_str()),
+                            Ok((warning, Then::ConfirmForcePush(_))) if !warning.is_empty() => {
+                                Some(warning.as_str())
+                            }
                             Ok(_) => None,
                         });
                     }
@@ -1336,10 +1342,10 @@ impl App {
                 let root = done.root.unwrap_or_default();
                 let name = winc_editor::display_name(&root);
                 match done.result {
+                    Ok((warning, Then::ConfirmForcePush(_))) => self.warn_unpushed(warning),
                     Ok((
                         _,
                         Then::ConfirmRemove(_)
-                        | Then::ConfirmForcePush(_)
                         | Then::ConfirmForceDelete(..)
                         | Then::RebasePlan(_)
                         | Then::History(_),
@@ -1377,7 +1383,7 @@ impl App {
             }
             match done.result {
                 Ok((_, Then::ConfirmRemove(check))) => self.confirm_remove_worktree(check),
-                Ok((_, Then::ConfirmForcePush(count))) => self.confirm_force_push(count),
+                Ok((warning, Then::ConfirmForcePush(n))) => self.confirm_force_push(n, warning),
                 Ok((_, Then::Warn(warning))) => self.notify(NoticeKind::Warning, warning),
                 Ok((_, Then::RebasePlan(plan))) => self.open_rebase_dialog(*plan),
                 Ok((_, Then::History(loaded))) => self.history_loaded(*loaded),
@@ -1406,6 +1412,7 @@ impl App {
                 }
             }
             // 切换分支、拉取、合并都会改工作区里的文件。
+            self.git.summaries_stale |= !read;
             self.check_disk();
             if ok && !read && self.git.repositories.len() >= 2 {
                 self.git_read_summaries();
@@ -1466,7 +1473,7 @@ pub(super) fn keep_changes<T>(
 
 /// 切换失败后恢复储藏，返回写明更改位置的错误。
 fn restored_error(git: &Git, root: &Path, error: &str) -> String {
-    match git.operate(root, &["stash", "pop"]) {
+    match git.restore_stash(root) {
         Ok(_) => t!("git-switch-failed-restored", error = error),
         Err(_) => t!("git-switch-failed-stashed", error = error),
     }

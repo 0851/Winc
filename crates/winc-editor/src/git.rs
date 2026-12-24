@@ -494,6 +494,8 @@ pub struct Status {
     pub ignored: Vec<PathBuf>,
     /// 正在进行、停下来等用户处理冲突的操作（合并、变基……）；没有时为 `None`。
     pub operation: Option<Operation>,
+    /// 合并、拣选、还原停在的提交，即标记文件的内容，没有这些操作时为 `None`。
+    pub stopped_at: Option<String>,
     /// 进行中的变基的进度：（正在处理第几个提交，共几个）；不在变基中、无法读取时为 `None`。
     pub progress: Option<(u32, u32)>,
     /// 有变化的文件超过 [`STATUS_LIMIT`] 个、`entries` 只含前一部分时为 `true`。
@@ -540,6 +542,17 @@ impl Operation {
             Operation::CherryPick => "cherry-pick",
             Operation::Revert => "revert",
         }
+    }
+
+    /// 仓库目录 `git_dir` 里的标记文件记录的、这次操作停在的提交，变基不读取。
+    fn stopped_at(self, git_dir: &Path) -> Option<String> {
+        let name = match self {
+            Operation::Merge => "MERGE_HEAD",
+            Operation::CherryPick => "CHERRY_PICK_HEAD",
+            Operation::Revert => "REVERT_HEAD",
+            Operation::Rebase => return None,
+        };
+        winc_backend::fs::read_to_string(git_dir.join(name)).ok()
     }
 
     /// 从仓库目录 `git_dir` 里的标记文件看出正在进行的操作。
@@ -776,6 +789,8 @@ impl Git {
         if operation == Some(Operation::Rebase) {
             status.progress = dir.as_deref().and_then(rebase_progress);
         }
+        status.stopped_at =
+            (dir.as_deref().zip(operation)).and_then(|(dir, operation)| operation.stopped_at(dir));
         status.user_email = email;
         (status.git_dir, status.operation) = (dir, operation);
         // 嵌套的仓库是另一个仓库，不是当前仓库未跟踪的文件：回滚未跟踪的文件时不得删除它。

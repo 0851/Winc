@@ -49,7 +49,7 @@ mod state;
 mod view_state;
 pub(crate) use view_state::ContextRow;
 
-use picks::Skip;
+use picks::FileSkips;
 use staging::StageJob;
 use state::*;
 pub(crate) use state::{CommitScope, stages_by_hunk};
@@ -811,7 +811,7 @@ pub(crate) struct CommitState {
     pub(in crate::app::git) changelists: HashMap<PathBuf, winc_config::RepoChangelists>,
     /// 各仓库上次状态中已见的已跟踪非冲突文件（相对路径），用于把新出现的改动自动归入活动列表。
     seen_tracked: HashMap<PathBuf, HashSet<PathBuf>>,
-    /// 本次勾选式提交正在提交的路径列表，提交成功后据此清理对应记录而不影响其他未勾选列表。
+    /// 本次勾选式提交中整个提交的路径，提交成功后据此清理对应记录而不影响其他未勾选列表。
     committed_paths: Vec<PathBuf>,
     /// 提交视图中按下或正在拖动的文件。
     pub(crate) drag: Option<changelists::CommitDrag>,
@@ -820,12 +820,13 @@ pub(crate) struct CommitState {
     other_checked: HashSet<PathBuf>,
     /// 其他仓库中勾上的文件里取消勾选的各处改动（换仓库时由当前仓库带过来）：这些文件只提交
     /// 其余的改动。
-    other_skipped: HashMap<PathBuf, Vec<Skip>>,
+    other_skipped: HashMap<PathBuf, FileSkips>,
+    /// 只勾上一个文件之前的 `other_checked` 和 `other_skipped`，与 [`picks::Checks::kept`] 一同
+    /// 恢复。
+    other_kept: Option<others::OtherChecks>,
     /// 其他仓库在换仓库那一刻的 `HEAD`：它们的 `HEAD` 变了以后，带过来的按处取消勾选的记录
     /// 作废（与当前仓库的 [`CommitState::head_is`] 相同）。
     other_heads: HashMap<PathBuf, Option<String>>,
-    /// 「提交并同步」要先确认强制推送时，一并提交了、确认以后要推送的其他仓库。
-    force_others: Vec<PathBuf>,
     /// 这次提交一并写入的其他仓库的根目录：提交成功后据此清掉它们的勾选，「提交并推送」
     /// 「提交并同步」时一并推送。
     committed_with: Vec<PathBuf>,
@@ -869,8 +870,10 @@ pub(crate) struct CommitState {
     index: HashMap<PathBuf, IndexText>,
     /// 暂存区每被界面改动一次加 1：此前发出的读取结果不再采用。
     index_version: u64,
-    /// 这次合并（拣选、还原）的提交信息草稿已经填进去过了：用户清空以后不再填。
-    pub(super) prefilled: bool,
+    /// 这次合并（拣选、还原）已经填入的提交信息草稿，尚未填入时为 `None`：用户清空以后不再填。
+    pub(super) prefilled: Option<String>,
+    /// 填入 `prefilled` 时的操作及其停在的提交（见 [`Status::stopped_at`]）。
+    pub(super) prefilled_at: Option<(Option<winc_editor::git::Operation>, Option<String>)>,
     /// 当前仓库的提交信息模板（`commit.template`）。
     template: compose::Template,
     /// 收起的组。
@@ -1003,6 +1006,7 @@ impl CommitState {
 
     /// 清除勾选式下的全部勾选，回到默认（提交完成以后）。
     pub(super) fn reset_checks(&mut self) {
+        self.restore_other_checks();
         self.picks.reset();
     }
 
@@ -1043,8 +1047,8 @@ impl Default for CommitState {
             drag: None,
             other_checked: HashSet::new(),
             other_skipped: HashMap::new(),
+            other_kept: None,
             other_heads: HashMap::new(),
-            force_others: Vec::new(),
             committed_with: Vec::new(),
             others_left: 0,
             carry_in: false,
@@ -1065,7 +1069,8 @@ impl Default for CommitState {
             status_outdated: false,
             index: HashMap::new(),
             index_version: 0,
-            prefilled: false,
+            prefilled: None,
+            prefilled_at: None,
             template: compose::Template::default(),
             collapsed: HashSet::new(),
             flat: true,

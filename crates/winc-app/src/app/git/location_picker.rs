@@ -4,7 +4,7 @@
 //! 工作树选择器只列当前仓库的工作树，新建工作树的入口在底栏。各行显示分支、
 //! 与上游的差异和未提交的更改数。
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -221,7 +221,7 @@ impl App {
     }
 
     /// 仓库 `repo` 的工作树；不知道时（还没读到）是空的。
-    fn worktrees_of(&self, repo: &Path) -> Vec<Worktree> {
+    pub(super) fn worktrees_of(&self, repo: &Path) -> Vec<Worktree> {
         let current = self.git.worktrees.iter().any(|w| w.path == repo);
         if current || self.git.root.as_deref() == Some(repo) {
             return self.git.worktrees.clone();
@@ -406,6 +406,7 @@ impl App {
     ///
     /// 每读完 [`SUMMARY_BATCH`] 个位置写入一次结果。
     pub(in crate::app) fn git_read_summaries(&mut self) {
+        self.git.summaries_stale = false;
         if let Some(cancel) = self.git.summaries_running.take() {
             cancel.cancel();
         }
@@ -465,9 +466,16 @@ impl App {
                 summaries.extend(read);
                 version.fetch_add(1, std::sync::atomic::Ordering::Release);
             };
+            // 各工作树的列表相同：已读过的工作树不重复读取，队列中加入仓库后重新读取。
+            let (mut seen, mut left) = (HashSet::new(), 0);
             loop {
                 let root = {
                     let mut queue = queue.lock().unwrap_or_else(PoisonError::into_inner);
+                    let waiting = queue.as_ref().map_or(0, VecDeque::len);
+                    if waiting > left {
+                        seen.clear();
+                    }
+                    left = waiting.saturating_sub(1);
                     let Some(root) = queue.as_mut().and_then(VecDeque::pop_front) else {
                         // 写入后才标记结束，此后开始的读取不会被这里较早的结果覆盖。
                         flush(read);
@@ -477,12 +485,18 @@ impl App {
                     root
                 };
                 let trees = git.worktrees(&root, &cancel).unwrap_or_default();
-                let paths: Vec<PathBuf> = if trees.is_empty() {
+                let mut paths: Vec<PathBuf> = if trees.is_empty() {
                     vec![root.clone()]
                 } else {
                     let usable = trees.iter().filter(|w| w.head.is_some() && !w.prunable);
                     usable.map(|w| w.path.clone()).collect()
                 };
+                {
+                    // 仍在队列中的工作树轮到它自己时读取。
+                    let queue = queue.lock().unwrap_or_else(PoisonError::into_inner);
+                    let queued = |p: &PathBuf| queue.as_ref().is_some_and(|q| q.contains(p));
+                    paths.retain(|p| *p == root || !(seen.contains(p) || queued(p)));
+                }
                 // 当前仓库的其他工作树各有多少提交不在当前分支上；提交号未变时沿用上次的结果。
                 let here = current
                     .as_deref()
@@ -526,6 +540,7 @@ impl App {
                         if count_lines && current.as_ref() != Some(&path) {
                             status.line_counts = git.line_counts(&path, &status, &cache, &cancel);
                         }
+                        seen.insert(path.clone());
                         read.push((path, status));
                     }
                     if read.len() >= SUMMARY_BATCH {

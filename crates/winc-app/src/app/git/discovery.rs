@@ -238,6 +238,7 @@ impl App {
         self.hits.commit.clear();
         if let Some(cancel) = self.git.summaries_running.take() {
             cancel.cancel();
+            self.git.summaries_stale = true;
         }
         let mut evicted: Vec<PathBuf> = missing.to_vec();
         {
@@ -280,16 +281,25 @@ impl App {
         self.git.summaries_changed();
     }
 
-    /// 重新查找打开的目录中的仓库，返回被移除的已知仓库列表。
-    pub(in crate::app) fn git_discover(&mut self) -> Vec<PathBuf> {
+    /// 重新查找打开的目录中的仓库，并读取各仓库的状态。
+    pub(in crate::app) fn git_discover(&mut self) {
+        if self.git_update_repositories().is_some() {
+            self.git_read_summaries();
+        }
+    }
+
+    /// 重新查找打开的目录中的仓库，返回被移除的已知仓库，以及列表中是否有新的仓库。
+    ///
+    /// Git 未启用或目录在远端时不查找，返回 `None`。
+    fn git_update_repositories(&mut self) -> Option<(Vec<PathBuf>, bool)> {
         let Some(dir) = self.editor.root().filter(|_| self.git_enabled()) else {
             self.git.repositories.clear();
-            return Vec::new();
+            return None;
         };
         // 远端的目录不在界面线程上查找：仓库由后台的查找加入（`git_scan_repositories`），
         // 已有的列表保留。
         if winc_backend::is_remote(dir) {
-            return Vec::new();
+            return None;
         }
         // 有窗口时界面线程只查打开的目录本身（极少次 `stat`），第一层子目录和手动添加仓库交由
         // 后台 `git_scan_repositories` 异步扫描，避免大目录（或刚 clone 完的仓库）阻塞渲染线程。
@@ -329,13 +339,13 @@ impl App {
         }
         found.retain(|repo| !self.git_repository_removed(repo));
         let mut removed = std::mem::replace(&mut self.git.repositories, found);
+        let added = self.git.repositories.iter().any(|r| !removed.contains(r));
         removed.retain(|r| !self.git.repositories.contains(r));
         if !removed.is_empty() {
             self.git_forget_repositories(&removed);
             self.location_picker_refreshed();
         }
-        self.git_read_summaries();
-        removed
+        Some((removed, added))
     }
 
     /// 重新查找仓库并校正当前仓库：没有当前仓库或当前仓库已删除时换到找到的第一个仓库，
@@ -369,7 +379,14 @@ impl App {
         }
         let old_root = self.git.root.clone();
         let stale = self.git_root_stale();
-        let removed = self.git_discover();
+        let updated = self.git_update_repositories();
+        // 仓库列表没有变化时不重读：受监视的仓库有变化时已经重读，其余的由获焦时补查。
+        if (updated.as_ref()).is_some_and(|(removed, added)| {
+            stale || *added || !removed.is_empty() || self.git.summaries_stale
+        }) {
+            self.git_read_summaries();
+        }
+        let removed = updated.map_or_else(Vec::new, |(removed, _)| removed);
         if stale {
             let root = self.git.repositories.first().cloned();
             self.git_set_root(root);

@@ -46,10 +46,12 @@ impl App {
                     .unwrap_or_default(),
             ),
             MenuCommand::CommitChangelistMove(Some(id)) => {
-                let name = self
-                    .git
-                    .root
-                    .as_deref()
+                // 列表的编号只在所属的仓库中有效，按菜单所指文件的仓库查找。
+                let root = match self.overlays.context_menu.as_ref().map(|m| &m.target) {
+                    Some(MenuTarget::CommitFile(root, _)) => Some(root),
+                    _ => self.git.root.as_ref(),
+                };
+                let name = root
                     .and_then(|r| self.git.commit.repo_changelists(r))
                     .and_then(|c| c.list(id))
                     .map_or("", |l| l.name.as_str());

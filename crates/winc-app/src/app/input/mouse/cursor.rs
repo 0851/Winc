@@ -92,6 +92,7 @@ impl App {
         }
         if let Some(popover) = &self.git.log.refs_popover
             && popover.rect.contains(x, y)
+            && !self.covered_by_overlay(x, y)
         {
             let on_hit = popover.hits.iter().any(|(r, _)| r.contains(x, y));
             self.set_cursor_icon(if on_hit {

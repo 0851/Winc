@@ -310,6 +310,7 @@ impl App {
                     self.wheel_plugin_input(dy);
                 } else {
                     self.rebase_wheel(dy);
+                    self.scroll_push_list(-dy);
                 }
             }
             ScrollTarget::Settings => self.settings_scroll_by(dy),
