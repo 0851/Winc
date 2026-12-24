@@ -878,6 +878,21 @@ fn read_answer(payload: &[u8]) -> io::Result<(u32, Option<Vec<u8>>)> {
     Ok((ticket, answered.then_some(reply)))
 }
 
+/// 返回服务进程自身的程序，用来再次启动它。
+///
+/// 另一个版本连接到这台主机时会删除本进程的程序文件。Linux 上此时返回 `/proc` 中的链接，文件
+/// 删除之后经它仍然可以启动程序。
+fn this_program() -> io::Result<PathBuf> {
+    let program = std::env::current_exe()?;
+    if cfg!(target_os = "linux") && !program.exists() {
+        let link = PathBuf::from(format!("/proc/{}/exe", std::process::id()));
+        if link.exists() {
+            return Ok(link);
+        }
+    }
+    Ok(program)
+}
+
 /// 运行 `frame` 请求的命令：输出分段写到 `output`，结束时返回退出码；`job` 被要求结束时
 /// 强制结束命令并返回 [`io::ErrorKind::Interrupted`]。
 fn exec(frame: &Frame, job: &Arc<Job>, output: &Output) -> io::Result<Vec<u8>> {
@@ -923,7 +938,7 @@ fn exec(frame: &Frame, job: &Arc<Job>, output: &Output) -> io::Result<Vec<u8>> {
         env.push((host_path::os_string(name)?, host_path::os_string(value)?));
     }
     let mut command = if program == wire::SELF {
-        Command::new(std::env::current_exe()?)
+        Command::new(this_program()?)
     } else if program.first() == Some(&b'/') {
         Command::new(host_path::native(program)?)
     } else {
@@ -955,7 +970,7 @@ fn exec(frame: &Frame, job: &Arc<Job>, output: &Output) -> io::Result<Vec<u8>> {
         .then(|| Relay::open(frame.id, job, output).ok())
         .flatten();
     if let Some(relay) = &relay {
-        let this = std::env::current_exe()?;
+        let this = this_program()?;
         command
             .env("GIT_ASKPASS", &this)
             .env("SSH_ASKPASS", &this)
