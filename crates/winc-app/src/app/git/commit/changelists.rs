@@ -139,11 +139,18 @@ impl CommitState {
         }
     }
 
-    /// 将仓库 `root` 中文件 `entry` 的勾选状态写入内存中的 `changelists` 映射。
-    pub(in crate::app::git) fn record_pick(&mut self, root: &Path, entry: &Entry, checked: bool) {
-        let rel = relative_path(root, &entry.path);
+    /// 将仓库 `root` 中 `entries` 各文件的勾选状态写入内存中的 `changelists` 映射。
+    pub(in crate::app::git) fn record_picks(
+        &mut self,
+        root: &Path,
+        entries: &[Entry],
+        checked: bool,
+    ) {
+        let files: Vec<(PathBuf, bool)> = (entries.iter())
+            .map(|e| (relative_path(root, &e.path), e.untracked()))
+            .collect();
         let data = self.changelists.entry(root.to_path_buf()).or_default();
-        data.set_checked(&rel, entry.untracked(), checked);
+        data.set_checked_all(&files, checked);
         if data.is_empty() {
             self.changelists.remove(root);
         }
@@ -408,26 +415,14 @@ impl App {
         paths: Vec<PathBuf>,
         target: Option<u32>,
     ) {
-        let conflicted = |path: &Path| -> bool {
-            if self.git.root.as_deref() == Some(root.as_path()) {
-                self.git
-                    .status
-                    .as_ref()
-                    .and_then(|s| s.entries.iter().find(|e| e.path == path))
-                    .is_some_and(Entry::conflicted)
-            } else {
-                self.git
-                    .summaries
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .get(&root)
-                    .and_then(|s| s.entries.iter().find(|e| e.path == path))
-                    .is_some_and(Entry::conflicted)
-            }
+        let conflicted = |status: &Status| -> HashSet<PathBuf> {
+            let entries = status.entries.iter().filter(|e| e.conflicted());
+            entries.map(|e| e.path.clone()).collect()
         };
+        let conflicted = self.status_in(&root, conflicted).unwrap_or_default();
         let rels: Vec<PathBuf> = paths
             .iter()
-            .filter(|p| !conflicted(p))
+            .filter(|p| !conflicted.contains(*p))
             .map(|p| relative_path(&root, p))
             .collect();
         if rels.is_empty() {
@@ -679,7 +674,7 @@ mod tests {
             .unwrap()
             .move_files(&[PathBuf::from("src/local_config.rs")], Some(local_id));
         commit.set_checked(&cfg, false);
-        commit.record_pick(&root, &cfg, false);
+        commit.record_picks(&root, std::slice::from_ref(&cfg), false);
 
         // 冲突文件始终留在 Conflicts；各组勾选状态互不影响。
         assert!(commit.group_holds(Some(&root), CommitGroup::Conflicts, &conflict));

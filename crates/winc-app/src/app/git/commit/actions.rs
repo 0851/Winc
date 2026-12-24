@@ -808,10 +808,11 @@ impl App {
         let Some((root, _)) = paths.first().and_then(|path| self.repo_of(path)) else {
             return;
         };
+        let wanted: HashSet<&PathBuf> = paths.iter().collect();
         let pick = |status: &Status| {
             let paths_where = |keep: fn(&Entry) -> bool| -> Vec<PathBuf> {
                 (status.entries.iter())
-                    .filter(|e| keep(e) && paths.contains(&e.path))
+                    .filter(|e| keep(e) && wanted.contains(&e.path))
                     .map(|e| e.path.clone())
                     .collect()
             };
@@ -887,6 +888,7 @@ impl App {
         if self.git.commit.staging() {
             return;
         }
+        let paths: HashSet<PathBuf> = paths.into_iter().collect();
         let (mut whole, mut partial) = (Vec::new(), Vec::new());
         for entry in self.checked_rollback_entries() {
             if !paths.contains(&entry.path) {
@@ -918,10 +920,11 @@ impl App {
         let Some((root, _)) = first.and_then(|path| self.repo_of(path)) else {
             return;
         };
+        let wanted: HashSet<&PathBuf> = paths.iter().collect();
         let sort = |status: &Status| {
             let (mut restore, mut submodules, mut added, mut trash) =
                 (Vec::new(), Vec::new(), Vec::new(), Vec::new());
-            for entry in status.entries.iter().filter(|e| paths.contains(&e.path)) {
+            for entry in status.entries.iter().filter(|e| wanted.contains(&e.path)) {
                 if entry.untracked() {
                     trash.push(entry.path.clone());
                 } else if entry.staged.is_none()

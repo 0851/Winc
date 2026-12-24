@@ -990,7 +990,8 @@ impl App {
             return self.set_commit_checked(paths, on);
         }
         if self.git.commit.staging() {
-            return self.stage_other_entries(root, |_, e| paths.contains(&e.path), on);
+            let wanted: HashSet<&PathBuf> = paths.iter().collect();
+            return self.stage_other_entries(root, |_, e| wanted.contains(&e.path), on);
         }
         for (checked, skipped) in self.git.commit.other_checks() {
             for path in paths {
@@ -1104,7 +1105,8 @@ impl App {
         let Some(root) = self.git.repositories.get(repo).cloned() else {
             return;
         };
-        self.stage_other_entries(&root, |_, e| paths.contains(&e.path), on);
+        let wanted: HashSet<&PathBuf> = paths.iter().collect();
+        self.stage_other_entries(&root, |_, e| wanted.contains(&e.path), on);
     }
 
     /// 暂存（`on` 为真）或取消暂存仓库 `root` 中 `wanted` 选出的文件：界面立即变化，命令在后台

@@ -100,18 +100,17 @@ impl App {
             return self.stage_paths(paths, on);
         }
         let entries = self.git.status.iter().flat_map(|s| &s.entries);
+        let wanted: HashSet<&PathBuf> = paths.iter().collect();
         let entries: Vec<Entry> = entries
-            .filter(|e| paths.contains(&e.path))
+            .filter(|e| wanted.contains(&e.path))
             .cloned()
             .collect();
         let root = self.git.root.clone();
         for entry in &entries {
             self.git.commit.set_checked(entry, on);
-            if let Some(root) = root.as_deref() {
-                self.git.commit.record_pick(root, entry, on);
-            }
         }
         if let Some(root) = root.as_deref() {
+            self.git.commit.record_picks(root, &entries, on);
             self.persist_changelists(root);
         }
         self.request_redraw();
