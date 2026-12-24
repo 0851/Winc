@@ -851,7 +851,7 @@ impl Search {
         };
         let line_ending = doc.line_ending.as_str();
         let regex = matcher.template_regex();
-        let template = regex.map(|_| Replacement::new(&self.replacement, line_ending));
+        let template = regex.map(|regex| Replacement::new(&self.replacement, line_ending, regex));
         // 替换文字中的换行符按文档的换行符写入。
         let plain = normalize_newlines(&self.replacement, line_ending);
         let text = doc.text();
