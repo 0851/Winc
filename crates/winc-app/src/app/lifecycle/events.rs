@@ -844,6 +844,7 @@ impl App {
                     self.run_log_confirmed(op);
                 }
             }
+            UserEvent::GitRestoreFile(root, rev, path) => self.restore_file_from(root, rev, path),
             UserEvent::GitRemoveWorktree(path, branch) => self.remove_worktree_now(&path, branch),
             UserEvent::GitOpenWorktree(path, new, remember) => {
                 self.open_worktree_chosen(&path, new, remember);
