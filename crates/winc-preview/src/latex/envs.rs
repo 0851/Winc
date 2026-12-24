@@ -296,7 +296,7 @@ impl<'a> Conv<'a> {
             self.push_raw(&lines.join("<br>"));
             return;
         }
-        let aligns = alignments(spec);
+        let aligns = alignments(spec, 0);
         let columns = rows
             .iter()
             .map(Vec::len)
@@ -386,8 +386,13 @@ fn multicolumn(cell: &str) -> usize {
     crate::convert::span(rest.and_then(|rest| rest.split('}').next()))
 }
 
-/// 返回列格式 `spec` 中各列的对齐（`l`、`c`、`r`，其余为 `-`）。
-fn alignments(spec: &str) -> Vec<char> {
+/// 展开列格式的 `*{n}{…}` 时，达到这个列数（列）就不再重复：`*{n}{…}` 可以嵌套，不限制时
+/// 列数按层数成指数增长。
+const MAX_COLUMNS: usize = 256;
+
+/// 返回列格式 `spec` 中各列的对齐（`l`、`c`、`r`，其余为 `-`）。`depth` 是 `*{n}{…}` 已
+/// 嵌套的层数，超过 [`MAX_DEPTH`] 的部分跳过。
+fn alignments(spec: &str, depth: usize) -> Vec<char> {
     let mut out = Vec::new();
     let mut chars = spec.chars().peekable();
     let group = |chars: &mut std::iter::Peekable<std::str::Chars<'_>>| {
@@ -429,9 +434,15 @@ fn alignments(spec: &str) -> Vec<char> {
             }
             '*' => {
                 let n: usize = group(&mut chars).trim().parse().unwrap_or(1);
-                let inner = alignments(&group(&mut chars));
-                for _ in 0..n.min(64) {
-                    out.extend_from_slice(&inner);
+                let inner = group(&mut chars);
+                if depth < MAX_DEPTH {
+                    let inner = alignments(&inner, depth + 1);
+                    for _ in 0..n.min(64) {
+                        if out.len() >= MAX_COLUMNS {
+                            break;
+                        }
+                        out.extend_from_slice(&inner);
+                    }
                 }
             }
             _ => {}
