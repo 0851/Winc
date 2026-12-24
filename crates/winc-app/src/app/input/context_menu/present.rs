@@ -176,8 +176,8 @@ impl App {
             ) = winc_layout::hit(&self.hits.open_editors, x, y)
         {
             MenuTarget::Tab(id)
-        } else if let Some(id) = self.terminal_tab_context_target(x, y) {
-            MenuTarget::TerminalTab(id)
+        } else if let Some((id, pane)) = self.terminal_tab_context_target(x, y) {
+            MenuTarget::TerminalTab(id, pane)
         } else if let Some((id, block)) = self.terminal_context_target(x, y) {
             if self.terminal_right_click_edits() {
                 return self.terminal_right_click();
@@ -215,7 +215,7 @@ impl App {
         if matches!(target, MenuTarget::LogCommit(_) | MenuTarget::LogCommits(_)) {
             self.follow_log_root();
         }
-        if let MenuTarget::Terminal(id, _) | MenuTarget::TerminalTab(id) = &target
+        if let MenuTarget::Terminal(id, _) | MenuTarget::TerminalTab(id, _) = &target
             && self.activate_terminal_menu_target(*id).is_none()
         {
             return;
@@ -685,7 +685,7 @@ impl App {
             .collect(),
             // 块把手菜单：作用在被点击把手的那个单元上。
             MenuTarget::MarkdownBlock(element, _) => block_menu(self, *element),
-            MenuTarget::TerminalTab(id) => vec![
+            MenuTarget::TerminalTab(id, _) => vec![
                 MenuEntry::Item(MenuCommand::RenameTerminal, true),
                 MenuEntry::Item(
                     MenuCommand::SplitTerminal(None),
@@ -1292,7 +1292,7 @@ impl App {
             | MenuTarget::MarkdownBlock(..)
             | MenuTarget::LogCommit(_)
             | MenuTarget::LogCommits(_) => Context::Editor,
-            MenuTarget::Terminal(..) | MenuTarget::TerminalTab(_) => Context::Terminal,
+            MenuTarget::Terminal(..) | MenuTarget::TerminalTab(..) => Context::Terminal,
             MenuTarget::SearchResult(..) | MenuTarget::SearchDock(_) => Context::Panel,
             MenuTarget::CommitFile(..)
             | MenuTarget::CommitGroup(..)
