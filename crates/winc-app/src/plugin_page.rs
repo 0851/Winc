@@ -762,6 +762,7 @@ impl PageLayout {
             pending: false,
             grows: false,
             center: false,
+            row: None,
         };
         let mut named = HashMap::new();
         let mut live = HashSet::new();
