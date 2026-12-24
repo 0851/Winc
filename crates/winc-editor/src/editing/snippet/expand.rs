@@ -215,8 +215,7 @@ impl<'a, F: FnMut(&str) -> Variable> Builder<'a, F> {
 
 pub(super) fn expand(
     parts: &[Part],
-    indent: &str,
-    unit: &str,
+    layout: (&str, &str, &str),
     resolve: impl FnMut(&str) -> Variable,
 ) -> Expansion {
     let mut builder = Builder {
@@ -230,7 +229,7 @@ pub(super) fn expand(
     };
     builder.markers.collect(parts);
     builder.render(parts);
-    let (text, offsets) = indent_text(&builder.text, indent, unit);
+    let (text, offsets) = indent_text(&builder.text, layout);
     let mut stops = builder.stops;
     for stop in &mut stops {
         stop.range = offsets[stop.range.start]..offsets[stop.range.end];
@@ -238,7 +237,11 @@ pub(super) fn expand(
     Expansion { text, stops }
 }
 
-fn indent_text(source: &str, indent: &str, unit: &str) -> (String, Vec<usize>) {
+/// 为各行加上缩进，把行首的制表符换成 `unit`，换行统一为 `line_ending`，并返回原文各字符的新位置。
+fn indent_text(
+    source: &str,
+    (indent, unit, line_ending): (&str, &str, &str),
+) -> (String, Vec<usize>) {
     let mut result = String::new();
     let mut offsets = Vec::with_capacity(source.chars().count() + 1);
     let mut chars = source.chars().peekable();
@@ -252,7 +255,14 @@ fn indent_text(source: &str, indent: &str, unit: &str) -> (String, Vec<usize>) {
             leading = true;
         }
         offsets.push(at);
-        if leading && ch == '\t' {
+        new_line = matches!(ch, '\n' | '\r');
+        if new_line {
+            if ch == '\r' && chars.next_if_eq(&'\n').is_some() {
+                offsets.push(at);
+            }
+            result.push_str(line_ending);
+            at += line_ending.chars().count();
+        } else if leading && ch == '\t' {
             result.push_str(unit);
             at += unit.chars().count();
         } else {
@@ -260,7 +270,6 @@ fn indent_text(source: &str, indent: &str, unit: &str) -> (String, Vec<usize>) {
             at += 1;
             leading &= ch == ' ';
         }
-        new_line = ch == '\n' || ch == '\r' && chars.peek() != Some(&'\n');
     }
     if new_line {
         result.push_str(indent);

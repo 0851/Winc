@@ -43,7 +43,7 @@ pub use document::{
     size_text,
 };
 pub use document::{editorconfig, encoding};
-pub use editing::command::Command;
+pub use editing::command::{Command, normalize_newlines};
 pub use editing::cursors::MAX_CURSORS;
 pub use editing::folding::{FinishWrap, Fold, FoldCommand, Folds, LineWindow, WrapJob, WrapResult};
 pub use editing::long_lines::LineSpan;

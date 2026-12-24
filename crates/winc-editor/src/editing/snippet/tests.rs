@@ -1,7 +1,7 @@
 use super::*;
 
 fn expand(source: &str) -> Expansion {
-    Snippet::parse(source).expand("", "    ", |_| Variable::Unknown)
+    Snippet::parse(source).expand("", "    ", "\n", |_| Variable::Unknown)
 }
 
 #[test]
