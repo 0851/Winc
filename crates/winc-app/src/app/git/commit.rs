@@ -861,7 +861,7 @@ pub(crate) struct CommitState {
     /// 等待写入其他仓库暂存区的操作：仓库的根目录、暂存还是取消暂存、各个文件。
     other_stage_queue: VecDeque<(PathBuf, bool, Vec<PathBuf>)>,
     /// 是否有写入其他仓库暂存区的操作正在后台执行。
-    other_stage_running: bool,
+    pub(super) other_stage_running: bool,
     /// 暂存区写完之后随后提交：按下提交时暂存的操作尚未完成。
     commit_queued: bool,
     /// 下一次提交不运行钩子；提交成功后关闭。
