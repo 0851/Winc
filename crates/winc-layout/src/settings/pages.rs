@@ -825,6 +825,7 @@ impl Setting {
             S::OpenConfig | S::ExportSettings | S::ImportSettings => SettingsPage::General,
             S::InstallPlugin
             | S::PluginSearch
+            | S::PluginCategory
             | S::PluginUpdateAll
             | S::PluginCheckUpdates
             | S::GithubToken

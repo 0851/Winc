@@ -84,6 +84,7 @@ pub(super) fn command_label(command: MenuCommand) -> &'static str {
         | MenuCommand::PluginPick(_) => "",
         MenuCommand::PickPluginFolder => t!("settings-plugin-pick-folder"),
         MenuCommand::PickPluginArchive => t!("settings-plugin-pick-archive"),
+        MenuCommand::PluginCategory(category) => winc_layout::plugin_category_label(category),
         MenuCommand::InstallPluginGit => t!("settings-plugin-install-git"),
         MenuCommand::PickDevelopmentPluginFolder => t!("settings-plugin-install-development"),
         MenuCommand::NewPlugin => t!("settings-plugin-new"),

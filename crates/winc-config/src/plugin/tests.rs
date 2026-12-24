@@ -707,3 +707,18 @@ fn incompatible_future_manifest_and_code_main_errors() {
     }"#;
     assert!(Plugin::parse(declarative_with_main, "0.2.0").is_err());
 }
+
+/// 分类由作者声明，未知和重复的分类记为问题并忽略，插件的其他内容照常可用。
+#[test]
+fn categories_keep_known_values_and_report_the_rest() {
+    let parse = |categories: &str| {
+        let text =
+            format!(r#"{{"id":"a.b","name":"A","version":"1.0.0","winc":">=0.1.0"{categories}}}"#);
+        Plugin::parse(&text, "0.4.0").unwrap()
+    };
+    assert_eq!(parse("").categories, []);
+    let plugin = parse(r#","categories":["tools","languages","nope","tools"]"#);
+    assert_eq!(plugin.categories, [Category::Languages, Category::Tools]);
+    assert_eq!(plugin.problems.len(), 2);
+    assert_eq!(parse(r#","categories":"tools""#).problems.len(), 1);
+}

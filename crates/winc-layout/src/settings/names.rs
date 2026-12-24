@@ -233,6 +233,7 @@ impl Setting {
             | S::ExportSettings
             | S::ImportSettings
             | S::InstallPlugin
+            | S::PluginCategory
             | S::PluginSearch => {
                 return None;
             }
@@ -462,6 +463,7 @@ impl Setting {
             Setting::DebugModule => t!("settings-debug-module"),
             Setting::InstallPlugin => t!("settings-plugin-install"),
             Setting::PluginSearch => t!("settings-plugin-search"),
+            Setting::PluginCategory => t!("settings-plugin-category"),
             Setting::PluginUpdateAll => t!("settings-plugin-update-all-title"),
             Setting::PluginCheckUpdates => t!("settings-plugin-check-updates"),
             Setting::GithubToken => t!("settings-plugin-github-token"),

@@ -423,6 +423,10 @@ impl App {
             crate::winc::SettingsTarget::Plugin(index) => {
                 self.open_plugin_settings_local(index);
             }
+            crate::winc::SettingsTarget::Marketplace(query) => {
+                self.settings_show_page(SettingsPage::Plugins);
+                self.search_community_plugins(&query);
+            }
             crate::winc::SettingsTarget::Shortcut(row) => {
                 self.settings_show_page(SettingsPage::Keys);
                 self.set_recording(false);
@@ -780,14 +784,26 @@ impl App {
     }
 
     pub(super) fn plugin_search_changed(&mut self) {
+        self.settings.listed.plugin_filter =
+            self.settings.plugin_query.text().trim().to_lowercase();
+        self.plugin_list_filtered(Setting::PluginSearch);
+    }
+
+    /// 插件列表只显示分类为 `category` 的插件，`None` 时显示全部分类。
+    pub(super) fn set_plugin_category(&mut self, category: Option<winc_config::plugin::Category>) {
+        self.settings.listed.plugin_category = category;
+        self.plugin_list_filtered(Setting::PluginCategory);
+    }
+
+    /// 搜索词或分类变化后重新筛选插件列表，回到顶部并选中 `selected`。
+    fn plugin_list_filtered(&mut self, selected: Setting) {
         let listed = &mut self.settings.listed;
-        listed.plugin_filter = self.settings.plugin_query.text().trim().to_lowercase();
         listed.sort_installed();
         listed.refresh_plugin_filter();
         if listed.plugin_tab == winc_layout::PluginTab::Marketplace {
             self.ensure_market_detail();
         }
-        self.settings.selected = Setting::PluginSearch;
+        self.settings.selected = selected;
         self.settings.scroll = 0.0;
         self.settings.hover = None;
         self.settings.cache = None;

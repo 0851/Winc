@@ -17,6 +17,8 @@ pub enum MenuTarget {
     PageSelect(DocumentId, String, std::sync::Arc<[String]>, Option<u16>),
     /// 插件列表顶部的「添加插件」菜单。
     InstallPlugin,
+    /// 插件列表顶部的分类筛选菜单。
+    PluginCategory,
     /// 已安装的插件目录。
     Plugin(PathBuf),
     /// 社区插件列表中的一项。

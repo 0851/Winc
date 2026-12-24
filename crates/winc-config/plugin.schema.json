@@ -89,6 +89,26 @@
       "description": "Short description shown on the Plugins page.",
       "$ref": "#/$defs/localized"
     },
+    "categories": {
+      "description": "Categories the plugin is listed under on the Plugins page, where users can filter and search by them. A plugin without categories is listed under none.",
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "enum": [
+          "languages",
+          "localizations",
+          "themes",
+          "snippets",
+          "formatters",
+          "debuggers",
+          "source-control",
+          "viewers",
+          "databases",
+          "ai",
+          "tools"
+        ]
+      }
+    },
     "permissions": {
       "description": "Programs the plugin may start and files it may ask Winc to read or write. Each grant can be revoked separately.",
       "type": "array",
