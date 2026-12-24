@@ -375,6 +375,8 @@ struct Tokens {
     diff: [Option<Color>; 3],
     /// 当前标签是否带强调色；为 `false` 时是凸起的一块灰。
     tinted_tab: bool,
+    /// 文件树、搜索结果和 Git 列表的选中行是否带强调色；为 `false` 时使用中性灰。
+    tinted_rows: bool,
     /// 语法色：正文、关键字、类型、字符串、数字、注释、函数、装饰器、属性名、变量展开的起止符。
     ///
     /// 浅色主题的语法色按色相压暗：在卡片底色上对比度至少 6:1，注释至少 4.5:1，否则细笔画
@@ -527,16 +529,18 @@ impl Palette {
             warning: t.warning,
             status_message: t.text,
             hover: ink.alpha(if dark { 0.05 } else { 0.045 }),
-            selected: if dark {
-                mix(t.accent_fill, t.card, 0.32)
-            } else {
-                mix(t.accent_fill, t.card, 0.16)
+            selected: match (t.tinted_rows, dark) {
+                (true, true) => mix(t.accent_fill, t.card, 0.32),
+                (true, false) => mix(t.accent_fill, t.card, 0.16),
+                (false, true) => mix(ink, t.card, 0.18),
+                (false, false) => mix(ink, t.card, 0.15),
             },
             selected_inactive: mix(ink, t.card, if dark { 0.12 } else { 0.07 }),
-            selected_unfocused: if dark {
-                mix(t.accent_fill, t.card, 0.16)
-            } else {
-                mix(t.accent_fill, t.card, 0.08)
+            selected_unfocused: match (t.tinted_rows, dark) {
+                (true, true) => mix(t.accent_fill, t.card, 0.16),
+                (true, false) => mix(t.accent_fill, t.card, 0.08),
+                (false, true) => mix(ink, t.card, 0.12),
+                (false, false) => mix(ink, t.card, 0.105),
             },
             current_file: ink.alpha(if dark { 0.08 } else { 0.07 }),
             switch_off: ink.alpha(if dark { 0.16 } else { 0.14 }),
