@@ -576,6 +576,11 @@ impl Vim {
         let args = args.trim();
         let path = (!args.is_empty()).then(|| args.to_owned());
         let force = line.bang;
+        // 给出文件名时写出全部的行，不支持只写其中一部分的范围。
+        let whole = (0, text::last_line(host.text()));
+        if line.cmd == Cmd::Write && path.is_some() && given.is_some_and(|s| s.lines() != whole) {
+            return self.fail(host, Message::Unsupported);
+        }
         // 范围或参数给出的数。
         let amount = given
             .map(|span| span.last)
