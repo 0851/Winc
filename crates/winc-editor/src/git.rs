@@ -496,7 +496,7 @@ pub struct Status {
     pub operation: Option<Operation>,
     /// 合并、拣选、还原停在的提交，即标记文件的内容，没有这些操作时为 `None`。
     pub stopped_at: Option<String>,
-    /// 这些操作的提交信息草稿（`MERGE_MSG`，去掉 `#` 开头的说明行），没有时为 `None`。
+    /// 这些操作的提交信息草稿（`MERGE_MSG`，去掉 `git` 附加的说明行），没有时为 `None`。
     pub message: Option<String>,
     /// 进行中的变基的进度：（正在处理第几个提交，共几个）；不在变基中、无法读取时为 `None`。
     pub progress: Option<(u32, u32)>,
@@ -566,6 +566,10 @@ impl Operation {
             return None;
         }
         let text = winc_backend::fs::read_to_string(git_dir.join("MERGE_MSG")).ok()?;
+        // 其他操作的说明行也在正文之前或中间，拣选的只在末尾，正文中 `#` 开头的行保留。
+        if self == Operation::CherryPick {
+            return Some(without_conflict_list(&text).trim().to_owned());
+        }
         let kept: Vec<&str> = text.lines().filter(|l| !l.starts_with('#')).collect();
         Some(kept.join("\n").trim().to_owned())
     }

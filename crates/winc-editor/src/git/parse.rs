@@ -555,6 +555,17 @@ pub(super) fn parse_grep_counts(
     stats
 }
 
+/// 去掉提交信息草稿 `text` 末尾 `git` 附加的冲突文件列表，连同列表之前的分隔线
+/// （`commit.cleanup=scissors` 时才有）。
+pub(super) fn without_conflict_list(text: &str) -> &str {
+    let scissors = "\n# ------------------------ >8 ------------------------\n";
+    (["\n# Conflicts:\n", scissors].into_iter())
+        .filter_map(|line| text.rfind(line))
+        .filter(|&at| text[at + 1..].lines().all(|l| l.starts_with('#')))
+        .min()
+        .map_or(text, |at| &text[..at])
+}
+
 /// 解析 `git grep -l -z` 的输出，返回各文件的绝对路径。在 `AUTO_MERGE` 中查找时路径之前有它的
 /// 名字。
 pub(super) fn parse_grep_names(output: &[u8], root: &Path) -> HashSet<PathBuf> {
