@@ -1246,7 +1246,7 @@ impl Git {
 
     /// 返回文件在 `git` 中的模式：可执行文件为 `100755`，其余为 `100644`。
     ///
-    /// 文件系统没有可执行位时沿用暂存区中记录的模式。
+    /// 文件系统没有可执行位或 `core.fileMode` 为假时沿用暂存区中记录的模式。
     fn file_mode(
         &self,
         root: &Path,
@@ -1256,6 +1256,7 @@ impl Git {
     ) -> Result<&'static str, String> {
         if let Ok(meta) = winc_backend::fs::metadata(path)
             && let Some(unix) = meta.unix
+            && self.tracks_mode(root, cancel)
         {
             return Ok(if unix.mode & 0o111 != 0 {
                 "100755"
@@ -1273,6 +1274,14 @@ impl Git {
         } else {
             "100644"
         })
+    }
+
+    /// `git` 是否比较仓库 `root` 中文件的可执行位（`core.fileMode`），没有设置、读取失败时为真。
+    fn tracks_mode(&self, root: &Path, cancel: &Cancel) -> bool {
+        let mut command = self.command(root);
+        command.args(["config", "--type=bool", "--get", "core.fileMode"]);
+        self.run(&mut command, SHOW_TIMEOUT, cancel)
+            .map_or(true, |value| value.trim_ascii() != b"false")
     }
 
     fn run(
