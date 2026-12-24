@@ -221,7 +221,7 @@ impl App {
     }
 
     /// 仓库 `repo` 的工作树；不知道时（还没读到）是空的。
-    fn worktrees_of(&self, repo: &Path) -> Vec<Worktree> {
+    pub(super) fn worktrees_of(&self, repo: &Path) -> Vec<Worktree> {
         let current = self.git.worktrees.iter().any(|w| w.path == repo);
         if current || self.git.root.as_deref() == Some(repo) {
             return self.git.worktrees.clone();
@@ -406,6 +406,7 @@ impl App {
     ///
     /// 每读完 [`SUMMARY_BATCH`] 个位置写入一次结果。
     pub(in crate::app) fn git_read_summaries(&mut self) {
+        self.git.summaries_stale = false;
         if let Some(cancel) = self.git.summaries_running.take() {
             cancel.cancel();
         }

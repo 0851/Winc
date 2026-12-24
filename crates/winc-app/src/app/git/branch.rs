@@ -1405,6 +1405,7 @@ impl App {
                 }
             }
             // 切换分支、拉取、合并都会改工作区里的文件。
+            self.git.summaries_stale |= !read;
             self.check_disk();
             if ok && !read && self.git.repositories.len() >= 2 {
                 self.git_read_summaries();

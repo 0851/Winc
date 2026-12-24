@@ -379,6 +379,8 @@ pub(crate) struct GitState {
     summaries_running: Option<Cancel>,
     /// 正在运行的读取尚未读到的仓库，读取结束后为 `None`。
     summaries_queue: Arc<Mutex<Option<VecDeque<PathBuf>>>>,
+    /// 上次读取全部仓库之后，仓库列表不变时各仓库的状态是否仍可能已变化。
+    summaries_stale: bool,
     /// 当前仓库的状态刷新后是否重读其他仓库：变化可能不只发生在当前仓库时为 `true`。
     pub(in crate::app) others_wanted: bool,
     /// 后台深层查找（[`App::git_scan_repositories`]）的结果。
@@ -541,6 +543,7 @@ impl Default for GitState {
             summary_divergence: Arc::default(),
             summaries_running: None,
             summaries_queue: Arc::default(),
+            summaries_stale: false,
             others_wanted: false,
             scanned: Arc::default(),
             scan_running: None,
@@ -748,6 +751,7 @@ impl App {
         let overlaps = |repo: &Path, dir: &Path| repo.starts_with(dir) || dir.starts_with(repo);
         let mut others = self.git.other_repositories_of(paths, root);
         let refresh = if rescan || git {
+            self.git.summaries_stale = true;
             if let Some(dir) = origin {
                 for repo in &self.git.repositories {
                     if repo != root && overlaps(repo, dir) && !others.contains(repo) {

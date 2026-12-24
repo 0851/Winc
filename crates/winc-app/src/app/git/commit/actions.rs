@@ -1300,6 +1300,7 @@ impl App {
                         }
                     }
                     // 重新读打开着的文档，顺带刷新仓库状态。
+                    self.git.summaries_stale = true;
                     self.check_disk();
                 }
             }
