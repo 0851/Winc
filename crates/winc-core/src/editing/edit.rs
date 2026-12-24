@@ -9,6 +9,7 @@ mod rebase;
 
 pub use history::*;
 
+use std::cell::RefCell;
 use std::time::{Duration, Instant};
 
 use ropey::RopeSlice;
@@ -154,6 +155,53 @@ pub struct EditOptions<'a> {
     ///
     /// Rust 的单引号多用于生命周期，为假。
     pub single_quote_string: bool,
+    /// 一次命令在多个光标处换行时共用的括号统计，只换一处时为 `None`。
+    pub brackets: Option<&'a BracketMemo>,
+}
+
+/// 同一行上记录括号状态的间隔（字符），短于该长度的行不记录。
+const BRACKET_STEP: usize = 1024;
+
+/// 一次命令在同一行的多个光标处换行时共用的括号统计，见 [`newline`]。
+///
+/// 每隔 `BRACKET_STEP` 个字符记下一处状态，下一个光标从它之前最近的一处继续统计。光标须从后
+/// 往前处理：此时光标之前的文字尚未改动，记下的状态仍然有效。
+#[derive(Debug, Default)]
+pub struct BracketMemo(RefCell<BracketRun>);
+
+/// [`BracketMemo`] 记下的一行。
+#[derive(Debug, Default)]
+struct BracketRun {
+    /// 行首的位置和行注释前缀，两者不变时记下的状态才适用。
+    key: Option<(usize, String)>,
+    /// 各处的列（字符，从 0 起）和该列之前的状态，按列排序。
+    states: Vec<(usize, BracketState)>,
+}
+
+/// 从行首统计到某一列时的括号状态。
+#[derive(Debug, Clone, Copy, Default)]
+struct BracketState {
+    /// 未闭合的括号层数。
+    depth: i32,
+    /// 所在字符串的引号，不在字符串内时为 `None`。
+    quote: Option<char>,
+    /// 前一个字符是否为字符串内的反斜杠。
+    escaped: bool,
+}
+
+impl BracketRun {
+    /// 返回行首在 `line`、行注释前缀为 `comment` 的行上不晚于第 `col` 列的最后一处状态及其列号，
+    /// 并丢弃其后的状态，没有记录时返回行首的状态。
+    fn resume(&mut self, line: usize, comment: &str, col: usize) -> (usize, BracketState) {
+        let same = |key: &(usize, String)| key.0 == line && key.1 == comment;
+        if !self.key.as_ref().is_some_and(same) {
+            self.key = Some((line, comment.to_owned()));
+            self.states.clear();
+        }
+        let keep = self.states.partition_point(|&(at, _)| at <= col);
+        self.states.truncate(keep);
+        self.states.last().copied().unwrap_or_default()
+    }
 }
 
 /// 返回用 `inserted` 替换选区的事务，光标落在插入文本之后。
@@ -326,7 +374,8 @@ pub fn newline(text: &impl Lines, selection: Selection, options: &EditOptions<'_
     let after = rest.chars().find(|c| !c.is_whitespace());
 
     // 纯文本和 Markdown 的 `indent_after` 为空，括号也不参与判断：行文中的括号不是代码结构。
-    let opens = opens_block(slice.slice(..col), before, rest, options);
+    let start = Some(text.line_start(line));
+    let opens = opens_block(slice.slice(..col), start, before, rest, options);
     let between_pair = matches!(
         (before, after),
         (Some('{'), Some('}')) | (Some('('), Some(')')) | (Some('['), Some(']'))
@@ -430,38 +479,51 @@ fn opens_tag(before: RopeSlice<'_>, rest: RopeSlice<'_>) -> bool {
     }
 }
 
-/// 是否存在未闭合的括号；`before` 是光标之前的一段行内容。
+/// 是否存在未闭合的括号，`before` 是光标之前的一段行内容，`line` 是该行行首的位置。
 ///
-/// 字符串内和行注释之后的括号不计入。逐个字符扫描，不复制这一段。
-fn unclosed_bracket(before: RopeSlice<'_>, options: &EditOptions<'_>) -> bool {
+/// 字符串内和行注释之后的括号不计入。逐个字符扫描，不复制这一段。`line` 为 `None` 时不使用
+/// `options.brackets`。
+fn unclosed_bracket(before: RopeSlice<'_>, line: Option<usize>, options: &EditOptions<'_>) -> bool {
     let comment = options.line_comment.map_or("", str::trim_end);
+    let mut comment_rest = comment.chars();
+    let comment_first = comment_rest.next();
+    let comment_len = comment_rest.clone().count();
     let starts_comment = |c: char, rest: &ropey::iter::Chars<'_>| {
-        !comment.is_empty()
-            && comment.chars().eq(std::iter::once(c)
-                .chain(rest.clone())
-                .take(comment.chars().count()))
+        comment_first == Some(c) && comment_rest.clone().eq(rest.clone().take(comment_len))
     };
-    let mut depth = 0i32;
-    let mut quote = None;
-    let mut escaped = false;
-    let mut chars = before.chars();
+    let len = before.len_chars();
+    let mut memo = (options.brackets.zip(line))
+        .filter(|_| len >= BRACKET_STEP)
+        .map(|(memo, line)| (memo.0.borrow_mut(), line));
+    let (mut at, mut state) = match &mut memo {
+        Some((run, line)) => run.resume(*line, comment, len),
+        None => Default::default(),
+    };
+    let mut chars = before.chars_at(at);
     while let Some(c) = chars.next() {
-        match quote {
-            Some(_) if escaped => escaped = false,
-            Some(_) if c == '\\' => escaped = true,
-            Some(q) if c == q => quote = None,
+        if at.is_multiple_of(BRACKET_STEP)
+            && let Some((run, _)) = &mut memo
+            && run.states.last().is_none_or(|&(last, _)| last < at)
+        {
+            run.states.push((at, state));
+        }
+        at += 1;
+        match state.quote {
+            Some(_) if state.escaped => state.escaped = false,
+            Some(_) if c == '\\' => state.escaped = true,
+            Some(q) if c == q => state.quote = None,
             Some(_) => {}
             None if starts_comment(c, &chars) => break,
             None => match c {
-                '"' | '`' => quote = Some(c),
-                '\'' if options.single_quote_string => quote = Some(c),
-                '(' | '[' | '{' => depth += 1,
-                ')' | ']' | '}' => depth = (depth - 1).max(0),
+                '"' | '`' => state.quote = Some(c),
+                '\'' if options.single_quote_string => state.quote = Some(c),
+                '(' | '[' | '{' => state.depth += 1,
+                ')' | ']' | '}' => state.depth = (state.depth - 1).max(0),
                 _ => {}
             },
         }
     }
-    depth > 0
+    state.depth > 0
 }
 
 /// 返回选区覆盖的行范围（起止行号，从 0 起，含两端）。
@@ -479,15 +541,16 @@ pub fn selected_lines(text: &impl Lines, selection: Selection) -> (usize, usize)
 }
 
 /// `before_slice`（行内截至光标处的内容，`before` 是其中最后一个非空白字符）是否开启了一个
-/// 新的缩进块，见 [`newline`] 与 [`indent`]。
+/// 新的缩进块，见 [`newline`] 与 [`indent`]。`line` 的含义见 [`unclosed_bracket`]。
 fn opens_block(
     before_slice: RopeSlice<'_>,
+    line: Option<usize>,
     before: Option<char>,
     rest: RopeSlice<'_>,
     options: &EditOptions<'_>,
 ) -> bool {
     before.is_some_and(|c| options.indent_after.contains(&c))
-        || (!options.indent_after.is_empty() && unclosed_bracket(before_slice, options))
+        || (!options.indent_after.is_empty() && unclosed_bracket(before_slice, line, options))
         || (options.tag_indent && before == Some('>') && opens_tag(before_slice, rest))
 }
 
@@ -518,7 +581,7 @@ fn contextual_indent(
             .chars()
             .take_while(|&c| c == ' ' || c == '\t')
             .collect();
-        let opens = opens_block(slice, Some(last), RopeSlice::from(""), options);
+        let opens = opens_block(slice, None, Some(last), RopeSlice::from(""), options);
         if starts_closing {
             if !opens {
                 dedent_once(&mut target, options);

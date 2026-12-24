@@ -13,7 +13,9 @@ use positions::*;
 use std::ops::Range;
 
 use memchr::memmem::Finder;
-use winc_core::edit::{Change, EditKind, Transaction, selected_lines, shift_selection};
+use winc_core::edit::{
+    BracketMemo, Change, EditKind, Transaction, selected_lines, shift_selection,
+};
 use winc_core::selection::merge;
 use winc_core::{Lines, Selection, movement};
 use winc_i18n::t;
@@ -713,6 +715,7 @@ impl Document {
         let mut first = usize::MAX;
         // 改动之前的文本，与文档共用节点。
         let old = self.text.rope().cloned();
+        let brackets = BracketMemo::default();
 
         let order: Vec<&Unit> = if upward {
             units.iter().collect()
@@ -742,7 +745,9 @@ impl Document {
                 }
                 None => &command,
             };
-            let Some(transaction) = self.transaction(command, tab_width, auto_pairs) else {
+            let Some(transaction) =
+                self.transaction(command, tab_width, auto_pairs, Some(&brackets))
+            else {
                 continue;
             };
             transaction.apply(&mut Tracked {

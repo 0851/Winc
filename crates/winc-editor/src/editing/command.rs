@@ -6,7 +6,7 @@
 use std::borrow::Cow;
 
 use winc_config::{AutoPair, AutoPairs};
-use winc_core::edit::{self, EditKind, EditOptions, Transaction};
+use winc_core::edit::{self, BracketMemo, EditKind, EditOptions, Transaction};
 use winc_core::transform::{self, Case, JsonLayout};
 use winc_core::{Lines, Restored, Selection, movement};
 use winc_syntax::{Highlighter, Language};
@@ -366,7 +366,7 @@ impl Document {
                 self.restore(result, measured);
             }
             command if command.is_edit() => {
-                if let Some(transaction) = self.transaction(&command, tab_width, auto_pairs) {
+                if let Some(transaction) = self.transaction(&command, tab_width, auto_pairs, None) {
                     self.apply(transaction);
                 }
             }
@@ -527,12 +527,14 @@ impl Document {
         }
     }
 
-    /// 把编辑类命令转换为事务；命令没有产生修改时返回 `None`。
+    /// 把编辑类命令转换为事务；命令没有产生修改时返回 `None`。`brackets` 是一次命令的各个光标
+    /// 共用的括号统计，只有一个光标时为 `None`。
     pub(crate) fn transaction(
         &self,
         command: &Command,
         tab_width: usize,
         auto_pairs: AutoPairs,
+        brackets: Option<&BracketMemo>,
     ) -> Option<Transaction> {
         let text = &self.text;
         let sel = self.selection;
@@ -564,6 +566,7 @@ impl Document {
             line_comment: code.comment_prefix(),
             block_comment: code.block_comments.first().copied(),
             single_quote_string: language.single_quote_string,
+            brackets,
         };
 
         match command {
