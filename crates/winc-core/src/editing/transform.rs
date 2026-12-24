@@ -406,11 +406,12 @@ fn opener_of(close: char) -> Option<char> {
     }
 }
 
-/// 返回 `pos` 之前最近的、尚未闭合的左括号的位置；超出扫描预算时返回 `None`。
+/// 返回 `pos` 之前最近的、尚未闭合的左括号的位置，超出扫描预算或该括号在 `floor` 之前时返回
+/// `None`。
 ///
 /// 按行倒序扫描，不逐字符调用 `char_at`：大文件的每一行都要从磁盘读取并解码，逐字符调用会为
 /// 每个字符重新读取并解码所在行。每行的换行符同样计入 `SCAN_LIMIT` 的字符预算。
-fn enclosing_open(text: &impl Lines, pos: usize) -> Option<usize> {
+fn enclosing_open(text: &impl Lines, pos: usize, floor: usize) -> Option<usize> {
     let mut closers: Vec<char> = Vec::new();
     let mut budget = SCAN_LIMIT;
     let (line, col) = text.pos_to_line_col(pos);
@@ -427,6 +428,9 @@ fn enclosing_open(text: &impl Lines, pos: usize) -> Option<usize> {
         };
         for (i, c) in (0..end).rev().zip(slice.chars_at(end).reversed()) {
             budget = budget.checked_sub(1)?;
+            if start + i < floor {
+                return None;
+            }
             if opener_of(c).is_some() {
                 closers.push(c);
             } else if matches!(c, '(' | '[' | '{') {
@@ -438,6 +442,9 @@ fn enclosing_open(text: &impl Lines, pos: usize) -> Option<usize> {
                     None => return Some(start + i),
                 }
             }
+        }
+        if start <= floor {
+            return None;
         }
     }
     None
@@ -457,7 +464,7 @@ pub fn jump_to_bracket(text: &impl Lines, pos: usize) -> Option<usize> {
         // 空括号 `{}` 之间：光标两侧都紧邻括号，目标会与当前位置重合，此时改为跳到左括号。
         return Some(if target == pos { open } else { target });
     }
-    if let Some(open) = enclosing_open(text, pos) {
+    if let Some(open) = enclosing_open(text, pos, 0) {
         return Some(open);
     }
     // 向后查找同样按行读取，理由与 `enclosing_open` 相同。
@@ -502,34 +509,7 @@ pub fn expand_selection(text: &impl Lines, selection: Selection) -> Option<Selec
         }
     }
     candidates.extend(strings_around(text, from, to));
-    // 包住选区的括号对：选区超出内层括号对时（例如 `[a], [b]` 中选了中间的 `], [`），继续向外
-    // 查找。各层共用 `SCAN_LIMIT` 个字符的预算，按两个括号之间的距离扣除。
-    let mut at = from;
-    let mut budget = SCAN_LIMIT;
-    while let Some(open) = enclosing_open(text, at) {
-        let Some((first, close)) = movement::matching_bracket(text, open + 1, budget) else {
-            let scanned = (text.end_pos() - (open + 1)).min(budget);
-            budget = budget.saturating_sub(scanned);
-            if budget == 0 {
-                break;
-            }
-            at = open;
-            continue;
-        };
-        budget = budget.saturating_sub(close.abs_diff(first));
-        // `matching_bracket` 先看左边、再看右边的字符：`open` 本身没有配对（括号还没写完）时，
-        // 该函数会改用右边紧邻的括号，配出来的不是 `open` 这一对，跳过它继续向外找。
-        if first != open {
-            at = open;
-            continue;
-        }
-        if close >= to {
-            candidates.push((open + 1, close));
-            candidates.push((open, close + 1));
-            break;
-        }
-        at = open;
-    }
+    let inner = candidates.len();
     let (first, mut last) = (text.line_of(from), text.line_of(to));
     // 选区以换行符结束时，结尾位于下一行行首，该行不在选区内。
     if to > from && to == text.line_start(last) {
@@ -541,12 +521,78 @@ pub fn expand_selection(text: &impl Lines, selection: Selection) -> Option<Selec
     candidates.push((text.line_span(first).start, text.line_span(last).end));
     candidates.push((0, text.end_pos()));
 
+    // 括号对只有不宽于其余候选中最窄的一个时才会选中，更远处不必查找。
+    let width = (candidates.iter().filter(|c| wider(c))).map(|&(a, b)| b - a);
+    let pair = brackets_around(text, from, to, width.min()?);
+    let inside = pair.map(|(open, close)| (open + 1, close));
+    let whole = pair.map(|(open, close)| (open, close + 1));
+    // 宽度相同时排在前面的优先。
+    candidates.splice(inner..inner, inside.into_iter().chain(whole));
+
     // 在所有比当前选区更宽的候选中取最窄的一个。
     candidates
         .into_iter()
         .filter(wider)
         .min_by_key(|&(a, b)| b - a)
         .map(|(a, b)| Selection::new(a, b))
+}
+
+/// 返回包住 `from..to` 的最内层括号对中两个括号的位置，括号之间超过 `width` 个字符的括号对可能
+/// 不返回。
+fn brackets_around(
+    text: &impl Lines,
+    from: usize,
+    to: usize,
+    width: usize,
+) -> Option<(usize, usize)> {
+    // 括号对的左括号不早于此处。
+    let floor = to.saturating_sub(width.saturating_add(1));
+    // 从左括号到右括号的字符数，每行另计 1。
+    let (pair, missed) = scan_brackets(text, (from, to), floor, width.saturating_add(4));
+    if missed && pair.is_some() {
+        // 途中有左括号在限度内没有配对：它可能与更远处的括号配对，此时不再向外查找。
+        return scan_brackets(text, (from, to), 0, SCAN_LIMIT).0;
+    }
+    pair
+}
+
+/// 从 `from` 向外查找包住 `from..to` 的括号对，左括号不早于 `floor`，每次从左括号向后最多扫描
+/// `limit` 个字符。同时返回是否有左括号因 `limit` 没有找到配对。
+///
+/// 选区超出内层括号对时（例如 `[a], [b]` 中选了中间的 `], [`），继续向外查找。各层共用
+/// `SCAN_LIMIT` 个字符的预算，按两个括号之间的距离扣除。
+fn scan_brackets(
+    text: &impl Lines,
+    (from, to): (usize, usize),
+    floor: usize,
+    limit: usize,
+) -> (Option<(usize, usize)>, bool) {
+    let mut at = from;
+    let mut budget = SCAN_LIMIT;
+    let mut missed = false;
+    while let Some(open) = enclosing_open(text, at, floor) {
+        at = open;
+        let found = movement::matching_bracket(text, open + 1, budget.min(limit));
+        // `matching_bracket` 先看左边、再看右边的字符：`open` 本身没有配对（括号还没写完）时，
+        // 该函数会改用右边紧邻的括号，配出来的不是 `open` 这一对，跳过它继续向外找。
+        if limit < budget && found.is_none_or(|(first, _)| first != open) {
+            missed = true;
+            continue;
+        }
+        let Some((first, close)) = found else {
+            let scanned = (text.end_pos() - (open + 1)).min(budget);
+            budget = budget.saturating_sub(scanned);
+            if budget == 0 {
+                break;
+            }
+            continue;
+        };
+        budget = budget.saturating_sub(close.abs_diff(first));
+        if first == open && close >= to {
+            return (Some((open, close)), missed);
+        }
+    }
+    (None, missed)
 }
 
 /// 返回交换光标两侧两个字素（`⌃T`）的事务。

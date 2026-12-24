@@ -669,15 +669,66 @@ impl Document {
         let goals = self.goals(primary);
         let mut moved = Vec::with_capacity(all.len());
         let mut moved_goals = Vec::with_capacity(all.len());
-        for (selection, goal) in all.into_iter().zip(goals) {
+        // 沿移动方向逐个处理：按段落移动时，下一个光标可能停在上一个光标停下的位置。
+        let upward = matches!(command, Command::ParagraphUp { .. });
+        let mut each: Vec<_> = all.into_iter().zip(goals).collect();
+        if upward {
+            each.reverse();
+        }
+        let mut crossed = None;
+        for (selection, goal) in each {
             self.selection = selection;
             self.goal_cell = goal;
-            self.execute_one(command.clone(), page_lines, tab_width, auto_pairs);
+            if !self.follow_paragraph(&command, &crossed) {
+                self.execute_one(command.clone(), page_lines, tab_width, auto_pairs);
+                crossed = self.crossed_lines(&command, selection.head);
+            }
             moved.push(self.selection);
             moved_goals.push(self.goal_cell);
         }
+        if upward {
+            moved.reverse();
+            moved_goals.reverse();
+        }
         self.grown.clear();
         self.set_selections_with_goals(moved, moved_goals, primary);
+    }
+
+    /// 按段落移动的命令 `command` 把光标从 `before` 移到当前位置后，返回越过的各行（含出发行，不含
+    /// 停下的行）和停下的位置，其他命令返回 `None`。
+    ///
+    /// 移动方向上文档的最后一行不显示时也返回 `None`：停下的位置与出发位置有关。
+    fn crossed_lines(&self, command: &Command, before: usize) -> Option<(Range<usize>, usize)> {
+        let head = self.selection.head;
+        let (from, to) = (self.text.line_of(before), self.text.line_of(head));
+        let (lines, edge) = match command {
+            Command::ParagraphDown { .. } => (from..to, self.text.line_count().saturating_sub(1)),
+            Command::ParagraphUp { .. } => (to + 1..from + 1, 0),
+            _ => return None,
+        };
+        (!self.folds.is_hidden(edge)).then_some((lines, head))
+    }
+
+    /// 当前光标在 `crossed`（见 [`Self::crossed_lines`]）的行中时，把它移到同一个停下的位置并返回
+    /// `true`：从这些行出发遇到的是同一个段落边界。
+    fn follow_paragraph(
+        &mut self,
+        command: &Command,
+        crossed: &Option<(Range<usize>, usize)>,
+    ) -> bool {
+        let (Command::ParagraphUp { extend } | Command::ParagraphDown { extend }) = *command else {
+            return false;
+        };
+        let line = self.text.line_of(self.selection.head);
+        let Some((_, head)) = crossed.as_ref().filter(|(lines, _)| lines.contains(&line)) else {
+            return false;
+        };
+        if self.folds.is_hidden(line) {
+            return false;
+        }
+        self.selection = self.selection.moved_to(*head, extend);
+        self.goal_cell = None;
+        true
     }
 
     /// 在每个选区（或每组行）上执行编辑命令 `command`，全部修改合成一个撤销单元。
