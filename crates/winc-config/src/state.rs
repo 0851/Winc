@@ -9,10 +9,10 @@ use std::path::{Path, PathBuf};
 use crate::json::Json;
 
 /// 最近打开的目录的最大数量（个），全部列在「打开最近的项目」中。
-pub const MAX_RECENT: usize = 50;
+pub const MAX_RECENT: usize = 150;
 
-/// 最近打开的文件的最大数量（个），与最近目录相同，列在「打开最近的项目」的目录之后。
-pub const MAX_RECENT_FILES: usize = MAX_RECENT;
+/// 最近打开的文件的最大数量（个），列在「打开最近的项目」的目录之后。
+pub const MAX_RECENT_FILES: usize = 50;
 
 /// 项目名菜单列出的最近目录数（个），与徽章颜色数相同：菜单中的目录颜色互不相同。
 pub const RECENT_IN_MENU: usize = BADGE_COLORS;
