@@ -211,19 +211,40 @@ impl App {
     /// 剪贴板。每帧绘制之后调用。
     ///
     /// 拖动选择期间不写入，松开后写入一次。取消选区、窗口失去焦点时 PRIMARY 选区保持不变，与
-    /// X11 的约定一致。
+    /// X11 的约定一致。取消后再次选中同一范围时重新写入：其间 PRIMARY 选区可能已属于其他程序。
     pub(in crate::app) fn share_primary_selection(&mut self) {
-        if !matches!(self.pointer.drag, Drag::None) {
+        let picked = self.picked_selection();
+        if picked == Picked::Nothing {
+            if self.primary_source_cleared() {
+                self.window.primary = None;
+            }
             return;
         }
-        let picked = self.picked_selection();
-        if picked == Picked::Nothing || self.window.primary == Some(picked) {
+        if !matches!(self.pointer.drag, Drag::None) || self.window.primary == Some(picked) {
             return;
         }
         self.window.primary = Some(picked);
         let text = self.selected_for(picked).map(|selected| selected.text());
         if let Some(text) = text.filter(|text| !text.is_empty()) {
             self.clipboard.set_primary(text);
+        }
+    }
+
+    /// 最近一次写入 PRIMARY 选区的选区是否已在原处取消。
+    ///
+    /// 只是焦点移到别处或切换了标签时选区仍在，不算取消。插件文档的选区每次选择都有新的序号，
+    /// 不需要判断。
+    fn primary_source_cleared(&self) -> bool {
+        let active = |id| self.editor.active().filter(|doc| doc.id == id);
+        match self.window.primary {
+            None | Some(Picked::Nothing | Picked::View(..)) => false,
+            Some(Picked::Doc { id, .. }) => active(id).is_some_and(|doc| doc.selection.is_empty()),
+            Some(Picked::Preview { id, .. }) => {
+                let selection = self.preview.markdown.selection;
+                active(id).is_some() && selection.is_none_or(|(a, b)| a == b)
+            }
+            Some(Picked::Terminal { id, .. }) => (self.terminal.tab())
+                .is_some_and(|tab| tab.id == id && tab.selection_range().is_none()),
         }
     }
 }
