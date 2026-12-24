@@ -293,15 +293,21 @@ impl<'a> Conv<'a> {
         while self.opt_raw().is_some() || self.group_raw().is_some() {}
     }
 
-    /// 转换一个 `{…}` 参数，返回转换出的文字；后面不是 `{` 时为 `None`。
+    /// 转换一个 `{…}` 参数，返回转换出的文字。后面不是 `{`，或没有收尾的参数里开始了正文时
+    /// 为 `None`。
     fn group(&mut self) -> Option<String> {
         if !self.next_is('{') {
             return None;
         }
         self.skip_blank();
         self.bump();
+        let outer = self.bufs.len();
         self.bufs.push(Buf::default());
         self.nested(Until::Group);
+        // `\begin{document}` 只留下结果这一层，此时参数的缓冲区已经不在。
+        if self.bufs.len() <= outer {
+            return None;
+        }
         self.bufs.pop().map(|b| b.text)
     }
 
