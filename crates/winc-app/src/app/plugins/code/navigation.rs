@@ -57,8 +57,11 @@ impl App {
 
     /// 记下最近一次操作是页面上的按键（`on` 为真）还是鼠标按下。
     pub(in crate::app) fn set_page_keyboard(&mut self, on: bool) {
-        if let Some(plugins) = &mut self.plugins {
+        if let Some(plugins) = &mut self.plugins
+            && plugins.pages.keyboard != on
+        {
             plugins.pages.keyboard = on;
+            self.request_redraw();
         }
     }
 
