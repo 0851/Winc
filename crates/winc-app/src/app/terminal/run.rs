@@ -673,8 +673,8 @@ impl App {
         }
     }
 
-    /// 配置 `entry` 的标签中程序还在运行时返回（标签在第几栏，在那一栏中的下标）。
-    fn running_config(&self, entry: &RunEntry) -> Option<(usize, usize)> {
+    /// 配置 `entry` 的程序还在运行时返回（终端在第几栏，终端的编号），终端可以是拆分出的。
+    fn running_config(&self, entry: &RunEntry) -> Option<(usize, u16)> {
         if self.terminal.crashed {
             return None;
         }
@@ -682,8 +682,8 @@ impl App {
             tab.ended.is_none() && tab.run.as_ref().is_some_and(|run| run.matches(entry))
         };
         (0..self.terminal.group_count()).find_map(|at| {
-            let index = self.terminal.group_tabs(at).iter().position(running)?;
-            Some((at, index))
+            let mut panes = self.terminal.group_tabs(at).iter().flat_map(TermTab::panes);
+            Some((at, panes.find(|tab| running(tab))?.id))
         })
     }
 
@@ -913,23 +913,26 @@ impl App {
             })
         };
         let column = (0..self.terminal.group_count())
-            .find(|&at| self.terminal.group_tabs(at).iter().any(has));
+            .find(|&at| (self.terminal.group_tabs(at).iter().flat_map(TermTab::panes)).any(has));
         if let Some(at) = column {
             self.focus_terminal_group(at);
         }
         let t = &mut self.terminal;
         let old = (t.tabs.iter().enumerate())
-            .find(|(_, tab)| has(tab))
-            .map(|(index, tab)| (index, tab.id, tab.ended.is_none()));
+            .flat_map(|(index, tab)| tab.panes().map(move |pane| (index, pane)))
+            .find(|(_, pane)| has(pane))
+            .map(|(index, pane)| (index, pane.id, pane.ended.is_none()));
         if let Some((index, id, true)) = old {
             t.active = index;
             if entry.install.is_some() {
                 self.reveal_run_panel();
                 return;
             }
-            t.tabs[index].rerun = true;
-            // 退出后按这一次的配置启动：配置文件在运行期间可能已修改。
-            t.tabs[index].run = Some(entry);
+            if let Some(tab) = t.by_id(id) {
+                tab.rerun = true;
+                // 退出后按这一次的配置启动：配置文件在运行期间可能已修改。
+                tab.run = Some(entry);
+            }
             if let Some(client) = &t.client {
                 client.send(&ToHelper::Stop { tab: id });
             }
@@ -1031,17 +1034,17 @@ impl App {
 
     /// 停止单个运行配置对应的终端标签。
     fn stop_single_config(&mut self, entry: &RunEntry) {
-        let Some((at, index)) = self.running_config(entry) else {
+        let Some((at, id)) = self.running_config(entry) else {
             return;
         };
         self.with_terminal_group(at, |app| {
             let t = &mut app.terminal;
-            t.tabs[index].rerun = false;
-            t.tabs[index].stopped = true;
+            if let Some(tab) = t.by_id(id) {
+                tab.rerun = false;
+                tab.stopped = true;
+            }
             if let Some(client) = &t.client {
-                client.send(&ToHelper::Stop {
-                    tab: t.tabs[index].id,
-                });
+                client.send(&ToHelper::Stop { tab: id });
             }
         });
     }
