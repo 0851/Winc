@@ -283,6 +283,12 @@ pub(crate) struct PdfPreview {
     pub current: usize,
     /// 右下角工具栏的显示状态。
     pub(crate) tools: tools::Tools,
+    /// LaTeX 分栏上一次对齐时的（文档、PDF 的序号、左侧的滚动位置）。换文档时保留。
+    pub(super) synced: Option<(DocumentId, u64, u64)>,
+    /// 右上角 LaTeX 编译状态的宽度（逻辑像素），没有显示时为 `None`。换文档时保留。
+    pub(super) status_width: Option<f32>,
+    /// 编译状态换了文字后宽度的过渡：（起始宽度、目标宽度、时钟）。
+    pub(crate) status_motion: Option<(f32, f32, Clock)>,
 }
 
 impl Default for PdfPreview {
@@ -321,6 +327,9 @@ impl Default for PdfPreview {
             strip_height: 0.0,
             current: 0,
             tools: tools::Tools::default(),
+            synced: None,
+            status_width: None,
+            status_motion: None,
         }
     }
 }
