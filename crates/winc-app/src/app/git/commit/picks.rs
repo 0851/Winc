@@ -8,7 +8,7 @@ use std::sync::PoisonError;
 use winc_core::diff::{LineSet, Pick};
 use winc_editor::diff_view::LEFT;
 use winc_editor::format::Cancel;
-use winc_editor::git::CommitOptions;
+use winc_editor::git::{Change, CommitOptions};
 
 use super::*;
 
@@ -134,18 +134,26 @@ impl App {
         let checked: Vec<PathBuf> = (self.git.commit.picked_entries(status))
             .map(|e| e.path.clone())
             .collect();
+        let unsaved: Vec<PathBuf> = (self.git.commit.picked_entries(status))
+            .filter(|e| commits_disk_content(e))
+            .map(|e| e.path.clone())
+            .collect();
         // 修改上次提交、合并或变基暂停时只动当前仓库。
         let alone = self.git.commit.amend || status.operation.is_some();
-        if !self.save_dirty_documents(&checked) {
+        if !self.save_dirty_documents(&unsaved) {
             return;
         }
         if !alone {
-            // 改名前的路径没有勾选，不在保存之列。
-            let others = self.other_plans().into_iter().flat_map(|(_, plan, _)| {
-                let partial = plan.partial.into_iter().map(|file| file.path);
-                plan.whole.into_iter().chain(partial)
-            });
-            let others: Vec<PathBuf> = others.filter(|path| self.other_checked(path)).collect();
+            let taken = |status: &Status| -> Vec<PathBuf> {
+                (status.entries.iter())
+                    .filter(|e| self.other_checked(&e.path) && !e.conflicted())
+                    .filter(|e| commits_disk_content(e))
+                    .map(|e| e.path.clone())
+                    .collect()
+            };
+            let others: Vec<PathBuf> = (self.other_plans().iter())
+                .flat_map(|(root, ..)| self.status_in(root, taken).unwrap_or_default())
+                .collect();
             if !self.save_dirty_documents(&others) {
                 return;
             }
@@ -300,6 +308,12 @@ impl App {
         }
         plans
     }
+}
+
+/// 提交勾上的文件 `entry` 时是否读取它在磁盘上的内容。已删除的文件不读取：保存其文档会重新建立
+/// 文件。
+fn commits_disk_content(entry: &Entry) -> bool {
+    entry.unstaged != Some(Change::Deleted) && !entry.staged_deletion()
 }
 
 /// 把 `plan` 写入暂存区并提交，返回新提交号的前 7 位。
