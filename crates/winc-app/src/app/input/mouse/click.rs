@@ -10,6 +10,8 @@ impl App {
     ///
     /// 左键按在按钮上时先不执行，留到松开（见 [`App::release_button`]）。
     pub(in crate::app) fn on_mouse_down(&mut self, button: MouseButton) {
+        // 按住修饰键点击不算单按修饰键。
+        self.input.taps = Default::default();
         self.dismiss_tooltip();
         // 上一次按下没有收到松开：不再等它。
         self.pointer.deferred_press = None;

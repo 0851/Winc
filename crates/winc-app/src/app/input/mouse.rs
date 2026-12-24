@@ -218,6 +218,10 @@ impl App {
             self.page_interaction(None);
         }
         let (continuous, fresh) = self.note_wheel_gesture(delta, phase);
+        // 按住修饰键转动滚轮不算单按修饰键。触控板的惯性事件在手指离开后仍会到达，不计入。
+        if !continuous {
+            self.input.taps = Default::default();
+        }
         let (x, y) = self.pointer.mouse;
         // 可以滚动的语言提示卡片在鼠标下：滚动卡片，卡片保持显示。触控板的手势只在开始于卡片上时
         // 滚动卡片：开始于别处的手势（含惯性滚动）途中，卡片可能出现在指针下。
