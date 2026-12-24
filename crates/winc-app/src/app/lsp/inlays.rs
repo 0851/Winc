@@ -225,7 +225,7 @@ impl App {
         let Some(rope) = doc.text().rope().cloned() else {
             return true;
         };
-        let Some(changes) = super::edits::changes(&rope, encoding, edits) else {
+        let Some(changes) = super::edits::changes(&rope, encoding, doc.line_ending, edits) else {
             self.hint_at_name(t!("lsp-edit-failed"));
             return true;
         };

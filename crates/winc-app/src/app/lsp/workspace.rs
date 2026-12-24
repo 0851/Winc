@@ -3,7 +3,7 @@
 use std::collections::HashSet;
 use std::path::Path;
 
-use winc_core::{EditKind, Selection, Transaction};
+use winc_core::{EditKind, LineEnding, Selection, Transaction};
 use winc_lsp::{PositionEncoding, ServerCommand, TextEdit, WorkspaceEdit};
 
 use super::*;
@@ -105,7 +105,9 @@ impl App {
                 .into_iter()
                 .map(|item| {
                     let opened = Document::read_any(&item.path);
-                    let changes = edits::changes(opened.editable_rope()?, encoding, item.edits)?;
+                    let rope = opened.editable_rope()?;
+                    let line_ending = LineEnding::detect(rope);
+                    let changes = edits::changes(rope, encoding, line_ending, item.edits)?;
                     Some(LoadedEdit {
                         id: item.id,
                         path: item.path,
@@ -215,7 +217,12 @@ impl App {
                 open.push(OpenEdit {
                     id: doc.id,
                     revision: doc.revision,
-                    changes: edits::changes(doc.text().rope()?, encoding, item.edits)?,
+                    changes: edits::changes(
+                        doc.text().rope()?,
+                        encoding,
+                        doc.line_ending,
+                        item.edits,
+                    )?,
                 });
             } else {
                 if item.version.is_some() {
