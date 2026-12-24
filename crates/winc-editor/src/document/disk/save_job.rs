@@ -296,7 +296,7 @@ impl Document {
 ///
 /// `bom` 为 `true` 时先写入 UTF-8 BOM；`in_memory` 为 `true` 时写出的内容全部在内存中，改名替换
 /// 不可行或会改变文件属性的情况改为原地写入。WSL 发行版中的文件经 Windows 改名替换会丢失 Linux
-/// 权限和属主：内存中的内容原地写入，大文件由发行版把权限复制到临时文件。
+/// 权限和属主，内存中的内容因此原地写入。
 ///
 /// # Errors
 ///
@@ -320,7 +320,8 @@ fn write_checked(
     bounded: Option<(&Path, bool)>,
     write: impl FnOnce(&mut dyn Write) -> io::Result<()>,
 ) -> io::Result<(Metadata, Option<PathBuf>)> {
-    with_save_options(bom, in_memory, private, expected, |options| {
+    let in_distro = crate::wsl::locate_here(path).is_some();
+    with_save_options(bom, in_memory, private, in_distro, expected, |options| {
         if let Some((root, allow_git)) = bounded {
             winc_backend::fs::save_bounded(path, root, allow_git, options, write)
                 .map(|metadata| (metadata, None))
@@ -334,6 +335,7 @@ fn with_save_options<T>(
     bom: bool,
     in_memory: bool,
     private: bool,
+    prefer_in_place: bool,
     expected: Option<&Option<Metadata>>,
     save: impl FnOnce(&SaveOptions<'_>) -> Result<T, SaveError>,
 ) -> io::Result<T> {
@@ -341,7 +343,7 @@ fn with_save_options<T>(
         bom,
         in_memory,
         private,
-        prefer_in_place: false,
+        prefer_in_place,
         before_replace: None,
         expected,
     };
@@ -435,6 +437,7 @@ impl SaveFormat {
             self.encoding == Encoding::Utf8Bom,
             true,
             private,
+            false,
             Some(&Some(expected)),
             |options| {
                 StagedSave::prepare_bounded(path, root, allow_git, options, |out| {
