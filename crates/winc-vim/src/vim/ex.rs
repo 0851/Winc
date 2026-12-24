@@ -593,7 +593,14 @@ impl Vim {
         let force = line.bang;
         // 给出文件名时写出全部的行，不支持只写其中一部分的范围。
         let whole = (0, text::last_line(host.text()));
-        if line.cmd == Cmd::Write && path.is_some() && given.is_some_and(|s| s.lines() != whole) {
+        let unsupported = match line.cmd {
+            Cmd::Write => path.is_some() && given.is_some_and(|s| s.lines() != whole),
+            // 只能写入当前的文件再关闭，也只能关闭当前的标签。
+            Cmd::WriteQuit => path.is_some(),
+            Cmd::BufferDelete | Cmd::TabClose => path.is_some() || given.is_some(),
+            _ => false,
+        };
+        if unsupported {
             return self.fail(host, Message::Unsupported);
         }
         // 范围或参数给出的数。
