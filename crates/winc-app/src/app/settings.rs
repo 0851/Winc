@@ -253,17 +253,21 @@ fn tool_setting(setting: Setting) -> Option<(Task, &'static str)> {
 pub(crate) const ZOOM_STEPS: [u16; 9] = [70, 80, 90, 100, 110, 125, 150, 175, 200];
 
 impl App {
-    /// 插件设置页当前是否有旋转加载器、骨架脉冲、滑块或淡入过渡需要持续刷新帧。
+    /// 插件设置页当前是否有滑块或淡入过渡在进行。
     pub(in crate::app) fn plugin_settings_animating(&self) -> bool {
-        if self.settings.plugin_detail_fade.is_some()
+        self.settings.plugin_detail_fade.is_some()
             || self.settings.plugin_body_fade.is_some()
             || self.settings.plugin_tab_slide.is_some()
             || self.settings.plugin_subtab_slide.is_some()
-            || self
-                .overlays
-                .form_dialog
-                .as_ref()
-                .is_some_and(|d| d.running.is_some())
+    }
+
+    /// 表单或插件设置页当前是否有旋转加载器或骨架脉冲。
+    pub(in crate::app) fn plugin_settings_spinning(&self) -> bool {
+        if self
+            .overlays
+            .form_dialog
+            .as_ref()
+            .is_some_and(|d| d.running.is_some())
         {
             return true;
         }
