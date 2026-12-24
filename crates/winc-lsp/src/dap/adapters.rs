@@ -70,7 +70,20 @@ pub const ADAPTERS: &[Adapter] = &[
     },
     Adapter {
         name: "lldb",
-        commands: &["lldb-dap", "lldb-vscode", "xcrun lldb-dap"],
+        // Debian 和 Ubuntu 的软件包只提供带版本号的程序名。
+        commands: &[
+            "lldb-dap",
+            "lldb-vscode",
+            "xcrun lldb-dap",
+            "lldb-dap-21",
+            "lldb-dap-20",
+            "lldb-dap-19",
+            "lldb-dap-18",
+            "lldb-vscode-17",
+            "lldb-vscode-16",
+            "lldb-vscode-15",
+            "lldb-vscode-14",
+        ],
         languages: &["c", "cpp", "rust"],
         port: false,
         defaults: "{}",
