@@ -178,11 +178,11 @@ impl App {
     /// 提交前的整理做完了：说明整理了 `count` 个文件、`failed` 个没能整理而照原样提交，随后提交；
     /// `tasks` 是做了的几步（修复、格式化），说明中写明。
     pub(super) fn reformatted(&mut self, count: usize, failed: usize, tasks: &[Task], root: &Path) {
-        self.git.commit.busy = false;
+        // 换过仓库：进行中的提交和推送的意图属于当前仓库，不改动。
         if self.git.root.as_deref() != Some(root) {
-            self.git.commit.drop_push_intent();
             return;
         }
+        self.git.commit.busy = false;
         // 用提示而不是状态栏：状态栏随后会换成提交完成的消息。
         let (fix, format) = (tasks.contains(&Task::Fix), tasks.contains(&Task::Format));
         if failed > 0 {

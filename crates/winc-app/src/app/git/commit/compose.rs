@@ -123,11 +123,11 @@ impl App {
 
     /// 收到提交前检查的结果：没有新增的 TODO 时随后提交；有时先确认。
     pub(super) fn todo_checked(&mut self, count: usize, root: &Path) {
-        self.git.commit.busy = false;
+        // 换过仓库：进行中的提交和推送的意图属于当前仓库，不改动。
         if self.git.root.as_deref() != Some(root) {
-            self.git.commit.drop_push_intent();
             return;
         }
+        self.git.commit.busy = false;
         if count == 0 {
             self.git.commit.todo_passed = true;
             self.git_commit_resumed();
