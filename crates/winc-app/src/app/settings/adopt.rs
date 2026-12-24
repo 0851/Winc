@@ -201,6 +201,9 @@ impl App {
         if old.ai_headers != self.config.ai_headers {
             self.refresh_ai_header_rows();
         }
+        if old.git_generate_commit_message != self.config.git_generate_commit_message {
+            self.sync_ai_commit_visibility();
+        }
         if old.remote_hosts != self.config.remote_hosts {
             self.refresh_host_rows();
         }

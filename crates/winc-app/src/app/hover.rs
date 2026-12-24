@@ -311,7 +311,6 @@ impl Hover {
                         | PickerPart::StarRow(_)
                         | PickerPart::Push
                         | PickerPart::Fetch
-                        | PickerPart::DockPlaces
                         | PickerPart::ConfigureShortcut(_)
                 )
                 | Hover::Combined(

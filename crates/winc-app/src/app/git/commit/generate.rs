@@ -14,6 +14,7 @@ use super::compose::PendingScope;
 use super::*;
 use crate::app::NoticeKind;
 use crate::app::lifecycle::notice::NoticeAction;
+use crate::app::settings::ai_key;
 use winc_layout::Setting;
 
 /// 发送给模型参照的最近提交的条数。
@@ -166,7 +167,7 @@ impl App {
             self.notify_with(NoticeKind::Warning, t!("git-generate-off"), action);
             return;
         }
-        let Some(endpoint) = Endpoint::from_config(&self.config) else {
+        let Some(mut endpoint) = Endpoint::from_config(&self.config) else {
             let action = NoticeAction::ShowSetting(Setting::AiModel);
             self.notify_with(NoticeKind::Warning, t!("git-generate-unset"), action);
             return;
@@ -213,6 +214,8 @@ impl App {
                 // 以本应用的名称和版本表明客户端；`ai.headers` 中的同名请求头优先。
                 let mut curl = crate::web::ai_curl();
                 curl.args(["--user-agent", &format!("Winc/{}", winc_version::VERSION)]);
+                // 可能等待用户解锁钥匙串，只在这个后台线程中读取。
+                endpoint.api_key = ai_key::effective(endpoint.api_key.take());
                 let reply = ai::complete(&endpoint, &system, &input, curl, &cancel);
                 reply.map_err(|error| describe(error, endpoint.verify_certificate))
             });

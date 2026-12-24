@@ -143,9 +143,6 @@ fn draw_picker_card(app: &mut App, frame: &mut Frame<'_>) {
         if let Some(caret) = super::editor::places::draw_live(app, frame, rect) {
             app.ime.cursor = Some(caret);
         }
-        let bar = crate::app::workspace::picker::picker_parts(app, rect).bar;
-        let dock = crate::app::workspace::picker::places_dock_button(bar);
-        app.hits.picker_parts = vec![(dock, crate::app::PickerPart::DockPlaces)];
         return;
     }
 

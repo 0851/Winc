@@ -1380,8 +1380,7 @@ impl ApplicationHandler<Envelope> for Winc {
                 self.deliver_plugin_operation(envelope.to, Some(&plugin), *result);
             }
             UserEvent::ThemesLoaded(started, loaded) => {
-                let (themes, problems) = *loaded;
-                self.apply_theme_reload(started, themes, problems);
+                self.apply_theme_reload(started, loaded.0, loaded.1);
             }
             // 连接由各窗口共用，每个窗口都处理。
             UserEvent::RemoteShells => {
@@ -1409,6 +1408,7 @@ impl ApplicationHandler<Envelope> for Winc {
                     crate::updates::check();
                 }
             }
+            UserEvent::PluginSecrets(done) => self.secrets_done(event_loop, envelope.to, done),
             event => {
                 // 发出事件的窗口已经关掉了：后台任务的结果没有窗口接收，直接丢弃。
                 if let Some(app) = self.recipient(envelope.to) {

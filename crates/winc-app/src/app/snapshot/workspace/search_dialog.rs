@@ -164,11 +164,12 @@ fn search_dialog_preview_horizontal_scrollbar_drags_to_scroll() {
 
     let scrolled = app
         .search_dialog
-        .preview_x
-        .expect("dragging preview scrollbar should update preview_x");
+        .preview
+        .x
+        .expect("dragging preview scrollbar should update the preview scroll");
     assert!(
         scrolled > preview.max * 0.5,
-        "expected preview_x near right end, got {scrolled} (max={})",
+        "expected the preview scroll near right end, got {scrolled} (max={})",
         preview.max
     );
 

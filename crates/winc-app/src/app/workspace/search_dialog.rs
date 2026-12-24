@@ -4,20 +4,18 @@
 //!
 //! 「在面板中显示」把结果放进面板的「搜索」标签：顶部一行是查询和结果统计，左边是各处匹配，右边是
 //! 选中处的上下文，与对话框共用查询、结果和选中项；面板标题栏上的「在对话框中打开」回到对话框。
-//! 位置浮窗（书签、用法、定义）的「在面板中显示」把条目放进面板，每种条目一个标签，与「搜索」标签
-//! 并列。
+//! 位置浮窗（书签、用法、定义）中按 `⌘↩` 把条目放进面板，每种条目一个标签，与「搜索」标签并列。
 
 mod dock;
+pub(crate) mod preview;
 pub(crate) mod rows;
 mod session;
 
 use std::path::PathBuf;
-use std::sync::mpsc;
 use std::time::Instant;
 
 use cpui_render::Rect;
 use winc_editor::{ProjectSearch, Query};
-use winc_syntax::Token;
 
 use super::global::SEARCH_DELAY;
 use super::picker::PICKER_ROW;
@@ -195,11 +193,8 @@ pub struct SearchDialog {
     /// 在这批结果中选过一条：搜索途中插入新结果时选中项留在那一条上，否则停在第一条。
     pub(crate) picked: bool,
     pub(crate) scroll: f32,
-    /// 预览区的内容，见 [`Context`]。
-    context: Option<Context>,
-    /// 预览区代码的横向滚动量（逻辑像素）；`None` 时自动滚到露出匹配，换了选中处时恢复为
-    /// `None`。
-    pub(crate) preview_x: Option<f32>,
+    /// 预览区的内容。
+    pub(crate) preview: preview::Preview,
     /// 结果各行的高亮状态，见 [`rows::RowStates`]。
     pub(crate) rows: rows::RowStates,
     /// 新的搜索还没有结果，列出的仍是上一次的结果（淡色显示）。
@@ -264,30 +259,9 @@ impl SearchDialog {
         std::mem::swap(&mut self.scroll, &mut list.scroll);
         std::mem::swap(&mut self.pinned_bookmarks, &mut list.bookmarks);
         self.rows.reset();
-        self.context = None;
-        self.preview_x = None;
+        self.preview = Default::default();
         self.stale = false;
     }
-}
-
-/// 选中行、首行、预览文字与着色范围。
-type SearchContext = (usize, usize, Vec<String>, Vec<Vec<Token>>);
-type ContextLines = (Vec<String>, Vec<Vec<Token>>, bool);
-
-/// 缓存的预览内容。
-struct Context {
-    /// 选中处的路径和行号。
-    at: (PathBuf, usize),
-    /// 要取的行数；文件较短时多于 `lines` 的行数。
-    taken: usize,
-    /// 首行的行号。
-    first: usize,
-    lines: Vec<String>,
-    tokens: Vec<Vec<Token>>,
-    document: Option<(winc_editor::DocumentId, u64, &'static str, u64)>,
-    /// 所用的词法规则均已就绪。
-    settled: bool,
-    pending: Option<mpsc::Receiver<ContextLines>>,
 }
 
 /// 辅助栏的「搜索」标签中各部件的位置。
@@ -896,7 +870,7 @@ impl App {
         let Some(preview) = self.hits.search_preview.filter(|p| p.max > 0.0) else {
             return false;
         };
-        self.search_dialog.preview_x = Some((preview.scroll - dx).clamp(0.0, preview.max));
+        self.search_dialog.preview.x = Some((preview.scroll - dx).clamp(0.0, preview.max));
         self.request_redraw();
         true
     }
@@ -913,7 +887,7 @@ impl App {
             return;
         };
         let to = winc_layout::scroll_for_thumb(track.x, track.w, thumb.w, x, grab, preview.max);
-        self.search_dialog.preview_x = Some(to.clamp(0.0, preview.max));
+        self.search_dialog.preview.x = Some(to.clamp(0.0, preview.max));
         self.request_redraw();
     }
 
@@ -1317,122 +1291,19 @@ impl App {
         self.request_redraw();
     }
 
-    /// 返回预览的行号、原文与着色范围。
-    pub(crate) fn search_dialog_context(&mut self) -> Option<SearchContext> {
+    /// 加载选中处的预览（见 [`SearchDialog::preview`]）。
+    pub(crate) fn load_search_preview(&mut self) {
         let d = &self.search_dialog;
-        let place = d.places.as_ref()?.items.get(d.selected)?;
-        let key = (place.path.clone(), place.line);
-        // 路径为空的书签属于排在最前的未命名文档。
-        let untitled = (d.pinned_bookmarks)
-            .filter(|_| key.0.as_os_str().is_empty())
-            .map(|pinned| pinned.first);
+        let Some(place) = d.places.as_ref().and_then(|p| p.items.get(d.selected)) else {
+            return;
+        };
+        let at = (place.path.clone(), place.line);
+        let first = d.pinned_bookmarks.and_then(|pinned| pinned.first);
         let count = self.search_dialog_preview_lines();
-        let open_index = match untitled {
-            Some(first) => Some(first.and_then(|id| self.editor.index_of(id))?),
-            None => self.result_document_index(&key.0),
-        };
-        let open = open_index.and_then(|index| self.editor.documents.get_mut(index));
-        let document = open.as_ref().map(|doc| {
-            (
-                doc.id,
-                doc.revision,
-                doc.highlighter.language().id,
-                doc.highlighter.syntax_revision(),
-            )
-        });
-        if let Some(c) = self.search_dialog.context.as_mut().filter(|c| {
-            c.at == key
-                && c.taken >= count
-                && c.document == document
-                && (c.settled || c.pending.is_some())
-        }) {
-            if let Some(job) = &c.pending {
-                match job.try_recv() {
-                    Ok((lines, tokens, settled)) => {
-                        c.lines = lines;
-                        c.tokens = tokens;
-                        c.pending = None;
-                        c.settled = settled;
-                        self.caches.highlight_pending |= !settled;
-                    }
-                    Err(mpsc::TryRecvError::Empty) => return None,
-                    Err(mpsc::TryRecvError::Disconnected) => {
-                        c.pending = None;
-                        c.settled = true;
-                    }
-                }
-            }
-            return (!c.lines.is_empty())
-                .then(|| (c.at.1, c.first, c.lines.clone(), c.tokens.clone()));
-        }
-        if self
-            .search_dialog
-            .context
-            .as_ref()
-            .is_none_or(|c| c.at != key)
-        {
-            self.search_dialog.preview_x = None;
-        }
-        let first = key.1.saturating_sub(count / 2);
-        let mut pending = None;
-        let empty = || (Vec::new(), Vec::new(), true);
-        let (lines, tokens, settled) = match open {
-            Some(doc) => context_lines(doc, first, count),
-            None if winc_backend::is_remote(&key.0)
-                || winc_backend::fs::metadata(&key.0).is_ok_and(|m| m.len > 512 << 10) =>
-            {
-                let (send, receive) = mpsc::channel();
-                pending = Some(receive);
-                let path = key.0.clone();
-                let proxy = self.link.proxy.clone();
-                winc_editor::background::spawn(move || {
-                    let contents = winc_editor::Document::read_search_preview(&path)
-                        .map_or_else(|_| empty(), |mut doc| context_lines(&mut doc, first, count));
-                    if send.send(contents).is_ok()
-                        && let Some(proxy) = proxy
-                    {
-                        let _ = proxy.send_event(UserEvent::Searched);
-                    }
-                });
-                empty()
-            }
-            None => winc_editor::Document::read_search_preview(&key.0)
-                .map_or_else(|_| empty(), |mut doc| context_lines(&mut doc, first, count)),
-        };
-        let line = key.1;
-        self.search_dialog.context = Some(Context {
-            at: key,
-            taken: count,
-            first,
-            lines: lines.clone(),
-            tokens: tokens.clone(),
-            document,
-            settled,
-            pending,
-        });
-        self.caches.highlight_pending |= !settled;
-        (!lines.is_empty()).then_some((line, first, lines, tokens))
+        let mut preview = std::mem::take(&mut self.search_dialog.preview);
+        self.load_preview(&mut preview, at, first, count);
+        self.search_dialog.preview = preview;
     }
-}
-
-/// 从文档中读取预览所需的文字与着色范围。
-fn context_lines(doc: &mut winc_editor::Document, first: usize, count: usize) -> ContextLines {
-    let total = doc.text().line_count();
-    let last_is_empty = doc.text().line_prefix(total - 1, 1).slice().len_chars() == 0;
-    let end = (first + count).min(total - usize::from(last_is_empty));
-    let settled = first >= end || doc.prepare_highlight(end - 1);
-    let (lines, tokens) = (first..end)
-        .map(|line| {
-            let source = doc
-                .text()
-                .line_prefix(line, winc_core::text::MAX_LINE_BYTES);
-            let source = source.slice().to_string();
-            let mut tokens = Vec::new();
-            doc.highlight_tokens(line, &mut tokens);
-            (source, tokens)
-        })
-        .unzip();
-    (lines, tokens, settled)
 }
 
 /// 把对话框限制在窗口 `window` 之内，并保证不小于最小大小（窗口放得下时）。
