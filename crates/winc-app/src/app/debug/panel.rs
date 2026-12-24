@@ -294,7 +294,17 @@ impl App {
             return;
         }
         let min_frac = (MIN_PANE / length).min(0.28);
-        let target = ((pos - origin) / length).clamp(min_frac, 1.0 - min_frac);
+        let mut target = ((pos - origin) / length).clamp(min_frac, 1.0 - min_frac);
+        // 纵向布局只在展开的子栏之间分配高度，指针的比例换算为三栏总高中的比例。
+        if !parts.wide {
+            let [first, second] = self.debug.panel.splits;
+            let collapsed = self.debug.panel.collapsed;
+            if index == 0 && collapsed[2] {
+                target *= second;
+            } else if index == 1 && collapsed[0] {
+                target = first + target * (1.0 - first);
+            }
+        }
         if index == 0 {
             let max = (self.debug.panel.splits[1] - min_frac).max(min_frac);
             self.debug.panel.splits[0] = target.min(max);
