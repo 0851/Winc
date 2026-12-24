@@ -334,19 +334,41 @@ impl App {
             name.push(PROJECT_EXTENSION);
             PathBuf::from(name)
         };
-        let Some(workspace) = &mut self.editor.workspace else {
+        let Some(workspace) = &self.editor.workspace else {
             return;
         };
         let folders = workspace.listed_folders();
         match write_project(&file, &folders) {
             Ok(_) => {
                 let name = winc_editor::display_name(&file).into_owned();
-                workspace.set_project(Some(file));
+                self.carry_choices_to(&file);
+                if let Some(workspace) = &mut self.editor.workspace {
+                    workspace.set_project(Some(file));
+                }
                 self.folders_changed();
                 self.flash(t!("workspace-project-saved", name = name));
             }
             Err(e) => self.project_write_failed(&file, &e),
         }
+    }
+
+    /// 把当前现场中选择的 Python 解释器和对仓库列表的改动写入项目文件 `file` 的现场，窗口改由
+    /// 该文件记录项目之后仍然有效。
+    fn carry_choices_to(&mut self, file: &Path) {
+        let Some(session) = self.current_session() else {
+            return;
+        };
+        let (python, repositories) = (session.python.clone(), session.repositories.clone());
+        let folder = file.to_path_buf();
+        self.update_state(move |state| {
+            let known = state.session_for(&folder).cloned().unwrap_or_default();
+            state.set_session(winc_config::Session {
+                folder,
+                python,
+                repositories,
+                ..known
+            });
+        });
     }
 
     /// 提示项目文件 `file` 写入失败的原因。
