@@ -810,12 +810,9 @@ impl Git {
         (status.git_dir, status.operation) = (dir, operation);
         // 嵌套的仓库是另一个仓库，不是当前仓库未跟踪的文件：回滚未跟踪的文件时不得删除它。
         status.nested = nested_repositories(&mut status.entries);
-        status.unresolved = status
-            .entries
-            .iter()
-            .filter(|e| e.conflicted() && merge::file_has_conflicts(&e.path))
-            .map(|e| e.path.clone())
-            .collect();
+        let conflicted = status.entries.iter().filter(|e| e.conflicted());
+        let conflicted = conflicted.map(|e| e.path.clone()).collect();
+        status.unresolved = merge::unresolved_files(root, conflicted);
         Ok(status)
     }
 

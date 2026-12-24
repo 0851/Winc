@@ -346,10 +346,7 @@ fn refuse_unresolved(root: &Path, conflicted: &[PathBuf]) -> Result<(), String> 
     if !winc_backend::is_remote(root) {
         return Ok(());
     }
-    let unresolved = (conflicted.iter())
-        .filter(|path| winc_editor::git::merge::file_has_conflicts(path))
-        .count();
-    match unresolved {
+    match winc_editor::git::merge::unresolved_files(root, conflicted.to_vec()).len() {
         0 => Ok(()),
         count => Err(t!("git-commit-unresolved-conflicts", count = count)),
     }

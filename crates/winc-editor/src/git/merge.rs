@@ -112,6 +112,20 @@ impl Pick {
     }
 }
 
+/// 从仓库 `root` 的文件 `paths` 中挑出仍有成对冲突标记的，顺序不变（见 [`file_has_conflicts`]）。
+///
+/// 远端的各个文件同时读取，在后台线程上调用。
+pub fn unresolved_files(root: &Path, paths: Vec<PathBuf>) -> Vec<PathBuf> {
+    let limit = match winc_backend::is_remote(root) {
+        true => crate::background::REMOTE_TOGETHER,
+        false => 1,
+    };
+    let found = crate::background::together(paths.len(), limit, |i| file_has_conflicts(&paths[i]));
+    (paths.into_iter().zip(found))
+        .filter_map(|(path, found)| found.then_some(path))
+        .collect()
+}
+
 /// 文件 `path` 中是否仍有成对的冲突标记；无法读取（已删除、是目录）时视为没有。
 ///
 /// 先按块读取查找 `<<<<<<<`，找到时才读成 rope 逐段确认，合法的 UTF-8 不保留整个文件的
@@ -125,7 +139,12 @@ pub fn file_has_conflicts(path: &Path) -> bool {
         return false;
     };
     let finder = memchr::memmem::Finder::new(OPEN);
-    let mut block = vec![0; 64 << 10];
+    // 远端的每次读取是一次往返，块取一次往返的上限。
+    let size = match winc_backend::is_remote(path) {
+        true => winc_backend::fs::MAX_READ as usize,
+        false => 64 << 10,
+    };
+    let mut block = vec![0; size];
     // 块开头留着上一块末尾的 `OPEN.len() - 1` 个字节，跨块的标记也能找到。
     let mut kept = 0;
     let found = loop {
@@ -150,7 +169,8 @@ pub fn file_has_conflicts(path: &Path) -> bool {
     let Ok(file) = opened.reader() else {
         return false;
     };
-    let text = match Rope::from_reader(std::io::BufReader::new(file)) {
+    drop(block);
+    let text = match Rope::from_reader(std::io::BufReader::with_capacity(size, file)) {
         Ok(text) => text,
         Err(_) => {
             let Ok(bytes) = winc_backend::fs::read(path) else {
