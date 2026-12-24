@@ -13,11 +13,14 @@ impl App {
     /// 处理右键点击（macOS 上也包括 `⌃` 单击）：点在标签上弹出标签菜单，点在文件树里弹出
     /// 文件树菜单，点在编辑区里弹出编辑区菜单。
     ///
-    /// 文件树中点中的那一行先被选中，点在空白处表示根目录。其他位置没有菜单。设置浮层或
+    /// 文件树中点中的那一行先被选中，点在空白处表示根目录。其他位置没有菜单。对话框、设置浮层或
     /// 快速打开面板打开时不处理，点在卡片、补全列表等遮挡下方的部件上时也不处理。
     pub(in crate::app) fn context_click(&mut self, x: f32, y: f32) {
         // 审阅三栏：右键在哪一栏，菜单里就只给那一栏的「逐行追溯」；其他位置一律清掉。
         self.git.merge.menu_part = self.merge_review_part_at(x, y);
+        if self.overlays.has_dialog() {
+            return;
+        }
         if self.settings.open
             && let Some(SettingsPart::KeyRow(row)) = self.key_menu_part_at(x, y)
         {
@@ -34,17 +37,12 @@ impl App {
             return;
         }
         if !self.settings.open
-            && self.overlays.form_dialog.is_none()
             && let Some(target) = self.recent_context_target(x, y)
         {
             self.open_context_menu(target, (x, y));
             return;
         }
-        if self.settings.open
-            || self.overlays.form_dialog.is_some()
-            || self.overlays.picker.open
-            || self.blocks_context_menu(x, y)
-        {
+        if self.settings.open || self.overlays.picker.open || self.blocks_context_menu(x, y) {
             return;
         }
 

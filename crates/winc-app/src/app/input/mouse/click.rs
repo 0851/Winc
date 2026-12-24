@@ -375,6 +375,7 @@ impl App {
         if matches!(button, MouseButton::Middle | MouseButton::Right)
             && !self.settings.open
             && !self.overlays.has_dialog()
+            && !under_panel
             && self.terminal_view().contains(x, y)
             && !self
                 .terminal_find_bar()
@@ -449,7 +450,7 @@ impl App {
             if self.on_diagram_view(x, y) {
                 return;
             }
-            if self.right_click_table_header(x, y) {
+            if !under_panel && !self.overlay_covers(x, y) && self.right_click_table_header(x, y) {
                 return;
             }
             self.context_click(x, y);
