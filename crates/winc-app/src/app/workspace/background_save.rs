@@ -184,10 +184,11 @@ impl App {
         if let Some(path) = path {
             self.sync_documents(|p| p == path);
         }
-        if let Some(quiet) = self.disk.saves.again.remove(&id)
-            && self.editor.document(id).is_some_and(|d| d.is_dirty())
+        // 自动保存期间用户要求过保存：内容没有再改也写一次，整理光标所在的行并提示已保存。
+        if let Some(again) = self.disk.saves.again.remove(&id)
+            && (self.editor.document(id)).is_some_and(|d| d.is_dirty() || (quiet && !again))
         {
-            self.write_document_with(id, None, quiet, true);
+            self.write_document_with(id, None, again, true);
         }
     }
 
