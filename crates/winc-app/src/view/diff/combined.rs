@@ -486,8 +486,8 @@ fn draw_combined_scrollbar(
 
 /// 在 `gap` 画两个文件之间的间隔：上下各一条分隔线，中间是 45° 的细斜线纹。
 ///
-/// 斜线逐条描、端点对齐到物理像素：每条形状相同，滚动时只取渲染器缓存的蒙版贴上，不逐像素
-/// 重新计算整条间隔。
+/// 斜线逐条或成对描、端点对齐到物理像素：每次形状相同，滚动时只取渲染器缓存的蒙版贴上，
+/// 不逐像素重新计算整条间隔。
 fn draw_gap(frame: &mut Frame<'_>, p: &Palette, gap: Rect, clip: Rect) {
     let clip = gap.intersect(clip);
     if clip.h <= 0.0 {
