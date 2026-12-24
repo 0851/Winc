@@ -321,7 +321,15 @@ impl App {
                     }
                     _ => std::mem::take(&mut t.tabs),
                 };
-                for tab in tabs.into_iter().filter(|tab| tab.run.is_none()) {
+                // 拆分出的终端各自重开成一个标签，按原来的排列顺序。
+                let shells = tabs.into_iter().flat_map(|mut tab| {
+                    let split = tab.split.take();
+                    let (mut panes, at) =
+                        split.map_or((Vec::new(), 0), |split| (split.others, split.at));
+                    panes.insert(at, tab);
+                    panes
+                });
+                for tab in shells.filter(|tab| tab.run.is_none()) {
                     if Some(tab.id) == focused {
                         active = wanted.len();
                     }
