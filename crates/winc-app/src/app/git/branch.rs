@@ -1056,6 +1056,7 @@ impl App {
         if name.is_empty() {
             return;
         }
+        let from = from.map(|from| self.git.branch_rev(from));
         self.git_operate(
             t!("git-op-new-branch", name = name.as_str()),
             move |git, root| {

@@ -1184,7 +1184,7 @@ impl App {
         };
         let name = dialog.name.text().trim().to_owned();
         let (base, folder, new_window) = (
-            dialog.base.clone(),
+            dialog.base.clone().map(|base| self.git.branch_rev(base)),
             dialog.folder.clone(),
             dialog.new_window,
         );
