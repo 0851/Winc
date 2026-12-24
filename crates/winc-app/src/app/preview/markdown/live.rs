@@ -182,10 +182,8 @@ impl App {
             "right" => Change::Align(Align::Right),
             "none" => Change::Align(Align::None),
             "delete" => {
-                // 删除表格后面的换行，避免留下空行。
-                let end = text.trim_end().len();
-                let (new, at) = (text[end..].trim_start_matches('\n').to_owned(), 0);
-                return self.replace_live_text(leaf.start, &text, &new, leaf.start + at);
+                let rest = replace::after_table_removal(rope, &leaf, &text);
+                return self.replace_live_text(leaf.start, &text, rest, leaf.start);
             }
             _ => return false,
         };
