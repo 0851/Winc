@@ -663,6 +663,13 @@ impl App {
                     menu_below(row.control),
                 );
             }
+            Setting::PluginCategory => {
+                return self.open_button_menu(
+                    crate::app::input::context_menu::MenuButton::PluginCategory,
+                    MenuTarget::PluginCategory,
+                    menu_below(row.control),
+                );
+            }
             Setting::CommunityLoad | Setting::CommunityRefresh | Setting::CommunityRetry => {
                 if !self.community_loading() {
                     self.refresh_community_plugins();

@@ -243,6 +243,7 @@ impl App {
             MenuTarget::PluginChoice(_)
             | MenuTarget::PluginInputChoice(_)
             | MenuTarget::PluginOverflow
+            | MenuTarget::PluginCategory
             | MenuTarget::Snippet(_) => self.plugin_choice_menu_entries(&target),
             MenuTarget::ImportTheme => import_theme_menu(&self.settings.theme_sources),
             MenuTarget::SkipOnSave => {

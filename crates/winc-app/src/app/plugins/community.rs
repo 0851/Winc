@@ -223,8 +223,9 @@ impl App {
         let CommunityView::Loaded(rows) = &listed.community else {
             return;
         };
+        let filtered = listed.plugins_filtered();
         let selected = &mut listed.selected_community;
-        if listed.plugin_filter.is_empty() {
+        if !filtered {
             if *selected >= rows.len() {
                 *selected = 0;
             }
@@ -263,6 +264,7 @@ impl App {
                         ),
                         version: item.version.clone(),
                         official: item.official,
+                        categories: item.categories.clone(),
                         pushed_at: item.date.clone(),
                         action: self.community_action(item),
                     })

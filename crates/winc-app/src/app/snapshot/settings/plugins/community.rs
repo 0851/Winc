@@ -411,3 +411,70 @@ fn stale_index_and_restart_cannot_reactivate_a_revoked_commit() {
     assert!(!restarted.plugin_on(0));
     delete_for_test(&dir).unwrap();
 }
+
+/// 市场和已安装列表按作者声明的分类筛选，搜索框也匹配分类名称。没有插件声明分类时不显示筛选按钮，
+/// 市场索引中不认识的分类被忽略。
+#[test]
+fn plugin_lists_filter_and_search_by_category() {
+    use winc_config::plugin::Category;
+
+    let dir = search_folder("settings-plugins-categories");
+    let root = dir.join("plugins");
+    for (id, categories) in [
+        ("a.zig", r#""languages","tools""#),
+        ("b.nord", r#""themes""#),
+    ] {
+        let text = format!(
+            r#"{{"id":"{id}","name":"{id}","version":"1.0.0","winc":">=0.2.0",
+            "categories":[{categories}]}}"#
+        );
+        manifest(&root, id, &text);
+    }
+    manifest(
+        &root,
+        "c.plain",
+        r#"{"id":"c.plain","name":"c.plain","version":"1.0.0","winc":">=0.2.0"}"#,
+    );
+    let mut app = plugin_app(&dir, &root);
+    app.open_settings();
+    app.settings_show_page(SettingsPage::Plugins);
+    app.load_community_body_for_test(COMMUNITY_SAMPLE);
+    let shown = |app: &App| -> Vec<Setting> {
+        (app.settings_layout().rows.iter().map(|row| row.setting))
+            .filter(|row| matches!(row, Setting::CommunityPlugin(_) | Setting::Plugin(_)))
+            .collect()
+    };
+    assert!(app.settings_layout().row(Setting::PluginCategory).is_none());
+
+    let body = COMMUNITY_SAMPLE.replace(
+        r#""names": {"en-US": "Nord"}"#,
+        r#""categories": ["themes", "future", 1], "names": {"en-US": "Nord"}"#,
+    );
+    app.load_community_body_for_test(&body);
+    assert_eq!(app.settings.listed.plugin_categories(), [Category::Themes]);
+    shoot_if_asked(&mut app, "settings-plugins-category");
+    click_part(&mut app, SettingsPart::Action(Setting::PluginCategory));
+    let commands: Vec<_> = menu_commands(&app).into_iter().map(|(c, _)| c).collect();
+    assert_eq!(
+        commands,
+        [None, Some(Category::Themes)].map(MenuCommand::PluginCategory)
+    );
+    app.overlays.context_menu = None;
+    app.set_plugin_category(Some(Category::Themes));
+    assert_eq!(shown(&app), [Setting::CommunityPlugin(1)]);
+    shoot_if_asked(&mut app, "settings-plugins-category-chosen");
+
+    click_part(&mut app, SettingsPart::PluginTab(PluginTab::Installed));
+    assert_eq!(shown(&app), [Setting::Plugin(1)]);
+    app.set_plugin_category(None);
+    assert_eq!(shown(&app).len(), 3);
+    app.settings.plugin_query.set_text("languages");
+    app.plugin_search_changed();
+    assert_eq!(shown(&app), [Setting::Plugin(0)]);
+    app.settings.plugin_query.set_text("");
+    app.set_plugin_category(Some(Category::Databases));
+    assert!(shown(&app).is_empty());
+    assert!(app.settings_layout().row(Setting::PluginCategory).is_some());
+    shoot_if_asked(&mut app, "settings-plugins-category-empty");
+    delete_for_test(&dir).unwrap();
+}
