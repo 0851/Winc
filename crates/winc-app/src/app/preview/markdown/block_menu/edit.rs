@@ -206,6 +206,12 @@ pub(super) fn delete_item<S: super::Source + ?Sized>(
     } else {
         start
     };
+    // 列表之后的空行不属于最后一项，留在原处。
+    let del_end = if item + 1 == count {
+        line_end_at(source, &(start..range.end))?
+    } else {
+        range.end
+    };
     // 删除位置之前的各项不动，之后的各项按新的位置重新编号。
     let mut kept = String::new();
     for (other_index, other) in list.ranges.iter().enumerate() {
@@ -216,7 +222,7 @@ pub(super) fn delete_item<S: super::Source + ?Sized>(
         kept.push_str(&renumber_chunk(&chunk, &list.ordered, other_index - 1)?);
     }
     Some(Edit {
-        range: del_start..range.end,
+        range: del_start..del_end,
         text: kept,
         caret: del_start,
     })
