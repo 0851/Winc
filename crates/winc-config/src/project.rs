@@ -260,7 +260,8 @@ fn replace_folders(text: &str, value: &str) -> String {
 /// 返回顶层对象中 `folders` 的值在 `text` 中的字节范围；没有这一项时返回 `None`。
 fn folders_span(text: &str) -> Option<(usize, usize)> {
     let bytes = text.as_bytes();
-    let mut at = skip_blank(bytes, 0);
+    let bom = if text.starts_with('\u{feff}') { 3 } else { 0 };
+    let mut at = skip_blank(bytes, bom);
     if bytes.get(at) != Some(&b'{') {
         return None;
     }
