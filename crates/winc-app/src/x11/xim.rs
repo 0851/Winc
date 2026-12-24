@@ -367,7 +367,6 @@ impl Xim {
                     .reset_ic(self.handler.im_id, ic)
                     .map_err(|_| ())?;
                 self.handler.clear_preedit(ic);
-                self.handler.pending_keys.remove(&ic);
             }
             let state = self.windows.entry(window).or_default();
             let update = state.spot != spot || !state.enabled;
@@ -384,7 +383,6 @@ impl Xim {
             if was_enabled && let Some(&ic) = self.handler.ics.get(&window) {
                 let _ = self.client.reset_ic(self.handler.im_id, ic);
                 self.handler.clear_preedit(ic);
-                self.handler.pending_keys.remove(&ic);
             }
         }
         self.apply_focus()
@@ -396,6 +394,10 @@ impl Xim {
         state.focused = focused;
         if !focused {
             state.keys.clear();
+            // 停用输入法或切换输入位置时保留等待答复的按键，失去焦点后不再处理。
+            if let Some(ic) = self.handler.ics.get(&window) {
+                self.handler.pending_keys.remove(ic);
+            }
         }
         self.apply_focus()
     }
@@ -414,7 +416,6 @@ impl Xim {
         if let Some(old) = self.active {
             if let Some(&ic) = self.handler.ics.get(&old) {
                 let _ = self.client.unset_focus(im, ic);
-                self.handler.pending_keys.remove(&ic);
             }
             if let Some(state) = self.windows.get_mut(&old) {
                 state.selected = false;
