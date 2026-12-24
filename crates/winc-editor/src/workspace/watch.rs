@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use notify::event::EventKind;
-use notify::{RecommendedWatcher, RecursiveMode, Watcher as _};
+use notify::{ErrorKind, RecommendedWatcher, RecursiveMode, Watcher as _};
 
 /// 一批变化最多记录的路径数（个）。
 ///
@@ -64,6 +64,8 @@ struct Pending {
     repository: bool,
     /// 是否超出了系统允许的监视数量且尚未告知用户。
     limit: bool,
+    /// 本机的系统监视器是否超出过系统允许的监视数量：有的目录没有监视，通知不完整。
+    limited: bool,
     /// 在打开的目录之外另外监视的公共 Git 目录。
     git_dir: Option<PathBuf>,
     /// 当前工作树自己的 Git 目录（主工作树为 `<repo>/.git`，附属工作树为
@@ -97,6 +99,16 @@ impl Pending {
         }
         if self.paths.len() > MAX_PATHS {
             self.paths.clear();
+            self.rescan = true;
+        }
+    }
+
+    /// 记下本机的系统监视器超出了系统允许的监视数量。只在第一次时告知用户并要求重新扫描：此后
+    /// 每新建一批目录都会再次超出。
+    fn limit_reached(&mut self) {
+        if !self.limited {
+            self.limited = true;
+            self.limit = true;
             self.rescan = true;
         }
     }
@@ -145,6 +157,9 @@ impl Watcher {
     ///
     /// 有变化时在后台线程上调用 `wake`，同一批变化只调用一次。`root` 位于 WSL 发行版中时优先使用
     /// 发行版内的监视程序；程序不存在或无法启动时使用系统监视器，[`Watcher::reliable`] 为假。
+    ///
+    /// 子目录超出系统允许的监视数量时返回不监视任何目录的监视器，不调用 `wake`，由
+    /// [`Watcher::take_limit`] 告知。
     ///
     /// # Errors
     ///
@@ -207,6 +222,9 @@ impl Watcher {
                         };
                         pending.add_paths(&base, event.paths.into_iter().map(below));
                     }
+                    Err(error) if matches!(error.kind, ErrorKind::MaxFilesWatch) => {
+                        pending.limit_reached();
+                    }
                     Err(_) => pending.rescan = true,
                 }
                 if pending.wake_due() {
@@ -216,9 +234,16 @@ impl Watcher {
             },
             config,
         )?;
-        match wide {
-            true => inner.watch(&watched, RecursiveMode::NonRecursive)?,
-            false => winc_watch::watch_tree(&mut inner, &watched)?,
+        let watching = match wide {
+            true => inner.watch(&watched, RecursiveMode::NonRecursive),
+            false => winc_watch::watch_tree(&mut inner, &watched),
+        };
+        match watching {
+            Err(error) if matches!(error.kind, ErrorKind::MaxFilesWatch) => {
+                let mut pending = pending.lock().unwrap_or_else(PoisonError::into_inner);
+                (pending.limited, pending.limit) = (true, true);
+            }
+            watching => watching?,
         }
         Ok(Watcher {
             root: root.to_path_buf(),
@@ -252,10 +277,13 @@ impl Watcher {
 
     /// 变化通知是否可靠：为假时调用方应在窗口获得焦点时自行重新检查。
     ///
-    /// 远端监视程序开始监视之前和退出之后都没有通知。
+    /// 远端监视程序开始监视之前和退出之后都没有通知，本机超出系统允许的监视数量之后通知不完整。
     pub fn reliable(&self) -> bool {
         match &self.inner {
-            Inner::System(_) => true,
+            Inner::System(_) => {
+                let pending = self.pending.lock().unwrap_or_else(PoisonError::into_inner);
+                !pending.limited
+            }
             Inner::Distro(helper) => helper.live(),
         }
     }

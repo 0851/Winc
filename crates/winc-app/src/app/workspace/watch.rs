@@ -242,6 +242,8 @@ impl App {
             self.plugin_root_changed(true, &[]);
             self.rescan_tree(|_| {});
             self.sync_documents(|_| true);
+            // 启动时就超出监视数量的，由 `changes_tick` 告知用户。
+            self.files_changed();
         }
     }
 

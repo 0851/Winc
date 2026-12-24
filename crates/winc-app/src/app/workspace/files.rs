@@ -1313,7 +1313,7 @@ impl App {
     /// 窗口重新获得焦点时检查外部修改。
     ///
     /// 所有已打开的文档都与磁盘比对，因为不在已打开目录中的文件不受监视。目录处于监视状态时，
-    /// 文件树和 `⌘P` 的文件表已经保持最新；没有监视（启动监视失败）时，重读文件树，并让
+    /// 文件树和 `⌘P` 的文件表已经保持最新。没有可靠的监视时，重读文件树，并让
     /// `⌘P` 的文件表在下次使用时于后台重新遍历。
     pub(in crate::app) fn check_disk(&mut self) {
         self.check_remote();
@@ -1327,7 +1327,8 @@ impl App {
             .disk
             .watcher
             .as_ref()
-            .is_some_and(winc_editor::Watcher::reliable);
+            .is_some_and(winc_editor::Watcher::reliable)
+            && (self.disk.extra_watchers.iter()).all(winc_editor::Watcher::reliable);
         if !live {
             self.rescan_tree(|_| {});
             self.overlays.picker.stale = true;
