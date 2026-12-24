@@ -986,7 +986,7 @@ impl Formatter {
         // 远端主机上的工具只接受那台主机上的路径。
         let remote = winc_backend::is_remote(&plan.file);
         let file = if remote {
-            PathBuf::from(winc_backend::native_lossy(&plan.file).into_owned())
+            PathBuf::from(winc_backend::host_text(&plan.file))
         } else {
             plan.file.clone()
         };

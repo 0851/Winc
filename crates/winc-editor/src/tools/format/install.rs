@@ -293,7 +293,7 @@ pub fn guide(programs: &[&str], dir: &Path, has: impl Fn(&str) -> bool) -> Optio
         };
 
         if let Some(project) = install.package.and_then(|p| project_install(p, dir)) {
-            let target = winc_backend::native_lossy(&project.dir);
+            let target = winc_backend::host_text(&project.dir);
             let cd = format!("cd {}", shell_quote(&target));
             section(project.title, &[cd, project.command]);
         }

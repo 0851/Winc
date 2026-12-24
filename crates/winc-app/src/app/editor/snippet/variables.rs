@@ -158,7 +158,7 @@ impl Shared {
 }
 
 fn display_path(path: &Path) -> String {
-    winc_backend::native_lossy(path).into_owned()
+    winc_backend::host_text(path)
 }
 
 fn lossy(name: &std::ffi::OsStr) -> String {
