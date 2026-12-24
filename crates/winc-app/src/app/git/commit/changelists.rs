@@ -217,8 +217,8 @@ impl CommitState {
 }
 
 impl App {
-    /// 启动时从 `self.state.changelists` 载入各仓库的自定义变更列表。
-    pub(in crate::app) fn load_changelists_from_state(&mut self) {
+    /// 新窗口读出状态之后，从 `self.state.changelists` 载入各仓库的自定义变更列表。
+    pub(crate) fn load_changelists_from_state(&mut self) {
         self.git.commit.changelists = self
             .state
             .changelists
