@@ -2,15 +2,47 @@
 
 use super::*;
 
+/// 储藏面板中仓库分节下各行的缩进层数：多仓库时仓库标题在最外层，储藏缩进一层，文件树再按
+/// 目录的层数继续缩进；单仓库没有仓库标题，不额外缩进。
+fn stash_base(app: &App) -> usize {
+    usize::from(app.stash_shows_repos())
+}
+
+/// 仓库标题行折叠箭头的中心横坐标（逻辑像素）：最外层，与「储藏」标题的箭头同列。
+fn stash_repo_arrow_x(row_x: f32) -> f32 {
+    row_x + ARROW
+}
+
+/// 储藏行折叠箭头的中心横坐标（逻辑像素）：单仓库时与「储藏」标题的箭头同列，多仓库时在
+/// 仓库标题下缩进一层，与提交历史里另一个仓库的提交同列。
+fn stash_row_arrow_x(row_x: f32, base: usize) -> f32 {
+    row_x + ARROW + base as f32 * INDENT
+}
+
 /// 储藏文件树中第 `depth` 层目录箭头的中心横坐标（逻辑像素）：第 0 层在储藏名右移 4 处，
-/// 每深一层缩进 `INDENT`，缩进参考线与目录箭头同列。
-fn stash_tree_arrow_x(row_x: f32, depth: usize) -> f32 {
-    row_x + STASH_TITLE + 4.0 + depth as f32 * INDENT
+/// 每深一层缩进 `INDENT`，缩进参考线与目录箭头同列；多仓库时整体再缩进 `base` 层。
+fn stash_tree_arrow_x(row_x: f32, depth: usize, base: usize) -> f32 {
+    row_x + STASH_TITLE + 4.0 + (depth + base) as f32 * INDENT
 }
 
 /// 储藏文件树中第 `depth` 层目录图标（及对齐的文件图标区域）左边缘的横坐标（逻辑像素）。
-fn stash_tree_icon_x(row_x: f32, depth: usize) -> f32 {
-    stash_tree_arrow_x(row_x, depth) + 8.0
+fn stash_tree_icon_x(row_x: f32, depth: usize, base: usize) -> f32 {
+    stash_tree_arrow_x(row_x, depth, base) + 8.0
+}
+
+/// 多仓库时在仓库标题下面各行的仓库这一层画一条缩进参考线，与仓库标题的折叠箭头同列；
+/// 单仓库没有仓库标题，不画。
+fn draw_stash_repo_guide(app: &App, frame: &mut Frame<'_>, row: Rect, clip: Rect) {
+    if !app.stash_shows_repos() {
+        return;
+    }
+    let x = stash_repo_arrow_x(row.x).round();
+    frame.rect_clipped(
+        Rect::new(x, row.y, 1.0, row.h),
+        0.0,
+        app.palette.indent_guide,
+        clip,
+    );
 }
 
 /// 绘制改动列表下面的储藏一组：上沿一条分隔线和拖动抓手；标题是箭头、「储藏」、树形/列表切换和
@@ -89,6 +121,7 @@ pub(super) fn draw_stashes(
     );
     let flat = app.stash_files_flat();
     let multi = app.stash_shows_repos();
+    let base = usize::from(multi);
     let total = app.stash_total_count();
     let count = total.to_string();
     let slot = end_slot(head);
@@ -194,12 +227,13 @@ pub(super) fn draw_stashes(
         if let Some(color) = row_color(p, selected, false, hovered) {
             frame.rect_clipped(shade(row), RADIUS_ROW, color, rows_clip);
         }
+        draw_stash_repo_guide(app, frame, row, rows_clip);
         let expanded =
             listed.is_some_and(|view| view.oid == stash.oid && app.stash_peek_root(view) == root);
         let turned = f32::from(u8::from(expanded)) * FRAC_PI_2;
         icons::chevron_turned(
             frame,
-            (row.x + ARROW, row.y + row.h / 2.0),
+            (stash_row_arrow_x(row.x, base), row.y + row.h / 2.0),
             5.0,
             turned,
             p.text_dim,
@@ -236,13 +270,13 @@ pub(super) fn draw_stashes(
                 Some(branch) => format!("{branch} · {time}"),
                 None => time,
             };
-            let room = (right - row.x - STASH_TITLE) / 2.0;
+            let room = (right - row.x - STASH_TITLE - base as f32 * INDENT) / 2.0;
             let meta = fit(frame, &meta, size, room.max(0.0), false);
             let w = frame.measure(Font::ui(size), &meta);
             ui_text_small(frame, app, right - w, row, &meta, p.text_dim, rows_clip);
             right -= w + 8.0;
         }
-        let x = row.x + STASH_TITLE;
+        let x = row.x + STASH_TITLE + base as f32 * INDENT;
         let name = crate::app::git::branch::stash_title(stash);
         let name = fit(frame, &name, app.fonts.ui, (right - x).max(0.0), false);
         let room = rows_clip.intersect(Rect::new(row.x, row.y, (right - row.x).max(0.0), row.h));
@@ -281,7 +315,14 @@ fn draw_stash_repo_row(
     };
     let cy = row.y + row.h / 2.0;
     let turned = f32::from(u8::from(open)) * FRAC_PI_2;
-    icons::chevron_turned(frame, (row.x + ARROW, cy), 6.0, turned, p.text_dim, clip);
+    icons::chevron_turned(
+        frame,
+        (stash_repo_arrow_x(row.x), cy),
+        6.0,
+        turned,
+        p.text_dim,
+        clip,
+    );
     let icon_x = row.x + ARROW + ICON;
     let ink = if repo.is_none() {
         p.accent
@@ -349,10 +390,12 @@ fn draw_stash_layout_button(
     hits.push((button.intersect(clip), CommitTarget::StashLayout));
 }
 
-/// 绘制储藏文件树上级各层的缩进参考线。
+/// 绘制储藏文件树上级各层的缩进参考线；多仓库时先在仓库这一层画一条，与仓库标题的箭头同列。
 fn draw_stash_guides(app: &App, frame: &mut Frame<'_>, row: Rect, depth: usize, clip: Rect) {
+    draw_stash_repo_guide(app, frame, row, clip);
+    let base = stash_base(app);
     for level in 0..depth {
-        let x = stash_tree_arrow_x(row.x, level).round();
+        let x = stash_tree_arrow_x(row.x, level, base).round();
         let guide = Rect::new(x, row.y, 1.0, row.h);
         frame.rect_clipped(guide, 0.0, app.palette.indent_guide, clip);
     }
@@ -372,11 +415,12 @@ fn draw_stash_dir(
         frame.rect_clipped(shade, RADIUS_ROW, p.hover, clip);
     }
     draw_stash_guides(app, frame, row, depth, clip);
+    let base = stash_base(app);
     let cy = row.y + row.h / 2.0;
-    let arrow = stash_tree_arrow_x(row.x, depth);
+    let arrow = stash_tree_arrow_x(row.x, depth, base);
     let turned = f32::from(u8::from(open)) * FRAC_PI_2;
     icons::chevron_turned(frame, (arrow, cy), 5.0, turned, p.text_dim, clip);
-    let icon_x = stash_tree_icon_x(row.x, depth);
+    let icon_x = stash_tree_icon_x(row.x, depth, base);
     icons::folder(frame, (icon_x, (cy - 6.0).round()), open, p.folder, clip);
     let text_x = icon_x + icons::FOLDER_WIDTH + LABEL_GAP;
     let right = row.right() - END_PAD;
@@ -413,17 +457,20 @@ pub(super) fn draw_peek_file(
     if let Some(color) = row_color(p, at == view.at, false, hovered) {
         frame.rect_clipped(shade, RADIUS_ROW, color, clip);
     }
-    if !flat {
+    if flat {
+        draw_stash_repo_guide(app, frame, row, clip);
+    } else {
         draw_stash_guides(app, frame, row, depth, clip);
     }
+    let base = stash_base(app);
     let size = app.fonts.ui_small;
     let cy = row.y + row.h / 2.0;
     let name = winc_editor::display_name(&file.path).into_owned();
     let (icon_x, text_x) = if flat {
-        let x = row.x + STASH_FILE;
+        let x = row.x + STASH_FILE + base as f32 * INDENT;
         (x, x + icons::FILE_WIDTH + 6.0)
     } else {
-        let slot = stash_tree_icon_x(row.x, depth);
+        let slot = stash_tree_icon_x(row.x, depth, base);
         let x = slot + (icons::FOLDER_WIDTH - icons::FILE_WIDTH) / 2.0;
         (x, slot + icons::FOLDER_WIDTH + LABEL_GAP)
     };
@@ -476,4 +523,32 @@ fn draw_stash_fades(app: &App, frame: &mut Frame<'_>, rows: Rect) {
             frame.with_opacity(strength, |frame| fade_up(app, frame, bottom, color));
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stash_rows_and_tree_indent_under_repository_sections() {
+        let row_x = 8.0;
+        let repo = stash_repo_arrow_x(row_x);
+        // 单仓库：储藏行与「储藏」标题的箭头同列，文件树从下一层开始。
+        assert_eq!(stash_row_arrow_x(row_x, 0), repo);
+        let single_tree = stash_tree_arrow_x(row_x, 0, 0);
+        assert!(single_tree > repo);
+        assert!(single_tree < stash_tree_arrow_x(row_x, 1, 0));
+        assert_eq!(
+            stash_tree_arrow_x(row_x, 1, 0) - single_tree,
+            INDENT,
+            "目录每深一层缩进一层"
+        );
+        // 多仓库：储藏行在仓库标题下缩进一层，文件树整体再缩进一层，箭头与图标同步右移。
+        let stash = stash_row_arrow_x(row_x, 1);
+        assert_eq!(stash, repo + INDENT);
+        let multi_tree = stash_tree_arrow_x(row_x, 0, 1);
+        assert_eq!(multi_tree, single_tree + INDENT);
+        assert!(multi_tree > stash);
+        assert_eq!(stash_tree_icon_x(row_x, 0, 1), multi_tree + 8.0);
+    }
 }
