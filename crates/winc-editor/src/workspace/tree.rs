@@ -1326,20 +1326,16 @@ fn free_name(dir: &Path, name: &Path) -> PathBuf {
 
 /// 是否两个路径指向磁盘上的同一项：不区分大小写的文件系统上，`a` 和 `A` 就是同一项。
 ///
-/// 区分大小写的文件系统上它们是两个文件，把其中一个改成另一个的名字会覆盖对方。
-#[cfg(unix)]
+/// 区分大小写的文件系统上它们是两个文件，把其中一个改成另一个的名字会覆盖对方。文件位于 Windows
+/// 时没有设备号和文件号可比，名字只有大小写不同的两个路径视为同一项。
 fn same_entry(a: &Path, b: &Path) -> bool {
-    let identity = |path: &Path| {
-        let unix = winc_backend::fs::symlink_metadata(path).ok()?.unix?;
-        Some((unix.dev, unix.ino))
+    let metadata = winc_backend::fs::symlink_metadata;
+    let (Ok(x), Ok(y)) = (metadata(a), metadata(b)) else {
+        return false;
     };
-    identity(a).is_some_and(|a| Some(a) == identity(b))
-}
-
-/// 是否两个路径指向同一项：非 Unix 平台（即 Windows）按文件系统不区分大小写处理，
-/// 名字只有大小写不同的两个路径视为同一项。
-#[cfg(not(unix))]
-fn same_entry(a: &Path, b: &Path) -> bool {
+    if let (Some(x), Some(y)) = (x.unix, y.unix) {
+        return (x.dev, x.ino) == (y.dev, y.ino);
+    }
     let lower = |p: &Path| p.file_name().map(|n| n.to_string_lossy().to_lowercase());
     a.parent() == b.parent() && lower(a) == lower(b)
 }
