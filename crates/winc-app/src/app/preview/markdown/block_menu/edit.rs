@@ -429,9 +429,16 @@ pub(super) fn paste_item<S: super::Source + ?Sized>(
     if added.is_empty() {
         return None;
     }
-    // 插在当前项之后，其后的各项按新的位置重新编号。
-    let at = range.start + rel.end;
-    let mut text = added.clone();
+    // 插在当前项之后，其后的各项按新的位置重新编号。当前项是最后一项时插在列表之后的空行
+    // 之前，文末没有行尾时先补上。
+    let (at, end, lead) = if item + 1 == list.ranges.len() {
+        let body = body_end_at(source, &(range.start + rel.start..range.start + rel.end))?;
+        let at = body + eol_len(source, body);
+        (at, at, if at == body { eol } else { "" })
+    } else {
+        (range.start + rel.end, range.end, "")
+    };
+    let mut text = format!("{lead}{added}");
     let mut index = item + 1 + items.len();
     for (other_index, other) in list.ranges.iter().enumerate() {
         if other_index <= item {
@@ -442,9 +449,9 @@ pub(super) fn paste_item<S: super::Source + ?Sized>(
         index += 1;
     }
     // 光标落在粘贴内容最后一行的行尾（不含行尾换行）。
-    let caret = at + added.len() - eol.len();
+    let caret = at + lead.len() + added.len() - eol.len();
     Some(Edit {
-        range: at..range.end,
+        range: at..end,
         text,
         caret,
     })
