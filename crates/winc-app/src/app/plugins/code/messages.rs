@@ -1001,6 +1001,19 @@ pub(super) fn integer(value: Option<&Json>, min: f64, max: f64) -> Option<u64> {
     (n.fract() == 0.0 && (min..=max).contains(&n)).then_some(n as u64)
 }
 
+/// 读取可选的布尔字段，缺失或 `null` 时返回 `Ok(None)`，类型错误时返回参数错误。
+pub(super) fn optional_bool(
+    params: &Json,
+    method: &'static str,
+    field: &'static str,
+) -> Result<Option<bool>, Reason> {
+    match params.get(field) {
+        None | Some(Json::Null) => Ok(None),
+        Some(Json::Bool(value)) => Ok(Some(*value)),
+        Some(_) => Err(Reason::BadParams { method, field }),
+    }
+}
+
 /// 读取 `value` 中的位置，行号或列号缺失、不是正整数时为 `None`。
 pub(super) fn position(value: Option<&Json>) -> Option<Position> {
     let value = value?;

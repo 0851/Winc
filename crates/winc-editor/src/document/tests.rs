@@ -854,17 +854,24 @@ fn linked_edit_mirrors_and_undoes_together() {
     assert!(doc.set_linked(vec![1..4, 8..11], Some("[a-z]+")));
     doc.execute(Command::Insert("x".into()), 10, 4);
     doc.execute(Command::Insert("y".into()), 10, 4);
-    assert_eq!(doc.text().rope().unwrap().to_string(), "<divxy>a</divxy>\n");
-    assert_eq!(doc.linked_ranges(), [1..6, 10..15]);
+    doc.execute(Command::Insert("w".into()), 10, 4);
+    assert_eq!(
+        doc.text().rope().unwrap().to_string(),
+        "<divxyw>a</divxyw>\n"
+    );
+    assert_eq!(doc.linked_ranges(), [1..7, 11..17]);
     assert!(!doc.has_cursors());
     doc.execute(Command::Paste("z".into()), 10, 4);
     assert_eq!(
         doc.text().rope().unwrap().to_string(),
-        "<divxyz>a</divxyz>\n"
+        "<divxywz>a</divxywz>\n"
     );
     assert!(!doc.has_cursors());
     doc.execute(Command::Undo, 10, 4);
-    assert_eq!(doc.text().rope().unwrap().to_string(), "<divxy>a</divxy>\n");
+    assert_eq!(
+        doc.text().rope().unwrap().to_string(),
+        "<divxyw>a</divxyw>\n"
+    );
     assert!(!doc.has_cursors());
     doc.execute(Command::Undo, 10, 4);
     assert_eq!(doc.text().rope().unwrap().to_string(), "<div>a</div>\n");

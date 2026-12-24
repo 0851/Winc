@@ -15,16 +15,7 @@ const OPEN_FOLDER: &str = "winc/openFolder";
 /// 读取 `winc/openFolder` 的参数。
 pub(super) fn open_folder(params: &Json) -> Result<Request, Reason> {
     let folder = read_file_ref(params, OPEN_FOLDER, None)?;
-    let new_window = match params.get("newWindow") {
-        None | Some(Json::Null) => false,
-        Some(Json::Bool(on)) => *on,
-        Some(_) => {
-            return Err(Reason::BadParams {
-                method: OPEN_FOLDER,
-                field: "newWindow",
-            });
-        }
-    };
+    let new_window = messages::optional_bool(params, OPEN_FOLDER, "newWindow")?.unwrap_or(false);
     Ok(Request::OpenFolder { folder, new_window })
 }
 
@@ -86,10 +77,7 @@ impl App {
             let text = t!("plugin-log-code-not-folder", target = shown);
             return Err((host::FAILED, text));
         }
-        if !self.code_allowed(plugin, OPEN_FOLDER, received) {
-            let text = Reason::NoInteraction(OPEN_FOLDER).text();
-            return Err((diffs::NOT_ALLOWED, text));
-        }
+        self.code_require_interaction(plugin, OPEN_FOLDER, received)?;
         Ok(path)
     }
 

@@ -213,6 +213,20 @@ impl App {
             y += section.rect.h;
         }
         self.layout.tree.h = left;
+        let focused_doc = match self.focus {
+            Focus::SectionPage(doc) => Some(doc),
+            Focus::PageField => self
+                .plugins
+                .as_ref()
+                .and_then(|p| p.pages.typing)
+                .filter(|&doc| self.plugin_page(doc).is_some_and(|p| p.section)),
+            _ => None,
+        };
+        if let Some(doc) = focused_doc
+            && !self.section_page_shown(doc)
+        {
+            self.blur_section_page(doc, Focus::Editor);
+        }
     }
 
     /// 窗口坐标 (`x`, `y`) 落在哪个收缩栏内，返回它的序号。
@@ -230,7 +244,14 @@ impl App {
     /// 第 `index` 个收缩栏拖动调整高度的一条：标题行的上沿（上下各 3 逻辑像素），收起时为空。
     pub(in crate::app) fn section_divider(&self, index: usize) -> Rect {
         match self.panels.sections.placed.get(index) {
-            Some(section) if section.body().h > 0.0 => {
+            Some(section)
+                if section.body().h > 0.0
+                    && self
+                        .panels
+                        .sections
+                        .state(&section.plugin, &section.page)
+                        .is_some_and(|s| s.open) =>
+            {
                 Rect::new(section.rect.x, section.rect.y - 3.0, section.rect.w, 6.0)
             }
             _ => Rect::default(),
@@ -256,7 +277,9 @@ impl App {
         };
         let (plugin, page) = (section.plugin.clone(), section.page.clone());
         let wanted = (size - (y - start)).max(1.0);
-        self.panels.sections.state_mut(&plugin, &page).dragged = Some(wanted);
+        let state = self.panels.sections.state_mut(&plugin, &page);
+        state.motion = None;
+        state.dragged = Some(wanted);
         self.relayout();
         let drawn = (self.panels.sections.placed.get(index)).map_or(0.0, |s| s.body().h);
         if drawn > 0.0 {
@@ -376,7 +399,9 @@ impl App {
         }
         self.set_section_open(plugin, page, true);
         if let Some(doc) = self.open_section_page(plugin, page) {
-            self.set_focus(Focus::SectionPage(doc));
+            if self.section_page_shown(doc) {
+                self.set_focus(Focus::SectionPage(doc));
+            }
             self.code_interacted(plugin);
         }
     }
@@ -442,13 +467,8 @@ impl App {
 
     /// 结束收缩栏页面 `doc` 所属输入框的组字，键盘焦点在页面上时交给 `next`。
     pub(super) fn blur_section_page(&mut self, doc: DocumentId, next: Focus) {
-        let typing = (self.plugins.as_ref()).and_then(|plugins| plugins.pages.typing);
-        if self.focus == Focus::PageField && typing == Some(doc) {
-            self.leave_page_field(doc);
-            self.set_focus(next);
-        } else if self.focus == Focus::SectionPage(doc) {
-            self.set_focus(next);
-        }
+        let is_typing = self.plugins.as_ref().and_then(|p| p.pages.typing) == Some(doc);
+        self.blur_page_focus(Focus::SectionPage(doc), |_| is_typing, next);
     }
 
     /// 处理键盘焦点在收缩栏页面 `doc` 上时的按键 `event`，见 [`App::on_key_docked_page`]。

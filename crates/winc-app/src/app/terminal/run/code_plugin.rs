@@ -68,6 +68,8 @@ impl App {
         }
         let mut words = spec.argv.into_iter();
         let program = words.next().unwrap_or_default();
+        #[cfg(windows)]
+        let program = winc_config::plugin::windows_program(&program).into_owned();
         let config = RunConfig {
             name: spec.title,
             command: program,
@@ -211,6 +213,9 @@ impl App {
         for EnvWait { start, extra } in std::mem::take(&mut self.terminal.env_wait) {
             let env = self.plugin_environment(&shell, extra);
             self.terminal.run_queue.push(RunStart { env, ..start });
+        }
+        if self.terminal.client.is_none() {
+            self.start_terminal();
         }
         self.sync_terminal();
         self.request_redraw();

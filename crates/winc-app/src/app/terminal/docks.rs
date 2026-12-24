@@ -272,9 +272,17 @@ impl App {
         let from = self.dock_shown(dock).0;
         let selected =
             !self.terminal_in_editor() && self.terminal.group_dock(self.terminal.group_at) == dock;
-        let aux_focus = self.focus_in_docked_search()
-            || (self.focus == Focus::Outline && self.outline_docked());
-        if !open && self.shown_aux_tab_in(dock).is_some() && aux_focus {
+        let aux_focus = match self.shown_aux_tab_in(dock) {
+            Some(crate::app::AuxTab::Result(_)) => self.focus_in_docked_search(),
+            Some(crate::app::AuxTab::Outline) => {
+                self.focus == Focus::Outline && self.outline_docked()
+            }
+            Some(crate::app::AuxTab::Debug | crate::app::AuxTab::Problems) => {
+                self.focus == Focus::Debug
+            }
+            Some(crate::app::AuxTab::Page(_)) | None => false,
+        };
+        if !open && aux_focus {
             self.set_focus(Focus::Editor);
         }
         if !open && dock == Dock::Primary {
@@ -463,7 +471,12 @@ impl App {
         } else {
             let maximized = !self.terminal.dock(dock).maximized;
             self.set_terminal_maximized(dock, maximized);
-            if maximized && (!self.focus.in_terminal() || self.terminal_in_editor()) {
+            if maximized
+                && (self.shown_aux_tab_in(dock).is_some()
+                    || !self.focus.in_terminal()
+                    || self.terminal_in_editor()
+                    || self.terminal.group_dock(self.terminal.group_at) != dock)
+            {
                 self.focus_maximized_dock(dock);
             }
         }

@@ -154,11 +154,9 @@ impl App {
         from_workspace: bool,
         file: &Path,
     ) -> bool {
-        let has_all = self
-            .contributions()
-            .and_then(|c| c.code.get(plugin))
-            .is_some_and(|c| c.grants.contains(&Permission::AllFiles));
-        from_workspace && !self.file_in_workspace(file) && !has_all
+        from_workspace
+            && !self.file_in_workspace(file)
+            && !self.code_has_permission(plugin, &Permission::AllFiles)
     }
 
     /// 无 `AllFiles` 权限的插件不得通过工作区内的符号链接打开工作区外文件。

@@ -281,7 +281,15 @@ fn read_env(value: Option<&Json>) -> Option<Vec<(String, String)>> {
 
 /// 标签上的名字：移除控制字符与方向标记，去掉首尾空白，最多 [`MAX_TITLE`] 个字符。
 fn tab_title(text: &str) -> String {
-    messages::plain(text, MAX_TITLE, false)
+    messages::plain(text.trim(), MAX_TITLE, false)
+}
+
+/// 返回终端已关闭的错误响应。
+fn closed() -> Failed {
+    (
+        host::FAILED,
+        t!("plugin-log-code-terminal-closed").to_owned(),
+    )
 }
 
 /// 读取 `winc/openTerminal` 的参数。
@@ -299,11 +307,7 @@ pub(super) fn open(params: &Json) -> Result<Request, Reason> {
         Some(Json::String(title)) => Some(tab_title(title)).filter(|title| !title.is_empty()),
         Some(_) => return Err(bad("title")),
     };
-    let show = match params.get("show") {
-        None | Some(Json::Null) => true,
-        Some(Json::Bool(show)) => *show,
-        Some(_) => return Err(bad("show")),
-    };
+    let show = messages::optional_bool(params, method, "show")?.unwrap_or(true);
     Ok(Request::Terminal(TerminalRequest::Open(Open {
         argv,
         cwd: FileRef::Local(cwd),
@@ -403,6 +407,18 @@ impl App {
         if !argv::permitted(&grants, &open.argv, cfg!(windows)) {
             return Err(host::denied());
         }
+        if cfg!(windows) && !grants.contains(&Permission::Process) {
+            let batch = open.argv.first().is_some_and(|program| {
+                std::path::Path::new(program.trim_end_matches(['.', ' ']))
+                    .extension()
+                    .is_some_and(|ext| {
+                        ext.eq_ignore_ascii_case("bat") || ext.eq_ignore_ascii_case("cmd")
+                    })
+            });
+            if batch {
+                return Err(host::denied());
+            }
+        }
         // 改变程序查找或加载的环境变量只在可以启动任意程序时才能设置。
         let lookup = open
             .env
@@ -414,6 +430,10 @@ impl App {
         let path = self
             .code_reach(&open.cwd)
             .map_err(|error| (host::UNREACHABLE, error.text()))?;
+        if !grants.contains(&Permission::AllFiles) {
+            let root = self.code_workspace_dir(&path)?;
+            scope::canonical_inside(&path, &root)?;
+        }
         if !winc_backend::fs::is_dir(&path) {
             let target = path.to_string_lossy();
             let text = t!("plugin-log-code-terminal-cwd", target = target.as_ref());
@@ -424,9 +444,8 @@ impl App {
             let text = t!("plugin-log-code-terminal-limit", count = MAX_TERMINALS);
             return Err((host::BUSY, text));
         }
-        if open.show && !self.code_allowed(plugin, "winc/openTerminal", received) {
-            let text = Reason::NoInteraction("winc/openTerminal").text();
-            return Err((diffs::NOT_ALLOWED, text));
+        if open.show {
+            self.code_require_interaction(plugin, "winc/openTerminal", received)?;
         }
         let title = open
             .title
@@ -479,15 +498,8 @@ impl App {
         let terminals = self.terminals_of(plugin).ok_or_else(host::lost)?;
         let (tab, exit) = terminals.entry(n).map(|entry| (entry.tab, entry.exit))?;
         if terminals.reads.len() >= MAX_READS {
-            let text = t!("plugin-log-code-busy", count = MAX_READS);
-            return Err((host::BUSY, text));
+            return Err(host::busy(MAX_READS));
         }
-        let closed = || {
-            (
-                host::FAILED,
-                t!("plugin-log-code-terminal-closed").to_owned(),
-            )
-        };
         let Some(handle) = tab else {
             return Err(closed());
         };
@@ -527,8 +539,7 @@ impl App {
                 self.code_answer(plugin, id, method, Ok(result));
             }
             Ok(entry) if entry.waiting.len() >= MAX_WAITERS => {
-                let text = t!("plugin-log-code-busy", count = MAX_WAITERS);
-                self.code_answer(plugin, id, method, Err((host::BUSY, text)));
+                self.code_answer(plugin, id, method, Err(host::busy(MAX_WAITERS)));
             }
             Ok(entry) => entry.waiting.push(id),
         }
@@ -587,21 +598,12 @@ impl App {
         let terminals = self.terminals_of(plugin).ok_or_else(host::lost)?;
         let entry = terminals.entry(n)?;
         let (tab, exited) = (entry.tab, entry.exit.is_some());
-        let closed = || {
-            (
-                host::FAILED,
-                t!("plugin-log-code-terminal-closed").to_owned(),
-            )
-        };
         let handle = tab.ok_or_else(closed)?;
         let spawned = self.plugin_terminal_spawned(handle);
         if !spawned && (exited || !self.plugin_terminal_queued(handle)) {
             return Err(closed());
         }
-        if !self.code_allowed(plugin, SHOW, received) {
-            let text = Reason::NoInteraction(SHOW).text();
-            return Err((diffs::NOT_ALLOWED, text));
-        }
+        self.code_require_interaction(plugin, SHOW, received)?;
         if !spawned {
             if !self.reveal_queued_plugin_terminal(handle) {
                 return Err(closed());
@@ -737,13 +739,7 @@ impl App {
             self.drop_queued_plugin_terminal(handle);
         }
         for (plugin, rpc) in failed {
-            let text = t!("plugin-log-code-terminal-closed").to_owned();
-            self.code_answer(
-                &plugin,
-                rpc,
-                "winc/terminalOutput",
-                Err((host::FAILED, text)),
-            );
+            self.code_answer(&plugin, rpc, "winc/terminalOutput", Err(closed()));
         }
     }
 

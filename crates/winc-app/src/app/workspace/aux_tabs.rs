@@ -215,7 +215,7 @@ impl App {
             Focus::Debug
         } else {
             match self.focus {
-                Focus::Terminal => Focus::Editor,
+                Focus::Terminal | Focus::Debug => Focus::Editor,
                 focus => focus,
             }
         };

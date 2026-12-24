@@ -190,6 +190,18 @@ impl MainProcess {
                 ]),
             ));
         }
+        if let Some(formatting) = &self.formatting {
+            fields.push((
+                "formatting",
+                Json::object([("languages", patterns(&formatting.languages))]),
+            ));
+        }
+        if self.worktrees {
+            fields.push(("worktrees", Json::Bool(true)));
+        }
+        if self.messages {
+            fields.push(("messages", Json::Bool(true)));
+        }
         if !auto_pages.is_empty() {
             fields.push(("pages", Json::object(auto_pages)));
         }

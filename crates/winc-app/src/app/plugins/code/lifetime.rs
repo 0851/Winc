@@ -26,11 +26,6 @@ impl App {
             .is_some_and(|p| !p.code.running.is_empty())
     }
 
-    /// 只允许当前运行的进程分派消息。
-    pub(super) fn code_dispatching(&self, plugin: &str, generation: u64) -> bool {
-        self.code_process_live(plugin, generation)
-    }
-
     /// 插件 `plugin` 的进程是否仍是启动序号为 `generation` 的那一次并在运行。
     pub(in crate::app) fn code_process_live(&self, plugin: &str, generation: u64) -> bool {
         self.plugins

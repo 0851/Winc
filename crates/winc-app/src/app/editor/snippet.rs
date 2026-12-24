@@ -61,7 +61,7 @@ impl App {
         span: Range<usize>,
         additional: Vec<Change>,
     ) -> Option<()> {
-        self.insert_parsed_snippet_with(snippet, Some(span), additional, true, true)
+        self.insert_parsed_snippet_with(snippet, Some(span), additional, false, true)
     }
 
     fn insert_parsed_snippet_with(

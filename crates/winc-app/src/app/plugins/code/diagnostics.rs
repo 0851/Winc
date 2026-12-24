@@ -169,11 +169,7 @@ pub(super) fn set_diagnostics(params: &Json) -> Result<Inbound, Reason> {
             })
         })
         .collect::<Result<Vec<_>, Reason>>()?;
-    let replace = match params.get("replace") {
-        None | Some(Json::Null) => false,
-        Some(Json::Bool(replace)) => *replace,
-        Some(_) => return Err(bad("replace")),
-    };
+    let replace = messages::optional_bool(params, METHOD, "replace")?.unwrap_or(false);
     Ok(Inbound::SetDiagnostics(DiagnosticsUpdate {
         files,
         replace,
@@ -187,6 +183,7 @@ impl App {
         let all_files = self.code_file_root(plugin).is_ok_and(|root| root.is_none());
         let (root, real_root) = super::super::file_pages::editor_roots(&self.editor);
         let (mut unreachable, mut refused) = (0, 0);
+        let mut stale_paths = Vec::new();
         let mut files = Vec::with_capacity(update.files.len());
         for entry in update.files {
             let Ok(path) = self.code_reach(&entry.file) else {
@@ -201,25 +198,31 @@ impl App {
             if !winc_backend::is_remote(&path)
                 && let (Some(logical), Some(real)) = (root, real_root)
                 && logical != real
-                && let Ok(rel) = path.strip_prefix(real)
+                && let Some(rel) = winc_backend::fs::strip_root_relative(&path, real)
             {
                 path = logical.join(rel);
             }
-            let open = |path: &Path| {
-                (self.editor.documents.iter()).find(|doc| doc.path.as_deref() == Some(path))
-            };
-            let opened = open(&path);
+            let opened = self.editor.documents.iter().find(|doc| {
+                doc.path
+                    .as_deref()
+                    .is_some_and(|p| p == path || winc_backend::fs::same_path(p, &path))
+            });
+            if let Some(doc_path) = opened.and_then(|doc| doc.path.as_deref()) {
+                path = doc_path.to_path_buf();
+            }
             let allowed =
                 opened.is_some() || all_files || scope::inside_roots(&path, root, real_root);
             if !allowed {
                 unreachable += 1;
                 continue;
             }
-            let stale = entry
-                .revision
-                .zip(opened)
-                .is_some_and(|(revision, doc)| doc.revision != revision);
+            let stale = match (entry.revision, opened) {
+                (Some(_), None) => true,
+                (Some(revision), Some(doc)) => doc.revision != revision,
+                (None, _) => false,
+            };
             if stale {
+                stale_paths.push(path);
                 continue;
             }
             let mut items = entry.items;
@@ -236,7 +239,16 @@ impl App {
         let reported = &mut process.problems;
         let mut changed: Vec<PathBuf> = Vec::new();
         if update.replace {
-            changed.extend(std::mem::take(reported).files.into_keys());
+            let old = std::mem::take(&mut reported.files);
+            reported.count = 0;
+            reported.bytes = 0;
+            for (path, items) in old {
+                if stale_paths.contains(&path) {
+                    reported.set(&path, items);
+                } else {
+                    changed.push(path);
+                }
+            }
         }
         for (path, items) in files {
             match reported.set(&path, items) {

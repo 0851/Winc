@@ -434,11 +434,6 @@ impl App {
         }
     }
 
-    /// 插件 `plugin` 的进程是否仍是启动序号为 `generation` 的那一次并在运行。
-    pub(in crate::app) fn code_completion_live(&self, plugin: &str, generation: u64) -> bool {
-        self.code_process_live(plugin, generation)
-    }
-
     /// 在插件 `plugin` 的输出记录中写入补全请求超时的一行。
     pub(in crate::app) fn code_completion_timed_out(&mut self, plugin: &str) {
         let line = t!("plugin-log-code-completion-timeout");

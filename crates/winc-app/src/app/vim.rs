@@ -47,11 +47,23 @@ fn shared() -> MutexGuard<'static, Shared> {
     shared.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// 生成一份隔离的共享状态：只继承大小写与选项设置，不共享寄存器、历史与宏。
+fn isolated_shared() -> Shared {
+    let current = shared();
+    let mut local = Shared::default();
+    local.ignore_case = current.ignore_case;
+    local.smart_case = current.smart_case;
+    local.options = current.options;
+    local
+}
+
 /// 一个窗口的 Vim 状态；Vim 模式关闭时不存在。
 #[derive(Debug, Default)]
 pub(crate) struct VimState {
     /// 模式、未完成的按键等。
     vim: Vim,
+    /// 插件经 `winc/sendKeys` 回放按键时隔离出的共享状态（寄存器、历史、宏）。
+    sandbox_shared: Option<Box<Shared>>,
     /// 状态所属的文档；切换文档时回到普通模式。
     doc: Option<DocumentId>,
     /// Vim 层最近一次处理或核对之后该文档的选区与版本号；与当前的不同时说明选区或文本被
@@ -391,6 +403,13 @@ impl App {
         }
     }
 
+    pub(in crate::app) fn vim_set_sandboxed(&mut self, on: bool) {
+        if let Some(state) = &mut self.vim {
+            state.vim.set_sandboxed(on);
+            state.sandbox_shared = on.then(|| Box::new(isolated_shared()));
+        }
+    }
+
     /// 返回 `editor.cursorStyle` 设定的光标形状；竖线为 `None`。
     ///
     /// 只用于未开启 Vim 模式时与 Vim 的插入模式；其余模式使用 Vim 自身的形状，返回 `None`。
@@ -616,7 +635,14 @@ impl App {
             deferred: Vec::new(),
             preview,
         };
-        let result = f(&mut state.vim, &mut shared(), &mut host);
+        let result = if allow_clip {
+            f(&mut state.vim, &mut shared(), &mut host)
+        } else if let Some(local) = state.sandbox_shared.as_deref_mut() {
+            f(&mut state.vim, local, &mut host)
+        } else {
+            let mut local = isolated_shared();
+            f(&mut state.vim, &mut local, &mut host)
+        };
         state.seen = Some((host.doc.selection, host.doc.revision));
         let goal = host.preview.as_ref().map(|preview| preview.goal.get());
         let (messages, deferred) = (host.messages, host.deferred);
@@ -932,7 +958,11 @@ impl App {
         let sending = self.code_sending_keys();
         for action in deferred {
             match action {
-                Deferred::Format(..) if sending => {}
+                Deferred::Format(..)
+                | Deferred::Set(..)
+                | Deferred::GlobalMark(..)
+                | Deferred::Jump(..)
+                    if sending => {}
                 Deferred::Format(..) | Deferred::Reveal(..) | Deferred::Fold(..) if in_diff => {}
                 // 只读一侧不高亮匹配与复制的范围，大写标记只在该侧的副本中有效。
                 Deferred::Highlight(_) | Deferred::Yanked(..) | Deferred::GlobalMark(..)

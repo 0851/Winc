@@ -100,7 +100,8 @@ impl App {
             .map(String::as_str)
     }
 
-    /// 插件 `plugin` 的文件权限是否允许读取文档 `id`。没有路径的文档总是允许。
+    /// 插件 `plugin` 的文件权限是否允许读取文档 `id`。未命名文档须有文件权限，符号链接工作区
+    /// 同时认可真实根目录。
     pub(in crate::app) fn code_format_reaches(&self, plugin: &str, id: DocumentId) -> bool {
         let Some(path) = self.editor.document(id).map(|doc| doc.path.as_deref()) else {
             return false;
@@ -108,11 +109,17 @@ impl App {
         let grants = (self.contributions())
             .and_then(|active| active.code.get(plugin))
             .map_or(&[][..], |code| &code.grants);
-        path.is_none_or(|path| match scope::root(grants, self.editor.root()) {
-            Ok(None) => true,
-            Ok(Some(dir)) => scope::inside(path, dir),
-            Err(_) => false,
-        })
+        match path {
+            None => scope::untitled_permitted(grants),
+            Some(path) => {
+                let (root, real_root) = super::super::file_pages::editor_roots(&self.editor);
+                match scope::root(grants, root) {
+                    Ok(None) => true,
+                    Ok(Some(_)) => scope::inside_roots(path, root, real_root),
+                    Err(_) => false,
+                }
+            }
+        }
     }
 
     /// 插件 `plugin` 的进程是否正在启动或在运行。

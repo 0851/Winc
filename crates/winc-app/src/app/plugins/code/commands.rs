@@ -19,8 +19,9 @@ const NO_VIM: i32 = -32014;
 
 /// 插件可以通过 `winc/runCommand` 和 `winc/sendKeys` 执行的安全命令白名单（其余默认拒绝）。
 ///
-/// 排除：退出/重启/窗口控制、配置文件与运行配置、插件管理、终端与调试、程序执行（LSP 启动/格式化/修复）、
-/// Git 写操作、外部应用与系统弹窗、文件保存与只读开关，以及所有读写系统剪贴板的命令。
+/// 排除：退出/重启/窗口控制、配置文件与持久设置写入、运行配置、插件管理、终端与调试、程序执行
+/// （LSP 启动/格式化/修复）、Git 子进程命令、历史跳转重开文件、外部应用与系统弹窗、文件保存与只读
+/// 开关，以及所有读写系统剪贴板的命令。
 const ALLOWED: &[Action] = &[
     Action::QuickOpen,
     Action::GoToSymbol,
@@ -34,8 +35,6 @@ const ALLOWED: &[Action] = &[
     Action::SwitchHeaderSource,
     Action::GoToRelatedFile,
     Action::FindReferences,
-    Action::GoBack,
-    Action::GoForward,
     Action::JumpHistory,
     Action::NextTab,
     Action::PreviousTab,
@@ -83,8 +82,6 @@ const ALLOWED: &[Action] = &[
     Action::MarkdownCodeBlock,
     Action::MarkdownMathBlock,
     Action::MarkdownTable,
-    Action::MarkdownFocusMode,
-    Action::LatexFocusMode,
     Action::MarkdownTypewriterMode,
     Action::DeleteLine,
     Action::DeleteAllLeft,
@@ -176,18 +173,6 @@ const ALLOWED: &[Action] = &[
     Action::ShowFiles,
     Action::ShowOutline,
     Action::ToggleProblems,
-    Action::IncreaseFontSize,
-    Action::DecreaseFontSize,
-    Action::ResetFontSize,
-    Action::ZoomIn,
-    Action::ZoomOut,
-    Action::ResetZoom,
-    Action::ToggleStickyScroll,
-    Action::ToggleWordWrap,
-    Action::ToggleMinimap,
-    Action::ToggleLineNumbers,
-    Action::ToggleStatusBar,
-    Action::ToggleWhitespace,
     Action::TogglePreview,
     Action::ShowPreviewSource,
     Action::ShowPreviewSplit,
@@ -202,20 +187,10 @@ const ALLOWED: &[Action] = &[
     Action::PreviousDifference,
     Action::NextDiffFile,
     Action::PreviousDiffFile,
-    Action::ToggleDiffLayout,
     Action::DiffOpenSource,
-    Action::GitShowChanges,
-    Action::GitShowAllChanges,
-    Action::GitShowLog,
     Action::GitGoToRevision,
     Action::GitGoToChildCommit,
     Action::GitGoToParentCommit,
-    Action::GitFileHistory,
-    Action::GitCompareWithBranch,
-    Action::GitCompareWithPrevious,
-    Action::GitSelectionHistory,
-    Action::GitBlame,
-    Action::ShowCommit,
     Action::GitFocusChanges,
 ];
 
@@ -274,6 +249,10 @@ fn when_name(when: When) -> Json {
 }
 
 impl App {
+    fn code_command_surface_ready(&self) -> bool {
+        editor_or_page(self.focus) && !self.overlays.has_dialog() && !self.modal_open()
+    }
+
     /// 处理插件 `plugin` 的请求 `id`（方法 `method`），当场应答。
     pub(super) fn code_commands(
         &mut self,
@@ -282,14 +261,13 @@ impl App {
         method: &'static str,
         request: CommandRequest,
     ) {
-        let granted = (self.contributions().and_then(|all| all.code.get(plugin)))
-            .is_some_and(|code| code.grants.contains(&Permission::Commands));
+        let granted = self.code_has_permission(plugin, &Permission::Commands);
         let result = match request {
             CommandRequest::Keymap => return self.code_send_keymap(plugin, id),
             _ if !granted => Err(host::denied()),
             CommandRequest::Run(command) => match Action::from_id(&command) {
                 Some(action) if plugin_may_run(action) => {
-                    let ran = self.run_action(action);
+                    let ran = self.code_command_surface_ready() && self.run_action(action);
                     Ok(Json::object([("ran", Json::Bool(ran))]))
                 }
                 _ => {
@@ -309,11 +287,7 @@ impl App {
         if self.vim.is_none() || !self.editor.active().is_some_and(text_document) {
             return Err(refused());
         }
-        if !editor_or_page(self.focus)
-            || self.overlays.has_dialog()
-            || self.overlays.alert.is_some()
-            || self.popup().is_some()
-        {
+        if !self.code_command_surface_ready() {
             return Err(refused());
         }
         let focus = self.focus;
@@ -325,8 +299,10 @@ impl App {
         let was_recording = self.vim_recording();
         let had_vim_prompt = self.vim_prompt_active();
         self.code_sending(true);
+        self.vim_set_sandboxed(true);
         self.vim_feed(keys);
         self.vim_drop_pending();
+        self.vim_set_sandboxed(false);
         if was_recording.is_none() && self.vim_recording().is_some() {
             self.vim_abort_recording();
         }
@@ -339,6 +315,9 @@ impl App {
         }
         if self.focus == Focus::Search && self.bars.find.vim.is_some() {
             self.close_search();
+        }
+        if self.focus == Focus::Editor && focus != Focus::Editor {
+            self.set_focus(focus);
         }
         self.code_sending(false);
         Ok(Json::Null)
@@ -370,6 +349,11 @@ impl App {
             | AppCommand::Only
             | AppCommand::SearchFiles
             | AppCommand::OpenFile
+            | AppCommand::BufferStep(_)
+            | AppCommand::BufferNumber(_)
+            | AppCommand::BufferName(_)
+            | AppCommand::Alternate
+            | AppCommand::Definition
             | AppCommand::GlobalMark { .. }
             | AppCommand::Focus(_)
             | AppCommand::List(_)

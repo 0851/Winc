@@ -127,15 +127,7 @@ impl App {
 
     /// 结束停靠页面所属输入框的组字，键盘焦点在停靠页面上时交回编辑区。
     pub(in crate::app) fn blur_dock_page(&mut self) {
-        if self.focus == Focus::PageField
-            && let Some(doc) = self.plugins.as_ref().and_then(|p| p.pages.typing)
-            && self.plugin_page(doc).is_some_and(|page| page.dock)
-        {
-            self.leave_page_field(doc);
-            self.set_focus(Focus::Editor);
-        } else if self.focus == Focus::DockPage {
-            self.set_focus(Focus::Editor);
-        }
+        self.blur_page_focus(Focus::DockPage, |page| page.dock, Focus::Editor);
     }
 
     /// 处理键盘焦点在停靠页面上时的按键 `event`，见 [`App::on_key_docked_page`]。

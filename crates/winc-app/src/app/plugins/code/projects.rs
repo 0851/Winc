@@ -16,7 +16,7 @@ const GAP: Duration = Duration::from_millis(250);
 
 /// 列表中的一个项目。
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct Project {
+struct Project {
     /// 目录或项目文件，与最近列表中的写法相同。
     path: PathBuf,
     name: String,
@@ -38,14 +38,11 @@ pub(super) struct Watch {
 
 /// 读取 `winc/getProjects` 的参数，返回是否开启通知，省略时不改变。
 pub(super) fn get_projects(params: &Json) -> Result<Request, Reason> {
-    match params.get("watch") {
-        None | Some(Json::Null) => Ok(Request::Projects(None)),
-        Some(Json::Bool(watch)) => Ok(Request::Projects(Some(*watch))),
-        Some(_) => Err(Reason::BadParams {
-            method: "winc/getProjects",
-            field: "watch",
-        }),
-    }
+    Ok(Request::Projects(messages::optional_bool(
+        params,
+        "winc/getProjects",
+        "watch",
+    )?))
 }
 
 /// 窗口 `key` 在协议中的编号，没有编号时为 `null`。
@@ -95,18 +92,13 @@ impl App {
             .collect()
     }
 
-    fn code_sees_projects(&self, plugin: &str) -> bool {
-        (self.contributions().and_then(|all| all.code.get(plugin)))
-            .is_some_and(|code| code.grants.contains(&Permission::Projects))
-    }
-
     /// 返回项目列表，`watch` 有值时同时开启或停止变化的通知。
     pub(super) fn code_get_projects(
         &mut self,
         plugin: &str,
         watch: Option<bool>,
     ) -> Result<Json, (i32, String)> {
-        if !self.code_sees_projects(plugin) {
+        if !self.code_has_permission(plugin, &Permission::Projects) {
             return Err(host::denied());
         }
         let projects = self.code_projects();
@@ -154,7 +146,7 @@ impl App {
 
     /// 插件 `plugin` 获准读取的项目列表中位置为 `folder` 的项目，不在列表中或未获准时为 `None`。
     pub(super) fn code_listed_project(&self, plugin: &str, folder: &FileRef) -> Option<PathBuf> {
-        if !self.code_sees_projects(plugin) {
+        if !self.code_has_permission(plugin, &Permission::Projects) {
             return None;
         }
         let open = self.link.shared.open_projects();

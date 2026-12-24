@@ -222,18 +222,33 @@ impl App {
         Some((doc, true))
     }
 
-    /// 结束停靠在侧栏或面板中的页面输入法组字与焦点。
-    pub(super) fn blur_docked_page(&mut self, panel: bool) {
-        let matches = |page: &PluginPage| if panel { page.panel } else { page.sidebar };
+    /// 结束匹配 `matches` 的页面输入框组字，或把 `home` 焦点交给 `next`。
+    pub(super) fn blur_page_focus(
+        &mut self,
+        home: Focus,
+        matches: impl FnOnce(&PluginPage) -> bool,
+        next: Focus,
+    ) {
         if self.focus == Focus::PageField
             && let Some(doc) = self.plugins.as_ref().and_then(|p| p.pages.typing)
             && self.plugin_page(doc).is_some_and(matches)
         {
             self.leave_page_field(doc);
-            self.set_focus(Focus::Editor);
-        } else if panel && self.focus == Focus::PanelPage {
-            self.set_focus(Focus::Editor);
+            self.set_focus(next);
+        } else if self.focus == home {
+            self.set_focus(next);
         }
+    }
+
+    /// 结束停靠在侧栏或面板中的页面输入法组字与焦点。
+    pub(super) fn blur_docked_page(&mut self, panel: bool) {
+        let home = if panel {
+            Focus::PanelPage
+        } else {
+            Focus::SidebarPage
+        };
+        let matches = |page: &PluginPage| if panel { page.panel } else { page.sidebar };
+        self.blur_page_focus(home, matches, Focus::Editor);
     }
 
     /// 把侧栏切换到序号为 `id` 的插件页面并显示侧栏，键盘焦点交给页面。页面第一次显示时登记

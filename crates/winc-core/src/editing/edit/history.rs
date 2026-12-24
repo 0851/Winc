@@ -573,7 +573,9 @@ fn can_merge(last: &Transaction, next: &Transaction) -> bool {
     // 键入之后继续输入。修改按顺序应用，直接接在上一次的修改之后即可，不必逐处检查是否相邻。
     if !last.extra_after.is_empty()
         || !next.extra_before.is_empty()
-        || (last.changes.len() > 1 && last.changes.len() == next.changes.len())
+        || (last.changes.len() > 1
+            && next.changes.len() > 1
+            && last.changes.len().is_multiple_of(next.changes.len()))
     {
         return last.after == next.before
             && last.extra_after == next.extra_before

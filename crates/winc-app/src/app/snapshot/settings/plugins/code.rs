@@ -282,15 +282,17 @@ fn apply_edit_expands_one_snippet_and_tab_moves_between_stops() {
     assert_eq!(error(&mut app), Some(-32602.0));
     assert_eq!(whole_text(&app), original);
 
+    app.clipboard.set_text("SECRET_CLIP".into(), false);
     let edits = vec![
         edit(1.0, 4.0, 8.0, "start"),
-        snippet(5.0, 13.0, "log!(${1:left}, ${2:right})$0"),
+        snippet(5.0, 13.0, "log!(${1:left}, ${2:right})$CLIPBOARD$0"),
     ];
     app.code_message("acme.a", &apply(3.0, edits));
     let reply = last_reply(&mut app);
     let applied = reply.get("result").and_then(|r| r.get("applied"));
     assert_eq!(applied, Some(&Json::Bool(true)), "{reply:?}");
     let text = whole_text(&app);
+    assert!(!text.contains("SECRET_CLIP"), "{text}");
     assert_eq!(text, "fn start() {\n    log!(left, right)(\"hello\");\n}\n");
     let at = |needle: &str| {
         let start = text.find(needle).unwrap();
@@ -597,6 +599,25 @@ fn run_command_needs_the_grant_and_refuses_listed_commands() {
     app.code_message("acme.a", &send_keys(":"));
     assert_eq!(app.focus, crate::app::Focus::Editor);
     assert!(!app.vim_prompt_active());
+    // Macro Ex bypass must not execute `:set` or leave edits behind.
+    app.code_message("acme.a", &send_keys("o:set cb=unnamed<Esc>\"ayyu@a"));
+    assert_eq!(
+        app.editor.active().unwrap().text().substring(0, 200),
+        before
+    );
+    assert_eq!(app.focus, crate::app::Focus::Editor);
+    assert!(!app.vim_prompt_active());
+    // Foreign user registers (`""`, `"0`) must not be readable from `winc/sendKeys`.
+    app.vim_feed("yy");
+    app.code_message("acme.a", &send_keys("\"\"p\"0p"));
+    assert_eq!(
+        app.editor.active().unwrap().text().substring(0, 200),
+        before
+    );
+    // Focus stays on a plugin page when `winc/sendKeys` runs from it.
+    app.focus = crate::app::Focus::PanelPage;
+    app.code_message("acme.a", &send_keys("j"));
+    assert_eq!(app.focus, crate::app::Focus::PanelPage);
     delete_for_test(&dir).unwrap();
 }
 
@@ -612,7 +633,7 @@ fn open_folder_needs_unlimited_files_and_an_interaction() {
     let root = |app: &App| app.editor.root().unwrap().to_path_buf();
     let first = root(&app);
     for (grant, code) in [
-        (Permission::AllFiles, -32009.0),
+        (Permission::AllFiles, -32004.0),
         (Permission::WorkspaceFiles, -32010.0),
     ] {
         app.code_fake_grants("acme.a", &[grant]);

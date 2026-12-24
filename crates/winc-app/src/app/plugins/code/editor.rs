@@ -23,6 +23,27 @@ pub(super) const READ_ONLY: i32 = -32003;
 /// 没有可用的用户操作时返回的错误码。
 pub(super) const NO_INTERACTION: i32 = -32004;
 
+/// 构造“没有可用的用户操作”的错误响应。
+pub(super) fn no_interaction(method: &'static str) -> (i32, String) {
+    (NO_INTERACTION, Reason::NoInteraction(method).text())
+}
+
+impl App {
+    /// 核对插件 `plugin` 的一次性用户操作授权，缺失时返回 [`NO_INTERACTION`] 错误。
+    pub(super) fn code_require_interaction(
+        &mut self,
+        plugin: &str,
+        method: &'static str,
+        received: Instant,
+    ) -> Result<(), (i32, String)> {
+        if self.code_allowed(plugin, method, received) {
+            Ok(())
+        } else {
+            Err(no_interaction(method))
+        }
+    }
+}
+
 /// 请求失败的原因。
 pub(super) enum Failure {
     /// 参数有误。

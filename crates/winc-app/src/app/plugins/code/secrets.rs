@@ -45,8 +45,7 @@ impl App {
             return;
         };
         if process.secrets >= MAX_READS {
-            let text = t!("plugin-log-code-busy", count = MAX_READS);
-            return self.code_answer(plugin, id, METHOD, Err((host::BUSY, text)));
+            return self.code_answer(plugin, id, METHOD, Err(host::busy(MAX_READS)));
         }
         process.secrets += 1;
         let generation = process.generation;

@@ -11,7 +11,7 @@ const EDGE: f32 = 13.0;
 
 /// 已启用插件提供的文件图标。文件名查到的是 `icons` 中的序号。
 #[derive(Debug, Default, PartialEq)]
-pub(in crate::app) struct FileIcons {
+pub(super) struct FileIcons {
     names: FileNames<usize>,
     icons: Vec<Icon>,
 }
@@ -46,7 +46,7 @@ impl FileIcons {
     }
 
     /// 返回文件名 `name` 的图标序号：先按完整文件名，再按最长的匹配扩展名。
-    pub(super) fn find(&self, name: &str) -> Option<usize> {
+    fn find(&self, name: &str) -> Option<usize> {
         self.names.get(name).copied()
     }
 }

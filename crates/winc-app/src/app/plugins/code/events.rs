@@ -217,12 +217,12 @@ impl App {
             return;
         }
         plugins.code.vim_keys = Some(vim);
-        let mut body = None;
+        let mut body: Option<Arc<str>> = None;
         for process in plugins.code.running.values_mut().filter(|p| live(p)) {
             let body = body.get_or_insert_with(|| {
-                messages::notification("winc/keymapChanged", Json::Object(BTreeMap::new()))
+                messages::notification("winc/keymapChanged", Json::Object(BTreeMap::new())).into()
             });
-            process.send(body.clone(), Instant::now());
+            process.broadcast(Arc::clone(body));
         }
     }
 
@@ -233,7 +233,7 @@ impl App {
 
     /// 当前文本文档或 Vim 层的状态变化时发出 `winc/modeChanged`。
     /// 新启动的进程随即收到一次。没有进程时立即返回。
-    pub(super) fn code_mode_tick(&mut self, now: Instant) {
+    pub(super) fn code_mode_tick(&mut self) {
         if (self.plugins.as_ref()).is_none_or(|plugins| plugins.code.running.is_empty()) {
             return;
         }
@@ -248,15 +248,16 @@ impl App {
         let Some(plugins) = self.plugins.as_mut() else {
             return;
         };
-        let mut body = None;
+        let mut body: Option<Arc<str>> = None;
         for process in plugins.code.running.values_mut().filter(|p| live(p)) {
             if process.mode.as_ref() == Some(&params) {
                 continue;
             }
             process.mode = Some(params.clone());
-            let body = body
-                .get_or_insert_with(|| messages::notification("winc/modeChanged", params.clone()));
-            process.send(body.clone(), now);
+            let body = body.get_or_insert_with(|| {
+                messages::notification("winc/modeChanged", params.clone()).into()
+            });
+            process.broadcast(Arc::clone(body));
         }
     }
 }

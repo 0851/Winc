@@ -80,7 +80,7 @@ pub(super) enum HostRequest {
 }
 
 /// 请求失败时的错误码和说明。
-type Failure = (i32, String);
+pub(super) type Failure = (i32, String);
 
 fn write_conflict() -> Failure {
     (CONFLICT, t!("plugin-log-code-write-conflict").to_owned())
@@ -422,6 +422,11 @@ pub(super) fn lost() -> Failure {
     (UNREACHABLE, t!("plugin-log-code-session-lost").to_owned())
 }
 
+/// 返回在途请求或槽位已满的错误。
+pub(super) fn busy(count: usize) -> Failure {
+    (BUSY, t!("plugin-log-code-busy", count = count).to_owned())
+}
+
 /// 保存目标与首次读取共用版本，后续读取不能替换编辑所依据的版本。
 #[derive(Default)]
 struct PageFile {
@@ -588,9 +593,7 @@ impl PageFile {
             ..*access
         };
         let result = if let Some(disk) = &self.disk {
-            let mut version = disk
-                .try_lock()
-                .map_err(|_| (BUSY, t!("plugin-log-code-busy", count = 1).to_owned()))?;
+            let mut version = disk.try_lock().map_err(|_| busy(1))?;
             if let Some(bytes) = data {
                 version.write(path, &access, |meta| {
                     access.write_excluding(path, bytes, Some(meta), &self.protected)
@@ -686,9 +689,7 @@ impl Transfers {
         } else {
             &self.read
         };
-        let mut pending = slot
-            .try_lock()
-            .map_err(|_| (BUSY, t!("plugin-log-code-busy", count = 1).to_owned()))?;
+        let mut pending = slot.try_lock().map_err(|_| busy(1))?;
         let invalid = || {
             (
                 messages::INVALID_PARAMS,
@@ -866,18 +867,7 @@ fn run_program(
     deadline: Instant,
 ) -> Result<Payload, Failure> {
     let (local_cwd, remote_cwd) = match (cwd_root, place) {
-        (Some(root), Place::Local(Some(dir))) => {
-            let Ok(real_root) = winc_config::files::canonicalize(root) else {
-                return Err(denied());
-            };
-            let Ok(real_dir) = winc_config::files::canonicalize(dir) else {
-                return Err(denied());
-            };
-            if !winc_backend::fs::path_inside(&real_dir, &real_root) {
-                return Err(denied());
-            }
-            (Some(real_dir), None)
-        }
+        (Some(root), Place::Local(Some(dir))) => (Some(scope::canonical_inside(dir, root)?), None),
         (Some(root), Place::Remote(dir)) => (
             None,
             Some(check_remote_dir(root, dir, session, cancel, deadline)?),
@@ -1043,9 +1033,6 @@ impl App {
                     Err(error) => return self.code_answer(plugin, id, method, Err(error)),
                 };
                 let cwd_root = if run.cwd.is_some() && !grants.contains(&Permission::AllFiles) {
-                    let Some(root) = self.editor.root() else {
-                        return self.code_answer(plugin, id, method, Err(denied()));
-                    };
                     let dir = match &place {
                         Place::Remote(dir) => dir.as_path(),
                         Place::Local(Some(dir)) => dir.as_path(),
@@ -1053,18 +1040,10 @@ impl App {
                             return self.code_answer(plugin, id, method, Err(denied()));
                         }
                     };
-                    let matched_root = if winc_backend::is_remote(dir) {
-                        scope::inside(dir, root).then(|| root.to_path_buf())
-                    } else {
-                        self.workspace_root_for(dir)
-                    };
-                    let Some(matched_root) = matched_root.filter(|_| {
-                        !dir.components()
-                            .any(|part| part == std::path::Component::ParentDir)
-                    }) else {
-                        return self.code_answer(plugin, id, method, Err(denied()));
-                    };
-                    Some(matched_root)
+                    match self.code_workspace_dir(dir) {
+                        Ok(matched_root) => Some(matched_root),
+                        Err(error) => return self.code_answer(plugin, id, method, Err(error)),
+                    }
                 } else {
                     None
                 };
@@ -1218,8 +1197,7 @@ impl App {
         let run = method == "winc/run";
         let busy = running.map(|process| process.jobs.iter().filter(|job| job.run == run).count());
         if busy.is_some_and(|count| count >= MAX_JOBS) {
-            let text = t!("plugin-log-code-busy", count = MAX_JOBS);
-            return self.code_answer(plugin, id, method, Err((BUSY, text)));
+            return self.code_answer(plugin, id, method, Err(super::host::busy(MAX_JOBS)));
         }
         let Some(process) = (self.plugins.as_mut()).and_then(|p| p.code.running.get_mut(plugin))
         else {

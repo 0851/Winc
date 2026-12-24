@@ -58,6 +58,11 @@ impl App {
     ) -> Result<(), FormatError> {
         let doc = self.editor.document(id).ok_or(FormatError::Cancelled)?;
         let sent = doc.format_source().map_err(FormatError::Unavailable)?;
+        if sent.len_bytes() > winc_editor::shell::PLUGIN_TEXT_LIMIT {
+            return Err(FormatError::Unavailable(
+                t!("format-file-too-large").to_owned(),
+            ));
+        }
         let revision = doc.revision;
         let language = doc.highlighter.language().id;
         let range = selection.then(|| doc.selection.from()..doc.selection.to());
@@ -119,7 +124,7 @@ impl App {
         let Some(doc) = self
             .editor
             .document(id)
-            .filter(|doc| doc.revision == revision)
+            .filter(|doc| doc.revision == revision && doc.highlighter.language().id == language)
         else {
             return self.formatting_done(id, Err(FormatError::Cancelled));
         };

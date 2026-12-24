@@ -969,7 +969,10 @@ impl App {
         // 最后一个关掉了（也没有等着建的）：辅助进程自己会退出，连接马上放掉（关掉它的
         // stdin）。之后新建的标签由下一个辅助进程建，不发给正在退出的这一个（发了也收不到，
         // 还会被当成辅助进程中止）。
-        let last = t.tab_count() == 0 && t.want.is_empty() && t.run_queue.is_empty();
+        let last = t.tab_count() == 0
+            && t.want.is_empty()
+            && t.run_queue.is_empty()
+            && t.env_wait.is_empty();
         if last {
             t.client = None;
             t.ready = false;

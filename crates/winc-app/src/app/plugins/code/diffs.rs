@@ -10,7 +10,7 @@ use winc_editor::diff_view::{DiffSide, DiffView};
 use winc_editor::display_name;
 use winc_editor::shell::{Cancel, PLUGIN_TEXT_LIMIT};
 
-use super::host::{BUSY, FAILED, UNREACHABLE};
+use super::host::{FAILED, UNREACHABLE};
 use super::messages::{MAX_TITLE, Reason, Request, plain};
 use super::place::{FileRef, read_file_ref};
 use super::*;
@@ -22,8 +22,6 @@ use crate::app::workspace::compare::{
 pub(super) const MAX_RUNNING: usize = 8;
 /// `id` 最多的字符数。
 pub(super) const MAX_ID: usize = 256;
-/// 用户最近没有使用插件，不打开新的差异标签。
-pub(super) const NOT_ALLOWED: i32 = -32009;
 
 /// 一侧的内容：插件给出的文字，或文件的位置。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -333,8 +331,7 @@ impl App {
     ) {
         let running = (self.plugins.as_ref()).and_then(|p| p.code.running.get(plugin));
         if running.is_some_and(|process| process.diffs.running.len() >= MAX_RUNNING) {
-            let text = t!("plugin-log-code-busy", count = MAX_RUNNING);
-            return self.code_answer(plugin, id, method, Err((BUSY, text)));
+            return self.code_answer(plugin, id, method, Err(host::busy(MAX_RUNNING)));
         }
         let DiffRequest {
             title,
@@ -363,14 +360,10 @@ impl App {
                 Err(error) => return self.code_answer(plugin, id, method, Err(error)),
             }
         };
-        if original.is_none() && !self.code_allowed(plugin, method, received) {
-            let text = Reason::NoInteraction(method).text();
-            return self.code_answer(
-                plugin,
-                id,
-                method,
-                Err((super::editor::NO_INTERACTION, text)),
-            );
+        if original.is_none()
+            && let Err(error) = self.code_require_interaction(plugin, method, received)
+        {
+            return self.code_answer(plugin, id, method, Err(error));
         }
         let left_title = t!("plugin-code-diff-left").to_owned();
         let right_title = t!("plugin-code-diff-right").to_owned();
@@ -541,7 +534,7 @@ impl App {
             .into_iter()
             .filter(|shown| shown.job.generation == live)
         {
-            if !self.code_dispatching(plugin, live) {
+            if !self.code_process_live(plugin, live) {
                 break;
             }
             self.code_open_diff(plugin, shown);
@@ -565,14 +558,11 @@ impl App {
                 .and_then(|p| p.code.running.get(plugin))
                 .and_then(|p| p.diffs.tabs.get(&doc))
                 .is_none_or(|tab| tab.sources != identities);
-            if changed && !self.code_allowed(plugin, shown.method, shown.received) {
-                let text = Reason::NoInteraction(shown.method).text();
-                return self.code_answer(
-                    plugin,
-                    shown.request,
-                    shown.method,
-                    Err((super::editor::NO_INTERACTION, text)),
-                );
+            if changed
+                && let Err(error) =
+                    self.code_require_interaction(plugin, shown.method, shown.received)
+            {
+                return self.code_answer(plugin, shown.request, shown.method, Err(error));
             }
         }
         for (source, file) in sources.iter_mut().zip(files) {

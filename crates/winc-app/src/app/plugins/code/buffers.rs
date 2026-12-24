@@ -185,12 +185,6 @@ impl App {
             .map(|doc| doc.id)
     }
 
-    /// 插件 `plugin` 是否有 `edit` 权限。
-    fn code_may_edit(&self, plugin: &str) -> bool {
-        (self.contributions().and_then(|all| all.code.get(plugin)))
-            .is_some_and(|code| code.grants.contains(&Permission::Edit))
-    }
-
     /// 远端（SSH/WSL）文件且插件有文件权限时交由宿主写入。
     fn code_remote_file_write(&self, plugin: &str, file: &FileRef) -> bool {
         self.code_reach(file)
@@ -223,7 +217,8 @@ impl App {
                 self.code_read_unsaved(plugin, id, method, file, received, receipt);
             }
             BufferRequest::Write { file, text }
-                if !self.code_may_edit(plugin) || self.code_remote_file_write(plugin, &file) =>
+                if !self.code_has_permission(plugin, &Permission::Edit)
+                    || self.code_remote_file_write(plugin, &file) =>
             {
                 let write = HostRequest::Write(file, text.into_bytes(), None, None);
                 self.code_host(plugin, id, method, write, received, receipt);
@@ -231,7 +226,7 @@ impl App {
             BufferRequest::Write { file, text } => {
                 self.code_queue(plugin, (id, method), Kind::Write { file, text }, receipt);
             }
-            _ if !self.code_may_edit(plugin) => {
+            _ if !self.code_has_permission(plugin, &Permission::Edit) => {
                 self.code_answer(plugin, id, method, Err(host::denied()));
             }
             BufferRequest::Baseline(file) => self.code_baseline(plugin, id, method, &file, receipt),

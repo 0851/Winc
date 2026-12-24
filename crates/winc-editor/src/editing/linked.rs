@@ -86,7 +86,7 @@ impl Document {
     ///
     /// 命令越出范围、会产生无效文字或不是简单的输入与删除时清除范围，返回 `false`，由调用方
     /// 按普通编辑执行。移动光标的命令保留范围。
-    pub(crate) fn execute_linked(
+    pub(super) fn execute_linked(
         &mut self,
         command: &Command,
         page_lines: usize,

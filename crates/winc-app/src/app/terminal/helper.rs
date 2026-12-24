@@ -1066,13 +1066,16 @@ impl App {
             FromHelper::Disconnected { tab: id } => {
                 // 面板保存、在看别的标签时看不到标签栏上的说明：提示一声，标签上留红点。
                 let seen = t.group_shown(t.group_at) && t.index_of(id) == Some(t.active);
+                let mut instance = None;
                 if let Some(tab) = t.by_id(id) {
+                    instance = Some(tab.instance);
                     tab.ended = Some(TabEnd::Disconnected);
                     if !seen {
                         tab.unseen = Some(true);
                     }
                 }
                 let message = (!seen).then(|| winc_i18n::t!("terminal-disconnected").to_string());
+                self.code_terminal_exited(id, instance, None, None);
                 self.terminal_alert(id, message);
             }
             FromHelper::Failed {

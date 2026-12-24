@@ -24,7 +24,7 @@ impl App {
     }
 
     /// 状态换成 `state`，其中的大小改变时采用新的大小。正在拖动时不改，松开后记下拖动的结果。
-    pub(in crate::app) fn adopt_state(&mut self, state: State) {
+    pub(super) fn adopt_state(&mut self, state: State) {
         let resized = self.state.panel_width != state.panel_width
             || self.state.panel_sizes != state.panel_sizes
             || self.state.section_heights != state.section_heights

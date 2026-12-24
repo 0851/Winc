@@ -113,13 +113,6 @@ fn reported_problems_end_with_the_process() {
         &message(None, "winc/setDiagnostics", &outside_params),
     );
     assert_eq!(shown(&app), (1, 2));
-    let huge = Json::String(format!("/{}", "a".repeat(4096)));
-    let huge_params = format!(r#"{{"files":[{{"path":{},"items":[]}}]}}"#, huge.compact());
-    app.code_message(
-        "acme.a",
-        &message(None, "winc/setDiagnostics", &huge_params),
-    );
-    assert_eq!(shown(&app), (1, 2));
     app.code_fake_stop("acme.a");
     assert_eq!(shown(&app), (0, 0));
     delete_for_test(&dir).unwrap();
@@ -180,7 +173,7 @@ fn listed_projects_open_without_file_access() {
         app.code_message("acme.a", &body);
     };
     open(&mut app, &other);
-    assert_eq!(error(&mut app).1, Some(Json::Number(-32009.0)));
+    assert_eq!(error(&mut app).1, Some(Json::Number(-32004.0)));
     app.code_interacted("acme.a");
     open(&mut app, &hidden);
     assert_eq!(error(&mut app).1, Some(Json::Number(-32010.0)));

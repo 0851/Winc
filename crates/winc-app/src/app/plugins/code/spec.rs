@@ -67,17 +67,17 @@ pub(in crate::app) struct CodePlugin {
     /// 非机密设置的当前值，键为设置标识。
     pub(in crate::app) settings: Json,
     /// 清单声明的机密设置的标识。
-    pub(in crate::app::plugins) secrets: Vec<String>,
+    pub(super) secrets: Vec<String>,
     /// 主进程跟踪的文本文档的语言标识，`*` 表示所有语言。包括主进程格式化的语言。
     pub(in crate::app) documents: Vec<String>,
     /// 主进程参与补全列表的声明。
     pub(in crate::app) completion: Option<CompletionSpec>,
     /// 主进程格式化文档的声明。
-    pub(in crate::app) formatting: Option<FormattingSpec>,
+    pub(in crate::app::plugins) formatting: Option<FormattingSpec>,
     /// Winc 新建工作树后是否启动主进程来通知它。
-    pub(in crate::app) worktrees: bool,
+    pub(super) worktrees: bool,
     /// 同一插件在其他窗口发来消息时是否启动主进程来接收。
-    pub(in crate::app) messages: bool,
+    pub(super) messages: bool,
 }
 
 impl CodePlugin {
@@ -98,7 +98,7 @@ impl CodePlugin {
     }
 
     /// 主进程是否格式化语言为 `language` 的文本文档。这些文档总由进程跟踪。
-    pub(in crate::app) fn formats(&self, language: &str) -> bool {
+    pub(super) fn formats(&self, language: &str) -> bool {
         (self.formatting.as_ref()).is_some_and(|spec| {
             spec.languages
                 .iter()

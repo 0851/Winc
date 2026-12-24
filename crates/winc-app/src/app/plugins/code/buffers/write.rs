@@ -424,8 +424,7 @@ impl App {
             return;
         };
         if process.writing.len() >= MAX_QUEUE {
-            let text = t!("plugin-log-code-busy", count = MAX_QUEUE);
-            return self.code_answer(plugin, id, method, Err((host::BUSY, text)));
+            return self.code_answer(plugin, id, method, Err(host::busy(MAX_QUEUE)));
         }
         process.writing.push_back(Writing {
             id,
