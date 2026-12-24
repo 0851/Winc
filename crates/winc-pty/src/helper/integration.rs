@@ -72,12 +72,8 @@ pub fn inject_msys(
     let dir = String::from_utf8_lossy(dir).into_owned();
     let shown = winc_pty::msys::posix_path(&dir)?;
     // bash 的登录参数由 `prepare` 换成 `--rcfile`，其他 shell 的参数不变。
-    let mut rest = args.split_off(at);
-    let mut login = false;
-    if name == b"bash" {
-        login = rest.iter().any(|arg| arg.contains(&b'l'));
-        rest = vec![b"-i".to_vec()];
-    }
+    let rest = args.split_off(at);
+    let mut login = name == b"bash" && rest.iter().any(|arg| arg.contains(&b'l'));
     let nonce = prepare(
         name,
         Path::new(&dir),
@@ -86,13 +82,18 @@ pub fn inject_msys(
         &mut login,
         env,
     );
-    if nonce.is_none() && login {
-        rest.insert(0, b"--login".to_vec());
+    if nonce.is_some() {
+        if name == b"bash" {
+            args.push(b"-i".to_vec());
+        } else {
+            args.extend(rest);
+        }
+        // 集成脚本只识别 Unix 布局的 Python 环境，这里的 shell 不自动加载。
+        take(env, b"WINC_PYTHON_ENV");
+        set(env, b"WINC_PYTHON", b"0".to_vec());
+    } else {
+        args.extend(rest);
     }
-    args.extend(rest);
-    // 集成脚本只识别 Unix 布局的 Python 环境，这里的 shell 不自动加载。
-    take(env, b"WINC_PYTHON_ENV");
-    set(env, b"WINC_PYTHON", b"0".to_vec());
     nonce
 }
 
@@ -323,9 +324,28 @@ fn write_scripts(dir: &Path, scripts: &[(&str, &str)]) -> io::Result<()> {
     Ok(())
 }
 
+fn same_key(a: &[u8], b: &[u8]) -> bool {
+    if cfg!(windows) {
+        a.eq_ignore_ascii_case(b)
+    } else {
+        a == b
+    }
+}
+
 fn take(env: &mut Env, key: &[u8]) -> Option<Vec<u8>> {
-    let i = env.iter().position(|(k, _)| k == key)?;
-    Some(env.remove(i).1)
+    let mut found = None;
+    let mut i = 0;
+    while i < env.len() {
+        if same_key(&env[i].0, key) {
+            let (_, value) = env.remove(i);
+            if found.is_none() {
+                found = Some(value);
+            }
+        } else {
+            i += 1;
+        }
+    }
+    found
 }
 
 fn set(env: &mut Env, key: &[u8], value: Vec<u8>) {

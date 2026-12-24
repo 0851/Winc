@@ -33,6 +33,7 @@ pub(in crate::view) fn draw_combined(app: &mut App, frame: &mut Frame<'_>, index
     let mut hits: Vec<(Rect, CombinedHit)> = Vec::new();
     let mut section_hits = Vec::new();
     let mut caret = None;
+    let mut animated = false;
     let count = app.combined_tab().map_or(0, |t| t.sections.len());
     let y_of = |row: f64| parts.body.y + ((row - scroll) * f64::from(lh)) as f32;
     app.note_combined_hover();
@@ -50,7 +51,10 @@ pub(in crate::view) fn draw_combined(app: &mut App, frame: &mut Frame<'_>, index
             let sliding = app.draw_combined_section(i, |app| {
                 draw_section_body(app, frame, (index, i), &mut diff_hits)
             });
-            caret = sliding.flatten().or(caret);
+            if let Some((section_caret, section_animated)) = sliding {
+                caret = section_caret.or(caret);
+                animated |= section_animated;
+            }
         }
         section_hits.push((i, diff_hits));
         let Some(section) = app.combined_tab().and_then(|t| t.sections.get(i)) else {
@@ -78,7 +82,6 @@ pub(in crate::view) fn draw_combined(app: &mut App, frame: &mut Frame<'_>, index
         draw_section_header(app, frame, i, header, parts.body, false, &mut hits);
     }
 
-    let animated = caret.is_some();
     let id = app.editor.documents[index].id;
     super::caret::draw_sliding(app, frame, id, caret, animated);
 
@@ -120,14 +123,16 @@ pub(in crate::view) fn draw_combined(app: &mut App, frame: &mut Frame<'_>, index
 /// [`draw_diff`]，不含标题栏、滚动条和吸顶的行）。
 ///
 /// 悬停在这一段的部件上时临时换成差异自己的悬停目标，展开按钮、追溯一格的高亮照常绘制。
-/// 返回这一段中播放移动动画的光标，由调用方在各段画完之后绘制。
+/// 返回这一段中播放移动动画的光标，以及这一段是否启用光标移动动画，由调用方在各段画完之后绘制。
 fn draw_section_body(
     app: &mut App,
     frame: &mut Frame<'_>,
     (index, section): (usize, usize),
     hits: &mut Vec<(Rect, DiffTarget)>,
-) -> Option<super::caret::Sliding> {
-    let mut view = app.editor.documents[index].diff.take()?;
+) -> (Option<super::caret::Sliding>, bool) {
+    let Some(mut view) = app.editor.documents[index].diff.take() else {
+        return (None, false);
+    };
     let hovered = app.combined_tab().and_then(|t| t.hovered) == Some(section);
     let hover = app.pointer.hover;
     if !hovered {
@@ -145,7 +150,7 @@ fn draw_section_body(
         image::draw(app, frame, image, &parts, band, hits);
         app.pointer.hover = hover;
         app.editor.documents[index].diff = Some(view);
-        return None;
+        return (None, false);
     }
     let visible = f64::from(parts.body.h / app.fonts.line_height);
     let scroll = Scroll {
@@ -193,9 +198,10 @@ fn draw_section_body(
     hits.extend(split::hit(&parts));
     app.pointer.hover = hover;
     let group = key.unwrap_or_default() as usize;
+    let animated = edit.slide.is_some();
     let caret = super::caret::Sliding::new(&view, &parts, group, edit.slide, caret);
     app.editor.documents[index].diff = Some(view);
-    caret
+    (caret, animated)
 }
 
 /// 绘制第 `i` 段的段头（在 `rect`，裁到 `clip`），排法同提交视图的文件行：左边是折叠箭头、
