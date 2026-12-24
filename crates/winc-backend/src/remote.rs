@@ -43,8 +43,8 @@ pub use host::{Host, Shell, arch, host};
 pub(crate) use registry::connection;
 use registry::{CONNECTION_EPOCH, CONNECTIONS};
 pub use registry::{
-    connected, connection_epoch, connection_state, connection_to, disconnect, disconnect_all,
-    is_connected, is_stalled, register, requests,
+    Connecting, connected, connection_epoch, connection_state, connection_to, disconnect,
+    disconnect_all, is_connected, is_stalled, register, requests,
 };
 pub use running::{Feed, Running, Stopper, spawn};
 #[cfg(feature = "test-support")]
@@ -723,12 +723,15 @@ impl Link {
     }
 
     /// 是否可能有别的连接经本连接的 `ssh` 进行：到同一 `ssh` 主机的连接（主机本身和其上的容器）
-    /// 共用最先登录的那一个，它结束时其余的随之中断。没有响应的连接不算：`ssh` 多半已经停滞，
-    /// 留着它会使新的登录也停滞。
+    /// 共用最先登录的那一个，它结束时其余的随之中断。正在建立的连接也算。没有响应的连接不算：
+    /// `ssh` 多半已经停滞，留着它会使新的登录也停滞。
     fn carries_others(&self) -> bool {
         let Some(host) = self.ssh_host.get().filter(|_| cfg!(unix)) else {
             return false;
         };
+        if registry::connecting_to(host) && !self.stalled.load(Ordering::Relaxed) {
+            return true;
+        }
         let all = CONNECTIONS.lock().unwrap_or_else(PoisonError::into_inner);
         all.iter().flatten().any(|(target, other)| {
             other.link.serial != self.serial

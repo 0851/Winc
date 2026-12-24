@@ -531,6 +531,7 @@ fn connect(
     if deploy.programs.is_empty() {
         return Err(t!("workspace-remote-no-server").to_owned());
     }
+    let _connecting = remote::Connecting::begin(target);
     let askpass = target
         .ssh_target()
         .and_then(|_| listener.and_then(Listener::askpass));
