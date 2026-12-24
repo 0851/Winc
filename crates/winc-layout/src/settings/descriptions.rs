@@ -151,6 +151,7 @@ impl Setting {
             Setting::PluginsModule => Some(t!("settings-plugins-module-desc")),
             Setting::DebugModule => Some(t!("settings-debug-module-desc")),
             Setting::RemoteGitIdentity => Some(t!("settings-remote-git-identity-desc")),
+            Setting::RemoteAutoForwardPorts => Some(t!("settings-remote-auto-forward-ports-desc")),
             Setting::RemoteServerDir => Some(t!("settings-remote-server-dir-desc")),
             Setting::HostShell => Some(t!("settings-host-shell-desc")),
             Setting::HostServerDir => Some(t!("settings-host-server-dir-desc")),

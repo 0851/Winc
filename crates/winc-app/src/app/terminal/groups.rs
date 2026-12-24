@@ -183,6 +183,26 @@ impl TerminalPanel {
         (0..self.group_count()).flat_map(|at| self.group_tabs(at))
     }
 
+    /// 可变遍历各栏中的所有终端（包含拆分出的子窗格）。
+    pub(crate) fn for_each_pane_mut(&mut self, mut f: impl FnMut(&mut TermTab)) {
+        fn visit(tabs: &mut [TermTab], f: &mut impl FnMut(&mut TermTab)) {
+            for tab in tabs {
+                f(tab);
+                if let Some(split) = &mut tab.split {
+                    for pane in &mut split.others {
+                        f(pane);
+                    }
+                }
+            }
+        }
+        visit(&mut self.tabs, &mut f);
+        for (at, group) in self.groups.iter_mut().enumerate() {
+            if at != self.group_at {
+                visit(&mut group.tabs, &mut f);
+            }
+        }
+    }
+
     /// 各栏的标签一共有几个。
     pub(crate) fn tab_count(&self) -> usize {
         (0..self.group_count())

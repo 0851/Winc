@@ -131,9 +131,16 @@ impl App {
             // 又有命令结束了：「最后一条失败的命令」可能换了。
             t.errors = None;
         }
+        let has_finished = !finished.is_empty();
         for block in finished {
             self.terminal_command_finished(index, &block);
             self.run_block_finished(id, &block);
+        }
+        if has_finished {
+            if let Some(tab) = self.terminal.by_id(id) {
+                tab.clear_suppressed_auto_ports();
+            }
+            self.prune_terminal_auto_forwards(id);
         }
         self.fetch_terminal_history();
     }

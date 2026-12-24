@@ -46,6 +46,7 @@ terminal-folded-lines-unit = { $count ->
 terminal-selection-copied = 已复制所选内容
 terminal-link-open-failed = 无法打开链接：{ $error }
 terminal-port-forwarded = { $host } 的端口 { $remote } 已转发到本机的 { $local }
+terminal-port-auto-forwarded = { $host } 的端口 { $remote } 已自动转发到本机的 { $local }
 terminal-port-forward-failed = 无法转发 { $host } 的端口 { $remote }：{ $error }
 terminal-port-not-listening = { $host } 的端口 { $remote } 上没有程序在监听
 terminal-notification = { $title }：{ $body }

@@ -30,6 +30,7 @@ fn the_replay_comes_first_and_the_recent_output_is_recorded() {
         banner: Vec::new(),
         replay: b"earlier\r\n".to_vec(),
         record: Some(file.as_os_str().as_encoded_bytes().to_vec()),
+        detect_ports: false,
     });
     c.until_exit_showing(|t| t.contains("output"));
     assert!(c.text().starts_with("earlier\noutput"), "{}", c.text());

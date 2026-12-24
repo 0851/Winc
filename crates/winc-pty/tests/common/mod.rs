@@ -242,6 +242,7 @@ impl Client {
             banner: Vec::new(),
             replay: Vec::new(),
             record: None,
+            detect_ports: false,
         });
     }
 
@@ -296,6 +297,7 @@ impl Client {
             banner: Vec::new(),
             replay: Vec::new(),
             record: None,
+            detect_ports: false,
         });
     }
 

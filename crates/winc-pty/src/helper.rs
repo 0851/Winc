@@ -461,6 +461,7 @@ impl Helper {
                 banner,
                 replay,
                 record,
+                detect_ports,
             } => self.spawn(
                 tab,
                 program,
@@ -474,6 +475,7 @@ impl Helper {
                 &banner,
                 &replay,
                 record.map(path_of),
+                detect_ports,
             ),
             ToHelper::Input { tab, bytes, rest } => {
                 let Some(tab) = self.tabs.get_mut(&tab) else {
@@ -563,6 +565,7 @@ impl Helper {
                 banner,
                 replay,
                 record,
+                detect_ports,
             } => self.spawn_remote(
                 tab,
                 command,
@@ -571,6 +574,7 @@ impl Helper {
                 &banner,
                 &replay,
                 record.map(path_of),
+                detect_ports,
             ),
             ToHelper::Remote { tab, event } => self.remote_event(tab, event),
             ToHelper::Theme(theme) => {
@@ -598,6 +602,7 @@ impl Helper {
         banner: &[u8],
         replay: &[u8],
         record: Option<PathBuf>,
+        detect_ports: bool,
     ) {
         if self.refuse_duplicate(id) {
             return;
@@ -672,7 +677,14 @@ impl Helper {
                 let repaints = pty.repaints_on_resize();
                 #[cfg(not(windows))]
                 let repaints = false;
-                let term = self.terminal(size, scrollback, banner, (replay, repaints), nonce);
+                let term = self.terminal(
+                    size,
+                    scrollback,
+                    banner,
+                    (replay, repaints),
+                    nonce,
+                    detect_ports,
+                );
                 let tab = Tab::new(term, Some(pty), !banner.is_empty(), record);
                 self.tabs.insert(id, tab);
                 self.spawned = true;
@@ -708,6 +720,7 @@ impl Helper {
         banner: &[u8],
         (replay, repaints): (&[u8], bool),
         nonce: Option<String>,
+        detect_ports: bool,
     ) -> Terminal {
         let mut term = Terminal::new(
             usize::from(size.cols),
@@ -721,6 +734,7 @@ impl Helper {
         if let Some(nonce) = nonce {
             term.set_nonce(nonce);
         }
+        term.set_port_detection(detect_ports);
         term
     }
 
@@ -1021,7 +1035,10 @@ fn coalesce(mut events: Vec<Event>) -> Vec<Event> {
         )
     };
     // 从后往前走，每种只留第一次见到的（也就是最后一次发生的），一遍走完。
+    // 端口检测事件按端口号去重（合并同一端口的不同回环别名）并限制单轮最多 8 个，避免刷屏日志造成 IPC 风暴。
+    const MAX_PORTS_PER_BATCH: usize = 8;
     let mut seen = Vec::new();
+    let mut seen_ports: Vec<u16> = Vec::new();
     let mut out: Vec<Event> = Vec::with_capacity(events.len().min(64));
     for event in events.into_iter().rev() {
         if keep_last(&event) {
@@ -1030,6 +1047,11 @@ fn coalesce(mut events: Vec<Event>) -> Vec<Event> {
                 continue;
             }
             seen.push(kind);
+        } else if let Event::PortDetected { port, .. } = event {
+            if seen_ports.len() >= MAX_PORTS_PER_BATCH || seen_ports.contains(&port) {
+                continue;
+            }
+            seen_ports.push(port);
         }
         out.push(event);
     }

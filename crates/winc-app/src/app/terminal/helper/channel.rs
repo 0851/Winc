@@ -43,6 +43,7 @@ pub(super) fn start(client: &Client, target: Option<Target>, spawn: ToHelper) {
                 banner,
                 replay,
                 record,
+                detect_ports,
                 ..
             },
         ) => {
@@ -59,6 +60,7 @@ pub(super) fn start(client: &Client, target: Option<Target>, spawn: ToHelper) {
                 banner,
                 replay,
                 record,
+                detect_ports,
             }
         }
         (_, spawn) => spawn,

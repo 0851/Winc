@@ -1019,6 +1019,20 @@ const REMOTE: &[Field] = &[
         },
     },
     bool_field!("gitIdentity", remote_git_identity),
+    bool_field!("autoForwardPorts", remote_auto_forward_ports),
+    Field {
+        key: "autoForwardIgnorePorts",
+        hint: Hint::Array,
+        read: |config, value, name, problems| {
+            read_port_list(
+                value,
+                name,
+                &mut config.remote_auto_forward_ignore_ports,
+                problems,
+            );
+        },
+        write: |config| port_list_json(&config.remote_auto_forward_ignore_ports),
+    },
     Field {
         key: "serverDir",
         hint: Hint::String,
@@ -1307,6 +1321,43 @@ fn read_string_list(value: &Json, name: &str, out: &mut Vec<String>, problems: &
 /// 把非空字符串列表序列化为 JSON 数组；为空时返回 `None`。
 fn string_list_json(items: &[String]) -> Option<Json> {
     (!items.is_empty()).then(|| Json::Array(items.iter().cloned().map(Json::String).collect()))
+}
+
+/// 把端口号数组（1..=65535）读入 `out`（去重且保序），非法项记入 `problems`。
+fn read_port_list(value: &Json, name: &str, out: &mut Vec<u16>, problems: &mut Problems) {
+    let Some(items) = value.as_array() else {
+        problems.push(t!("config-not-array", name = name));
+        return;
+    };
+    for (index, item) in items.iter().enumerate() {
+        let problems = &mut problems.index(index);
+        let parsed = item
+            .as_number()
+            .filter(|n| n.fract() == 0.0 && (1.0..=65535.0).contains(n))
+            .map(|n| n as u16);
+        let Some(port) = parsed else {
+            problems.push(t!(
+                "config-forward-port-invalid",
+                name = format!("{name}[{}]", index + 1)
+            ));
+            continue;
+        };
+        if !out.contains(&port) {
+            out.push(port);
+        }
+    }
+}
+
+/// 把端口号列表序列化为 JSON 数字数组；为空时返回 `None`。
+fn port_list_json(items: &[u16]) -> Option<Json> {
+    (!items.is_empty()).then(|| {
+        Json::Array(
+            items
+                .iter()
+                .map(|&port| Json::Number(f64::from(port)))
+                .collect(),
+        )
+    })
 }
 
 /// `format` 一节，用户配置和项目配置共用。

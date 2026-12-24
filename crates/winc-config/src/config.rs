@@ -454,6 +454,10 @@ pub struct Config {
     pub remote_local_folders: BTreeMap<String, String>,
     /// 远端的仓库没有设置提交者的姓名或邮箱时，是否用本机 Git 配置中的补上，默认为否。
     pub remote_git_identity: Option<bool>,
+    /// 是否自动识别远端终端输出的服务监听端口并转发到本机，默认为是。
+    pub remote_auto_forward_ports: Option<bool>,
+    /// 自动端口转发忽略的远端端口号列表，默认为空。
+    pub remote_auto_forward_ignore_ports: Vec<u16>,
     /// 所有远端主机默认的安装目录（如 `~/.local/share/winc-server`），放服务程序和其下 `shell`
     /// 中的 shell 集成脚本，单台主机在 `remote.hosts` 中的 `serverDir` 优先；未设置时使用
     /// `~/.winc-server`。

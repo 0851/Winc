@@ -233,6 +233,7 @@ impl Setting {
             | Setting::PluginHeader(_)
             | Setting::RemoteRememberPasswords
             | Setting::RemoteGitIdentity
+            | Setting::RemoteAutoForwardPorts
             | Setting::TerminalCursorBlinking
             | Setting::TerminalCopyOnSelect
             | Setting::TerminalConfirmClose

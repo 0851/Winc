@@ -6,9 +6,10 @@
 //! 不依赖 `ssh -L`（避免 Windows OpenSSH `-L` 在 HTTP/1.1 Keep-Alive 与流式连接下的挂死
 //! 与句柄滞留，也不必另起 `ssh -N` 子进程）。
 
+use std::collections::VecDeque;
 use std::io::{self, Read, Write};
 use std::net::{Ipv4Addr, Ipv6Addr, Shutdown, SocketAddr, TcpListener, TcpStream};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -19,6 +20,12 @@ use crate::Target;
 
 /// 在远端查询监听的地址等待的最长时间（10 秒）：每个地址最多 3 秒，另加一次往返。
 const LISTENING: Duration = Duration::from_secs(10);
+
+/// 自动识别端口探活等待的最长时间（3 秒），避免无效日志长时间占用后台线程。
+const AUTO_LISTENING: Duration = Duration::from_secs(3);
+
+/// 已销毁终端租约记录的上限，防止探活期间终端关闭产生孤儿转发。
+const MAX_REVOKED_OWNERS: usize = 1024;
 
 /// 服务进程的 `listening` 查询在各地址上都没有程序监听时的退出码。
 const NOT_LISTENING: i32 = 3;
@@ -34,9 +41,32 @@ pub fn is_loopback(host: &str) -> bool {
     LOOPBACK.contains(&host)
 }
 
+/// 持有自动转发租约的终端标识，在进程内全局唯一。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct ForwardOwner(pub u64);
+
+impl ForwardOwner {
+    /// 分配一个新的进程内唯一租约标识。
+    pub fn next() -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        ForwardOwner(NEXT.fetch_add(1, Ordering::Relaxed))
+    }
+}
+
+/// 一次自动转发的结果。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AutoForward {
+    /// 本机的监听端口。
+    pub local: u16,
+    /// 本次是否新建了转发；为假表示复用了已有的转发。
+    pub created: bool,
+}
+
 /// 转发从哪里来。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Origin {
+    /// 远端终端输出日志中自动识别到监听端口时建立。
+    Auto,
     /// 打开远端终端里指向回环地址的网址时建立。
     Link,
     /// 用户指定了要转发的端口。
@@ -63,8 +93,12 @@ struct Forward {
     remote: (String, u16),
     /// 本机的端口。
     local: u16,
-    /// 从哪里来：同一个端口先经网址、后由用户转发时改为 [`Origin::Manual`]。
+    /// 从哪里来：优先级 `Manual > Link > Auto`。
     origin: Origin,
+    /// 自动转发的租约持有者（终端）；`Origin::Auto` 升级为 `Link`/`Manual` 后清空。
+    owners: Vec<ForwardOwner>,
+    /// 单调递增的租约代次：`forward_auto` 复用时推进，用于防止过期的 `prune_auto_forwards` 误删刚重启服务的映射。
+    generation: u64,
     /// 停止标志：置真后各监听线程与活跃隧道立即退出。
     stopped: Arc<AtomicBool>,
     /// 本机监听的地址（IPv4 与可选的 IPv6）：停止时各连一次以唤醒 `accept`。
@@ -80,6 +114,89 @@ static FORWARDS: Mutex<Vec<Forward>> = Mutex::new(Vec::new());
 /// 正在建立转发时持有：同一个端口连点两次时，第二次等第一次建好后沿用，不另选端口。
 static ESTABLISHING: Mutex<()> = Mutex::new(());
 
+/// 已关闭或退出终端的租约集合，防止后台探活返回时终端已销毁而插入孤儿转发。
+static REVOKED_OWNERS: Mutex<VecDeque<ForwardOwner>> = Mutex::new(VecDeque::new());
+
+fn next_generation() -> u64 {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    NEXT.fetch_add(1, Ordering::Relaxed)
+}
+
+/// 两个远端地址是否指代同一回环端口：`0.0.0.0`、`localhost`、`127.0.0.1`、`::`、`::1` 互为等价别名。
+fn same_loopback_remote(existing: &(String, u16), host: &str, port: u16) -> bool {
+    existing.1 == port
+        && (existing.0 == host || (is_loopback(&existing.0) && is_loopback(host)))
+}
+
+/// 在持锁状态下复用已有转发；命中 `Origin::Auto` 时追加 `owner` 并推进租约代次。
+fn reuse_auto_forward(
+    forwards: &mut [Forward],
+    target: &Target,
+    host: &str,
+    port: u16,
+    owner: ForwardOwner,
+) -> Option<AutoForward> {
+    let found = forwards
+        .iter_mut()
+        .find(|f| f.target == *target && same_loopback_remote(&f.remote, host, port))?;
+    if found.origin == Origin::Auto {
+        found.generation = next_generation();
+        if !found.owners.contains(&owner) {
+            found.owners.push(owner);
+        }
+    }
+    Some(AutoForward {
+        local: found.local,
+        created: false,
+    })
+}
+
+/// 在持有 `FORWARDS` 锁的同一临界区内复检撤销状态并提交新建的自动转发，消除与 `release_auto_forwards` 的竞态。
+fn commit_auto_forward(candidate: Forward, owner: ForwardOwner) -> io::Result<AutoForward> {
+    let local = candidate.local;
+    let rejected = {
+        let mut forwards = lock();
+        if is_revoked(owner) {
+            Err(io::ErrorKind::Interrupted.into())
+        } else if let Some(reused) = reuse_auto_forward(
+            &mut forwards,
+            &candidate.target,
+            &candidate.remote.0,
+            candidate.remote.1,
+            owner,
+        ) {
+            Ok(reused)
+        } else {
+            forwards.push(candidate);
+            return Ok(AutoForward {
+                local,
+                created: true,
+            });
+        }
+    };
+    release(candidate);
+    rejected
+}
+
+fn revoke_owner(owner: ForwardOwner) {
+    let mut revoked = REVOKED_OWNERS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    if !revoked.contains(&owner) {
+        if revoked.len() >= MAX_REVOKED_OWNERS {
+            revoked.pop_front();
+        }
+        revoked.push_back(owner);
+    }
+}
+
+fn is_revoked(owner: ForwardOwner) -> bool {
+    REVOKED_OWNERS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .contains(&owner)
+}
+
 /// 把 `target` 上回环地址 `host`（`localhost`、`127.0.0.1`、`0.0.0.0`、`::1`、`::`）的端口
 /// `port` 转发到本机，返回本机的端口：端口空闲时与远端相同，否则另选一个空闲的端口。同一个
 /// 端口已经转发过时沿用。
@@ -92,6 +209,64 @@ static ESTABLISHING: Mutex<()> = Mutex::new(());
 /// [`io::ErrorKind::ConnectionRefused`]；本机无法绑定端口时返回对应的 `io::Error`。
 pub fn forward_port(target: &Target, host: &str, port: u16) -> io::Result<u16> {
     forward(target, (host, port, None, Origin::Link))
+}
+
+/// 自动把 `target` 上回环地址 `host` 的端口 `port` 转发到本机，并把转发绑定到终端租约 `owner`。
+///
+/// 若该端口已存在转发（含同一端口的其他回环别名），则零网络请求直接复用（同为 `Origin::Auto`
+/// 时追加 `owner` 引用计数并推进租约代次）；否则在无锁状态下探测远端监听，仅当远端确有程序
+/// 监听且 `owner` 尚未销毁时绑定本机端口。
+///
+/// # Errors
+///
+/// 远端未监听返回 [`io::ErrorKind::ConnectionRefused`]；探活期间终端已关闭返回
+/// [`io::ErrorKind::Interrupted`]；其余同 [`forward_port`]。
+pub fn forward_auto(
+    target: &Target,
+    host: &str,
+    port: u16,
+    owner: ForwardOwner,
+) -> io::Result<AutoForward> {
+    // 快速路径：在持有 FORWARDS 锁的同一临界区内校验撤销状态并复用已有转发，不走远端探测。
+    {
+        let mut forwards = lock();
+        if is_revoked(owner) {
+            return Err(io::ErrorKind::Interrupted.into());
+        }
+        if let Some(reused) = reuse_auto_forward(&mut forwards, target, host, port, owner) {
+            return Ok(reused);
+        }
+    }
+
+    let conn = connection(target)?;
+    // 无锁探测远端监听，避免多个自动探活串行阻塞手动或链接转发。
+    let address = listening_with(target, host, port, AUTO_LISTENING)?;
+
+    let _establishing = ESTABLISHING.lock().unwrap_or_else(PoisonError::into_inner);
+    {
+        let mut forwards = lock();
+        if is_revoked(owner) {
+            return Err(io::ErrorKind::Interrupted.into());
+        }
+        if let Some(reused) = reuse_auto_forward(&mut forwards, target, host, port, owner) {
+            return Ok(reused);
+        }
+    }
+    let (local, listeners) = bind_listeners(None, port)?;
+    let (addrs, stopped, active) = spawn_listeners(listeners, &conn, &address, port);
+    let candidate = Forward {
+        target: target.clone(),
+        remote: (host.to_owned(), port),
+        local,
+        origin: Origin::Auto,
+        owners: vec![owner],
+        generation: next_generation(),
+        stopped,
+        addrs,
+        conn,
+        active,
+    };
+    commit_auto_forward(candidate, owner)
 }
 
 /// 按用户的指定把 `target` 上 `host` 的端口 `port` 转发到本机，返回本机的端口。`host` 可以是
@@ -124,15 +299,30 @@ fn forward(
     let remote = (host.to_owned(), port);
     let replaced = {
         let mut forwards = lock();
-        let found = (forwards.iter_mut()).find(|f| f.target == *target && f.remote == remote);
-        match found {
-            Some(found) if wanted.is_none_or(|local| local == found.local) => {
-                if origin == Origin::Manual {
-                    found.origin = Origin::Manual;
+        let index = forwards.iter().position(|f| {
+            f.target == *target
+                && (f.remote == remote
+                    || (f.origin == Origin::Auto && same_loopback_remote(&f.remote, host, port)))
+        });
+        match index {
+            Some(i) if wanted.is_none_or(|local| local == forwards[i].local) => {
+                let found = &mut forwards[i];
+                match origin {
+                    Origin::Manual => {
+                        found.remote = remote;
+                        found.origin = Origin::Manual;
+                        found.owners.clear();
+                    }
+                    Origin::Link if found.origin == Origin::Auto => {
+                        found.remote = remote;
+                        found.origin = Origin::Link;
+                        found.owners.clear();
+                    }
+                    _ => {}
                 }
                 return Ok(found.local);
             }
-            Some(_) => take(&mut forwards, target, &remote),
+            Some(i) => Some(forwards.remove(i)),
             None => None,
         }
     };
@@ -140,7 +330,7 @@ fn forward(
         release(replaced);
     }
     let address = match origin {
-        Origin::Link => listening(target, host, port)?,
+        Origin::Auto | Origin::Link => listening(target, host, port)?,
         Origin::Manual if !is_loopback(host) => host.to_owned(),
         // 暂时没有程序监听，或查不出来：连接时交由远端解析。
         Origin::Manual => listening(target, host, port).unwrap_or_else(|_| match host {
@@ -155,12 +345,133 @@ fn forward(
         remote,
         local,
         origin,
+        owners: Vec::new(),
+        generation: next_generation(),
         stopped,
         addrs,
         conn,
         active,
     });
     Ok(local)
+}
+
+/// 释放终端租约 `owner` 持有的自动转发（终端关闭、退出、崩溃或窗口关闭时调用）。
+///
+/// 会将 `owner` 记为已撤销以防止在途探活写入孤儿转发；引用计数归零的自动转发在后台立即停止。
+/// 返回本次被回收的 `(目标主机, 远端主机, 远端端口)`。
+pub fn release_auto_forwards(owner: ForwardOwner) -> Vec<(Target, String, u16)> {
+    revoke_owner(owner);
+    let mut forwards = lock();
+    let mut stopped = Vec::new();
+    let mut kept = Vec::with_capacity(forwards.len());
+    for mut forward in std::mem::take(&mut *forwards) {
+        if forward.origin == Origin::Auto {
+            forward.owners.retain(|&o| o != owner);
+            if forward.owners.is_empty() {
+                forward.stopped.store(true, Ordering::Relaxed);
+                stopped.push(forward);
+                continue;
+            }
+        }
+        kept.push(forward);
+    }
+    *forwards = kept;
+    drop(forwards);
+    if stopped.is_empty() {
+        return Vec::new();
+    }
+    let released = stopped
+        .iter()
+        .map(|f| (f.target.clone(), f.remote.0.clone(), f.remote.1))
+        .collect();
+    thread::spawn(move || {
+        for forward in stopped {
+            release(forward);
+        }
+    });
+    released
+}
+
+/// 探测并回收 `owner` 所持有、但远端已经停止监听的自动转发（例如终端内按 `Ctrl+C` 停止服务）。
+///
+/// 不撤销 `owner`，保证同一终端后续再次启动同端口服务时可以立即重建；当 `owner` 没有自动
+/// 转发时零网络请求直接返回。回收前核对租约代次未变化，防止探活期间用户快速重启服务后
+/// 新续约的映射被过期结果误删。返回实际被回收的 `(远端主机, 远端端口)`。
+///
+/// 会等待远端监听查询，不能在界面线程上调用。
+pub fn prune_auto_forwards(owner: ForwardOwner) -> Vec<(String, u16)> {
+    let candidates: Vec<(Target, String, u16, u64)> = {
+        let forwards = lock();
+        forwards
+            .iter()
+            .filter(|f| f.origin == Origin::Auto && f.owners.contains(&owner))
+            .map(|f| {
+                (
+                    f.target.clone(),
+                    f.remote.0.clone(),
+                    f.remote.1,
+                    f.generation,
+                )
+            })
+            .collect()
+    };
+    if candidates.is_empty() {
+        return Vec::new();
+    }
+    let mut dead = Vec::new();
+    for (target, host, port, generation) in candidates {
+        match listening_with(&target, &host, port, AUTO_LISTENING) {
+            Err(err) if err.kind() == io::ErrorKind::ConnectionRefused => {
+                dead.push((target, host, port, generation));
+            }
+            _ => {}
+        }
+    }
+    if dead.is_empty() {
+        return Vec::new();
+    }
+    apply_pruned_auto_forwards(owner, &dead)
+}
+
+/// 在持锁状态下按 `(target, host, port, generation)` 回收已失活的自动转发。
+fn apply_pruned_auto_forwards(
+    owner: ForwardOwner,
+    dead: &[(Target, String, u16, u64)],
+) -> Vec<(String, u16)> {
+    let mut stopped = Vec::new();
+    let mut pruned = Vec::new();
+    {
+        let mut forwards = lock();
+        let mut kept = Vec::with_capacity(forwards.len());
+        for mut forward in std::mem::take(&mut *forwards) {
+            if forward.origin == Origin::Auto
+                && dead.iter().any(|(t, h, p, g)| {
+                    *t == forward.target
+                        && *h == forward.remote.0
+                        && *p == forward.remote.1
+                        && *g == forward.generation
+                })
+            {
+                forward.owners.retain(|&o| o != owner);
+                pruned.push((forward.remote.0.clone(), forward.remote.1));
+                if forward.owners.is_empty() {
+                    forward.stopped.store(true, Ordering::Relaxed);
+                    stopped.push(forward);
+                    continue;
+                }
+            }
+            kept.push(forward);
+        }
+        *forwards = kept;
+    }
+    if !stopped.is_empty() {
+        thread::spawn(move || {
+            for forward in stopped {
+                release(forward);
+            }
+        });
+    }
+    pruned
 }
 
 /// 列出到 `target` 的连接上已建立的转发，按建立的先后排列。只查看本进程中的记录，不等待网络。
@@ -423,6 +734,10 @@ fn tunnel(
 ///
 /// 都没有程序监听时返回 [`io::ErrorKind::ConnectionRefused`]；连接的错误原样返回。
 fn listening(target: &Target, host: &str, port: u16) -> io::Result<String> {
+    listening_with(target, host, port, LISTENING)
+}
+
+fn listening_with(target: &Target, host: &str, port: u16, timeout: Duration) -> io::Result<String> {
     let candidates: &[&str] = match host {
         "localhost" | "0.0.0.0" => &["127.0.0.1", "::1"],
         "::" => &["::1", "127.0.0.1"],
@@ -432,7 +747,7 @@ fn listening(target: &Target, host: &str, port: u16) -> io::Result<String> {
         Exec::this_server().arg("listening").arg(port.to_string()),
         |exec, address| exec.arg(address),
     );
-    let deadline = Instant::now() + LISTENING;
+    let deadline = Instant::now() + timeout;
     let home = crate::virtual_path(target, b"/");
     let output = super::exec(&home, &exec, &|| Instant::now() >= deadline)?;
     let found = String::from_utf8_lossy(&output.stdout).trim().to_owned();

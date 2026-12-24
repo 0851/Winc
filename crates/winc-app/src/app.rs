@@ -465,6 +465,8 @@ pub enum UserEvent {
     RemoteClosed(winc_backend::Target),
     /// 后台把远端主机上的端口转发到了本机，或者没能转发。
     PortForwarded(Box<remote::ports::Forwarded>),
+    /// 后台探活后回收了已停止监听的自动转发端口，通知对应终端清除冷却以便下次重建。
+    AutoPortsPruned(Box<remote::ports::Pruned>),
     /// 一台远端主机的集成脚本和 shell 列表已经准备完；各窗口都收到。
     RemoteShells,
     /// 后台的文件操作（新建、改名、移动、删除）已完成。

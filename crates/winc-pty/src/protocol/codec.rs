@@ -74,6 +74,7 @@ impl Message for ToHelper {
                 banner,
                 replay,
                 record,
+                detect_ports,
             } => {
                 w.u8(kind::SPAWN);
                 w.u16(*tab);
@@ -95,6 +96,7 @@ impl Message for ToHelper {
                 w.bytes(banner);
                 w.bytes(replay);
                 w.opt_bytes(record.as_deref());
+                w.bool(*detect_ports);
             }
             ToHelper::Input { tab, bytes, rest } => {
                 w.u8(kind::INPUT);
@@ -169,6 +171,7 @@ impl Message for ToHelper {
                 banner,
                 replay,
                 record,
+                detect_ports,
             } => {
                 w.u8(kind::SPAWN_REMOTE);
                 w.u16(*tab);
@@ -178,6 +181,7 @@ impl Message for ToHelper {
                 w.bytes(banner);
                 w.bytes(replay);
                 w.opt_bytes(record.as_deref());
+                w.bool(*detect_ports);
             }
             ToHelper::Remote { tab, event } => {
                 w.u8(kind::REMOTE_EVENT);
@@ -230,6 +234,7 @@ impl Message for ToHelper {
                     banner: r.bytes()?.to_vec(),
                     replay: r.bytes()?.to_vec(),
                     record: r.opt_bytes()?,
+                    detect_ports: r.bool()?,
                 }
             }
             kind::INPUT => ToHelper::Input {
@@ -284,6 +289,7 @@ impl Message for ToHelper {
                 banner: r.bytes()?.to_vec(),
                 replay: r.bytes()?.to_vec(),
                 record: r.opt_bytes()?,
+                detect_ports: r.bool()?,
             },
             kind::REMOTE_EVENT => ToHelper::Remote {
                 tab: r.u16()?,

@@ -199,6 +199,11 @@ impl<'a> Writer<'a> {
                 self.u8(9);
                 self.graphics(gfx);
             }
+            Event::PortDetected { host, port } => {
+                self.u8(10);
+                self.bytes(host.as_bytes());
+                self.u16(*port);
+            }
         }
     }
 
@@ -651,6 +656,10 @@ impl<'a> Reader<'a> {
                 }
             }),
             9 => Event::Graphics(self.graphics()?),
+            10 => Event::PortDetected {
+                host: self.string()?,
+                port: self.u16()?,
+            },
             _ => return Err(DecodeError("未知的事件")),
         })
     }

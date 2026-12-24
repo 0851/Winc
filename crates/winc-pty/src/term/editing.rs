@@ -155,6 +155,10 @@ impl Emulator {
     /// 把光标下移一行；光标在滚动区域底边时整个区域向上滚动。
     pub(super) fn linefeed(&mut self) {
         let cursor = self.cursor();
+        if !self.alt && self.ports.is_enabled() && !self.primary.rows[cursor.row].wrapped {
+            self.ports
+                .scan_completed(&self.primary.rows, cursor.row, &mut self.events);
+        }
         if cursor.row + 1 == self.bottom {
             self.scroll_up(1);
         } else if cursor.row + 1 < self.rows {

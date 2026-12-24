@@ -776,3 +776,34 @@ fn remote_default_server_dir_and_env_round_trip() {
     assert_eq!(reparsed.remote_server_dir, config.remote_server_dir);
     assert_eq!(reparsed.remote_env, config.remote_env);
 }
+
+/// `remote.autoForwardPorts` 默认启用，与 `remote.autoForwardIgnorePorts` 正常解析、去重与写回。
+#[test]
+fn remote_auto_forward_ports_round_trip() {
+    let (defaults, problems) = Config::parse("{}");
+    assert!(problems.is_empty());
+    assert_eq!(defaults.remote_auto_forward_ports, None);
+    assert!(defaults.remote_auto_forward_ignore_ports.is_empty());
+
+    let text = r#"{
+        "remote": {
+            "autoForwardPorts": false,
+            "autoForwardIgnorePorts": [5432, 6379, 5432, 0, 70000, "bad"]
+        }
+    }"#;
+    let (config, problems) = Config::parse(text);
+    assert_eq!(config.remote_auto_forward_ports, Some(false));
+    assert_eq!(config.remote_auto_forward_ignore_ports, vec![5432, 6379]);
+    assert_eq!(problems.len(), 3);
+
+    let (reparsed, reparsed_problems) = Config::parse(&config.to_json());
+    assert!(reparsed_problems.is_empty());
+    assert_eq!(
+        reparsed.remote_auto_forward_ports,
+        config.remote_auto_forward_ports
+    );
+    assert_eq!(
+        reparsed.remote_auto_forward_ignore_ports,
+        config.remote_auto_forward_ignore_ports
+    );
+}

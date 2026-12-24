@@ -274,6 +274,7 @@ impl App {
                         local = local
                     ),
                     Origin::Link => t!("workspace-port-entry-link", remote = remote, local = local),
+                    Origin::Auto => t!("workspace-port-entry-auto", remote = remote, local = local),
                 };
                 let items = vec![
                     Item(MenuCommand::PortOpen(i), true),
@@ -345,6 +346,12 @@ impl App {
                 if forward.origin == Origin::Manual {
                     self.update_forward_ports(target, |ports| {
                         ports.retain(|p| p.host != host || p.port != port);
+                    });
+                } else if forward.origin == Origin::Auto {
+                    self.terminal.for_each_pane_mut(|tab| {
+                        if tab.remote_target.as_ref() == Some(target) {
+                            tab.suppress_auto_port(port);
+                        }
                     });
                 }
                 let remote = remote_text(host, port);

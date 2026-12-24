@@ -34,7 +34,8 @@ use std::time::{Duration, Instant};
 pub use deploy::{Abort, ConnectError, Deploy, Program, Stage, encode_powershell};
 pub use docker::{Container, list_containers};
 pub use forward::{
-    Origin, PortForward, forward_manual, forward_port, is_loopback, open_port, port_forwards,
+    AutoForward, ForwardOwner, Origin, PortForward, forward_auto, forward_manual, forward_port,
+    is_loopback, open_port, port_forwards, prune_auto_forwards, release_auto_forwards,
     stop_port_forward, stop_port_forwards,
 };
 pub use host::{Host, Shell, arch, host};

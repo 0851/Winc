@@ -43,3 +43,35 @@ fn loopback_urls_map_to_the_forwarded_local_port() {
         assert_eq!(Loopback::parse(other), None, "{other}");
     }
 }
+
+#[test]
+fn auto_port_cooldown_suppression_and_rebuild() {
+    use std::time::Duration;
+    use winc_pty::protocol::Size;
+
+    use crate::app::terminal::TermTab;
+
+    let size = Size {
+        cols: 80,
+        rows: 24,
+        width: 800,
+        height: 480,
+    };
+    let mut tab = TermTab::new(1, size);
+    let t0 = Instant::now();
+
+    // 首次探测放行，冷却期内同端口（含不同回环别名）不重复触发。
+    assert!(tab.should_probe_auto_port(5173, t0));
+    assert!(!tab.should_probe_auto_port(5173, t0 + Duration::from_secs(1)));
+    assert!(tab.should_probe_auto_port(5173, t0 + Duration::from_secs(6)));
+
+    // 回收清除冷却后，即使在冷却时间内再次启动也能立即重建。
+    tab.clear_auto_port_cooldown(5173);
+    assert!(tab.should_probe_auto_port(5173, t0 + Duration::from_secs(6)));
+
+    // 手动停止后屏蔽当前命令期间的同端口日志；命令结束后清空屏蔽，下次启动正常重建。
+    tab.suppress_auto_port(5173);
+    assert!(!tab.should_probe_auto_port(5173, t0 + Duration::from_secs(20)));
+    tab.clear_suppressed_auto_ports();
+    assert!(tab.should_probe_auto_port(5173, t0 + Duration::from_secs(20)));
+}
