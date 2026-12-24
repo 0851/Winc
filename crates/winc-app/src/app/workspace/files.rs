@@ -1148,8 +1148,11 @@ impl App {
             self.auto_save_active();
         }
 
+        // 有提示框等不能保存的情况时取消计时，不算作尝试过，情况结束后重新计时。
+        let waits = self.config.auto_save == Some(AutoSave::AfterDelay);
+        let blocked = !waits || self.auto_save_blocked();
         let watch = &mut self.auto_save_watch;
-        if self.config.auto_save != Some(AutoSave::AfterDelay) {
+        if blocked {
             watch.due = None;
             watch.pending.clear();
             return None;
@@ -1233,6 +1236,21 @@ impl App {
         }
     }
 
+    /// 窗口上是否有提示框、尚未答复的关闭询问，或已同意退出：此时不自动保存。
+    fn auto_save_blocked(&self) -> bool {
+        #[cfg(target_os = "macos")]
+        if self
+            .window
+            .handle
+            .as_deref()
+            .is_some_and(crate::macos::has_sheet)
+        {
+            return true;
+        }
+        // 窗口内绘制的提示框与系统的提示框同样处理。
+        self.overlays.alert.is_some() || self.close_dialog_pending() || self.closing.quit_requested
+    }
+
     /// 开启「自动保存」时，保存 `ids` 中有修改的文档。
     ///
     /// 只保存有路径且可写的文档，跳过几种情况：不格式化，因为用户不在操作，不应产生额外改动；正在
@@ -1243,20 +1261,7 @@ impl App {
         if self.config.auto_save.unwrap_or_default() == AutoSave::Off {
             return;
         }
-        #[cfg(target_os = "macos")]
-        if self
-            .window
-            .handle
-            .as_deref()
-            .is_some_and(crate::macos::has_sheet)
-        {
-            return;
-        }
-        // 窗口内绘制的提示框，以及尚未答复的关闭询问，与系统的提示框同样处理。
-        if self.overlays.alert.is_some()
-            || self.close_dialog_pending()
-            || self.closing.quit_requested
-        {
+        if self.auto_save_blocked() {
             return;
         }
         for &id in ids {
