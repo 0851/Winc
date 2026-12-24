@@ -821,6 +821,9 @@ pub(crate) struct CommitState {
     /// 其他仓库中勾上的文件里取消勾选的各处改动（换仓库时由当前仓库带过来）：这些文件只提交
     /// 其余的改动。
     other_skipped: HashMap<PathBuf, FileSkips>,
+    /// 只勾上一个文件之前的 `other_checked` 和 `other_skipped`，与 [`picks::Checks::kept`] 一同
+    /// 恢复。
+    other_kept: Option<others::OtherChecks>,
     /// 其他仓库在换仓库那一刻的 `HEAD`：它们的 `HEAD` 变了以后，带过来的按处取消勾选的记录
     /// 作废（与当前仓库的 [`CommitState::head_is`] 相同）。
     other_heads: HashMap<PathBuf, Option<String>>,
@@ -1003,6 +1006,7 @@ impl CommitState {
 
     /// 清除勾选式下的全部勾选，回到默认（提交完成以后）。
     pub(super) fn reset_checks(&mut self) {
+        self.restore_other_checks();
         self.picks.reset();
     }
 
@@ -1043,6 +1047,7 @@ impl Default for CommitState {
             drag: None,
             other_checked: HashSet::new(),
             other_skipped: HashMap::new(),
+            other_kept: None,
             other_heads: HashMap::new(),
             force_others: Vec::new(),
             committed_with: Vec::new(),

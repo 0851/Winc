@@ -1107,13 +1107,14 @@ impl App {
                                     (_, intent) => self.run_push_with(intent, others),
                                 }
                             }
-                            // 勾上的都提交了：清理本次提交的路径，保留其他变更列表的未勾选状态。
+                            // 勾上的都提交了：清理本次提交的路径，其余文件的勾选不变。
                             let committed = std::mem::take(&mut self.git.commit.committed_paths);
                             if !self.git.commit.staging() {
                                 if self.git.commit.prune_changelist_paths(&root, &committed) {
                                     self.persist_changelists(&root);
                                 }
-                                self.git.commit.restore_picks_for(&root);
+                                self.git.commit.picks.committed(&committed);
+                                self.git.commit.restore_other_checks();
                             } else {
                                 self.git.commit.reset_checks();
                             }
@@ -1245,6 +1246,7 @@ impl App {
         self.git.commit.seen_tracked = old.seen_tracked;
         self.git.commit.other_checked = old.other_checked;
         self.git.commit.other_skipped = old.other_skipped;
+        self.git.commit.other_kept = old.other_kept;
         self.git.commit.other_heads = old.other_heads;
         self.git.commit.other_folds = old.other_folds;
         self.git.commit.other_collapsed_dirs = old.other_collapsed_dirs;

@@ -7,7 +7,7 @@ use super::*;
 ///
 /// 只能经由这里的方法改动，每改一次 [`Checks::version`] 加 1：组、目录的勾选框按它缓存（见
 /// [`CommitRows::members_state`]），漏加时显示的勾选与实际的不一致。
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub(crate) struct Checks {
     /// 取消勾选的已跟踪文件；其余已跟踪的文件都勾着。
     excluded: HashSet<PathBuf>,
@@ -15,6 +15,8 @@ pub(crate) struct Checks {
     included: HashSet<PathBuf>,
     /// 勾上的文件里取消勾选的各处改动：这些文件只提交其余的改动。
     skipped: HashMap<PathBuf, FileSkips>,
+    /// 只勾上一个文件之前的勾选，提交成功后恢复（见 [`Checks::narrow`]）。
+    pub(in crate::app::git) kept: Option<Box<Checks>>,
     version: u64,
 }
 
@@ -58,6 +60,32 @@ impl Checks {
         };
         drop.remove(path);
         add.insert(path.to_path_buf());
+        if let Some(kept) = &mut self.kept {
+            kept.set(path, on);
+        }
+    }
+
+    /// `entries` 中只勾上文件 `path`。原来的勾选保留到提交成功，其间单独改动的勾选一并记入。
+    pub(in crate::app::git) fn narrow(&mut self, entries: &[Entry], path: &Path) {
+        let kept = (self.kept.take()).unwrap_or_else(|| Box::new(self.clone()));
+        for entry in entries {
+            self.set(&entry.path, entry.path == path);
+        }
+        self.kept = Some(kept);
+    }
+
+    /// 整个提交了 `paths`：它们的勾选回到默认，其余文件的不变。
+    pub(in crate::app::git) fn committed(&mut self, paths: &[PathBuf]) {
+        let version = self.version + 1;
+        if let Some(kept) = self.kept.take() {
+            *self = *kept;
+        }
+        self.version = version;
+        for path in paths {
+            self.excluded.remove(path);
+            self.included.remove(path);
+            self.skipped.remove(path);
+        }
     }
 
     /// 按别处记下的勾选恢复文件 `path`（`untracked` 是否未跟踪）：`on` 是否勾上，`skips` 是其中
@@ -85,6 +113,9 @@ impl Checks {
     /// 记下文件 `entry` 取消勾选的各处改动 `changes`。
     pub(in crate::app::git) fn set_skips(&mut self, entry: &Entry, changes: Vec<Skip>) {
         self.version += 1;
+        if let Some(kept) = &mut self.kept {
+            kept.set_skips(entry, changes.clone());
+        }
         let from = entry.from.clone();
         (self.skipped).insert(entry.path.clone(), FileSkips { from, changes });
     }
@@ -99,6 +130,9 @@ impl Checks {
     pub(in crate::app::git) fn clear_skips(&mut self) {
         self.version += 1;
         self.skipped.clear();
+        if let Some(kept) = &mut self.kept {
+            kept.clear_skips();
+        }
     }
 
     /// 回到默认：已跟踪的文件都勾上，未跟踪的都不勾，没有取消勾选的改动。
@@ -107,6 +141,7 @@ impl Checks {
         self.excluded.clear();
         self.included.clear();
         self.skipped.clear();
+        self.kept = None;
     }
 
     /// 从持久化状态恢复当前仓库的勾选记录（`unchecked` 为取消勾选的已跟踪文件相对路径，
@@ -121,6 +156,7 @@ impl Checks {
         self.excluded.clear();
         self.included.clear();
         self.skipped.clear();
+        self.kept = None;
         for rel in unchecked {
             self.excluded.insert(root.join(rel));
         }

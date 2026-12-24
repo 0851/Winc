@@ -379,12 +379,12 @@ impl App {
     /// 并聚焦提交信息框。
     pub(in crate::app) fn commit_file(&mut self, path: &Path) {
         if let Some(status) = self.git.status.as_ref() {
-            for entry in &status.entries {
-                self.git.commit.set_checked(entry, entry.path == path);
-            }
+            self.git.commit.picks.narrow(&status.entries, path);
         }
-        self.git.commit.other_checked.clear();
-        self.git.commit.other_skipped.clear();
+        let commit = &mut self.git.commit;
+        let checked = std::mem::take(&mut commit.other_checked);
+        let skipped = std::mem::take(&mut commit.other_skipped);
+        commit.other_kept.get_or_insert((checked, skipped));
         self.show_commit_sidebar();
         self.set_focus(Focus::CommitMessage);
         self.request_redraw();

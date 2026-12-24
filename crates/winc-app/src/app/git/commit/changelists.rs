@@ -130,6 +130,7 @@ impl CommitState {
 
     /// 从持久化数据恢复仓库 `root` 的勾选记录到当前 `picks`。
     pub(in crate::app::git) fn restore_picks_for(&mut self, root: &Path) {
+        self.restore_other_checks();
         if let Some(data) = self.changelists.get(root) {
             self.picks
                 .load_persisted(root, &data.unchecked, &data.checked_untracked);
