@@ -990,6 +990,7 @@ impl Git {
                 .env("GIT_ASKPASS", "false")
                 .env("SSH_ASKPASS", "false")
                 .env("SSH_ASKPASS_REQUIRE", "force");
+            remote::no_sign_in_window(command);
         })
     }
 
