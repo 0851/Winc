@@ -89,6 +89,8 @@ struct Link {
     login_env: std::sync::OnceLock<Vec<(String, String)>>,
     /// 承载连接的子进程；连接建立在其他字节流上时（见 [`Connection::over`]）没有。
     child: Mutex<Option<Child>>,
+    /// 登记的目标登录的 `ssh` 主机（见 [`Target::ssh_target`]），尚未登记或不经 `ssh` 时没有。
+    ssh_host: std::sync::OnceLock<Target>,
     /// 本程序是否已开始断开（见 [`Connection::shutdown`]）：此后连接的结束不算意外中断。
     shutting: AtomicBool,
     /// 已发出的请求数（见 [`requests`]）。
@@ -232,10 +234,12 @@ impl Link {
         if !unexpected {
             return;
         }
-        // 对端或 `ssh` 自己结束了：连接已不可用，结束并回收子进程，不留下僵尸进程。
-        if let Some(child) = (self.child.lock())
-            .unwrap_or_else(PoisonError::into_inner)
-            .as_mut()
+        // 对端或 `ssh` 自己结束了：连接已不可用，结束并回收子进程，不留下僵尸进程。别的连接还
+        // 经这个 `ssh` 进行时留着它，断开时再处理。
+        if !self.carries_others()
+            && let Some(child) = (self.child.lock())
+                .unwrap_or_else(PoisonError::into_inner)
+                .as_mut()
         {
             let _ = child.kill();
             let _ = child.wait();
@@ -348,7 +352,7 @@ impl Link {
     /// 让所有等待中的请求立即以连接中断结束，并关闭写请求的一端；此后的请求立即失败。
     ///
     /// 不等待正在进行的写入：网络停滞时写入可能长时间不返回，它占着写的一端，这里就不关闭，
-    /// 由随后结束子进程使其失败返回。
+    /// 由 [`Link::shutdown`] 在写入返回后关闭，或由随后结束子进程使其失败返回。
     fn close(&self) {
         {
             let mut waiting = self.waiting.lock().unwrap_or_else(PoisonError::into_inner);
@@ -357,6 +361,11 @@ impl Link {
             // 丢弃发送端，等待中的线程从接收端得到「已断开」。
             waiting.replies.clear();
         }
+        self.close_output();
+    }
+
+    /// 关闭写请求的一端。正在写入时不等待，也不关闭。
+    fn close_output(&self) {
         if let Ok(mut output) = self.output.try_lock() {
             *output = None;
         }
@@ -432,6 +441,7 @@ impl Connection {
             queued: Default::default(),
             login_env: Default::default(),
             child: Mutex::new(child),
+            ssh_host: Default::default(),
             shutting: AtomicBool::new(false),
             sent: AtomicU64::new(0),
             on_close: Mutex::default(),
@@ -638,6 +648,9 @@ const SHUTDOWN: Duration = Duration::from_secs(3);
 /// 连接并删除控制套接字，不等待网络。
 const TERMINATE: Duration = Duration::from_secs(1);
 
+/// 等待经同一个 `ssh` 进行的其他连接断开时，检查的间隔（秒）。
+const SHARED_POLL: Duration = Duration::from_secs(1);
+
 /// 请子进程自行结束（`SIGTERM`），返回是否已发出；没有这种信号的系统上返回假。
 // 本函数只有对 `libc::kill` 的一次调用需要 `unsafe`，因此只在此处放开 `unsafe_code`。
 #[cfg(unix)]
@@ -658,34 +671,71 @@ fn terminate(_: &Child) -> bool {
 
 impl Link {
     /// 断开：关闭输入，等待对端结束它启动的命令并退出，最长 [`SHUTDOWN`]，之后强制结束子进程。
+    /// 别的连接还经同一个 `ssh` 进行时，等到它们都断开之后才强制结束。
     ///
     /// 仍在等待应答的请求立即以 [`io::ErrorKind::BrokenPipe`] 结束，不等对端退出。
     fn shutdown(&self) {
         self.shutting.store(true, Ordering::Relaxed);
         self.close();
-        let mut child = (self.child.lock()).unwrap_or_else(PoisonError::into_inner);
-        let Some(child) = child.as_mut() else {
-            return;
-        };
-        // 已退出，或无法查询：不再等待。
-        let exited = |child: &mut Child, wait: Duration| {
+        let exited = |wait: Duration| {
             let deadline = Instant::now() + wait;
             while Instant::now() < deadline {
-                if !matches!(child.try_wait(), Ok(None)) {
+                self.close_output();
+                if !self.with_child(|_| ()) {
                     return true;
                 }
                 thread::sleep(Duration::from_millis(5));
             }
             false
         };
-        if exited(child, SHUTDOWN) {
+        if exited(SHUTDOWN) {
             return;
+        }
+        while self.carries_others() {
+            self.close_output();
+            thread::sleep(SHARED_POLL);
+            if !self.with_child(|_| ()) {
+                return;
+            }
         }
         // 被复用的 `ssh` 在别的会话（终端）结束前不退出：先请它结束，让它删除控制套接字。
-        if terminate(child) && exited(child, TERMINATE) {
+        let mut asked = false;
+        self.with_child(|child| asked = terminate(child));
+        if asked && exited(TERMINATE) {
             return;
         }
-        let _ = child.kill();
+        self.with_child(|child| drop(child.kill()));
+    }
+
+    /// 子进程仍在运行时对它执行 `act` 并返回真，没有子进程、已退出或无法查询时返回假。
+    ///
+    /// 只在执行期间占用子进程：中止连接（见 [`Link::kill`]）可能在界面线程上取用它。
+    fn with_child(&self, act: impl FnOnce(&mut Child)) -> bool {
+        let mut child = (self.child.lock()).unwrap_or_else(PoisonError::into_inner);
+        let Some(child) = child.as_mut() else {
+            return false;
+        };
+        let running = matches!(child.try_wait(), Ok(None));
+        if running {
+            act(child);
+        }
+        running
+    }
+
+    /// 是否可能有别的连接经本连接的 `ssh` 进行：到同一 `ssh` 主机的连接（主机本身和其上的容器）
+    /// 共用最先登录的那一个，它结束时其余的随之中断。没有响应的连接不算：`ssh` 多半已经停滞，
+    /// 留着它会使新的登录也停滞。
+    fn carries_others(&self) -> bool {
+        let Some(host) = self.ssh_host.get().filter(|_| cfg!(unix)) else {
+            return false;
+        };
+        let all = CONNECTIONS.lock().unwrap_or_else(PoisonError::into_inner);
+        all.iter().flatten().any(|(target, other)| {
+            other.link.serial != self.serial
+                && !other.link.closed()
+                && !other.link.stalled.load(Ordering::Relaxed)
+                && target.ssh_target().as_ref() == Some(host)
+        })
     }
 }
 
