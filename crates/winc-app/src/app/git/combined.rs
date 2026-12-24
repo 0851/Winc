@@ -719,6 +719,7 @@ impl App {
         old: &Rope,
     ) -> Option<&mut DiffView> {
         let tab = self.git.combined.as_mut().filter(|t| t.doc == doc)?;
+        tab.section_edited();
         tab.sections.iter_mut().find_map(|s| match &mut s.body {
             Body::Ready(view)
                 if view.new.path.as_deref() == Some(path) && view.old.text == *old =>
@@ -1301,6 +1302,7 @@ impl App {
             return None;
         };
         tab.inside = Some(i);
+        let before = (view.old.revision(), view.new.revision());
         let section_hits = (tab.section_hits.iter())
             .find(|(at, _)| *at == i)
             .map(|(_, hits)| hits.clone())
@@ -1323,6 +1325,9 @@ impl App {
         if let Some(tab) = self.git.combined.as_mut() {
             tab.inside = None;
             if let Some(view) = self.editor.documents[index].diff.take() {
+                if (view.old.revision(), view.new.revision()) != before {
+                    tab.section_edited();
+                }
                 tab.sections[i].body = Body::Ready(view);
             }
         }
