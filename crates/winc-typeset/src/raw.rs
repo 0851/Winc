@@ -20,6 +20,8 @@ impl Cx<'_, '_> {
             }
             Block::Code { map, .. } => map.source(0),
             Block::Rule(at) => *at,
+            // 光标在 HTML 表格单元格里写的 Markdown 中：整张表显示原文。
+            Block::Table(..) if !raw.has_table() => None,
             Block::Table(_, rows, _) => rows
                 .iter()
                 .flatten()
@@ -87,7 +89,7 @@ impl Cx<'_, '_> {
         let table_cols = text
             .split('\n')
             .find(|line| cells::is_delimiter(line))
-            .map_or(0, cells::raw_count);
+            .map(cells::raw_count)?;
         let mut start = raw.leaf.start;
         let mut row = 0;
         let mut found = None;

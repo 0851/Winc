@@ -58,8 +58,13 @@ impl Builder<'_> {
             let first = rest.chars().next().map_or(1, char::len_utf8);
             let end = rest[first..].find('<').map_or(rest.len(), |i| i + first);
             let text = collapse(&decode_entities(&rest[..end]));
+            // 单元格里行首的空白不显示。
+            let text = match &self.inline {
+                Some((Leaf::Cell, inline)) if inline.text.ends_with('\n') => text.trim_start(),
+                _ => &text,
+            };
             if !text.trim().is_empty() || self.inline.is_some() {
-                self.text(&text, 0);
+                self.text(text, 0);
             }
             rest = &rest[end..];
         }
@@ -172,12 +177,21 @@ impl Builder<'_> {
                 self.styles.pop();
             }
             (heading, false) if block && is_heading(heading) => {
-                let level = heading.as_bytes()[1] - b'0';
-                self.start_leaf(Leaf::Heading(level));
+                if self.in_cell() {
+                    self.start_cell_heading();
+                } else {
+                    let level = heading.as_bytes()[1] - b'0';
+                    self.start_leaf(Leaf::Heading(level));
+                }
                 self.push_align(tag, false);
             }
             (heading, true) if block && is_heading(heading) => {
-                self.finish_html_leaf();
+                if self.in_cell() {
+                    self.end_cell_heading();
+                    self.cell_line();
+                } else {
+                    self.finish_html_leaf();
+                }
                 self.aligns.pop();
             }
             ("summary", false) if block => self.start_leaf(Leaf::Summary),
@@ -194,8 +208,8 @@ impl Builder<'_> {
             ("p" | "div" | "center", closing) if block => {
                 // 单元格里分段：另起一行，单元格不结束。
                 if self.in_cell() {
-                    if !closing && !self.inline().text.trim().is_empty() {
-                        self.text("\n", 0);
+                    if !closing {
+                        self.cell_line();
                     }
                 } else {
                     self.finish_html_leaf();
@@ -360,12 +374,17 @@ impl Builder<'_> {
                     .map(str::to_owned)
             })
             .unwrap_or_default();
-        self.finish_html_leaf();
-        self.push_block(Block::Code {
-            lang,
-            text: code.trim_end_matches('\n').to_owned(),
-            map: SourceMap::default(),
-        });
+        let code = code.trim_end_matches('\n');
+        if self.in_cell() {
+            self.cell_code(&lang, code, SourceMap::default());
+        } else {
+            self.finish_html_leaf();
+            self.push_block(Block::Code {
+                lang,
+                text: code.to_owned(),
+                map: SourceMap::default(),
+            });
+        }
         Some(rest.get(close + "</pre>".len()..).unwrap_or_default())
     }
 

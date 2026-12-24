@@ -388,9 +388,11 @@ impl Inline {
         }
     }
 
-    /// 去掉开头和末尾的空白（HTML 里常见，分段处的换行和缩进）。
+    /// 去掉开头和末尾的空白（HTML 里常见，分段处的换行和缩进），行内代码开头的缩进保留。
     fn trim(mut self) -> Inline {
-        let start = self.text.len() - self.text.trim_start().len();
+        let code = self.runs().find(|(_, style)| style.has(Style::CODE));
+        let start = (self.text.len() - self.text.trim_start().len())
+            .min(code.map_or(usize::MAX, |(range, _)| range.start));
         let end = self.text.trim_end().len().max(start);
         if start == 0 && end == self.text.len() {
             return self;
@@ -471,7 +473,7 @@ struct Builder<'s> {
     code_map: SourceMap,
     root: Vec<Block>,
     stack: Vec<Container>,
-    /// 还没结束的 Markdown 容器各自在 `stack` 中的层数（从 1 起），由外到内；其余是 HTML 标签
+    /// 还没结束的 Markdown 容器各自在 `stack` 中的层数（从 1 起），由外到内。其余是 HTML 标签
     /// 打开的容器。
     marked: Vec<usize>,
     inline: Option<(Leaf, Inline)>,
@@ -498,6 +500,9 @@ struct Builder<'s> {
     sources: (Option<String>, Option<String>),
     /// 正在填的 HTML 表格单元格是 `<th>`（或者正在写 `<dt>`），压了一层粗体，结束时弹出。
     cell_style: bool,
+    /// 单元格里的标题开始时 `styles` 的层数和单元格文字的长度，标题或单元格结束时退回这一层样式，
+    /// 其间的文字成为单元格的锚点。
+    cell_heading: Option<(usize, usize)>,
     /// 正在收集的代码块是文件开头的 YAML front matter。
     front: bool,
     /// 当前顶层块在原文里的起点（字节偏移）。
@@ -744,6 +749,7 @@ impl Builder<'_> {
     }
 
     fn finish_inline(&mut self) {
+        self.end_cell_heading();
         self.soft = false;
         for style in &mut self.styles {
             style.color = 0;
@@ -762,7 +768,7 @@ impl Builder<'_> {
         if matches!(leaf, Leaf::Paragraph | Leaf::Loose | Leaf::Heading(_)) {
             let waiting = std::mem::take(&mut self.ids);
             inline.ids.splice(0..0, waiting);
-        } else {
+        } else if leaf != Leaf::Cell {
             self.ids.append(&mut inline.ids);
         }
         match leaf {
@@ -796,6 +802,66 @@ impl Builder<'_> {
     /// 正在填表格的一个单元格。
     fn in_cell(&self) -> bool {
         matches!(self.inline, Some((Leaf::Cell, _)))
+    }
+
+    /// 单元格里另起一行：还没有文字时去掉开头的空白，已经在行首时不变。
+    fn cell_line(&mut self) {
+        let inline = self.inline();
+        if inline.text.trim().is_empty() {
+            inline.text.clear();
+            inline.runs.clear();
+            inline.map = SourceMap::default();
+        } else if !inline.text.ends_with('\n') {
+            self.text("\n", 0);
+        }
+    }
+
+    /// 单元格里的标题开始：另起一行，加粗到标题结束。
+    fn start_cell_heading(&mut self) {
+        self.end_cell_heading();
+        self.cell_line();
+        self.cell_heading = Some((self.styles.len(), self.inline().text.len()));
+        self.push_style(Style::STRONG, None);
+    }
+
+    /// 单元格里的标题结束，其中没有写结束标签的样式一并结束，标题的锚点留在单元格上。
+    fn end_cell_heading(&mut self) {
+        if let Some((depth, start)) = self.cell_heading.take() {
+            self.styles.truncate(depth);
+            if let Some((Leaf::Cell, inline)) = &mut self.inline {
+                let title = inline.text.get(start..).unwrap_or_default();
+                inline.ids.push(slug(title.trim()));
+            }
+        }
+    }
+
+    /// 单元格里的代码块（`lang` 为 math 时是公式），单独占若干行。`map` 是代码与原文的对照。
+    fn cell_code(&mut self, lang: &str, code: &str, mut map: SourceMap) {
+        self.cell_line();
+        map.truncate(code.len());
+        let plain = self.style();
+        let with = |flag| Style {
+            flags: plain.flags | flag,
+            ..plain
+        };
+        let inline = self.inline();
+        let at = inline.text.len();
+        if lang.eq_ignore_ascii_case("math") {
+            inline.push(code, with(Style::MATH));
+        } else {
+            // 换行不带代码样式，每行代码各有左右留白，起点对齐。
+            for line in code.split_inclusive('\n') {
+                let text = line.trim_end_matches('\n');
+                inline.push(text, with(Style::CODE));
+                inline.push(&line[text.len()..], plain);
+            }
+        }
+        for a in map.0 {
+            inline
+                .map
+                .push(at + a.text as usize, a.source as usize, a.len as usize);
+        }
+        self.cell_line();
     }
 
     fn start_leaf(&mut self, leaf: Leaf) {
