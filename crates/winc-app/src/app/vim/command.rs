@@ -375,7 +375,8 @@ impl App {
     /// 补全命令名、选项名或路径；连续按下时轮换候选，`back` 为真时取上一个。
     ///
     /// 输入条的文字不是上一次补全的结果时重新开始补全。远端的路径不能在界面线程上列出，此时返回
-    /// 输入条的文字和被补全部分的起点，交给 [`App::vim_list_remote_paths`]。
+    /// 输入条的文字和被补全部分的起点，交给 [`App::vim_list_remote_paths`]。正在为同样的文字列出时
+    /// 返回 `None`，不重复列出。
     fn vim_complete(&mut self, line: &mut Line, back: bool) -> Option<(String, usize)> {
         let text = (self.bars.goto_input.as_ref()).map_or(String::new(), |f| f.text().to_owned());
         let resumed = line.completion.take().filter(|last| last.shown == text);
@@ -392,7 +393,9 @@ impl App {
                     Completing::Path => {
                         let (folder, typed, prefix) = self.vim_paths_in(partial);
                         if winc_backend::is_remote(&folder) {
-                            return Some((text, found.start));
+                            let listing = line.listing.as_ref();
+                            let started = listing.is_some_and(|listing| listing.text == text);
+                            return (!started).then_some((text, found.start));
                         }
                         list_paths(&folder, typed, prefix)
                     }
