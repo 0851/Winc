@@ -368,10 +368,12 @@ impl Snapshot {
             .with_extension(format!("{:x}-{n:x}.tmp", std::process::id()));
 
         let result = (|| {
-            let file = fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(&tmp)?;
+            let mut options = fs::OpenOptions::new();
+            options.write(true).create_new(true);
+            // 备份可能来自只有本人可读的文件，不让其他用户读到。
+            #[cfg(unix)]
+            std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+            let file = options.open(&tmp)?;
             let mut out = io::BufWriter::with_capacity(1 << 20, file);
             out.write_all(MAGIC.as_bytes())?;
             out.write_all(self.header.as_bytes())?;
