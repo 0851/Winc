@@ -809,11 +809,10 @@ impl App {
             return;
         }
         let summaries = (self.git.summaries.lock()).unwrap_or_else(PoisonError::into_inner);
-        let changed = |path: &PathBuf| {
-            summaries
-                .values()
-                .any(|s| s.entries.iter().any(|e| e.path == *path))
-        };
+        let changed: HashSet<&PathBuf> = (summaries.values())
+            .flat_map(|s| &s.entries)
+            .map(|e| &e.path)
+            .collect();
         // 那个仓库的 `HEAD` 变了（在别处提交、切换了分支）：按处取消勾选的记录对不上了，作废，
         // 这些文件按整个文件勾选（与当前仓库的 `CommitState::head_is` 相同）。
         let commit = &mut self.git.commit;
@@ -825,7 +824,7 @@ impl App {
             commit.other_heads.remove(repo);
         }
         for (checked, skipped) in commit.other_checks() {
-            checked.retain(&changed);
+            checked.retain(|path| changed.contains(path));
             for entry in (moved.iter().filter_map(|r| summaries.get(r))).flat_map(|s| &s.entries) {
                 skipped.remove(&entry.path);
             }
