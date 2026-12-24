@@ -160,8 +160,9 @@ fn is_shortcut_mods(m: ModifiersState) -> bool {
 /// 所在的键输入的是「ф」，按住修饰键时仍是 Ctrl+A。
 ///
 /// Windows 上同时按住 Ctrl 和 Alt 时只换字母键：其他键上这两个修饰键与 `AltGr` 一样，用来输入
-/// 键上的另一个字符。死键（如美式国际键盘上的 `` ` ``）或无法识别的逻辑键在按住快捷键修饰键时
-/// 同样按物理键位回退。
+/// 键上的另一个字符。Windows 与 Linux 上数字键不按 Shift 时输入符号的键盘（如法文键盘），按住
+/// 快捷键修饰键时数字键按数字识别。死键（如美式国际键盘上的 `` ` ``）或无法识别的逻辑键在按住
+/// 快捷键修饰键时同样按物理键位回退。
 pub fn base_of(plain: &Key, physical: PhysicalKey, m: ModifiersState) -> String {
     let shortcut = is_shortcut_mods(m);
     match plain {
@@ -169,7 +170,9 @@ pub fn base_of(plain: &Key, physical: PhysicalKey, m: ModifiersState) -> String 
             let text = text.to_lowercase();
             let mut chars = text.chars();
             match (chars.next(), chars.next()) {
-                (Some(c), None) if shortcut => latin(c, physical).to_string(),
+                (Some(c), None) if shortcut => digit_key(c, physical)
+                    .unwrap_or_else(|| latin(c, physical))
+                    .to_string(),
                 (Some(c), None) if !c.is_ascii() && m.control_key() && m.alt_key() => {
                     us_char(physical)
                         .filter(char::is_ascii_alphabetic)
@@ -188,6 +191,16 @@ pub fn base_of(plain: &Key, physical: PhysicalKey, m: ModifiersState) -> String 
         }
         _ => String::new(),
     }
+}
+
+/// 数字键 `key` 不按 Shift 时输入符号 `c` 的键盘上，返回该键的数字，其他情况返回 `None`。
+///
+/// 不含 `-`：它在这些键盘上就是减号键。macOS 上一律返回 `None`。
+fn digit_key(c: char, key: PhysicalKey) -> Option<char> {
+    if cfg!(target_os = "macos") || !matches!(c, '&' | '"' | '\'' | '(' | '!' | '_') {
+        return None;
+    }
+    us_char(key).filter(char::is_ascii_digit)
 }
 
 /// 返回按住修饰键时键上的字符：键面不是 ASCII 时（俄文、希腊文等键盘，⌃C 所在的键印的是
