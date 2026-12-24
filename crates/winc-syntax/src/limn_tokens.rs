@@ -49,6 +49,10 @@ impl State {
     pub(crate) fn comment_language(&self, host: &'static Language) -> &'static Language {
         self.markup.comment_language(host)
     }
+
+    pub(crate) fn in_jsx_text(&self) -> bool {
+        self.jsx.in_text()
+    }
 }
 
 /// 从 `base` 处的续扫状态开始分析，依次给出转换后的范围，并在每个可续扫的行首调用 `save`。
