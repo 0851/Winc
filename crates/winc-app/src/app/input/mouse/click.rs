@@ -218,12 +218,9 @@ impl App {
         }
         let (x, y) = self.pointer.mouse;
         if button == MouseButton::Left
-            && !self.picker_chooses_form_base()
-            && !self.overlays.has_dialog()
-            && self
-                .hits
-                .lsp_actions
-                .is_some_and(|rect| rect.contains(x, y))
+            && (self.hits.lsp_actions).is_some_and(|rect| rect.contains(x, y))
+            && !self.overlay_covers(x, y)
+            && !self.panel_covers(x, y)
         {
             self.show_lsp_actions();
             return;
