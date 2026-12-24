@@ -120,7 +120,8 @@ impl App {
         if self.saving(id) {
             // 排队再存的一次按普通保存整理：原样写出的不排队，等这次存完马上写。
             if background && to.is_none() && !as_is {
-                self.disk.saves.again.insert(id, quiet);
+                // 其中有一次不是自动保存时，不按自动保存处理。
+                *self.disk.saves.again.entry(id).or_insert(quiet) &= quiet;
                 return true;
             }
             self.wait_for_save(id);
@@ -206,7 +207,7 @@ impl App {
         if background && to.is_none() && affected {
             let deferred = &mut self.disk.file_work.deferred;
             match deferred.iter_mut().find(|(known, ..)| *known == id) {
-                Some(entry) => entry.2 = as_is,
+                Some(entry) => (entry.1, entry.2) = (entry.1 && quiet, as_is),
                 None => deferred.push((id, quiet, as_is)),
             }
             return true;
