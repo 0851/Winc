@@ -864,7 +864,7 @@ pub fn save_bounded(
     clippy::disallowed_methods,
     reason = "根目录与目标统一使用系统返回的绝对路径"
 )]
-fn canonical(path: &Path) -> io::Result<PathBuf> {
+pub(in crate::fs) fn canonical(path: &Path) -> io::Result<PathBuf> {
     std::fs::canonicalize(path)
 }
 
