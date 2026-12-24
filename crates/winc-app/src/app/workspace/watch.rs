@@ -93,6 +93,8 @@ pub(crate) struct TreeScans {
     reveals: u64,
     /// 定位的路径还在等目录读好，读好选中后要滚到那里。
     scroll_to_revealed: bool,
+    /// 定位的路径选中之后要在其中新建文件的目录，为 `None` 时只定位。
+    new_file: Option<PathBuf>,
 }
 
 /// 后台为展开、定位读好的目录：要继续做的事的编号和读到的内容。
@@ -106,6 +108,7 @@ impl TreeScans {
     pub(in crate::app) fn forget_follow_ups(&mut self) {
         self.after.clear();
         self.then.clear();
+        self.new_file = None;
     }
 }
 
@@ -120,6 +123,7 @@ impl Default for TreeScans {
             then: Vec::new(),
             reveals: 0,
             scroll_to_revealed: false,
+            new_file: None,
         }
     }
 }
@@ -535,6 +539,7 @@ impl App {
         let scans = &mut self.panels.tree.scans;
         scans.reveals += 1;
         scans.scroll_to_revealed = false;
+        scans.new_file = None;
         scans.reveals
     }
 
@@ -546,6 +551,16 @@ impl App {
     /// 定位的路径所在的目录读好、选中它之后滚到那里。
     pub(in crate::app) fn scroll_once_revealed(&mut self) {
         self.panels.tree.scans.scroll_to_revealed = true;
+    }
+
+    /// 最近一次定位选中路径之后，在目录 `dir` 中新建文件（[`App::take_revealed_new_file`]）。
+    pub(in crate::app) fn new_file_once_revealed(&mut self, dir: PathBuf) {
+        self.panels.tree.scans.new_file = Some(dir);
+    }
+
+    /// 取走定位之后要在其中新建文件的目录。
+    pub(in crate::app) fn take_revealed_new_file(&mut self) -> Option<PathBuf> {
+        self.panels.tree.scans.new_file.take()
     }
 
     /// 收取后台重读完成的目录（见 [`TreeScans`]）并换入文件树；之后又发出过重读的目录不换。
@@ -596,6 +611,7 @@ impl App {
         }
         if revealed && std::mem::take(&mut self.panels.tree.scans.scroll_to_revealed) {
             self.scroll_to_selected_row();
+            self.start_revealed_new_file();
         }
         self.poll_tree_fetches();
     }

@@ -800,7 +800,15 @@ impl App {
     ///
     /// 它的上级目录里有还没有读过的时先在后台读好；期间又定位了别的路径时不再定位它。
     pub(in crate::app) fn reveal_path(&mut self, path: &Path) {
+        self.reveal_path_then(path, None);
+    }
+
+    /// 同 [`Self::reveal_path`]，选中之后在目录 `new_file` 中新建文件。
+    fn reveal_path_then(&mut self, path: &Path, new_file: Option<PathBuf>) {
         let reveal = self.next_reveal();
+        if let Some(dir) = new_file {
+            self.new_file_once_revealed(dir);
+        }
         let workspace = self.editor.workspace.as_ref();
         match workspace.and_then(|ws| ws.fetch_to_reveal(path)) {
             Some(fetch) => {
@@ -821,10 +829,23 @@ impl App {
             return;
         };
         ws.reveal(path);
-        if ws.awaits_reveal() {
+        let waiting = ws.awaits_reveal();
+        if waiting {
             self.scroll_once_revealed();
         }
         self.scroll_to_selected_row();
+        if !waiting {
+            self.start_revealed_new_file();
+        }
+    }
+
+    /// 定位完成后插入 [`Self::reveal_path_then`] 要求的新建文件的输入行。等待期间焦点已离开
+    /// 文件树时不插入。
+    pub(in crate::app) fn start_revealed_new_file(&mut self) {
+        let dir = self.take_revealed_new_file();
+        if dir.is_some() && self.focus == Focus::Tree {
+            self.open_new_entry(EntryKind::File, TextField::default(), None, None, dir);
+        }
     }
 
     /// 把文件树滚到能看见选中的那一行，横向也是；没有选中时不动。
@@ -892,10 +913,13 @@ impl App {
                     .is_some_and(|ws| ws.folder_of(p).is_some())
             });
         self.show_files();
-        if let Some(path) = active {
-            self.reveal_path(&path);
+        match active {
+            Some(path) => {
+                self.reveal_path_then(&path, path.parent().map(Path::to_path_buf));
+                self.request_redraw();
+            }
+            None => self.start_new_entry(false),
         }
-        self.start_new_entry(false);
     }
 
     /// 在当前目录树所属的工作区根目录中新建文件。
@@ -969,8 +993,9 @@ impl App {
             None => (None, explicit_dir.unwrap_or_else(|| ws.target_dir())),
         };
         let at = (dir != ws.root).then(|| ws.row_of(&dir)).flatten();
-        // 目标目录来自选中的那一行（它自己或它的上一级），一定在文件树中。
+        // 目标目录被排除或过滤掉时在文件树中没有行，输入行无处插入。
         if at.is_none() && dir != ws.root {
+            self.flash(winc_i18n::t!("workspace-tree-folder-hidden"));
             return;
         }
 
