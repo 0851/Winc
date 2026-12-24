@@ -89,7 +89,7 @@ impl Exit {
     }
 }
 
-/// 信号编号 `signal` 的名字；Windows 上没有信号，其他平台不认识的编号也没有名字。
+/// 信号编号 `signal` 的名字。Windows 上没有信号，其他平台不认识的编号也没有名字。
 #[cfg(unix)]
 fn signal_name(signal: u8) -> Option<&'static str> {
     Some(match libc::c_int::from(signal) {

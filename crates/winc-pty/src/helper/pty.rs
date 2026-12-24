@@ -315,7 +315,7 @@ impl Pty {
         signal_group(self.pid, signal);
     }
 
-    /// 返回 shell 的退出码和终止它的信号并回收子进程；还在运行时返回 `None`。
+    /// 返回 shell 的退出码和终止它的信号并回收子进程。还在运行时返回 `None`。
     ///
     /// 被信号杀掉时退出码是 128 加信号编号，信号编号同时单独给出。
     pub fn try_wait(&self) -> Option<(i32, Option<u8>)> {
