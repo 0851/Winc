@@ -109,7 +109,7 @@ impl App {
         let available = (cursor - list_y - HISTORY_LIST_KEEP).max(0.0);
         let shown: Vec<HistorySlot> = HistorySlot::BOTTOM_UP
             .into_iter()
-            .filter(|slot| self.git.commit.histories.get(*slot).recent.is_some())
+            .filter(|slot| self.history_has_content(*slot))
             .collect();
         let mut remaining = available;
         let mut remaining_closed = shown.len() as f32 * DRAWER_CLOSED;

@@ -174,23 +174,32 @@ impl App {
     ///
     /// 没有窗口时（测试中）在当前窗口打开。
     pub(in crate::app) fn open_worktree_asking(&mut self, i: usize) {
-        use winc_config::WorktreeOpen;
         if self.git.current_worktree() == Some(i) {
             return;
         }
         let Some(path) = self.git.worktrees.get(i).map(|w| w.path.clone()) else {
             return;
         };
-        if self.focus_window_with(&path) {
+        self.open_worktree_path_asking(&path);
+    }
+
+    /// 按路径打开任意仓库的工作树：已在另一个窗口中打开时切换到该窗口，否则按设置「打开工作树」
+    /// 在新窗口或当前窗口打开；设置为每次询问时弹出提示框。
+    pub(in crate::app) fn open_worktree_path_asking(&mut self, path: &Path) {
+        use winc_config::WorktreeOpen;
+        if self.editor.root() == Some(path) && self.git.root.as_deref() == Some(path) {
+            return;
+        }
+        if self.focus_window_with(path) {
             return;
         }
         if self.new_window_held() {
-            self.open_in_new_window(&path);
+            self.open_in_new_window(path);
             return;
         }
         let choice = self.config.git_open_worktree.unwrap_or_default();
         if choice == WorktreeOpen::Ask && self.window.handle.is_some() {
-            let name = winc_editor::git::repo_name(&path);
+            let name = winc_editor::git::repo_name(path);
             let message = t!("git-worktree-open-ask", name = name.as_str());
             let detail = t!("git-worktree-open-ask-detail");
             let buttons = vec![
@@ -199,7 +208,7 @@ impl App {
                 AlertButton::cancel(t!("common-cancel")),
             ];
             let remember = Some((t!("git-worktree-open-remember"), false));
-            let target = path.clone();
+            let target = path.to_path_buf();
             // 已有其他提示框时不弹出，也不代为选择。
             self.present_alert(&message, detail, buttons, remember, move |i, kept| {
                 (i < 2).then(|| UserEvent::GitOpenWorktree(target.clone(), i == 0, kept))
@@ -207,9 +216,9 @@ impl App {
             return;
         }
         if choice == WorktreeOpen::NewWindow {
-            self.open_in_new_window(&path);
+            self.open_in_new_window(path);
         } else {
-            self.switch_folder(&path);
+            self.switch_folder(path);
         }
     }
 
@@ -488,7 +497,15 @@ impl App {
 
     /// 位置选择器的「清理」：目录已经不在的，去掉 git 里的记录。
     pub(in crate::app) fn prune_worktrees(&mut self) {
-        self.git_operate_then(t!("git-op-prune-worktrees").into(), |git, root| {
+        let Some(root) = self.git.root.clone() else {
+            return;
+        };
+        self.prune_worktrees_in(root);
+    }
+
+    /// 在仓库 `repo` 中清理目录已不存在的工作树记录。
+    pub(in crate::app) fn prune_worktrees_in(&mut self, repo: PathBuf) {
+        self.git_operate_in(repo, t!("git-op-prune-worktrees").into(), |git, root| {
             git.operate(root, &["worktree", "prune"])
                 .map(|summary| (summary, Then::Refresh))
         });
@@ -497,10 +514,22 @@ impl App {
     /// 位置选择器「移除工作树」的第 `i` 个工作树：在另一个窗口里开着时请用户先关闭，否则在后台检查
     /// 有没有没提交的改动、分支合并了没有，再确认（[`App::confirm_remove_worktree`]）。
     pub(in crate::app) fn remove_worktree(&mut self, i: usize) {
-        let Some(worktree) = self.git.worktrees.get(i).cloned() else {
+        let Some(path) = self.git.worktrees.get(i).map(|w| w.path.clone()) else {
             return;
         };
-        if i == 0 || self.git.current_worktree() == Some(i) || worktree.locked {
+        self.remove_worktree_at(&path);
+    }
+
+    /// 移除路径为 `path` 的附属工作树（可属于多仓库工作区中的任意仓库）。
+    pub(in crate::app) fn remove_worktree_at(&mut self, path: &Path) {
+        let Some((repo_root, i, worktree)) = self.worktree_entry(path) else {
+            return;
+        };
+        if i == 0
+            || self.git.root.as_deref() == Some(path)
+            || self.editor.root() == Some(path)
+            || worktree.locked
+        {
             return;
         }
         let name = worktree_name(&worktree);
@@ -514,7 +543,7 @@ impl App {
             return;
         }
         let what = t!("git-op-check-worktree", name = name.as_str());
-        self.git_operate_then(what, move |git, root| {
+        self.git_operate_in(repo_root, what, move |git, root| {
             let cancel = winc_editor::format::Cancel::default();
             let check = git.check_worktree(root, &worktree, &cancel)?;
             let branch = worktree.branch().map(str::to_owned);
@@ -629,15 +658,21 @@ impl App {
     /// （`git branch -d`）。
     pub(in crate::app) fn remove_worktree_now(&mut self, path: &Path, branch: Option<String>) {
         // 确认框弹着的时候列表可能变了：还得是一个能移除的附属工作树。
-        let i = self.git.worktrees.iter().position(|w| w.path == path);
-        let Some(i) = i.filter(|&i| i > 0 && self.git.current_worktree() != Some(i)) else {
+        let Some((repo_root, i, worktree)) = self.worktree_entry(path) else {
             return;
         };
+        if i == 0
+            || self.git.root.as_deref() == Some(path)
+            || self.editor.root() == Some(path)
+            || worktree.locked
+        {
+            return;
+        }
         if self.git.branch.running.is_some() {
             self.flash(t!("git-op-busy"));
             return;
         }
-        let name = worktree_name(&self.git.worktrees[i]);
+        let name = worktree_name(&worktree);
         // 确认框弹着的时候在另一个窗口里打开了它。
         if self.link.shared.window_with(path, self.link.key).is_some() {
             self.ask_close_worktree_window(&name, path);
@@ -654,9 +689,9 @@ impl App {
             );
             return;
         }
-        let target = self.git_path_arg(path);
+        let target = winc_editor::host::arg(&repo_root, path);
         let what = t!("git-op-remove-worktree", name = name.as_str());
-        self.git_operate_then(what, move |git, root| {
+        self.git_operate_in(repo_root, what, move |git, root| {
             git.operate(
                 root,
                 &["worktree", "remove", "--force", "--end-of-options", &target],

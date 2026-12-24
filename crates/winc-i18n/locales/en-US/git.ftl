@@ -63,6 +63,7 @@ git-history-lines-group = Line History · { $name }:{ $start }–{ $end }
 git-history-lines-diff-title = { $name }:{ $start }–{ $end } · { $commit }
 git-history-clear = Close History Panel
 git-history-load-more = Load Earlier Commits
+git-history-load-more-repo = Load earlier commits for “{ $name }”
 git-history-loading-more = Loading Earlier Commits…
 git-history-card-time = { $relative } ({ $absolute })
 git-history-card-byline = { ", " }{ $time }
@@ -73,6 +74,10 @@ git-history-card-files = { $count ->
 git-history-card-added = +{ $count }
 git-history-card-removed = −{ $count }
 git-history-card-failed = Couldn’t read the changed files
+git-history-detail-author = Author
+git-history-detail-message = Message
+git-history-detail-changes = Changes
+git-history-detail-all-tip = View all changes in this commit
 git-commit-history-disabled = Commit history is turned off in Settings
 git-file-history-disabled = File history is turned off in Settings
 git-line-history-disabled = Line history is turned off in Settings
@@ -238,6 +243,16 @@ git-op-failed-in = Error { $what } in “{ $name }”: { $error }
 
 ## Worktrees
 git-worktree-group = Worktrees
+git-worktree-badge = Worktree
+git-repo-tip-path = Path: { $path }
+git-repo-tip-parent = Repository: { $parent }
+git-repo-tip-branch = Branch: { $branch }
+git-repo-tip-operation = { $op } in progress
+git-repo-tip-changes = { $count ->
+    [one] 1 uncommitted change
+   *[other] { $count } uncommitted changes
+}
+git-repo-tip-clean = No uncommitted changes
 git-worktree-more = { $count ->
     [one] 1 more worktree…
    *[other] { $count } more worktrees…

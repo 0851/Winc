@@ -184,6 +184,11 @@ pub(super) fn draw_branch_row(
     let name = app.git_current_repository_name();
     let (mut row, mut lead) = (row, (BADGE_CENTER, BADGE_ROOM));
     if app.git.repositories.len() >= 2 {
+        let is_worktree = app
+            .git
+            .root
+            .as_deref()
+            .is_some_and(|r| app.is_linked_worktree(r));
         draw_context_pick(
             app,
             frame,
@@ -192,7 +197,13 @@ pub(super) fn draw_branch_row(
             ((row.x + location).min(right), false),
             CommitTarget::Location,
             app.picker_lists_repositories(),
-            |frame, center, color| icons::folder_small(frame, center, color, clip),
+            |frame, center, color| {
+                if is_worktree {
+                    icons::worktree_small(frame, center, color, clip);
+                } else {
+                    icons::folder_small(frame, center, color, clip);
+                }
+            },
             &[(name.as_str(), p.text_muted)],
             clip,
             hits,

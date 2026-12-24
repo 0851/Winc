@@ -16,6 +16,8 @@ const PEEK_FILE_ROWS: usize = 6;
 /// 正在预览标签里查看的一条储藏或一个提交。
 #[derive(Debug, Clone)]
 pub(crate) struct PeekView {
+    /// 提交或储藏所在的仓库；为 `None` 时沿用当前活动仓库。
+    pub root: Option<PathBuf>,
     /// 储藏或提交的提交号。
     pub oid: String,
     /// 写在差异标签标题里的名字：储藏的名字（`stash@{0}`）或短提交号。
@@ -105,12 +107,42 @@ impl App {
         }
         self.git.commit.peek_folded = false;
         self.git.commit.peek = Some(PeekView {
+            root: self.git.root.clone(),
             oid,
             name,
             files,
             at: 0,
         });
         self.open_peek_file(0);
+    }
+
+    /// 在预览标签里打开指定仓库 `root` 的提交 `oid`（相对 `parent`）中改动文件 `file` 的差异。
+    /// 支持多仓库和工作树中的任意仓库，不受当前活动仓库限制。
+    pub(super) fn open_history_commit_file(
+        &mut self,
+        root: PathBuf,
+        oid: String,
+        parent: Option<String>,
+        files: Vec<CommitFile>,
+        at: usize,
+    ) {
+        if at >= files.len() {
+            return;
+        }
+        let short = crate::app::git::log::short(&oid).to_owned();
+        let peek_files: Vec<(CommitFile, Option<String>, String)> = files
+            .into_iter()
+            .map(|f| (f, parent.clone(), oid.clone()))
+            .collect();
+        self.git.commit.peek_folded = true;
+        self.git.commit.peek = Some(PeekView {
+            root: Some(root),
+            oid,
+            name: short,
+            files: peek_files,
+            at,
+        });
+        self.open_peek_file(at);
     }
 
     /// 在预览标签里打开正在查看的储藏或提交的第 `at` 个文件。
@@ -122,24 +154,41 @@ impl App {
             return;
         };
         view.at = at;
+        let explicit_root = view.root.clone();
         let name = winc_editor::display_name(&file.path).into_owned();
         let title = format!("{name} · {}", view.name);
         let request = self.next_peek_request();
         let sender = self.git.commit.results.0.clone();
         let indent_heuristic = self.editor.diff_indent_heuristic;
-        self.run_git_job(move |git, root| {
-            let diff = git.and_then(|git| {
-                crate::app::git::log::commit_diff(
-                    git,
-                    root,
-                    old.as_deref(),
-                    &new,
-                    &file,
-                    indent_heuristic,
-                )
+        if let Some(root) = explicit_root {
+            self.spawn_git(UserEvent::GitCommit, move |tool| {
+                let diff = tool.as_ref().map_err(unusable).and_then(|git| {
+                    crate::app::git::log::commit_diff(
+                        git,
+                        &root,
+                        old.as_deref(),
+                        &new,
+                        &file,
+                        indent_heuristic,
+                    )
+                });
+                let _ = sender.send(Outcome::PeekDiff(request, title, diff.map(Box::new)));
             });
-            let _ = sender.send(Outcome::PeekDiff(request, title, diff.map(Box::new)));
-        });
+        } else {
+            self.run_git_job(move |git, root| {
+                let diff = git.and_then(|git| {
+                    crate::app::git::log::commit_diff(
+                        git,
+                        root,
+                        old.as_deref(),
+                        &new,
+                        &file,
+                        indent_heuristic,
+                    )
+                });
+                let _ = sender.send(Outcome::PeekDiff(request, title, diff.map(Box::new)));
+            });
+        }
     }
 
     /// 后台准备好了一个文件的差异：在预览标签里换上它。`request` 不是最近的请求时丢弃，

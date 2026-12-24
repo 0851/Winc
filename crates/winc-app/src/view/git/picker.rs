@@ -575,15 +575,26 @@ fn draw_place_row(
         && app.git.repositories.len() >= 2
         && let Some(repo_index) = app.git.repositories.iter().position(|r| r == &place.path)
     {
-        let dot_size = 7.0;
-        let dot = Rect::new(
-            text,
-            (line.row.y + (line.row.h - dot_size) / 2.0).round(),
-            dot_size,
-            dot_size,
-        );
-        frame.rect_clipped(dot, 2.0, app.palette.git_lane(repo_index as u8), line.clip);
-        text += dot_size + 6.0;
+        if app.is_linked_worktree(&place.path) {
+            let icon = (text + 6.0, (line.row.y + line.row.h / 2.0).round());
+            icons::worktree_small(
+                frame,
+                icon,
+                app.palette.git_lane(repo_index as u8),
+                line.clip,
+            );
+            text += 12.0 + 6.0;
+        } else {
+            let dot_size = 7.0;
+            let dot = Rect::new(
+                text,
+                (line.row.y + (line.row.h - dot_size) / 2.0).round(),
+                dot_size,
+                dot_size,
+            );
+            frame.rect_clipped(dot, 2.0, app.palette.git_lane(repo_index as u8), line.clip);
+            text += dot_size + 6.0;
+        }
     }
     let mut right = line.right();
     let more = (place.worktree.is_some() || !place.missing)

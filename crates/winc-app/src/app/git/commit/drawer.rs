@@ -92,27 +92,25 @@ pub(crate) fn drawer_rows_area(area: Rect) -> Option<Rect> {
 }
 
 impl App {
-    /// 返回指定区域上沿的拖动命中条（上下各 3 逻辑像素）；该区域未显示、收起或正在过渡时为空。
+    /// 返回指定区域上沿的拖动命中条（上探 4 逻辑像素、下覆整个上沿留白直到标题行顶部）；
+    /// 该区域未显示时为空。收起或高度过渡中也可直接拖动调整。
     pub(crate) fn commit_drawer_divider(&self, drawer: CommitDrawer) -> Rect {
         if !self.commit_shown() {
             return Rect::default();
         }
         let parts = self.commit_parts();
-        let (area, state) = match drawer {
-            CommitDrawer::Worktrees => (parts.worktrees, &self.git.commit.worktrees),
-            CommitDrawer::Stashes => (parts.stashes, &self.git.commit.stashes),
-            CommitDrawer::History(slot) => (
-                parts.histories[slot.index()],
-                &self.git.commit.histories.get(slot).drawer,
-            ),
+        let area = match drawer {
+            CommitDrawer::Worktrees => parts.worktrees,
+            CommitDrawer::Stashes => parts.stashes,
+            CommitDrawer::History(slot) => parts.histories[slot.index()],
         };
         let Some(area) = area else {
             return Rect::default();
         };
-        if !state.open || state.motion.is_some() || area.w <= 0.0 || area.h <= 0.0 {
+        if area.w <= 0.0 || area.h <= 0.0 {
             return Rect::default();
         }
-        Rect::new(area.x, area.y - 3.0, area.w, 6.0)
+        Rect::new(area.x, area.y - 4.0, area.w, DRAWER_TOP + 4.0)
     }
 
     /// 返回指定区域的上沿分隔线当前是否处于悬停或拖动状态。
@@ -148,6 +146,7 @@ impl App {
     }
 
     /// 拖动指定区域的上沿分隔线：向上拖动增大高度，并确保相邻区域与改动列表保留可用空间。
+    /// 收起状态下向上拖动超过阈值时自动展开。
     pub(in crate::app) fn drag_commit_drawer(
         &mut self,
         drawer: CommitDrawer,
@@ -156,7 +155,22 @@ impl App {
         y: f32,
     ) {
         let max = self.commit_drawer_max_height(drawer);
-        let height = (size - (y - start)).clamp(DRAWER_MIN_OPEN.min(max), max);
+        let wanted = size - (y - start);
+        let was_open = match drawer {
+            CommitDrawer::Worktrees => self.git.commit.worktrees.open,
+            CommitDrawer::Stashes => self.git.commit.stashes.open,
+            CommitDrawer::History(slot) => self.git.commit.histories.get(slot).drawer.open,
+        };
+        if !was_open {
+            if wanted <= DRAWER_CLOSED + 4.0 {
+                return;
+            }
+            if let CommitDrawer::History(slot) = drawer {
+                self.git.commit.histories.get_mut(slot).folded_for_panel = false;
+            }
+            self.commit_drawer_mut(drawer).open = true;
+        }
+        let height = wanted.clamp(DRAWER_MIN_OPEN.min(max), max);
         let state = self.commit_drawer_mut(drawer);
         state.custom_height = Some(height);
         state.motion = None;

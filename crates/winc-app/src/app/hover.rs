@@ -312,14 +312,25 @@ impl Hover {
                 )
                 | Hover::Commit(
                     CommitTarget::Log
+                        | CommitTarget::CurrentRepository
+                        | CommitTarget::OtherRepository(_)
                         | CommitTarget::History(
                             _,
-                            HistoryTarget::Log | HistoryTarget::Clear | HistoryTarget::Commit(_)
+                            HistoryTarget::Log
+                                | HistoryTarget::Clear
+                                | HistoryTarget::Repo(_)
+                                | HistoryTarget::Commit(_)
+                                | HistoryTarget::RepoLog(_)
+                                | HistoryTarget::RepoCommit(..)
+                                | HistoryTarget::DetailAll { .. }
+                                | HistoryTarget::DetailFile { .. }
+                                | HistoryTarget::RepoMore(_)
                         )
                         | CommitTarget::Sync
                         | CommitTarget::Location
                         | CommitTarget::StashDropAll
                         | CommitTarget::WorktreeNew
+                        | CommitTarget::WorktreeRow(_)
                         | CommitTarget::WorktreeMenu(_)
                         | CommitTarget::Refresh
                         | CommitTarget::CollapseAll

@@ -270,10 +270,18 @@ fn draw_current_row(
     let count_w = frame.measure(Font::ui(app.fonts.ui_small), &count) + 2.0 * END_CENTER;
     let clip = Rect::new(list.x, band.y, band.right() - count_w - list.x, COMMIT_ROW);
     let clip = clip.intersect(list);
-    icons::folder_small(frame, (icon + 6.0, cy), p.accent, clip);
+    let worktree = (app.git.root.as_deref()).is_some_and(|root| app.is_linked_worktree(root));
+    if worktree {
+        icons::worktree_small(frame, (icon + 6.0, cy), p.accent, clip);
+    } else {
+        icons::folder_small(frame, (icon + 6.0, cy), p.accent, clip);
+    }
     // 仓库名用正文字号，比下面小号淡色的组名高一级。
     let name = app.git_current_repository_name();
-    let end = ui_text(frame, app, name_x, band, &name, p.text, clip);
+    let mut end = ui_text(frame, app, name_x, band, &name, p.text, clip);
+    if worktree {
+        end = draw_worktree_badge(app, frame, end, band, quiet, clip);
+    }
     let state = (app.git.root.as_deref()).map(|root| app.place_state(root));
     let state = state.unwrap_or_default();
     let branch = CommitTarget::CurrentBranch;
@@ -281,9 +289,7 @@ fn draw_current_row(
     if !quiet {
         draw_count_pill(app, frame, band, &count, list);
     }
-    if !quiet {
-        hits.push((band.intersect(list), target));
-    }
+    hits.push((band.intersect(list), target));
 }
 
 /// 绘制多仓库时当前仓库一节的底色：一张圆角卡片，覆盖它的标题行和改动列表，先于各行绘制。
@@ -390,10 +396,18 @@ fn draw_repository_row(
         }
     }
     let ink = if quiet { p.text_muted } else { p.text };
-    icons::folder_small(frame, (icon + 6.0, cy), p.text_muted, clip);
+    let worktree = (app.git.repositories.get(repo)).is_some_and(|r| app.is_linked_worktree(r));
+    if worktree {
+        icons::worktree_small(frame, (icon + 6.0, cy), p.text_muted, clip);
+    } else {
+        icons::folder_small(frame, (icon + 6.0, cy), p.text_muted, clip);
+    }
     // 仓库名用正文字号，比下面小号淡色的组名高一级。
     let name = app.git_repository_name(repo);
-    let end = ui_text(frame, app, name_x, band, &name, ink, clip);
+    let mut end = ui_text(frame, app, name_x, band, &name, ink, clip);
+    if worktree {
+        end = draw_worktree_badge(app, frame, end, band, quiet, clip);
+    }
     let branch = CommitTarget::OtherBranch(repo);
     draw_branch_sync(app, frame, (band, clip), end, (&state, branch), hits);
     if !quiet {

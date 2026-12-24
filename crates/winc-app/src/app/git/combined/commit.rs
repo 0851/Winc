@@ -28,7 +28,7 @@ pub(crate) enum Source {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct CommitSource {
     /// 提交所在的仓库：之后换了仓库，该标签仍在此仓库中读取和比较。
-    pub(super) root: PathBuf,
+    pub(crate) root: PathBuf,
     /// 提交号。
     pub(crate) oid: String,
     /// 比较的父提交；根提交为 `None`。

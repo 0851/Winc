@@ -87,10 +87,18 @@ pub(super) fn draw_tooltip(app: &mut App, frame: &mut Frame<'_>) {
         return;
     }
 
-    // 提交历史中的提交：画详情卡片，不画一行提示。
-    if let Hover::Commit(CommitTarget::History(slot, HistoryTarget::Commit(i))) = app.pointer.hover
+    // 提交历史中的提交：未在树中展开详情时画浮动详情卡片，已展开时直接看树内详情不遮挡视野。
+    if let Hover::Commit(CommitTarget::History(
+        slot,
+        target @ (HistoryTarget::Commit(_) | HistoryTarget::RepoCommit(..)),
+    )) = app.pointer.hover
     {
-        git::commit::draw_history_card(app, frame, slot, i, app.tooltip_opacity());
+        let expanded = app
+            .history_commit_target(slot, target)
+            .is_some_and(|(root, commit, _)| app.history_commit_expanded(slot, &root, &commit.oid));
+        if !expanded {
+            git::commit::draw_history_card(app, frame, slot, target, app.tooltip_opacity());
+        }
         return;
     }
     let tip = workspace::panel::tooltip(app)
@@ -575,10 +583,77 @@ fn git_tip(app: &App) -> Option<(Rect, String)> {
             };
             Some((rect, label))
         }
-        Hover::Commit(target @ CommitTarget::History(_, HistoryTarget::Log)) => {
+        Hover::Commit(
+            target @ CommitTarget::History(_, HistoryTarget::Log | HistoryTarget::RepoLog(_)),
+        ) => {
             let tip = t!("menu-log-show-in-log");
             let label = winc_layout::with_key(tip, Some(Action::GitShowLog));
             Some((commit_hit(target)?, label))
+        }
+        Hover::Commit(target @ CommitTarget::History(_, HistoryTarget::RepoMore(repo))) => {
+            let name = app.git_repository_name(repo);
+            Some((
+                commit_hit(target)?,
+                t!("git-history-load-more-repo", name = name.as_str()),
+            ))
+        }
+        Hover::Commit(target @ CommitTarget::CurrentRepository) => {
+            let root = app.git.root.as_deref()?;
+            Some((commit_hit(target)?, app.repository_tooltip(root, false)))
+        }
+        Hover::Commit(target @ CommitTarget::Location) if !app.picker_lists_repositories() => {
+            let root = app.git.root.as_deref()?;
+            Some((commit_hit(target)?, app.repository_tooltip(root, false)))
+        }
+        Hover::Commit(target @ CommitTarget::OtherRepository(repo))
+        | Hover::Commit(target @ CommitTarget::History(_, HistoryTarget::Repo(repo))) => {
+            let root = app.git.repositories.get(repo)?;
+            Some((commit_hit(target)?, app.repository_tooltip(root, false)))
+        }
+        Hover::Commit(target @ CommitTarget::WorktreeRow(index)) => {
+            let places = app.worktree_places();
+            let place = places.get(index)?;
+            Some((
+                commit_hit(target)?,
+                app.repository_tooltip(&place.path, place.missing),
+            ))
+        }
+        Hover::PickerRow(row) if app.picker_lists_locations() => {
+            let place = app.overlays.picker.location_rows.as_deref()?.get(row)?;
+            let parts = crate::app::workspace::picker::picker_parts(app, app.layout.picker);
+            let rect = parts
+                .row(row, winc_layout::drawn_scroll(app.overlays.picker.scroll))
+                .intersect(parts.list);
+            Some((rect, app.repository_tooltip(&place.path, place.missing)))
+        }
+        Hover::Commit(target @ CommitTarget::History(_, HistoryTarget::DetailAll { .. })) => {
+            let (mx, my) = app.mouse();
+            let rect = app
+                .hits
+                .commit
+                .iter()
+                .find(|(rect, t)| *t == target && rect.contains(mx, my))
+                .map(|h| h.0)
+                .or_else(|| commit_hit(target))?;
+            Some((rect, t!("git-history-detail-all-tip").to_owned()))
+        }
+        Hover::Commit(
+            target @ CommitTarget::History(
+                slot,
+                HistoryTarget::DetailFile {
+                    repo,
+                    commit: commit_idx,
+                    file: file_idx,
+                },
+            ),
+        ) => {
+            let (root, commit) = app.history_detail_commit(slot, repo, commit_idx)?;
+            let crate::app::CardState::Ready(card) = app.history_card_by_oid(&commit.oid)? else {
+                return None;
+            };
+            let file = card.files.get(file_idx)?;
+            let rel = file.path.strip_prefix(&root).unwrap_or(&file.path);
+            Some((commit_hit(target)?, rel.to_string_lossy().into_owned()))
         }
         Hover::Commit(target @ CommitTarget::History(_, HistoryTarget::Clear)) => {
             Some((commit_hit(target)?, t!("git-history-clear").to_owned()))
