@@ -1140,6 +1140,9 @@ impl App {
                                 self.git.commit.message.set_text("");
                             }
                             self.git.commit.template_used();
+                            // 正在生成的信息针对已经提交的改动，不再填入。
+                            let generating = std::mem::take(&mut self.git.commit.generating);
+                            self.git.commit.generating = generating.carried();
                             let subject = message.lines().next().unwrap_or_default();
                             // 提交期间开始了别的分支操作：后续的推送、并入没有进行，最后说明。
                             let blocked = self.git.branch.running.is_some();
