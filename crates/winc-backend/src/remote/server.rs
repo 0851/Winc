@@ -4,8 +4,9 @@
 //! 输入结束（连接断开）时结束仍在运行的命令并返回，进程随之退出。请求中的路径是该主机上的
 //! 绝对路径，按 [`host_path`](crate::host_path) 换算。
 //!
-//! 修改文件的操作在读取请求的线程上逐个执行；列目录、成批取文件信息等只读的请求交给几个读取
-//! 线程，运行命令各用一个线程，其间取消、心跳和其他请求仍然应答。
+//! 修改文件的操作在读取请求的线程上逐个执行，其中用时没有上限的复制和整个删除各用一个线程。
+//! 列目录、成批取文件信息等只读的请求交给几个读取线程，运行命令各用一个线程，其间取消、心跳和
+//! 其他请求仍然应答。
 
 use std::collections::HashMap;
 use std::io::{self, Read, Write};
@@ -247,7 +248,7 @@ impl Job {
 /// 逐个处理 `input` 中的请求并把应答写到 `output`，直到输入结束。
 ///
 /// 单个请求失败时应答错误并继续；请求不合协议（帧长度越界、帧不完整）时返回错误，调用方应
-/// 结束进程。返回之前强制结束仍在运行的命令。
+/// 结束进程。返回之前强制结束仍在运行的命令，并等进行中的复制和删除做完。
 ///
 /// # Errors
 ///
@@ -262,6 +263,7 @@ pub fn serve(mut input: impl Read, output: impl Write + Send + 'static) -> io::R
     let started = Instant::now();
     let readers = Readers::start(&output);
     let mut uploads = transfer::Uploads::default();
+    let mut changes: Vec<thread::JoinHandle<()>> = Vec::new();
     // 载荷超过一帧的请求：先到的各段按请求号存放；超过上限的内容丢弃，请求到达时应答错误。
     let mut parts: HashMap<u32, Option<Vec<u8>>> = HashMap::new();
     let result = loop {
@@ -439,6 +441,16 @@ pub fn serve(mut input: impl Read, output: impl Write + Send + 'static) -> io::R
             },
             // 含修改的成批请求按顺序在这里执行。
             kind::BATCH => reply(&output, frame.id, batch(&frame.payload)),
+            // 大的文件和目录要用很久，不占住读取请求的线程。
+            kind::COPY | kind::REMOVE_ALL => {
+                changes.retain(|change| !change.is_finished());
+                let output = Arc::clone(&output);
+                changes.push(thread::spawn(move || {
+                    // 写不出去说明连接已断开，读取请求的线程会随之结束。
+                    let _ = reply(&output, frame.id, handle(&frame));
+                }));
+                Ok(())
+            }
             _ => reply(&output, frame.id, handle(&frame)),
         };
         if let Err(error) = sent {
@@ -446,6 +458,10 @@ pub fn serve(mut input: impl Read, output: impl Write + Send + 'static) -> io::R
         }
     };
     drain(&running);
+    // 进程在本函数返回后退出：中途退出会留下残缺的副本。
+    for change in changes {
+        let _ = change.join();
+    }
     result
 }
 
