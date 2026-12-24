@@ -116,7 +116,8 @@ enum Frame {
 enum Span {
     /// 强调：结束标签名和标记（`**`、`*`、`~~`）。
     Mark(String, &'static str),
-    Code,
+    /// 行内代码：结束标签名。
+    Code(String),
     Link(String),
     /// 不改变样式的标签（如 `<b style="font-weight:normal">`），仅用于配对。
     Plain(String),
@@ -241,6 +242,8 @@ impl Writer {
             match name {
                 "table" => table.nested += 1,
                 "td" | "th" if table.nested == 0 => {
+                    // 表格标题里没有收尾的样式先关闭：之后再关闭会改动 `at` 之前的文字。
+                    self.close_spans(0);
                     let at = self.inline.len();
                     if let Some(table) = self.table.as_mut() {
                         table.cell = Some(at);
@@ -337,7 +340,12 @@ impl Writer {
             }
             "code" | "kbd" | "samp" | "tt" => {
                 let at = self.inline.len();
-                self.spans.push((Span::Code, at));
+                // 代码中的代码（`<kbd><kbd>Ctrl</kbd>+<kbd>C</kbd></kbd>`）合为一段。
+                let span = match self.in_code() {
+                    true => Span::Plain(name.to_owned()),
+                    false => Span::Code(name.to_owned()),
+                };
+                self.spans.push((span, at));
             }
             "strong" | "b" | "em" | "i" | "del" | "s" | "strike" | "span" => {
                 let style = attr(attrs, "style")
@@ -433,6 +441,7 @@ impl Writer {
                 "table" => {
                     let table = self.table.take().unwrap_or_default();
                     self.inline.clear();
+                    self.spans.clear();
                     self.write_table(table.rows);
                     return;
                 }
@@ -495,7 +504,7 @@ impl Writer {
             pre.push_str(text);
             return;
         }
-        let code = self.spans.iter().any(|(s, _)| *s == Span::Code);
+        let code = self.in_code();
         let mut collapsed = String::with_capacity(text.len());
         let mut space = self.inline.is_empty() || self.inline.ends_with([' ', '\n']);
         for c in text.chars() {
@@ -516,6 +525,11 @@ impl Writer {
         }
     }
 
+    /// 是否位于行内代码中。
+    fn in_code(&self) -> bool {
+        self.spans.iter().any(|(s, _)| matches!(s, Span::Code(_)))
+    }
+
     /// 关闭第 `from` 层及更内层的行内样式。
     fn close_spans(&mut self, from: usize) {
         while self.spans.len() > from {
@@ -530,7 +544,7 @@ impl Writer {
                     let inner = inner.strip_prefix(mark).unwrap_or(&inner);
                     self.wrap(inner, mark, mark);
                 }
-                Span::Code => {
+                Span::Code(_) => {
                     let ticks = "`".repeat(longest_run(&inner, '`') + 1);
                     let pad = if inner.starts_with('`') || inner.ends_with('`') {
                         " "
@@ -771,8 +785,7 @@ fn absolute(url: &str) -> bool {
 
 fn span_name(span: &Span) -> &str {
     match span {
-        Span::Mark(name, _) | Span::Plain(name) => name,
-        Span::Code => "code",
+        Span::Mark(name, _) | Span::Code(name) | Span::Plain(name) => name,
         Span::Link(_) => "a",
     }
 }
@@ -860,12 +873,14 @@ fn has_class(attrs: &str, wanted: &str) -> bool {
     attr(attrs, "class").is_some_and(|classes| classes.split_whitespace().any(|c| c == wanted))
 }
 
-/// 段首像标题、引用或列表记号时在前面加反斜杠。
+/// 段首像标题、引用或列表记号时加反斜杠：序号加在数字之后的标点前，其余加在最前面。
 fn escape_start(text: &str) -> String {
     let digits = text.chars().take_while(char::is_ascii_digit).count();
-    let listy = (digits > 0 && text[digits..].starts_with(". "))
-        || ["- ", "+ ", "> ", "#"].iter().any(|p| text.starts_with(p));
-    match listy {
+    let (number, rest) = text.split_at(digits);
+    if digits > 0 && (rest.starts_with(". ") || rest.starts_with(") ")) {
+        return format!("{number}\\{rest}");
+    }
+    match ["- ", "+ ", "> ", "#"].iter().any(|p| text.starts_with(p)) {
         true => format!("\\{text}"),
         false => text.to_owned(),
     }
