@@ -70,6 +70,8 @@ impl App {
     /// 处理顺序：取消文件树拖动、关闭「⋯」菜单、设置浮层（模态）、键位表中的快捷键，
     /// 最后按焦点分发。
     pub(in crate::app) fn on_key(&mut self, event: &KeyEvent) {
+        let composed = ime::composed_with_space(event, self.pointer.modifiers);
+        let event = composed.as_ref().unwrap_or(event);
         self.key_pressed(event);
         self.settle_tree();
         if self.plugins.is_some()
