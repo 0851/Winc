@@ -339,6 +339,12 @@ impl Parser {
                     let base = nodes.pop().unwrap_or_else(Node::empty);
                     let sym = Node::Sym(primes, Class::Ord, Font::Roman);
                     let merged = match base {
+                        // 已经有撇号又有上下标的不再套一层，撇号单独放在其后：交替写很多个时
+                        // 嵌套层数不随个数增长。
+                        Node::Scripts(inner, up, down) if matches!(*inner, Node::Row(_)) => {
+                            nodes.push(Node::Scripts(inner, up, down));
+                            sym
+                        }
                         Node::Row(mut items) => {
                             items.push(sym);
                             Node::Row(items)
