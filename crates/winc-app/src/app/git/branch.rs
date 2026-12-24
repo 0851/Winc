@@ -193,8 +193,10 @@ pub(super) enum Then {
     Nothing,
     /// 工作树变了：重新取工作树列表。
     Refresh,
-    /// 新建了工作树或克隆了仓库：重新取列表，打开它；`true` 是在新窗口打开。
+    /// 克隆了仓库：重新取列表，打开它，`true` 是在新窗口打开。
     Open(PathBuf, bool),
+    /// 新建了工作树：通知插件，重新取列表，打开它。
+    Created(super::worktree::Created),
     /// 当前目录成为了仓库：重新查找仓库。
     Rescan,
     /// 读取好了交互式变基的范围：打开对话框，不说做完了。
@@ -1346,8 +1348,13 @@ impl App {
                     Ok((_, then)) => {
                         self.flash(t!("git-op-done-in", name = name, what = done.what));
                         // 已经换了目录：当前窗口不再换过去，在新窗口打开。
-                        if let Then::Open(path, _) = then {
-                            self.open_in_new_window(&path);
+                        match then {
+                            Then::Open(path, _) => self.open_in_new_window(&path),
+                            Then::Created(created) => {
+                                self.code_worktree_created(Some(&root), &created);
+                                self.open_in_new_window(&created.dir);
+                            }
+                            _ => {}
                         }
                     }
                     Err(e) => {

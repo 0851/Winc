@@ -348,6 +348,7 @@ impl App {
                 })
             }
             MenuCommand::SplitPreviewPosition(position) => self.split_position() == position,
+            MenuCommand::ToggleOutline => self.config.outline != Some(false),
             MenuCommand::OutlinePosition(position) => {
                 self.config.outline_position.unwrap_or_default() == position
             }

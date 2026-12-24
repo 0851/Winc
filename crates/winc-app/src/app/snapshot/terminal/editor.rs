@@ -86,16 +86,15 @@ fn terminal_tabs_come_back_with_the_folder() {
     app.terminal.tabs[1].cwd = b"/tmp/b".to_vec();
     app.terminal.tabs[1].name = "server".into();
     app.terminal.active = 1;
-    app.terminal.height = 300.0;
     app.remember_session();
     let root = app.editor.root().unwrap().to_path_buf();
     let session = app.state.session_for(&root).unwrap();
     let saved = session.terminal.clone().unwrap();
     assert_eq!(saved.tabs, [Path::new("/tmp/a"), Path::new("/tmp/b")]);
-    assert_eq!((saved.active, saved.open, saved.height), (1, true, 300.0));
+    assert_eq!((saved.active, saved.open), (1, true));
     assert_eq!(saved.names, ["", "server"]);
 
-    // 重新打开该目录：两个标签在各自的目录中重开，仍显示第二个，面板高度不变。
+    // 重新打开该目录：两个标签在各自的目录中重开，仍显示第二个。
     let mut app = blank_app(false);
     app.config.terminal_enabled = Some(true);
     app.attach_idle_helper();
@@ -106,7 +105,6 @@ fn terminal_tabs_come_back_with_the_folder() {
     assert_eq!(app.terminal.tabs.len(), 2);
     assert_eq!(app.terminal.active, 1);
     assert_eq!(app.terminal.tabs[1].label(), "server");
-    assert_eq!(app.layout.terminal.h, 300.0);
     // 终端里已经有标签了：不再加。
     app.restore_terminal(&saved);
     assert!(app.terminal.want.is_empty());

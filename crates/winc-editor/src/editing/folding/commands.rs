@@ -43,6 +43,9 @@ impl Document {
     /// 返回整个文件可折叠的块，按（版本号、词法版本、Tab 宽度）缓存，连续执行多次折叠命令时不必重算；
     /// 返回的是缓存的共享引用，不复制整张列表。
     pub fn fold_ranges(&mut self, tab_width: usize) -> Rc<[FoldRange]> {
+        if let Some(ranges) = self.lsp_fold_ranges() {
+            return ranges;
+        }
         let key = (self.revision, self.highlighter.syntax_revision(), tab_width);
         if let Some((cached, ranges)) = &self.fold_cache
             && *cached == key
@@ -71,6 +74,9 @@ impl Document {
     pub fn starts_block(&mut self, line: usize, tab_width: usize) -> bool {
         if !self.can_fold() || line >= self.text.line_count() {
             return false;
+        }
+        if let Some(ranges) = self.lsp_fold_ranges() {
+            return ranges.binary_search_by_key(&line, |r| r.start).is_ok();
         }
         let (text, highlighter) = (&self.text, &mut self.highlighter);
         if let Some(rule) = &mut self.import_rule
@@ -102,10 +108,14 @@ impl Document {
                 .collect();
         }
         let count = self.text.line_count();
+        let lines = lines.into_iter().take_while(|&line| line < count);
+        if let Some(ranges) = self.lsp_fold_ranges() {
+            let starts = |line: &usize| ranges.binary_search_by_key(line, |r| r.start).is_ok();
+            return lines.filter(starts).collect();
+        }
         let language = self.highlighter.language();
         let (text, highlighter) = (&self.text, &mut self.highlighter);
         let mut quoted = |line| crate::document::starts_quoted(highlighter, text, line);
-        let lines = lines.into_iter().take_while(|&line| line < count);
         scopes::block_starts(text, language, lines, tab_width, &mut quoted)
     }
 

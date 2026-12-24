@@ -642,8 +642,21 @@ impl Document {
         tab_width: usize,
         auto_pairs: winc_config::AutoPairs,
     ) {
+        self.execute_each_with(command, page_lines, tab_width, auto_pairs, true);
+    }
+
+    /// 同 [`Self::execute_each`]；`record_extra` 为假时不在撤销事务中记录其余选区（联动编辑
+    /// 撤销后不残留多光标）。
+    pub(super) fn execute_each_with(
+        &mut self,
+        command: Command,
+        page_lines: usize,
+        tab_width: usize,
+        auto_pairs: winc_config::AutoPairs,
+        record_extra: bool,
+    ) {
         if command.is_edit() {
-            self.edit_each(command, tab_width, auto_pairs);
+            self.edit_each(command, tab_width, auto_pairs, record_extra);
             return;
         }
 
@@ -670,6 +683,7 @@ impl Document {
         command: Command,
         tab_width: usize,
         auto_pairs: winc_config::AutoPairs,
+        record_extra: bool,
     ) {
         self.keep_provisional_for_command();
         let (all, primary) = self.selections();
@@ -680,7 +694,11 @@ impl Document {
             command => command,
         };
         let units = self.units(&all, primary, scope, &command);
-        let pieces = self.pieces(&command, all.len());
+        let pieces = if record_extra {
+            self.pieces(&command, all.len())
+        } else {
+            None
+        };
 
         let before = all[primary];
         let extra_before: Vec<Selection> = others(&all, primary);
@@ -764,8 +782,10 @@ impl Document {
                 EditKind::Other
             },
         );
-        transaction.extra_before = extra_before;
-        transaction.extra_after = others(&merged, primary);
+        if record_extra {
+            transaction.extra_before = extra_before;
+            transaction.extra_after = others(&merged, primary);
+        }
         self.history.push(transaction);
         self.after_change(first);
         self.set_selections(merged, primary);

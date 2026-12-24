@@ -269,6 +269,9 @@ impl App {
                 }
             }
             Drag::OutlineDivider { start, size } => self.drag_outline_divider(start, size, y),
+            Drag::SectionDivider { index, start, size } => {
+                self.drag_section_divider(index, (start, size), y);
+            }
             Drag::CommitDrawerDivider {
                 drawer,
                 start,

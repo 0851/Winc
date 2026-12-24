@@ -414,7 +414,7 @@ fn draw_picker_card(app: &mut App, frame: &mut Frame<'_>) {
         };
 
         let cy = icon_center_y(app, row, app.fonts.ui);
-        draw_file_icon(frame, p, (row.x + PICKER_ICON_X, cy), name, clip);
+        draw_file_icon(frame, app, (row.x + PICKER_ICON_X, cy), name, clip);
 
         // 查询命中的字用强调色标出，文件名和目录名分别标注。
         let matched = app.picker_matched(i);
@@ -491,7 +491,7 @@ fn draw_remote_rows(
             RowIcon::Host => icons::server(frame, (middle, cy), p.text_muted, clip),
             RowIcon::Config => icons::gear(frame, (middle, cy), p.text_muted, clip),
             RowIcon::File => {
-                draw_file_icon(frame, p, (row.x + PICKER_ICON_X, cy), &item.title, clip);
+                draw_file_icon(frame, app, (row.x + PICKER_ICON_X, cy), &item.title, clip);
             }
             RowIcon::Folder | RowIcon::Open => {
                 let x = middle - icons::FOLDER_WIDTH / 2.0;
@@ -1369,7 +1369,7 @@ fn draw_folder_rows(
             }
             Recent::File(file) => {
                 let name = winc_editor::display_name(file).into_owned();
-                draw_file_icon(frame, p, (row.x + PICKER_ICON_X, cy), &name, clip);
+                draw_file_icon(frame, app, (row.x + PICKER_ICON_X, cy), &name, clip);
                 name
             }
         };

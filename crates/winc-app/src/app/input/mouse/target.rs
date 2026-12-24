@@ -116,6 +116,7 @@ impl App {
             self.hits.project,
             self.outline_divider(),
         ];
+        client.extend((0..self.panels.sections.placed.len()).map(|i| self.section_divider(i)));
         // 不由应用绘制标题栏时没有窗口按钮，`window_control_areas` 返回的矩形不对应任何控件。
         if self.window.controls {
             client.extend(self.window_control_areas().map(|(r, _)| r));
@@ -239,6 +240,7 @@ impl App {
                 | Target::PluginPanelDivider
                 | Target::GitPanel(crate::app::git::panel::PanelHit::Divider)
                 | Target::OutlineDivider
+                | Target::SectionDivider(_)
                 | Target::CommitDrawerDivider(_)
                 | Target::SplitDivider
                 | Target::PaneDivider(_)
@@ -376,6 +378,7 @@ impl App {
             Target::Sticky(row) => Hover::Sticky(row.depth),
             Target::Folded(line) => Hover::Folded(line),
             Target::HttpRun(line) => Hover::HttpRun(line),
+            Target::PluginNote(key) => Hover::PluginNote(key),
             Target::LongLine(line) => Hover::LongLine(line),
             Target::Blame(line) => Hover::Blame(line),
             Target::InlineBlame(line) => Hover::InlineBlame(line),
@@ -402,6 +405,7 @@ impl App {
             Target::PluginPanelDivider => Hover::PluginPanelDivider,
             Target::GitPanel(hit) => Hover::GitPanel(hit),
             Target::OutlineDivider => Hover::OutlineDivider,
+            Target::SectionDivider(index) => Hover::SectionDivider(index),
             Target::CommitDrawerDivider(drawer) => Hover::CommitDrawerDivider(drawer),
             Target::SplitDivider => Hover::SplitDivider,
             Target::PaneDivider(index) => Hover::PaneDivider(index),
@@ -611,6 +615,9 @@ impl App {
         // 大纲标题行的上沿跨在文件树和大纲之间，先于两者判定。
         if self.outline_divider().contains(x, y) {
             return Target::OutlineDivider;
+        }
+        if let Some(index) = self.section_divider_at(x, y) {
+            return Target::SectionDivider(index);
         }
         // 提交视图中提交历史、工作树与储藏区域的上沿分隔线，先于标题行和相邻列表判定。
         if let Some(drawer) = self.commit_drawer_divider_at(x, y) {
@@ -836,6 +843,9 @@ impl App {
             && rect.contains(x, y)
         {
             return Target::InlineBlame(line);
+        }
+        if let Some(key) = hit(&self.hits.plugin_notes, x, y) {
+            return Target::PluginNote(key);
         }
         if let Some(line) = self.latex_problem_at(x, y) {
             return Target::LatexProblem(line);
@@ -1403,6 +1413,8 @@ pub(super) enum Target {
     ChangeMark(usize),
     /// `.http` 文件行号栏中发送请求的按钮，参数为请求行的行号（从 0 起）。
     HttpRun(usize),
+    /// 插件在行尾或行号栏显示的标注。
+    PluginNote(crate::app::plugins::code::NoteKey),
     /// 行号栏（包含折叠箭头）。
     Gutter,
     /// 行号栏左侧设置断点的位置，参数是行（从 0 起）。
@@ -1424,6 +1436,8 @@ pub(super) enum Target {
     GitPanel(crate::app::git::panel::PanelHit),
     /// 文件视图中大纲标题行的上沿。
     OutlineDivider,
+    /// 文件树下方第几个插件收缩栏的上沿。
+    SectionDivider(usize),
     /// 提交视图中提交历史、工作树或储藏区域的上沿分隔线。
     CommitDrawerDivider(crate::app::git::commit::CommitDrawer),
     /// 分栏预览中间的分隔线。

@@ -272,10 +272,21 @@ impl App {
         let from = self.dock_shown(dock).0;
         let selected =
             !self.terminal_in_editor() && self.terminal.group_dock(self.terminal.group_at) == dock;
-        let aux_focus = self.focus_in_docked_search()
-            || (self.focus == Focus::Outline && self.outline_docked());
-        if !open && self.shown_aux_tab_in(dock).is_some() && aux_focus {
+        let aux_focus = match self.shown_aux_tab_in(dock) {
+            Some(crate::app::AuxTab::Result(_)) => self.focus_in_docked_search(),
+            Some(crate::app::AuxTab::Outline) => {
+                self.focus == Focus::Outline && self.outline_docked()
+            }
+            Some(crate::app::AuxTab::Debug | crate::app::AuxTab::Problems) => {
+                self.focus == Focus::Debug
+            }
+            Some(crate::app::AuxTab::Page(_)) | None => false,
+        };
+        if !open && aux_focus {
             self.set_focus(Focus::Editor);
+        }
+        if !open && dock == Dock::Primary {
+            self.blur_dock_page();
         }
         self.terminal.dock_mut(dock).open = open;
         if open {
@@ -444,14 +455,28 @@ impl App {
     /// 大小逐渐变化，shell 随尺寸更新重排，与拖动分隔条时相同。默认面板收起时打开并直接最大化。
     /// 最大化后编辑区和另一侧面板不可见，焦点放进目标面板。
     pub(in crate::app) fn toggle_terminal_maximized(&mut self) {
-        let dock = self.terminal_action_dock();
+        self.toggle_terminal_maximized_dock(self.terminal_action_dock());
+    }
+
+    /// 最大化或还原指定面板 `dock`。
+    pub(in crate::app) fn toggle_terminal_maximized_dock(&mut self, dock: Dock) {
         if !self.terminal.dock(dock).open {
-            self.terminal.primary.maximized = true;
-            self.open_terminal_panel();
+            if dock == Dock::Primary {
+                self.terminal.primary.maximized = true;
+                self.open_terminal_panel();
+            } else {
+                self.set_terminal_maximized(dock, true);
+                self.focus_maximized_dock(dock);
+            }
         } else {
             let maximized = !self.terminal.dock(dock).maximized;
             self.set_terminal_maximized(dock, maximized);
-            if maximized && (!self.focus.in_terminal() || self.terminal_in_editor()) {
+            if maximized
+                && (self.shown_aux_tab_in(dock).is_some()
+                    || !self.focus.in_terminal()
+                    || self.terminal_in_editor()
+                    || self.terminal.group_dock(self.terminal.group_at) != dock)
+            {
                 self.focus_maximized_dock(dock);
             }
         }
@@ -467,6 +492,7 @@ impl App {
         match self.shown_aux_tab_in(dock) {
             Some(crate::app::AuxTab::Result(_)) => self.set_focus(Focus::SearchDock),
             Some(crate::app::AuxTab::Outline) => self.set_focus(Focus::Outline),
+            Some(crate::app::AuxTab::Page(_)) => self.set_focus(Focus::DockPage),
             Some(crate::app::AuxTab::Debug | crate::app::AuxTab::Problems) => {
                 self.set_focus(Focus::Debug);
             }
@@ -509,6 +535,7 @@ impl App {
         self.save_config();
         self.terminal_position_changed();
         self.keep_one_aux_tab();
+        self.collapse_empty_docks(true);
         self.relayout();
         self.remember_session();
         self.request_redraw();

@@ -513,7 +513,7 @@ impl Git {
     }
 
     /// 返回当前分支的名字；分离头指针时为 `None`。
-    pub(super) fn current_branch(&self, root: &Path, cancel: &Cancel) -> Option<String> {
+    pub fn current_branch(&self, root: &Path, cancel: &Cancel) -> Option<String> {
         self.head_ref(root, cancel)
             .ok()?
             .strip_prefix("refs/heads/")

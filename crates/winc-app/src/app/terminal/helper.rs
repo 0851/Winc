@@ -245,6 +245,7 @@ impl App {
         t.requests.clear();
         t.resize_due = None;
         t.held_input = None;
+        self.code_terminals_lost();
         if self.focus == Focus::TerminalFind {
             self.set_focus(Focus::Terminal);
         }
@@ -384,8 +385,9 @@ impl App {
 
     /// 关掉终端模块：辅助进程连同里面的 shell 一起结束，面板收起。
     ///
-    /// 保留面板高度和检测到的 shell；后者与面板无关，设置中的「默认 Shell」菜单仍需列出。
+    /// 保留面板大小和检测到的 shell；后者与面板无关，设置中的「默认 Shell」菜单仍需列出。
     pub(crate) fn stop_terminal(&mut self) {
+        self.code_terminals_lost();
         self.clear_run_problems();
         let documents: Vec<_> = self
             .terminal
@@ -395,8 +397,12 @@ impl App {
             .collect();
         self.terminal = TerminalPanel {
             height: self.terminal.height,
+            width: self.terminal.width,
+            list_width: self.terminal.list_width,
             shells: std::mem::take(&mut self.terminal.shells),
             shells_detected: self.terminal.shells_detected,
+            next_id: self.terminal.next_id,
+            next_instance: self.terminal.next_instance,
             ..TerminalPanel::default()
         };
         for document in documents {
@@ -532,7 +538,9 @@ impl App {
                 .iter()
                 .any(|group| group.editor.is_some())
                 || self.terminal.want_editor.iter().any(Option::is_some));
-        if !shown && !editor_waiting {
+        // 不抢占面板的插件终端在面板收起时也要建标签。
+        let hidden_waiting = self.terminal.run_queue.iter().any(|start| start.quiet);
+        if !shown && !editor_waiting && !hidden_waiting {
             return;
         }
         // 临时换进了别的栏：标签要建在正在用的一栏里，换回来以后再排。
@@ -541,6 +549,8 @@ impl App {
             return;
         }
         let waiting = !self.terminal.want.is_empty() || !self.terminal.run_queue.is_empty();
+        let revealing = !self.terminal.want.is_empty()
+            || self.terminal.run_queue.iter().any(|start| !start.quiet);
         if !self.terminal.ready
             || self.terminal.client.is_none()
             || (waiting && self.waiting_for_agent())
@@ -548,10 +558,9 @@ impl App {
             self.size_terminal_groups();
             return;
         }
-        let size = self.terminal_size();
-        let slack = self.terminal_slack();
-        // 要建新标签：建好以后看的是别的标签，原来那个先失去焦点（1004）。
-        if self.terminal.error.is_none() && waiting {
+        let (size, slack) = self.terminal_spawn_size(shown);
+        // 要建新标签并切过去时：原来那个先失去焦点（1004）。
+        if self.terminal.error.is_none() && revealing {
             self.blur_terminal_tab();
         }
         let geometry = if waiting {
@@ -688,6 +697,7 @@ impl App {
                     });
                 }
                 let mut tab = TermTab::new(id, size);
+                tab.instance = t.reserve_instance();
                 tab.slack = slack;
                 tab.name = names.get(i).cloned().unwrap_or_default();
                 tab.shell = chosen;
@@ -759,8 +769,8 @@ impl App {
                 {
                     apply_agent(&mut start.env);
                 }
-                t.next_id = t.next_id.wrapping_add(1);
-                let id = t.next_id;
+                let id = start.reserved.unwrap_or_else(|| t.reserve_id());
+                let instance = start.instance.unwrap_or_else(|| t.reserve_instance());
                 let spawn = ToHelper::Spawn {
                     tab: id,
                     program: start.launch.program,
@@ -777,11 +787,17 @@ impl App {
                 };
                 channel::start(client, start.launch.remote, spawn);
                 let mut tab = TermTab::new(id, size);
+                tab.instance = instance;
                 tab.slack = slack;
                 tab.name = start.label;
                 tab.run = Some(start.entry);
-                t.place_tab(group, tab, None);
-                t.focus_sent = false;
+                match start.quiet {
+                    true => t.place_tab_quietly(group, tab),
+                    false => {
+                        t.place_tab(group, tab, None);
+                        t.focus_sent = false;
+                    }
+                }
                 replaced.extend(start.replaces.map(|old| (id, old)));
             }
         }
@@ -933,6 +949,7 @@ impl App {
                         }
                     }
                     Request::Problems => self.run_output_arrived(id, lines),
+                    Request::Plugin => self.code_terminal_lines(request, start, lines, !more),
                     Request::View | Request::Copy => {
                         if let Some(tab) = t.by_id(id) {
                             tab.store_history(start, lines);
@@ -1016,9 +1033,13 @@ impl App {
                     tab.process = name;
                 }
             }
-            FromHelper::Exited { tab: id, code } => {
+            FromHelper::Exited {
+                tab: id,
+                code,
+                signal,
+            } => {
                 let mut again = None;
-                self.run_tab_exited(id, code);
+                self.run_tab_exited(id, code, signal);
                 let t = &mut self.terminal;
                 if let Some(tab) = t.by_id(id) {
                     tab.ended = Some(TabEnd::Exited(code));
@@ -1045,13 +1066,16 @@ impl App {
             FromHelper::Disconnected { tab: id } => {
                 // 面板保存、在看别的标签时看不到标签栏上的说明：提示一声，标签上留红点。
                 let seen = t.group_shown(t.group_at) && t.index_of(id) == Some(t.active);
+                let mut instance = None;
                 if let Some(tab) = t.by_id(id) {
+                    instance = Some(tab.instance);
                     tab.ended = Some(TabEnd::Disconnected);
                     if !seen {
                         tab.unseen = Some(true);
                     }
                 }
                 let message = (!seen).then(|| winc_i18n::t!("terminal-disconnected").to_string());
+                self.code_terminal_exited(id, instance, None, None);
                 self.terminal_alert(id, message);
             }
             FromHelper::Failed {

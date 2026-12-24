@@ -43,7 +43,7 @@ pub use document::{
     size_text,
 };
 pub use document::{editorconfig, encoding};
-pub use editing::command::Command;
+pub use editing::command::{Command, normalize_newlines};
 pub use editing::cursors::MAX_CURSORS;
 pub use editing::folding::{FinishWrap, Fold, FoldCommand, Folds, LineWindow, WrapJob, WrapResult};
 pub use editing::long_lines::LineSpan;
@@ -55,7 +55,7 @@ pub use editing::{paste, scopes, snippet};
 pub use navigation::bookmarks::{BookmarkMap, Bookmarks};
 pub use navigation::{bookmarks, definition, goto, keypath, links, symbols, usages};
 pub use tools::{ai, format, host, http, latex, remote_env, shell, wsl};
-pub use winc_search::{DEFAULT_EXCLUDE, rules_for, set_exclude};
+pub use winc_search::{DEFAULT_EXCLUDE, Filter as PathFilter, rules_for, set_exclude};
 pub use workspace::copying::Copying;
 pub use workspace::picker::{FileIndex, IndexedFile, MAX_RESULTS as PICKER_MAX_RESULTS};
 pub use workspace::project_search::{

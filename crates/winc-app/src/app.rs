@@ -656,6 +656,10 @@ pub enum Focus {
     SidebarPage,
     /// 编辑区右边面板中的插件页面，按键的处理同侧栏中的页面。
     PanelPage,
+    /// 终端停靠栏中的插件页面，按键的处理同侧栏中的页面。
+    DockPage,
+    /// 文件树下方收缩栏中的插件页面，按键的处理同侧栏中的页面。
+    SectionPage(winc_editor::DocumentId),
     /// 调试面板或问题面板最大化时占位，避免按键与输入法写入被遮挡的编辑区。
     Debug,
 }
@@ -676,6 +680,8 @@ impl Focus {
                 | Focus::Terminal
                 | Focus::SidebarPage
                 | Focus::PanelPage
+                | Focus::DockPage
+                | Focus::SectionPage(_)
                 | Focus::Debug
         )
     }
@@ -834,6 +840,12 @@ enum Drag {
     },
     /// 拖动大纲标题行的上沿：按下时的纵坐标、符号列表当时的高度（逻辑像素）。
     OutlineDivider {
+        start: f32,
+        size: f32,
+    },
+    /// 拖动文件树下方一个插件收缩栏的上沿：第几栏、按下时的纵坐标、页面当时的高度（逻辑像素）。
+    SectionDivider {
+        index: usize,
         start: f32,
         size: f32,
     },

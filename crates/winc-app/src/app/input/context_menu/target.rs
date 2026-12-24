@@ -33,6 +33,8 @@ pub enum MenuTarget {
     SearchDock(usize),
     /// 文件树下方大纲的标题行。
     OutlineHeader,
+    /// 文件树下方插件收缩栏的标题行。
+    SectionHeader,
     /// 文件树中的一项，`None` 表示空白处，即根目录。
     Tree(Option<PathBuf>),
     /// 标签栏中的一个标签。

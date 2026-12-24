@@ -239,11 +239,11 @@ impl App {
                 MenuCommand::MoveOutline(position) => self.set_outline_position(position),
                 _ => {}
             },
-            MenuTarget::OutlineHeader => {
-                if let MenuCommand::MoveOutline(position) = command {
-                    self.set_outline_position(position);
-                }
-            }
+            MenuTarget::OutlineHeader | MenuTarget::SectionHeader => match command {
+                MenuCommand::MoveOutline(position) => self.set_outline_position(position),
+                MenuCommand::ToggleOutline => self.toggle_outline_setting(),
+                _ => {}
+            },
             MenuTarget::TerminalTab(id) => {
                 let Some(index) = self.activate_terminal_menu_target(id) else {
                     return;
@@ -985,15 +985,7 @@ impl App {
     pub(super) fn activate_terminal_menu_target(&mut self, id: u16) -> Option<usize> {
         let group = self.terminal.group_of(id)?;
         self.focus_terminal_group(group);
-        let index = self
-            .terminal
-            .tabs
-            .iter()
-            .position(|tab| tab.panes().any(|pane| pane.id == id))?;
-        let tab = &self.terminal.tabs[index];
-        let pane = tab.pane_index(id)?;
-        self.select_terminal_pane(index, pane);
-        Some(index)
+        self.select_terminal_id(id)
     }
 
     fn run_terminal_command(&mut self, command: MenuCommand, block: Option<u32>) {

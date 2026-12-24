@@ -65,17 +65,22 @@ pub(super) enum Deferred {
     PreviewScroll(f32),
 }
 
-/// Vim 层对剪贴板的访问。
-pub(super) struct Clip<'a>(pub(super) &'a mut crate::app::editor::clipboard::Clipboard);
+/// Vim 层对剪贴板的访问；第二个字段为假时（如 `winc/sendKeys`）静默禁止读写系统剪贴板。
+pub(super) struct Clip<'a>(
+    pub(super) &'a mut crate::app::editor::clipboard::Clipboard,
+    pub(super) bool,
+);
 
 impl Clip<'_> {
     fn get(&mut self) -> Option<String> {
-        self.0.text()
+        self.1.then(|| self.0.text()).flatten()
     }
 
     /// 把 `text` 写入剪贴板；以换行结尾的文本按整行记录。
     fn set(&mut self, text: &str) {
-        self.0.set_text(text.to_owned(), text.ends_with('\n'));
+        if self.1 {
+            self.0.set_text(text.to_owned(), text.ends_with('\n'));
+        }
     }
 }
 

@@ -131,19 +131,6 @@ impl App {
         motion.clock.between(motion.from, target)
     }
 
-    /// 用状态文件里记下的侧栏宽度（启动、新开窗口时）。
-    pub(crate) fn restore_panel_width(&mut self) {
-        if let Some(width) = self.state.panel_width {
-            self.panels.sidebar.width = width.max(winc_theme::MIN_PANEL_WIDTH);
-        }
-    }
-
-    /// 把侧栏宽度记进状态文件：以后打开的窗口、下次启动都用这个宽度。
-    pub(in crate::app) fn remember_panel_width(&mut self) {
-        let width = self.panels.sidebar.width.round();
-        self.update_state(move |state| state.panel_width = Some(width));
-    }
-
     /// 侧栏是否处于显示状态（动画的目标状态）。
     pub(crate) fn sidebar_open(&self) -> bool {
         self.panels.sidebar.visible
@@ -176,16 +163,14 @@ impl App {
         let Some(session) = self.current_session() else {
             return;
         };
-        let (hidden, outline_open, outline_height) = (
-            session.sidebar_hidden,
-            session.outline_open,
-            session.outline_height,
-        );
+        let sections = session.sections.clone();
+        let (hidden, outline_open) = (session.sidebar_hidden, session.outline_open);
         if hidden {
             self.panels.sidebar.visible = false;
             self.panels.sidebar.motion = None;
         }
-        self.panels.outline.restore(outline_open, outline_height);
+        self.panels.outline.restore(outline_open);
+        self.panels.sections.restore(&sections);
     }
 
     /// 焦点是否在侧栏里（文件树、搜索面板、提交视图或插件的侧栏页面）。
@@ -201,10 +186,12 @@ impl App {
                 | Focus::CommitMessage
                 | Focus::CommitList
                 | Focus::SidebarPage
+                | Focus::SectionPage(_)
         ) || (self.focus == Focus::PageField
-            && self
-                .keyboard_page()
-                .is_some_and(|doc| self.page_home_focus(doc) == Focus::SidebarPage))
+            && self.keyboard_page().is_some_and(|doc| {
+                let home = self.page_home_focus(doc);
+                matches!(home, Focus::SidebarPage | Focus::SectionPage(_))
+            }))
     }
 
     /// 展开或收起文件树里第 `index` 行的目录，带动画。

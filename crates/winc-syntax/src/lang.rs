@@ -9,7 +9,9 @@ use std::sync::{PoisonError, RwLock};
 use crate::LanguageRegistry;
 
 mod generated;
+mod names;
 mod plugins;
+pub use names::FileNames;
 pub use plugins::LanguageDefinition;
 
 /// 一种语言的元数据，全部是静态数据。
@@ -358,10 +360,7 @@ pub fn set_extension_languages<'a>(pairs: impl IntoIterator<Item = (&'a str, &'a
 /// 窗口中额外识别的文件类型，按扩展名或完整文件名查询。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct FileAssociations {
-    extensions: BTreeMap<String, &'static Language>,
-    /// 含多段的扩展名（如 `blade.php`），按长度从长到短排列。
-    compound: Vec<(String, &'static Language)>,
-    names: BTreeMap<String, &'static Language>,
+    files: FileNames<&'static Language>,
     languages: Vec<&'static Language>,
     runtime: Option<RuntimeLanguages>,
 }
@@ -376,9 +375,7 @@ impl FileAssociations {
     /// 没有任何额外文件类型的共享空集合，按它识别等同于只用内置规则。
     pub fn empty() -> &'static Self {
         static EMPTY: FileAssociations = FileAssociations {
-            extensions: BTreeMap::new(),
-            compound: Vec::new(),
-            names: BTreeMap::new(),
+            files: FileNames::empty(),
             languages: Vec::new(),
             runtime: None,
         };
@@ -444,63 +441,22 @@ impl FileAssociations {
 
     /// 是否没有额外的语言或文件类型。
     pub fn is_empty(&self) -> bool {
-        self.extensions.is_empty()
-            && self.compound.is_empty()
-            && self.names.is_empty()
-            && self.languages.is_empty()
+        self.files.is_empty() && self.languages.is_empty()
     }
 
     /// 登记一种文件类型。已有对应语言时保留原值并返回否。
     pub fn insert(&mut self, name: &str, exact: bool, language: &'static Language) -> bool {
-        use std::collections::btree_map::Entry;
-
-        if !exact && name.contains('.') {
-            let name = name.to_ascii_lowercase();
-            if self.compound.iter().any(|(ext, _)| *ext == name) {
-                return false;
-            }
-            let at = self
-                .compound
-                .partition_point(|(ext, _)| ext.len() >= name.len());
-            self.compound.insert(at, (name, language));
-            return true;
-        }
-        let (table, name) = if exact {
-            (&mut self.names, name.to_owned())
-        } else {
-            (&mut self.extensions, name.to_ascii_lowercase())
-        };
-        if let Entry::Vacant(entry) = table.entry(name) {
-            entry.insert(language);
-            true
-        } else {
-            false
-        }
+        self.files.insert(name, exact, language)
     }
 
     /// 依次按用户扩展名、额外的完整文件名、额外的多段扩展名（最长的匹配优先）、额外的扩展名和
     /// 内置规则识别语言，都认不出时按首行的 `#!` 行和模式行识别。
     pub fn detect(&self, file_name: &str, first_line: &str) -> &'static Language {
         user_language(file_name)
-            .or_else(|| self.names.get(file_name).copied())
-            .or_else(|| self.compound_language(file_name))
-            .or_else(|| {
-                if self.extensions.is_empty() {
-                    return None;
-                }
-                self.extensions.get(&extension(file_name)?).copied()
-            })
+            .or_else(|| self.files.get(file_name).copied())
             .or_else(|| builtin(file_name))
             .or_else(|| first_line_language(first_line))
             .unwrap_or(&PLAIN)
-    }
-
-    /// 文件名以含多段的扩展名结尾，且之前的部分不为空时，返回对应的语言。
-    fn compound_language(&self, file_name: &str) -> Option<&'static Language> {
-        self.compound
-            .iter()
-            .find(|(ext, _)| matches_compound(file_name, ext))
-            .map(|&(_, language)| language)
     }
 }
 

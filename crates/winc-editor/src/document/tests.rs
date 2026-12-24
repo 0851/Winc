@@ -846,6 +846,44 @@ fn oversized_edits_of_a_large_file_can_be_undone() {
     fs::remove_dir_all(&dir).unwrap();
 }
 
+/// 联动范围内的输入与粘贴同步到另一处，连续键入合并为一次撤销且撤销后不残留多光标。
+#[test]
+fn linked_edit_mirrors_and_undoes_together() {
+    let mut doc = Document::from_text(DocumentId(1), "<div>a</div>\n");
+    doc.set_selections(vec![winc_core::Selection::point(4)], 0);
+    assert!(doc.set_linked(vec![1..4, 8..11], Some("[a-z]+")));
+    doc.execute(Command::Insert("x".into()), 10, 4);
+    doc.execute(Command::Insert("y".into()), 10, 4);
+    doc.execute(Command::Insert("w".into()), 10, 4);
+    assert_eq!(
+        doc.text().rope().unwrap().to_string(),
+        "<divxyw>a</divxyw>\n"
+    );
+    assert_eq!(doc.linked_ranges(), [1..7, 11..17]);
+    assert!(!doc.has_cursors());
+    doc.execute(Command::Paste("z".into()), 10, 4);
+    assert_eq!(
+        doc.text().rope().unwrap().to_string(),
+        "<divxywz>a</divxywz>\n"
+    );
+    assert!(!doc.has_cursors());
+    doc.execute(Command::Undo, 10, 4);
+    assert_eq!(
+        doc.text().rope().unwrap().to_string(),
+        "<divxyw>a</divxyw>\n"
+    );
+    assert!(!doc.has_cursors());
+    doc.execute(Command::Undo, 10, 4);
+    assert_eq!(doc.text().rope().unwrap().to_string(), "<div>a</div>\n");
+    assert!(!doc.has_cursors());
+    assert!(doc.set_linked(vec![1..4, 8..11], Some("[a-z]+")));
+    doc.execute(Command::Insert("1".into()), 10, 4);
+    assert!(doc.linked_ranges().is_empty());
+    doc.execute(Command::Undo, 10, 4);
+    assert_eq!(doc.text().rope().unwrap().to_string(), "<div>a</div>\n");
+    assert!(!doc.has_cursors());
+}
+
 /// 文件标签读入后原地恢复为插件页面时，此前移入文档的书签、断点和折叠块仍保留在编辑器状态中。
 #[test]
 fn restore_page_after_load_preserves_adopted_bookmarks_breakpoints_and_folds() {

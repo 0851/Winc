@@ -39,7 +39,7 @@ pub(super) fn changes(
 }
 
 impl App {
-    /// 未配置格式化程序时，使用支持相应范围的语言服务器。
+    /// 未配置格式化程序、也没有代码插件格式化该语言时，使用支持相应范围的语言服务器。
     pub(in crate::app) fn lsp_format(&mut self, selection: bool) -> bool {
         let Some(doc) = self.editor.active() else {
             return false;
@@ -58,6 +58,7 @@ impl App {
         if self
             .user_command(winc_editor::format::Task::Format, lang)
             .is_some()
+            || self.code_formatter(lang).is_some()
             || self
                 .plugin_tool_at(
                     winc_editor::format::Task::Format,

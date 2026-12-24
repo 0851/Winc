@@ -19,8 +19,8 @@ use winc_editor::{Command, Document, DocumentId, ModalPattern};
 use winc_i18n::t;
 use winc_vim::{Clipboard, Input, Message, Mode, Place, Prompt, Query, Shared, Vim, VisualKind};
 
-pub(in crate::app) use command::VimFind;
 pub(crate) use command::VimList;
+pub(in crate::app) use command::{VimFind, named_action};
 use host::{Clip, Deferred, DocHost, View, visible_lines};
 use preview::{PreviewView, preview_row};
 use winit::event::KeyEvent;
@@ -47,11 +47,23 @@ fn shared() -> MutexGuard<'static, Shared> {
     shared.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// 生成一份隔离的共享状态：只继承大小写与选项设置，不共享寄存器、历史与宏。
+fn isolated_shared() -> Shared {
+    let current = shared();
+    let mut local = Shared::default();
+    local.ignore_case = current.ignore_case;
+    local.smart_case = current.smart_case;
+    local.options = current.options;
+    local
+}
+
 /// 一个窗口的 Vim 状态；Vim 模式关闭时不存在。
 #[derive(Debug, Default)]
 pub(crate) struct VimState {
     /// 模式、未完成的按键等。
     vim: Vim,
+    /// 插件经 `winc/sendKeys` 回放按键时隔离出的共享状态（寄存器、历史、宏）。
+    sandbox_shared: Option<Box<Shared>>,
     /// 状态所属的文档；切换文档时回到普通模式。
     doc: Option<DocumentId>,
     /// Vim 层最近一次处理或核对之后该文档的选区与版本号；与当前的不同时说明选区或文本被
@@ -262,6 +274,7 @@ impl App {
             shared.set_mappings(self.vim_mappings());
         }
         self.refresh_vim_key_rows();
+        self.code_keymap_changed(true);
     }
 
     /// 是否高亮 Vim 层最近一次查找的匹配：查找条没有打开，且查找内容仍是该模式。
@@ -361,6 +374,40 @@ impl App {
     pub(crate) fn vim_mode(&self) -> Option<Mode> {
         let state = self.vim.as_ref()?;
         self.vim_applies().then(|| state.vim.mode())
+    }
+
+    /// 返回 Vim 层，Vim 模式关闭或不适用于当前文档时返回 `None`。
+    pub(in crate::app) fn vim_engine(&self) -> Option<&Vim> {
+        let state = self.vim.as_ref()?;
+        self.vim_applies().then_some(&state.vim)
+    }
+
+    pub(in crate::app) fn vim_recording(&self) -> Option<char> {
+        self.vim.as_ref().and_then(|s| s.vim.recording())
+    }
+
+    pub(in crate::app) fn vim_prompt_active(&self) -> bool {
+        self.vim.as_ref().is_some_and(|s| s.vim.prompt().is_some())
+    }
+
+    pub(in crate::app) fn vim_abort_recording(&mut self) {
+        if let Some(state) = &mut self.vim {
+            state.vim.abort_recording();
+        }
+    }
+
+    pub(in crate::app) fn vim_cancel_prompt(&mut self) {
+        if let Some(state) = &mut self.vim {
+            state.vim.prompt_abandon();
+            state.previewed = None;
+        }
+    }
+
+    pub(in crate::app) fn vim_set_sandboxed(&mut self, on: bool) {
+        if let Some(state) = &mut self.vim {
+            state.vim.set_sandboxed(on);
+            state.sandbox_shared = on.then(|| Box::new(isolated_shared()));
+        }
     }
 
     /// 返回 `editor.cursorStyle` 设定的光标形状；竖线为 `None`。
@@ -508,7 +555,8 @@ impl App {
     /// 在文档 `doc` 上回到普通模式并结束未完成的撤销分组；文档已不存在时只丢弃状态。
     fn vim_leave(&mut self, state: &mut VimState) {
         let view = self.vim_view();
-        let clip = Clip(&mut self.clipboard);
+        let allow_clip = !self.code_sending_keys();
+        let clip = Clip(&mut self.clipboard, allow_clip);
         let documents = &mut self.editor.documents;
         let doc = match &mut state.side {
             Some(held) => Some(&mut held.doc),
@@ -559,7 +607,8 @@ impl App {
             let head = rope.char_to_byte(doc.selection.head.min(rope.len_chars()));
             Some((doc.revision, head))
         });
-        let clip = Clip(&mut self.clipboard);
+        let allow_clip = !self.code_sending_keys();
+        let clip = Clip(&mut self.clipboard, allow_clip);
         let markdown = &self.preview.markdown;
         let preview = (markdown.layout.as_ref())
             .zip(caret)
@@ -586,7 +635,14 @@ impl App {
             deferred: Vec::new(),
             preview,
         };
-        let result = f(&mut state.vim, &mut shared(), &mut host);
+        let result = if allow_clip {
+            f(&mut state.vim, &mut shared(), &mut host)
+        } else if let Some(local) = state.sandbox_shared.as_deref_mut() {
+            f(&mut state.vim, local, &mut host)
+        } else {
+            let mut local = isolated_shared();
+            f(&mut state.vim, &mut local, &mut host)
+        };
         state.seen = Some((host.doc.selection, host.doc.revision));
         let goal = host.preview.as_ref().map(|preview| preview.goal.get());
         let (messages, deferred) = (host.messages, host.deferred);
@@ -899,8 +955,14 @@ impl App {
         // 差异中的滚动、折叠与格式化由差异视图自己管理。
         let in_diff = self.diff_active();
         let in_side = (self.vim.as_ref()).is_some_and(|state| state.side.is_some());
+        let sending = self.code_sending_keys();
         for action in deferred {
             match action {
+                Deferred::Format(..)
+                | Deferred::Set(..)
+                | Deferred::GlobalMark(..)
+                | Deferred::Jump(..)
+                    if sending => {}
                 Deferred::Format(..) | Deferred::Reveal(..) | Deferred::Fold(..) if in_diff => {}
                 // 只读一侧不高亮匹配与复制的范围，大写标记只在该侧的副本中有效。
                 Deferred::Highlight(_) | Deferred::Yanked(..) | Deferred::GlobalMark(..)
