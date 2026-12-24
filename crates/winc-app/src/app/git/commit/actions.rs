@@ -486,8 +486,21 @@ impl App {
         self.confirm_commit_then(true);
     }
 
+    /// 是否有分支操作正在进行，此时在状态栏说明。推送、同步和并入历史提交要等它结束才能开始，因此
+    /// 需要这些后续操作的提交不开始。
+    pub(super) fn commit_follow_up_blocked(&mut self) -> bool {
+        let blocked = self.git.branch.running.is_some();
+        if blocked {
+            self.flash(t!("git-op-busy"));
+        }
+        blocked
+    }
+
     /// 「提交并推送」（`sync` 为假）或「提交并同步」的询问。
     fn confirm_commit_then(&mut self, sync: bool) {
+        if self.commit_follow_up_blocked() {
+            return;
+        }
         let ready = !self.git.commit.busy
             && (self.git.status.as_ref())
                 .is_some_and(|status| self.commit_blocker(status).is_none());
@@ -577,6 +590,9 @@ impl App {
     /// 没写提交信息、没有可以提交的内容时在状态栏说明，不提交。冲突已解决（不再有冲突标记）的
     /// 文件随提交加入暂存区。
     pub(in crate::app) fn git_commit(&mut self) {
+        if self.git.commit.into.is_some() && self.commit_follow_up_blocked() {
+            return;
+        }
         // 这是一次新的、不推送的提交；已有提交在进行或等待时不改它的意图。
         if !self.git.commit.pending() {
             self.git.commit.drop_push_intent();
@@ -1097,6 +1113,9 @@ impl App {
                             }
                             self.git.commit.template_used();
                             let subject = message.lines().next().unwrap_or_default();
+                            // 提交期间开始了别的分支操作：后续的推送、并入没有进行，最后说明。
+                            let blocked = self.git.branch.running.is_some();
+                            let pushes = self.git.commit.push_after;
                             // 「提交并推送」「提交并同步」已经确认过，推送、同步不再询问。没有上游
                             // 时同步无从谈起，与推送一样发布到远程。
                             let sync = std::mem::take(&mut self.git.commit.sync_after);
@@ -1122,7 +1141,7 @@ impl App {
                                 self.git.commit.reset_checks();
                             }
                             self.git.commit.amend = false;
-                            self.finish_commit_into(&message);
+                            let folds = self.finish_commit_into(&message);
                             self.git.commit.no_verify = false;
                             self.git.commit.draft = None;
                             if left > 0 {
@@ -1132,6 +1151,11 @@ impl App {
                                 );
                             } else {
                                 self.flash(t!("git-commit-done", oid = &oid, subject = subject));
+                            }
+                            if blocked && pushes {
+                                self.notify(NoticeKind::Warning, t!("git-commit-not-pushed"));
+                            } else if blocked && folds {
+                                self.notify(NoticeKind::Warning, t!("git-commit-not-folded"));
                             }
                             let short: String = oid.chars().take(7).collect();
                             self.git.commit.committed =
