@@ -14,7 +14,7 @@ pub(crate) use utf8::*;
 use std::io::{self, Write};
 use std::ops::ControlFlow;
 use std::sync::{Arc, Mutex, PoisonError};
-use winc_backend::fs::{Handle, Stamp};
+use winc_backend::fs::{Handle, Metadata, Stamp};
 
 use winc_core::text::{EditBuffer, Line, Lines};
 use winc_i18n::t;
@@ -778,12 +778,12 @@ impl LargeText {
 
     /// 原文件只在末尾增长（如日志持续写入）时，只扫描新增的部分并接到索引之后。
     ///
-    /// 返回新增的字符数。
+    /// 返回新增的字符数，以及读取新增部分之前原文件的信息。
     ///
     /// 以下情况返回 `None`，由调用方重新打开整个文件：文档已被修改（片段表不止一个原文件
     /// 片段，或新增缓冲非空）；文件没有变长；原有末尾的内容变了；新增部分不是合法 UTF-8。
     /// 末尾尚未写完的多字节字符留到下一次再接入。
-    pub fn grow(&mut self) -> Option<u64> {
+    pub fn grow(&mut self) -> Option<(u64, Metadata)> {
         let only_original = match self.pieces.as_slice() {
             // 没有片段：只有原文件本身为空时才视为未修改，否则说明内容已被全部删除。
             [] => self.original.len == 0,
@@ -884,7 +884,7 @@ impl LargeText {
             orig_line: 0,
         }]);
         self.rebuild();
-        Some(added_chars)
+        Some((added_chars, metadata))
     }
 
     /// 返回新增缓冲、片段表及行列索引占用的内存字节数，不含磁盘原文。
