@@ -60,7 +60,7 @@ use pathspec::{merge_folders, nul_separated, path_batches};
 pub use trust::*;
 pub use worktree::*;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -506,6 +506,9 @@ pub struct Status {
     ///
     /// 提交这些文件会将冲突标记一并提交。读取状态时在后台同时读取这些文件。
     pub unresolved: Vec<PathBuf>,
+    /// 有冲突而 `git` 没有写入冲突标记，或标记不能识别的文件（见
+    /// [`Status::unmarked_conflicts`]）。
+    pub unmarked: HashSet<PathBuf>,
     /// 仓库的 `.git` 目录；工作树和子模块里是 `.git` 文件所指的目录。读不到时为 `None`。
     pub git_dir: Option<PathBuf>,
     /// 嵌套在仓库中、未被跟踪的其他仓库的根目录（见 [`nested_repositories`]）；它们不列在
@@ -813,6 +816,7 @@ impl Git {
         let conflicted = status.entries.iter().filter(|e| e.conflicted());
         let conflicted = conflicted.map(|e| e.path.clone()).collect();
         status.unresolved = merge::unresolved_files(root, conflicted);
+        self.find_unmarked(root, &mut status, cancel);
         Ok(status)
     }
 

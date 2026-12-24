@@ -652,7 +652,7 @@ impl App {
             self.git.commit.commit_queued = true;
             return;
         }
-        if self.stage_all_first() {
+        if self.ask_unmarked() || self.stage_all_first() {
             return;
         }
         // 提交前先格式化、再检查新增的 TODO：都在后台进行，做完再随后提交（见
@@ -723,6 +723,7 @@ impl App {
         let sender = self.git.commit.results.0.clone();
         self.git.commit.busy = true;
         self.git.commit.stage_all = StageAll::Unasked;
+        self.git.commit.unmarked_agreed.clear();
         let pushes = self.git.commit.push_after;
         self.run_git_job(move |git, root| {
             // 先提交当前仓库，再依次提交其他仓库暂存的内容；其中一个失败就停下，已经提交的保留。

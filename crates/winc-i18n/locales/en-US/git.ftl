@@ -545,6 +545,12 @@ git-commit-stage-all-detail-untracked = { $count ->
    *[other] Nothing is staged. { $count } files ({ $untracked } untracked) will be staged and committed.
 }
 git-commit-stage-all-button = Stage and Commit
+git-commit-unmarked-confirm = { $count ->
+    [one] Commit 1 conflicted file as it is?
+   *[other] Commit { $count } conflicted files as they are?
+}
+git-commit-unmarked-confirm-detail = Git couldn’t merge { $names } automatically. The version in the working tree will be committed as it is, and changes from the other side that it doesn’t contain will be lost.
+git-commit-unmarked-confirm-button = Commit This Version
 git-commit-push-confirm = Commit and push?
 git-commit-push-confirm-scope = { $count ->
     [one] 1 file will be committed to “{ $branch }” and pushed to upstream.

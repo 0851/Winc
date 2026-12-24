@@ -555,6 +555,17 @@ pub(super) fn parse_grep_counts(
     stats
 }
 
+/// 解析 `git grep -l -z` 的输出，返回各文件的绝对路径。在 `AUTO_MERGE` 中查找时路径之前有它的
+/// 名字。
+pub(super) fn parse_grep_names(output: &[u8], root: &Path) -> HashSet<PathBuf> {
+    (output
+        .split(|b| *b == 0)
+        .filter(|record| !record.is_empty()))
+    .map(|record| record.strip_prefix(b"AUTO_MERGE:").unwrap_or(record))
+    .map(|path| root.join(bytes_to_path(path)))
+    .collect()
+}
+
 /// 解析 `git status --porcelain=v2 -z --branch` 的输出。
 ///
 /// 路径相对于 `root`，返回的是绝对路径。
@@ -589,8 +600,13 @@ pub(super) fn parse_status(output: &[u8], root: &Path) -> Option<Status> {
             b'u' => {
                 // u XY sub m1 m2 m3 mW h1 h2 h3 path
                 let mut parts = text.splitn(11, |b| *b == b' ');
-                let sub = parts.nth(2)?;
+                let xy = parts.nth(1)?;
+                let sub = parts.next()?;
                 let rest = parts.nth(7)?;
+                // 一侧删除的文件从不写入标记，其余的由 [`Git::find_unmarked`] 判断。
+                if matches!(xy, b"DU" | b"UD") {
+                    status.unmarked.insert(path(rest));
+                }
                 let conflict = Entry {
                     path: path(rest),
                     from: None,

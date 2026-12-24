@@ -808,6 +808,7 @@ impl App {
             UserEvent::GitOutput => self.refresh_git_output(),
             UserEvent::GitProgress => self.clone_progressed(),
             UserEvent::GitCommitStageAll(ok, never) => self.stage_all_confirmed(ok, never),
+            UserEvent::GitCommitUnmarked(agreed) => self.unmarked_confirmed(agreed),
             UserEvent::GitCommitAndPush(stages) => {
                 self.agree_stage_all(stages);
                 self.git_commit_and_push();
