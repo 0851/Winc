@@ -301,11 +301,7 @@ impl App {
         let Some(doc) = self.editor.active() else {
             return;
         };
-        if !doc.can_fold() {
-            // 图片和无法打开的文件没有可筛选的行（查找条也无法打开），不提示。
-            if doc.shows_text() {
-                self.flash(t!("editor-find-large-filter"));
-            }
+        if !doc.shows_text() {
             return;
         }
         self.bars.find.filter_lines = true;
@@ -350,8 +346,7 @@ impl App {
                 doc.filter_lines(None, 0);
             }
         }
-        // 无法筛选的文档（大文件）直接返回，避免每搜索完一段就把光标滚回可见范围。
-        let Some(doc) = self.editor.active().filter(|d| d.can_fold()) else {
+        let Some(doc) = self.editor.active().filter(|d| d.shows_text()) else {
             return;
         };
         if !self.bars.search.is_for(doc) {

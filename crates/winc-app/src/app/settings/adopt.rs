@@ -53,7 +53,8 @@ impl App {
         let compact = old.compact_folders != new.compact_folders;
         let tree_sort_order = old.tree_sort_order != new.tree_sort_order;
         let tree_details = old.tree_show_details != new.tree_show_details;
-        let exclude = old.files_exclude != new.files_exclude;
+        let exclude = old.files_exclude != new.files_exclude
+            || old.git_ignored_repositories != new.git_ignored_repositories;
         let diff_layout = old.diff_inline != new.diff_inline;
         let diff_collapse = old.diff_collapse_unchanged != new.diff_collapse_unchanged;
         let diff_indent = old.diff_indent_heuristic != new.diff_indent_heuristic;

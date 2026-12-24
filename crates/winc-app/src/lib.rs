@@ -612,24 +612,25 @@ fn open_launch_targets(editor: &mut Editor, args: &cli::Args, wait_for_pages: bo
             }
             continue;
         }
-        let is_project = app::workspace::project::is_project(&target.path);
+        let target_path = winc_editor::wsl::resolve_symlink_here(&target.path);
+        let is_project = app::workspace::project::is_project(&target_path);
         if is_project && !args.one_off() {
-            project.get_or_insert_with(|| target.path.clone());
+            project.get_or_insert_with(|| target_path.clone());
             continue;
         }
-        if winc_backend::fs::is_dir(&target.path) || is_project {
+        if winc_backend::fs::is_dir(&target_path) || is_project {
             if args.one_off() {
-                let path = target.path.display().to_string();
+                let path = target_path.display().to_string();
                 problems.push(winc_i18n::t!("cmd-cli-wait-folder", path = path));
                 continue;
             }
             // Windows 上的 `\\wsl$` 目录留给 `App::open_folder_now` 升级为 `winc-server` 连接。
-            if winc_editor::wsl::locate_here(&target.path).is_some() {
-                project.get_or_insert_with(|| target.path.clone());
+            if winc_editor::wsl::locate_here(&target_path).is_some() {
+                project.get_or_insert_with(|| target_path.clone());
                 continue;
             }
-            if let Err(e) = editor.open_folder(&target.path) {
-                let (path, error) = (target.path.display().to_string(), e.to_string());
+            if let Err(e) = editor.open_folder(&target_path) {
+                let (path, error) = (target_path.display().to_string(), e.to_string());
                 problems.push(winc_i18n::t!(
                     "cmd-cli-open-failed",
                     path = path,
@@ -638,8 +639,8 @@ fn open_launch_targets(editor: &mut Editor, args: &cli::Args, wait_for_pages: bo
             }
             continue;
         }
-        if cli::names_folder(&target.path) && !winc_backend::fs::exists(&target.path) {
-            let path = target.path.display().to_string();
+        if cli::names_folder(&target_path) && !winc_backend::fs::exists(&target_path) {
+            let path = target_path.display().to_string();
             let error = winc_i18n::t!("cmd-cli-no-such-folder");
             problems.push(winc_i18n::t!(
                 "cmd-cli-open-failed",
@@ -648,7 +649,7 @@ fn open_launch_targets(editor: &mut Editor, args: &cli::Args, wait_for_pages: bo
             ));
             continue;
         }
-        let index = editor.open_tab_or_new(&target.path);
+        let index = editor.open_tab_or_new(&target_path);
         if wait_for_pages && target.pos.is_none() {
             page_files.push(editor.documents[index].id);
         }
@@ -657,7 +658,7 @@ fn open_launch_targets(editor: &mut Editor, args: &cli::Args, wait_for_pages: bo
         {
             files.push(path);
         }
-        if winc_editor::opens_as_large(&target.path) {
+        if winc_editor::opens_as_large(&target_path) {
             if let Some(pos) = target.pos {
                 jumps.push((editor.documents[index].id, pos));
             }
