@@ -289,8 +289,16 @@ fn work_size(monitor: &winit::monitor::MonitorHandle) -> Option<(f64, f64)> {
     }
 }
 
-/// 当前连接的显示器。
+/// 当前连接的显示器。Wayland 上返回空列表：那里只能得到物理像素的大小和向上取整的缩放比例，
+/// 换算不出逻辑大小，过大的窗口由合成器限制。
 pub(super) fn screens(event_loop: &ActiveEventLoop) -> Vec<Screen> {
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        use winit::platform::wayland::ActiveEventLoopExtWayland;
+        if event_loop.is_wayland() {
+            return Vec::new();
+        }
+    }
     event_loop
         .available_monitors()
         .map(|monitor| {
