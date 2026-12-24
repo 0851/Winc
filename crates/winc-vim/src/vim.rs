@@ -984,6 +984,7 @@ impl Vim {
                 self.repeat_substitute(shared, host, action == Action::RepeatSubstituteAll);
             }
             Action::Definition
+            | Action::Keyword
             | Action::SearchFiles
             | Action::OpenFile
             | Action::TabNext
@@ -997,7 +998,7 @@ impl Vim {
                     None => self.failed = true,
                 }
             }
-            Action::Later | Action::ExMode | Action::Keyword | Action::UndoLine => {
+            Action::Later | Action::ExMode | Action::UndoLine => {
                 self.error(host, Message::Unsupported);
             }
         }
@@ -1009,6 +1010,7 @@ impl Vim {
         let step = isize::try_from(number.unwrap_or(1)).unwrap_or(isize::MAX);
         let command = match action {
             Action::Definition => AppCommand::Definition,
+            Action::Keyword => AppCommand::Hover,
             Action::SearchFiles => AppCommand::SearchFiles,
             Action::OpenFile => AppCommand::OpenFile,
             Action::Focus(focusing) => AppCommand::Focus(focusing),
