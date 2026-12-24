@@ -576,6 +576,25 @@ impl App {
         self.request_redraw();
     }
 
+    /// `from`（文件或目录）移到 `to` 之后，更新复制记录中的路径，与 [`FilePair::paths`] 保持相同。
+    pub(in crate::app) fn file_copies_moved(&mut self, from: &Path, to: &Path) {
+        let transfers = &mut self.disk.compares.transfers;
+        if transfers.undo.is_empty() && transfers.redo.is_empty() {
+            return;
+        }
+        let (from, to) = (
+            self.editor.document_path(from),
+            self.editor.document_path(to),
+        );
+        for step in transfers.undo.iter_mut().chain(&mut transfers.redo) {
+            for path in &mut step.paths {
+                if let Some(moved) = winc_editor::rebase(path, &from, &to) {
+                    *path = moved;
+                }
+            }
+        }
+    }
+
     /// 立即同步比较标签 `tab`，并清掉按旧内容记下的点击区域。
     fn sync_file_pair_now(&mut self, tab: DocumentId) {
         if let Some(index) = self.editor.index_of(tab) {
