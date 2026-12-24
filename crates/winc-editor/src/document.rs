@@ -20,7 +20,7 @@ use winc_core::text::{Aligned, CellLayout, CellRule, ColumnWidths, Columns, Fiel
 use winc_core::transform::{JsonError, JsonLayout};
 use winc_core::{History, Indent, LineEnding, Lines, Selection, diff, indent, transform};
 use winc_i18n::t;
-use winc_syntax::{Highlighter, Token};
+use winc_syntax::{Highlighter, Token, TokenContext};
 
 use crate::Command;
 use crate::diff_view::DiffView;
@@ -1405,6 +1405,21 @@ impl Document {
             self.picture = Some(PictureState::Loading);
         }
     }
+}
+
+/// 从文件开头起精确分析到第 `line` 行，不能精确分析时返回 `false`。
+///
+/// 一次分析的字节数有上限，因此每隔若干行推进一次。已分析过的行只检查缓存。
+pub(crate) fn prepare_exact_to(
+    highlighter: &mut Highlighter,
+    text: &impl Lines,
+    line: usize,
+) -> bool {
+    (0..line).step_by(64).chain([line]).all(|line| {
+        highlighter.prepare(text, line);
+        let context = highlighter.token_context(line);
+        context.is_some_and(TokenContext::is_exact)
+    })
 }
 
 /// 行首是否处于跨行结构中。
