@@ -741,7 +741,7 @@ impl Helper {
         let buf = &mut self.buf;
         for (&id, tab) in &mut self.tabs {
             let Some(pty) = &tab.pty else { continue };
-            if let Some(code) = pty.try_wait() {
+            if let Some((code, signal)) = pty.try_wait() {
                 // 先把剩下的输出读完再报退出。
                 read_output(tab, buf, READ_BUDGET);
                 tab.exited(code);
@@ -749,11 +749,12 @@ impl Helper {
                 if let Some(pty) = tab.pty.take() {
                     pty.hang_up_group();
                 }
-                exited.push((id, code));
+                tab.input.clear();
+                exited.push((id, code, signal));
             }
         }
-        for (tab, code) in exited {
-            self.send(&FromHelper::Exited { tab, code });
+        for (tab, code, signal) in exited {
+            self.send(&FromHelper::Exited { tab, code, signal });
         }
     }
 

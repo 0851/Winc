@@ -190,6 +190,10 @@ impl Vim {
         count: Option<u32>,
         name: Option<char>,
     ) {
+        if self.sandboxed {
+            self.failed = true;
+            return;
+        }
         let times = count.map_or(1, |n| usize::try_from(n).unwrap_or(usize::MAX));
         let name = match name {
             Some('@') => shared.last_macro,

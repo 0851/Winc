@@ -837,6 +837,11 @@ impl App {
             Target::HttpRun(line) => {
                 self.send_http_request(Some(line));
             }
+            Target::PluginNote(key) => {
+                if !self.plugin_note_clicked(key) {
+                    self.click_editor(x, y);
+                }
+            }
             Target::LongLine(line) => {
                 self.set_focus(Focus::Editor);
                 self.show_whole_line(line);
@@ -896,12 +901,24 @@ impl App {
             }
             Target::TerminalHeader(hit) => {
                 use crate::app::terminal::HeaderHit;
+                let terminal_focus = !matches!(
+                    hit,
+                    HeaderHit::AuxTab(_)
+                        | HeaderHit::AuxClose(_)
+                        | HeaderHit::OutlineFold
+                        | HeaderHit::SearchDialog
+                        | HeaderHit::Position
+                        | HeaderHit::Maximize
+                        | HeaderHit::Hide
+                );
                 if matches!(hit, HeaderHit::Tab(_) | HeaderHit::New)
                     && self.aux_tab_group(self.terminal.group_at)
                 {
                     self.hide_aux_tab(self.terminal.group_dock(self.terminal.group_at));
                 }
-                self.set_focus(Focus::Terminal);
+                if terminal_focus {
+                    self.set_focus(Focus::Terminal);
+                }
                 match hit {
                     HeaderHit::AuxTab(tab) => {
                         self.show_aux_tab(tab);
@@ -941,7 +958,10 @@ impl App {
                         }
                     }
                     HeaderHit::Position => self.toggle_terminal_position(),
-                    HeaderHit::Maximize => self.toggle_terminal_maximized(),
+                    HeaderHit::Maximize => {
+                        let dock = self.terminal.group_dock(self.terminal.group_at);
+                        self.toggle_terminal_maximized_dock(dock);
+                    }
                     HeaderHit::Split => self.split_terminal(None),
                     HeaderHit::Hide => self.collapse_terminal_dock(),
                     HeaderHit::Editor => self.move_terminal_to_editor(),
@@ -994,6 +1014,14 @@ impl App {
             Target::OutlineDivider => {
                 let (start, size) = self.outline_drag_start(y);
                 self.pointer.drag = Drag::OutlineDivider { start, size };
+            }
+            Target::SectionDivider(index) => {
+                let size = (self.panels.sections.placed.get(index)).map_or(0.0, |s| s.body().h);
+                self.pointer.drag = Drag::SectionDivider {
+                    index,
+                    start: y,
+                    size,
+                };
             }
             Target::CommitDrawerDivider(drawer) if self.click_count(x, y) == 2 => {
                 self.reset_commit_drawer_height(drawer);

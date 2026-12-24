@@ -245,6 +245,73 @@ fn apply_edit_checks_the_revision_and_is_one_undo_step() {
     delete_for_test(&dir).unwrap();
 }
 
+/// 设置了 `snippet` 的修改展开为代码片段：其余修改作为纯文本一起应用，光标选中第一个制表位，
+/// Tab 移到下一个制表位，一次撤销恢复原文。有多处片段修改或片段语法无效的请求被拒绝，文本不变。
+#[test]
+fn apply_edit_expands_one_snippet_and_tab_moves_between_stops() {
+    use winit::keyboard::{Key, NamedKey};
+    let dir = sample_folder("settings-plugin-code-apply-edit-snippet");
+    let (mut app, document, revision) = editor_with_plugin(&dir);
+    let original = whole_text(&app);
+    let snippet = |from, to, source: &str| {
+        let mut edit = edit(2.0, from, to, source);
+        if let Json::Object(fields) = &mut edit {
+            fields.insert("snippet".into(), Json::Bool(true));
+        }
+        edit
+    };
+    let apply = |id: f64, edits: Vec<Json>| {
+        let params = Json::object([
+            ("document", document.clone()),
+            ("revision", Json::Number(revision)),
+            ("edits", Json::Array(edits)),
+        ]);
+        request(Json::Number(id), "winc/applyEdit", params)
+    };
+    let error = |app: &mut App| {
+        let reply = last_reply(app);
+        reply.get("error").and_then(|e| e.get("code")?.as_number())
+    };
+    app.plugin_page_event("acme.a", "main", PageEvent::Click("go".into()));
+
+    let two = vec![snippet(5.0, 13.0, "a${1}"), snippet(14.0, 15.0, "b")];
+    app.code_message("acme.a", &apply(1.0, two));
+    assert_eq!(error(&mut app), Some(-32602.0));
+    let broken = vec![snippet(5.0, 13.0, "${1:a")];
+    app.code_message("acme.a", &apply(2.0, broken));
+    assert_eq!(error(&mut app), Some(-32602.0));
+    assert_eq!(whole_text(&app), original);
+
+    app.clipboard.set_text("SECRET_CLIP".into(), false);
+    let edits = vec![
+        edit(1.0, 4.0, 8.0, "start"),
+        snippet(5.0, 13.0, "log!(${1:left}, ${2:right})$CLIPBOARD$0"),
+    ];
+    app.code_message("acme.a", &apply(3.0, edits));
+    let reply = last_reply(&mut app);
+    let applied = reply.get("result").and_then(|r| r.get("applied"));
+    assert_eq!(applied, Some(&Json::Bool(true)), "{reply:?}");
+    let text = whole_text(&app);
+    assert!(!text.contains("SECRET_CLIP"), "{text}");
+    assert_eq!(text, "fn start() {\n    log!(left, right)(\"hello\");\n}\n");
+    let at = |needle: &str| {
+        let start = text.find(needle).unwrap();
+        let start = text[..start].chars().count();
+        start..start + needle.chars().count()
+    };
+    let selected = |app: &App| {
+        let selection = app.editor.active().unwrap().selection;
+        selection.from()..selection.to()
+    };
+    assert_eq!(selected(&app), at("left"));
+    assert!(app.snippet_key(&Key::Named(NamedKey::Tab)));
+    assert_eq!(selected(&app), at("right"));
+
+    app.run(winc_editor::Command::Undo);
+    assert_eq!(whole_text(&app), original);
+    delete_for_test(&dir).unwrap();
+}
+
 /// 关闭时补入的行尾换行须在保存和关闭通知之前同步。
 #[test]
 fn followed_document_syncs_final_newline_before_save_and_close() {
@@ -436,6 +503,178 @@ fn page_navigation_cannot_renew_or_redirect_grants() {
     );
     app.code_message("acme.a", &apply(document, revision));
     assert!(last_reply(&mut app).get("result").is_some());
+    delete_for_test(&dir).unwrap();
+}
+
+/// `winc/editorKey` 只发给获准读取按键的插件的进程。
+#[test]
+fn editor_keys_reach_only_granted_processes() {
+    use winc_config::plugin::Permission;
+    use winit::keyboard::{Key, KeyCode, PhysicalKey};
+    let dir = sample_folder("settings-plugin-code-editor-key");
+    let mut app = app_with(&dir, false);
+    app.config.plugins_enabled = Some(true);
+    app.receive_plugins(Some(Arc::new(PluginCatalog::load(
+        dir.join("plugins"),
+        &[],
+        || true,
+    ))));
+    app.code_fake_grants("acme.a", &[Permission::Keys]);
+    app.code_fake_grants("acme.b", &[Permission::AllFiles]);
+    app.open_path(&dir.join("short.rs"));
+    app.code_fake_start("acme.a", "python3 main.py");
+    app.code_fake_start("acme.b", "python3 main.py");
+    app.code_subscriptions();
+    app.focus = crate::app::Focus::Editor;
+    let keys = |app: &mut App, plugin: &str| {
+        (app.code_fake_sent(plugin).iter())
+            .filter(|body| body.contains("winc/editorKey"))
+            .count()
+    };
+    keys(&mut app, "acme.a");
+    keys(&mut app, "acme.b");
+    app.code_editor_key(
+        &Key::Character("x".into()),
+        PhysicalKey::Code(KeyCode::KeyX),
+    );
+    assert_eq!(keys(&mut app, "acme.a"), 1);
+    assert_eq!(keys(&mut app, "acme.b"), 0);
+    delete_for_test(&dir).unwrap();
+}
+
+/// `winc/runCommand` 只为获准 `commands` 的插件执行命令，且不执行插件不能执行的命令。
+#[test]
+fn run_command_needs_the_grant_and_refuses_listed_commands() {
+    use winc_config::plugin::Permission;
+    let dir = sample_folder("settings-plugin-code-run-command");
+    let mut app = app_with(&dir, false);
+    app.config.plugins_enabled = Some(true);
+    app.receive_plugins(Some(Arc::new(PluginCatalog::load(
+        dir.join("plugins"),
+        &[],
+        || true,
+    ))));
+    app.code_fake_grants("acme.a", &[Permission::Commands]);
+    app.code_fake_grants("acme.b", &[Permission::AllFiles]);
+    app.open_path(&dir.join("short.rs"));
+    app.code_fake_start("acme.a", "python3 main.py");
+    app.code_fake_start("acme.b", "python3 main.py");
+    let run = |command| {
+        let params = Json::object([("command", text(command))]);
+        request(text("run"), "winc/runCommand", params)
+    };
+    let code = |app: &mut App, plugin: &str| {
+        let sent = app.code_fake_sent(plugin);
+        let reply = Json::parse(sent.last().expect("the plugin must receive a reply")).unwrap();
+        reply
+            .get("error")
+            .and_then(|error| error.get("code"))
+            .cloned()
+    };
+    app.code_message("acme.b", &run("toggleWordWrap"));
+    assert_eq!(code(&mut app, "acme.b"), Some(Json::Number(-32010.0)));
+    app.code_message("acme.a", &run("newCodePlugin"));
+    assert_eq!(code(&mut app, "acme.a"), Some(Json::Number(-32602.0)));
+
+    // Real winc/sendKeys guard checks: Vim mode enabled, clip/ex/format/prompt blocked.
+    app.config.vim_enabled = Some(true);
+    app.vim_apply_config();
+    app.focus = crate::app::Focus::Editor;
+    app.vim_sync();
+    let before = app.editor.active().unwrap().text().substring(0, 200);
+    app.clipboard.set_text("SECRET_CLIP".into(), false);
+    let send_keys = |keys: &str| {
+        request(
+            text("keys"),
+            "winc/sendKeys",
+            Json::object([("keys", text(keys))]),
+        )
+    };
+    app.code_message("acme.a", &send_keys(":w<CR>:q!<CR>"));
+    app.code_message("acme.a", &send_keys("\"+p=="));
+    assert_eq!(
+        app.editor.active().unwrap().text().substring(0, 200),
+        before
+    );
+    app.code_message("acme.a", &send_keys(":"));
+    assert_eq!(app.focus, crate::app::Focus::Editor);
+    assert!(!app.vim_prompt_active());
+    // Macro Ex bypass must not execute `:set` or leave edits behind.
+    app.code_message("acme.a", &send_keys("o:set cb=unnamed<Esc>\"ayyu@a"));
+    assert_eq!(
+        app.editor.active().unwrap().text().substring(0, 200),
+        before
+    );
+    assert_eq!(app.focus, crate::app::Focus::Editor);
+    assert!(!app.vim_prompt_active());
+    // Foreign user registers (`""`, `"0`) must not be readable from `winc/sendKeys`.
+    app.vim_feed("yy");
+    app.code_message("acme.a", &send_keys("\"\"p\"0p"));
+    assert_eq!(
+        app.editor.active().unwrap().text().substring(0, 200),
+        before
+    );
+    // Focus stays on a plugin page when `winc/sendKeys` runs from it.
+    app.focus = crate::app::Focus::PanelPage;
+    app.code_message("acme.a", &send_keys("j"));
+    assert_eq!(app.focus, crate::app::Focus::PanelPage);
+    delete_for_test(&dir).unwrap();
+}
+
+/// 只有 `file` 权限或没有用户操作时，插件不能用 `winc/openFolder` 换工作区。
+#[test]
+fn open_folder_needs_unlimited_files_and_an_interaction() {
+    use winc_config::plugin::Permission;
+    let dir = sample_folder("settings-plugin-open-folder");
+    let other = sample_folder("settings-plugin-open-folder-other");
+    let (mut app, ..) = editor_with_plugin(&dir);
+    let params = Json::object([("path", text(other.to_str().unwrap()))]);
+    let open = request(Json::Number(1.0), "winc/openFolder", params);
+    let root = |app: &App| app.editor.root().unwrap().to_path_buf();
+    let first = root(&app);
+    for (grant, code) in [
+        (Permission::AllFiles, -32004.0),
+        (Permission::WorkspaceFiles, -32010.0),
+    ] {
+        app.code_fake_grants("acme.a", &[grant]);
+        app.code_message("acme.a", &open);
+        let error = last_reply(&mut app).get("error").cloned().unwrap();
+        assert_eq!(error.get("code"), Some(&Json::Number(code)));
+        app.code_interacted("acme.a");
+    }
+    assert_eq!(root(&app), first);
+    app.code_fake_grants("acme.a", &[Permission::AllFiles]);
+    app.code_message("acme.a", &open);
+    assert!(winc_editor::same_folder(&root(&app), &other));
+    delete_for_test(&dir).unwrap();
+    delete_for_test(&other).unwrap();
+}
+
+/// 收起收缩栏后键盘离开其中的页面，关闭大纲不影响收缩栏。
+#[test]
+fn collapsing_a_section_takes_the_keyboard_off_its_page() {
+    let dir = sample_folder("settings-plugin-sections");
+    let (mut app, ..) = editor_with_plugin(&dir);
+    app.code_fake_sections("acme.a", &[("calls", "Calls"), ("notes", "Notes")]);
+    app.toggle_outline_setting();
+    paint(&mut app);
+    let header = |app: &App| {
+        let header = app.panels.sections.placed[1].header();
+        (header.x + 60.0, header.y + header.h / 2.0)
+    };
+    let at = header(&app);
+    click(&mut app, at);
+    app.code_message("acme.a", &render("notes", vec![node("divider", &[])]));
+    paint(&mut app);
+    let doc = app.section_page(1).unwrap();
+    let area = app.page_area(doc);
+    assert!(area.h > 0.0 && app.layout.tree.bottom() <= area.y);
+    click(&mut app, (area.x + 40.0, area.bottom() - 10.0));
+    assert_eq!(app.keyboard_page(), Some(doc));
+    let at = header(&app);
+    click(&mut app, at);
+    assert_eq!(app.focus, crate::app::Focus::Tree);
+    assert!(!app.page_visible(doc));
     delete_for_test(&dir).unwrap();
 }
 

@@ -6,6 +6,7 @@
 //! 本层统一办理跨窗口的事情：新建窗口、切到前台（[`Request`]）、同步设置、去掉关掉的窗口。
 
 mod launch;
+mod plugin_messages;
 mod plugin_runs;
 mod plugin_watch;
 mod quit;
@@ -34,6 +35,7 @@ use crate::app::{App, UserEvent, font_set};
 use crate::bench::Bench;
 use crate::cli::Target;
 use crate::instance::{AppLock, Listener};
+pub(crate) use plugin_messages::PluginMessage;
 use quit::Quitting;
 use winc_theme::Themes;
 
@@ -155,6 +157,8 @@ pub enum Request {
     /// 在窗口 `.0` 上松开了文件树中拖动的各项 `.1`，`.2` 为是否按着 `⌥` 复制：由该窗口按落点
     /// 放下（见 [`App::drop_dragged_in`]）。
     DropOn(WindowKey, Vec<PathBuf>, bool),
+    /// 把插件的消息交给它在其他窗口中的进程。
+    PluginMessage(PluginMessage),
 }
 
 /// 从一个窗口移到另一个窗口的文档（见 [`Request::MoveToNewWindow`]）。
@@ -280,7 +284,7 @@ pub struct Shared {
     /// 各窗口加入工作区的附加目录；与 `roots` 一同刷新。
     extra: RefCell<Vec<(WindowKey, PathBuf)>>,
     /// 各窗口打开的项目文件；每处理完一个事件刷新一次。
-    projects: RefCell<Vec<PathBuf>>,
+    projects: RefCell<Vec<(WindowKey, PathBuf)>>,
     /// 各窗口已打开文档的路径（各窗口文档记录的写法，见 `Editor::document_path`）；每处理完
     /// 一个事件刷新一次。
     documents: RefCell<Vec<(WindowKey, PathBuf)>>,
@@ -382,7 +386,8 @@ impl Shared {
         let roots = roots
             .iter()
             .flat_map(|(_, root)| [Some(root.clone()), real(root)]);
-        let projects = self.projects.borrow().clone();
+        let projects = self.projects.borrow();
+        let projects = projects.iter().map(|(_, project)| project.clone());
         roots.flatten().chain(projects).collect()
     }
 
@@ -781,6 +786,10 @@ impl Winc {
                 }
                 false
             }
+            Request::PluginMessage(message) => {
+                self.deliver_plugin_message(message);
+                false
+            }
             Request::Moved(from, to) => {
                 for slot in &mut self.windows {
                     slot.app.moved_elsewhere(from, to);
@@ -942,13 +951,7 @@ impl Winc {
             let fresh = extra().map(|(key, folder)| (key, folder.clone()));
             *self.shared.extra.borrow_mut() = fresh.collect();
         }
-        let projects = || {
-            (self.windows.iter()).filter_map(|slot| slot.app.editor.workspace.as_ref()?.project())
-        };
-        if !(self.shared.projects.borrow().iter()).eq(projects()) {
-            let fresh = projects().map(Path::to_path_buf);
-            *self.shared.projects.borrow_mut() = fresh.collect();
-        }
+        self.refresh_projects();
         // 逐项比较，没有变化时不分配内存；耗时与各窗口打开的文档数成正比。
         let documents = || {
             self.windows.iter().flat_map(|slot| {
@@ -1052,6 +1055,7 @@ impl Winc {
                     | Request::RestartCodePlugin(..)
                     | Request::ProgramsInstalled(..)
                     | Request::Moved(..)
+                    | Request::PluginMessage(..)
                     | Request::DragOver(..)
                     | Request::DropOn(..) => {}
                 }
@@ -1261,7 +1265,7 @@ impl Winc {
         app.git.commit.set_flat(!app.git_commit_tree_on());
         let sort = crate::app::CommitSort::from_key(&app.state.commit_sort);
         app.git.commit.set_sort(sort);
-        app.restore_panel_width();
+        app.restore_panel_sizes();
         app.editor.diff_unified = app.config.diff_inline == Some(true);
         (app.editor).set_align_columns(app.config.align_columns != Some(false));
         (app.editor).set_render_controls(app.render_control_characters());

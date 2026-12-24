@@ -469,7 +469,7 @@ pub fn run() {
         app.restore_launch_group();
     }
     app.restore_text_places();
-    app.restore_panel_width();
+    app.restore_panel_sizes();
     app.load_at_launch(opened.jumps);
     if !args.targets.is_empty() {
         app.announce_new_file();

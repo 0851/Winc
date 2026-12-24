@@ -830,14 +830,21 @@ fn row_color(p: &Palette, selected: bool, focused: bool, hovered: bool) -> Optio
 }
 
 /// 绘制文件图标，垂直中心在 `cy`，返回图标右边缘的 x 坐标。
+///
+/// 插件为该文件名提供了图标时绘制插件图标，未提供或尚未栅格化时绘制内置图标。
 fn draw_file_icon(
     frame: &mut Frame<'_>,
-    p: &Palette,
+    app: &App,
     (x, cy): (f32, f32),
     file_name: &str,
     clip: Rect,
 ) -> f32 {
-    let (glyph, color) = p.file_icon(file_name);
+    let center = (x + icons::FILE_WIDTH / 2.0, cy);
+    let plugin = app.plugin_file_icon(file_name);
+    if plugin.is_some_and(|index| app.draw_plugin_file_icon(frame, index, center, clip)) {
+        return x + icons::FILE_WIDTH;
+    }
+    let (glyph, color) = app.palette.file_icon(file_name);
     // 不取整：文件图标均由线条构成，`cy` 本身落在半像素上（[`icon_center_y`]）；取整上沿会使图标
     // 比同一行的侧栏开关、修改圆点、加号低约半个像素。
     icons::file(frame, (x, cy - 7.5), glyph, color, clip);

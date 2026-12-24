@@ -27,6 +27,7 @@ workspace-tree-tool-locate = Reveal active file
 workspace-sidebar-files = Files
 workspace-sidebar-search = Search
 workspace-outline-title = Outline
+workspace-outline-show = Show Outline
 workspace-open-editors = Open Editors
 workspace-aux-move-bottom = Move to Terminal
 workspace-aux-move-right = Move to Right Panel

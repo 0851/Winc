@@ -75,6 +75,7 @@ pub(super) fn capability() -> Json {
                 string("tab"),
                 string("sidebar"),
                 string("panel"),
+                string("dock"),
                 string("preview"),
             ]),
         ),

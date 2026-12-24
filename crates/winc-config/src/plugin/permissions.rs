@@ -23,9 +23,18 @@ const LOOKUP_ENV: &[&str] = &[
     "ComSpec",
     "PSModulePath",
     "HOME",
+    "USERPROFILE",
+    "APPDATA",
+    "LOCALAPPDATA",
     "ZDOTDIR",
     "ENV",
     "BASH_ENV",
+    "SHELL",
+    "EDITOR",
+    "VISUAL",
+    "PAGER",
+    "BROWSER",
+    "SSH_ASKPASS",
     "SHELLOPTS",
     "BASHOPTS",
     "PS4",
@@ -33,15 +42,24 @@ const LOOKUP_ENV: &[&str] = &[
     "XDG_CONFIG_DIRS",
     "XDG_DATA_DIRS",
     "GCONV_PATH",
+    "MAKEFLAGS",
+    "GNUMAKEFLAGS",
+    "GOENV",
+    "CC",
+    "CXX",
+    "RUSTC",
+    "RUSTC_WRAPPER",
     "NODE_OPTIONS",
     "NODE_PATH",
     "VSCODE_INSPECTOR_OPTIONS",
     "PYTHONPATH",
     "PYTHONHOME",
     "PYTHONSTARTUP",
+    "PYTHONUSERBASE",
     "PERL5OPT",
     "PERL5LIB",
     "PERLLIB",
+    "PERL5DB",
     "RUBYOPT",
     "RUBYLIB",
     "LUA_INIT",
@@ -50,9 +68,22 @@ const LOOKUP_ENV: &[&str] = &[
     "_JAVA_OPTIONS",
 ];
 
-/// 以这些前缀开头的环境变量同样只能在有 `process` 权限时设置：动态链接器的变量，以及 bash 从
-/// 环境中导入的函数。
-const LOOKUP_ENV_PREFIXES: &[&str] = &["LD_", "DYLD_", "BASH_FUNC_"];
+/// 以这些前缀开头的环境变量同样只能在有 `process` 权限时设置：动态链接器的变量、语言工具链的
+/// 配置变量，以及 bash 从环境中导入的函数。
+const LOOKUP_ENV_PREFIXES: &[&str] = &[
+    "LD_",
+    "DYLD_",
+    "BASH_FUNC_",
+    "GIT_",
+    "CARGO_",
+    "RUSTC_",
+    "LUA_",
+    "NPM_CONFIG_",
+    "CORECLR_",
+    "COR_",
+    "DOTNET_",
+    "PHP",
+];
 
 /// 环境变量 `name` 是否会改变启动的程序或程序加载的代码，设置它须有 `process` 权限。
 pub fn changes_program_lookup(name: &str) -> bool {
@@ -72,6 +103,12 @@ pub enum Permission {
     AllFiles,
     /// 经编辑器缓冲区修改工作区内的文本文件。
     Edit,
+    /// 读取在编辑区中键入的按键。
+    Keys,
+    /// 执行编辑器命令，向编辑区输入按键。
+    Commands,
+    /// 读取最近的项目和各窗口开着的项目，并打开它们。
+    Projects,
     /// 可以启动任意程序。
     Process,
     /// 只允许启动指定名称、按 `PATH` 查找的程序。
@@ -108,6 +145,9 @@ impl Permission {
             return Ok(match value.as_str() {
                 Some("file") => Self::WorkspaceFiles,
                 Some("edit") => Self::Edit,
+                Some("keys") => Self::Keys,
+                Some("commands") => Self::Commands,
+                Some("projects") => Self::Projects,
                 _ => Self::Process,
             });
         }
@@ -197,6 +237,9 @@ impl Permission {
                 ("scope", Json::String("all".into())),
             ]),
             Self::Edit => Json::String("edit".into()),
+            Self::Keys => Json::String("keys".into()),
+            Self::Commands => Json::String("commands".into()),
+            Self::Projects => Json::String("projects".into()),
             Self::Process => Json::String("process".into()),
             Self::Program(command) => Json::object([
                 ("kind", Json::String("process".into())),
@@ -220,6 +263,9 @@ impl Permission {
             Self::WorkspaceFiles => t!("settings-plugin-permission-workspace").to_owned(),
             Self::AllFiles => t!("settings-plugin-permission-all-files").to_owned(),
             Self::Edit => t!("settings-plugin-permission-edit").to_owned(),
+            Self::Keys => t!("settings-plugin-permission-keys").to_owned(),
+            Self::Commands => t!("settings-plugin-permission-commands").to_owned(),
+            Self::Projects => t!("settings-plugin-permission-projects").to_owned(),
             Self::Process => t!("settings-plugin-permission-process").to_owned(),
             Self::Program(name) => t!("settings-plugin-permission-program", name = name.as_str()),
             Self::Invocation { .. } => {
@@ -233,9 +279,13 @@ impl Permission {
     /// 权限写出整个命令行。
     pub fn program(&self) -> String {
         match self {
-            Self::WorkspaceFiles | Self::AllFiles | Self::Edit | Self::CodeActivation(_) => {
-                self.label()
-            }
+            Self::WorkspaceFiles
+            | Self::AllFiles
+            | Self::Edit
+            | Self::Keys
+            | Self::Commands
+            | Self::Projects
+            | Self::CodeActivation(_) => self.label(),
             Self::Process => t!("settings-plugin-permission-any-program").to_owned(),
             Self::Program(name) => name.clone(),
             Self::Invocation { command, args } => {

@@ -150,24 +150,11 @@ impl App {
                 | Drag::TerminalGroupSplit { .. }
                 | Drag::TerminalListEdge { .. }
                 | Drag::OutlineDivider { .. }
+                | Drag::SectionDivider { .. }
                 | Drag::CommitDrawerDivider { .. }
-        );
-        let persist_layout = matches!(
-            self.pointer.drag,
-            Drag::TerminalDivider { .. }
-                | Drag::TerminalListEdge { .. }
-                | Drag::OutlineDivider { .. }
         );
         if matches!(self.pointer.drag, Drag::TerminalDivider { .. }) {
             self.terminal_dragging(false);
-        }
-        if matches!(self.pointer.drag, Drag::Splitter { .. }) {
-            self.remember_panel_width();
-        }
-        if matches!(self.pointer.drag, Drag::PluginPanelDivider { .. }) {
-            self.remember_plugin_panel_width();
-        }
-        if persist_layout {
             self.remember_session();
         }
         if matches!(self.pointer.drag, Drag::ImageResize) {
@@ -454,6 +441,7 @@ impl App {
 
     /// 同时结束指针和页面上的滑钮拖动。
     pub(in crate::app) fn end_pointer_drag(&mut self) {
+        self.remember_dragged_size();
         if let Drag::PageSlider { doc, .. } = self.pointer.drag
             && let Some(page) = self.plugin_page_mut(doc)
         {

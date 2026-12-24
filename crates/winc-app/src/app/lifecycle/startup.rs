@@ -176,6 +176,7 @@ impl App {
                 global: GlobalSearch::default(),
                 outline: OutlineState::default(),
                 open_editors: Default::default(),
+                sections: Default::default(),
             },
             scroll: crate::app::scroll::ScrollState {
                 bars: Scrollbars::default(),

@@ -333,6 +333,22 @@ impl TerminalPanel {
         }
     }
 
+    /// 把标签 `tab` 放进第 `at` 栏的末尾，那一栏正在看的标签不变。栏里没有标签时看它。
+    pub(super) fn place_tab_quietly(&mut self, at: usize, tab: TermTab) {
+        while at >= self.group_count() {
+            let n = self.group_count();
+            self.insert_group(n, Dock::Primary);
+        }
+        let (tabs, active) = match self.groups.get_mut(at) {
+            Some(group) if at != self.group_at => (&mut group.tabs, &mut group.active),
+            _ => (&mut self.tabs, &mut self.active),
+        };
+        if tabs.is_empty() {
+            *active = 0;
+        }
+        tabs.push(tab);
+    }
+
     /// 按保存现场时各 shell 的顺序恢复前台终端，包含编辑器标签中合并恢复的拆分终端。
     pub(crate) fn focus_shell(&mut self, index: usize) {
         let mut remaining = index;

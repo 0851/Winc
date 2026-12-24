@@ -172,6 +172,7 @@ config-plugin-not-for-type = { $key }不能与 { $value } 一起使用
 config-plugin-requires = { $key }需要同时写出「{ $other }」
 config-plugin-exclusive = { $key }不能与「{ $other }」同时使用
 config-plugin-needs-one = { $key }须恰好写出 { $values } 之一
+config-plugin-needs-any = { $key }须至少写出 { $values } 之一
 config-plugin-min-above-max = { $key }不能大于「max」
 config-plugin-bad-regex = { $key }不是有效的正则表达式：{ $error }
 config-plugin-too-long = { $key }超过 { $limit } 字节的上限
@@ -265,7 +266,7 @@ config-plugin-not-increasing = { $key }须严格递增
 config-plugin-group = { $key }须为 1 至 9 之间、且在「regexp」中存在的捕获组序号
 config-plugin-bad-version = { $key }的值 { $value } 不是语义化版本号，例如 "1.2.0"
 config-plugin-bad-range = { $key }的值 { $value } 不是有效的版本范围，例如 ">=0.2.441" 或 ">=0.2.441,<0.3.0"
-config-plugin-bad-permission = { $key }的值 { $value } 无效，须为 "file"、"process"、"edit" 或形如 {"{"}"kind": "process", "command": "make"{"}"} 的对象
+config-plugin-bad-permission = { $key }的值 { $value } 无效，须为 "file"、"process"、"edit"、"keys"、"commands"、"projects" 或形如 {"{"}"kind": "process", "command": "make"{"}"} 的对象
 config-plugin-program-arguments = { $key }的值 { $value } 带有参数，权限只写程序名，例如 { $example }
 config-plugin-bad-program = { $key }的值 { $value } 不是程序名，须写不带路径和参数的程序名，例如 "cargo"
 config-plugin-program-reference = { $key }的值 { $value } 无效，引用须是整个值并引用设置，例如 "${"{"}setting:interpreter{"}"}"

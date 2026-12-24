@@ -153,6 +153,7 @@ pub(super) fn command_label(command: MenuCommand) -> &'static str {
         }
         MenuCommand::OutlinePosition(position) => winc_layout::outline_position_label(position),
         MenuCommand::MoveOutline(position) => winc_layout::outline_move_label(position),
+        MenuCommand::ToggleOutline => t!("workspace-outline-show"),
         MenuCommand::MoveAuxTabs(true) => t!("workspace-aux-move-right"),
         MenuCommand::MoveAuxTabs(false) => t!("workspace-aux-move-bottom"),
         MenuCommand::TerminalPosition(false) => t!("settings-terminal-position-bottom"),

@@ -50,10 +50,14 @@ pub(super) enum Lane {
     Rename,
     /// 重命名时符号在文档内的其他出现。
     Highlights,
+    /// 光标处的联动编辑范围。
+    Linked,
     /// 完整语义标记及增量。
     SemanticFull,
     /// 当前文档的符号。
     Symbols,
+    /// 当前文档的折叠范围。
+    Folding,
     /// 可见范围的语义标记。
     SemanticRange,
     /// 等待补齐的片段候选。
@@ -105,10 +109,14 @@ pub(super) enum Feature {
         /// 负责重命名的服务器。
         server: ServerKey,
     },
+    /// 查询光标处的联动编辑范围，应答后交给文档同步修改。
+    LinkedEditing,
     /// 更新完整语义标记。
     SemanticFull,
     /// 当前文档的符号。
     Symbols,
+    /// 当前文档的折叠范围。
+    Folding,
     /// 更新指定的可见行。
     SemanticRange(std::ops::Range<usize>),
     /// 放入指定行范围（从 0 起，末端不含）内的内联提示。
@@ -156,8 +164,10 @@ impl Feature {
             Self::ResolveAction => Lane::ResolveAction,
             Self::PrepareRename | Self::Rename => Lane::Rename,
             Self::Highlights { .. } => Lane::Highlights,
+            Self::LinkedEditing => Lane::Linked,
             Self::SemanticFull => Lane::SemanticFull,
             Self::Symbols => Lane::Symbols,
+            Self::Folding => Lane::Folding,
             Self::SemanticRange(_) => Lane::SemanticRange,
             Self::InlayHints(_) => Lane::InlayHints,
             Self::ResolveInlay(_) => Lane::ResolveInlay,
@@ -170,7 +180,7 @@ impl Feature {
     fn retries_content_modified(&self) -> bool {
         matches!(
             self,
-            Self::Hover | Self::Signature | Self::Navigate { .. } | Self::Symbols
+            Self::Hover | Self::Signature | Self::Navigate { .. } | Self::Symbols | Self::Folding
         )
     }
 
@@ -181,7 +191,9 @@ impl Feature {
                 Mode::All
             }
             Self::Hover => Mode::Stream,
-            Self::Signature | Self::Navigate { .. } | Self::Symbols => Mode::One { retry: true },
+            Self::Signature | Self::Navigate { .. } | Self::Symbols | Self::Folding => {
+                Mode::One { retry: true }
+            }
             _ => Mode::One { retry: false },
         }
     }
@@ -281,6 +293,8 @@ impl App {
             self.lsp.signature = Default::default();
             self.lsp.actions = Default::default();
             self.lsp.card = Default::default();
+            self.lsp.folding = Default::default();
+            self.lsp.linked = Default::default();
             self.dismiss_lsp_completion();
             self.lsp.completion = Default::default();
             self.cancel_lsp_rename();
@@ -303,8 +317,9 @@ impl App {
         }
         let (mut hover, mut signature, mut completion) = (false, false, false);
         let (mut actions, mut semantic, mut symbols) = (false, false, false);
-        let mut inlays = false;
+        let (mut inlays, mut linked, mut folding) = (false, false, false);
         self.lsp_find(|_, caps| {
+            folding |= caps.interactive.folding;
             inlays |= caps.interactive.inlay_hints.is_some();
             hover |= caps.hover;
             signature |= caps.interactive.signature.is_some();
@@ -312,8 +327,12 @@ impl App {
             actions |= caps.interactive.code_actions;
             semantic |= caps.interactive.semantic.is_some();
             symbols |= caps.interactive.symbols;
+            linked |= caps.interactive.linked_editing;
             None::<()>
         });
+        if !linked && let Some(doc) = self.editor.active_mut() {
+            doc.clear_linked();
+        }
         let completion_active = completion
             || self.snippet_completion_available()
             || self.manifest_active()
@@ -339,6 +358,8 @@ impl App {
             .then(|| self.lsp_inlay_tick(now))
             .flatten();
         let i = self.lsp_pull_tick(now);
+        let k = folding.then(|| self.lsp_folding_tick(now)).flatten();
+        let l = linked.then(|| self.lsp_linked_tick(now)).flatten();
         a.into_iter()
             .chain(b)
             .chain(c)
@@ -349,6 +370,8 @@ impl App {
             .chain(j)
             .chain(h)
             .chain(i)
+            .chain(k)
+            .chain(l)
             .chain(manifest)
             .min()
     }
@@ -697,6 +720,16 @@ impl App {
                 }
                 return;
             }
+            Feature::Folding => {
+                let part = Part {
+                    key,
+                    wake,
+                    encoding,
+                    result,
+                };
+                self.lsp_folding_result(pending.doc, pending.revision, part);
+                return;
+            }
             // 卡片位置与光标无关，由卡片的查询依据核对。
             Feature::CardActions(at) => {
                 let place = (pending.doc, pending.revision, at);
@@ -809,6 +842,7 @@ impl App {
             Feature::SemanticFull
             | Feature::SemanticRange(_)
             | Feature::Symbols
+            | Feature::Folding
             | Feature::CardActions(_)
             | Feature::ResolveCompletion(_)
             | Feature::ResolveSnippet(_)
@@ -825,6 +859,13 @@ impl App {
                     _ => None,
                 };
                 self.lsp_rename_target(key, encoding, target);
+            }
+            Feature::LinkedEditing => {
+                if let Ok(Response::Interactive(InteractiveResponse::LinkedEditing(linked))) =
+                    result
+                {
+                    self.lsp_linked_result(encoding, linked);
+                }
             }
             Feature::Actions => {
                 let parts = vec![Part {
@@ -906,6 +947,7 @@ fn unanswered(result: &Result<Response, RequestError>) -> bool {
         }
         Ok(Response::Interactive(InteractiveResponse::Signature(signature))) => signature.is_none(),
         Ok(Response::Interactive(InteractiveResponse::Symbols(symbols))) => symbols.is_empty(),
+        Ok(Response::Interactive(InteractiveResponse::Folding(ranges))) => ranges.is_empty(),
         Ok(_) => false,
     }
 }

@@ -255,7 +255,7 @@ fn draw_section_header(
     let name = (section.path.file_name())
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
-    let x = draw_file_icon(frame, p, (rect.x + ICON_X, cy), &name, clip) + 8.0;
+    let x = draw_file_icon(frame, app, (rect.x + ICON_X, cy), &name, clip) + 8.0;
 
     // 右端自右向左：状态字母、删除和新增的行数（为 0 的不写），不显示内容时是原因。
     let small = app.fonts.ui_small;

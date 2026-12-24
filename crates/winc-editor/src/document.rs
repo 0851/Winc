@@ -592,6 +592,8 @@ pub struct Document {
     pub scroll_line: f64,
     /// 横向滚动的偏移（像素）。
     pub scroll_x: f32,
+    /// 语言服务器给出的联动编辑范围，见 [`Document::set_linked`]。
+    pub(crate) linked: Option<crate::editing::linked::Linked>,
     /// 主选区以外的其余选区（多光标）。
     pub(crate) extra: crate::editing::cursors::Extra,
     /// 撤销多光标操作的历史，以及键盘列选择正在框选的区域。
@@ -738,6 +740,7 @@ impl Document {
             inlay_epoch: 0,
             scroll_line: 0.0,
             scroll_x: 0.0,
+            linked: None,
             extra: Default::default(),
             cursor_memory: Default::default(),
             grown: Vec::new(),
