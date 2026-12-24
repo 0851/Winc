@@ -753,7 +753,7 @@ pub(super) fn initialize(
         r#","relativePatternSupport":true},"#,
         r#""semanticTokens":{"refreshSupport":true},"inlayHint":{"refreshSupport":true},"diagnostics":{"refreshSupport":true}},"#,
         r#""window":{"workDoneProgress":true,"showDocument":{"support":true}},"#,
-        r#""textDocument":{"publishDiagnostics":{"versionSupport":true,"tagSupport":{"valueSet":[1,2]}},"#,
+        r#""textDocument":{"publishDiagnostics":{"versionSupport":true,"tagSupport":{"valueSet":[1,2]},"dataSupport":true},"#,
         r#""inactiveRegionsCapabilities":{"inactiveRegions":true},"#,
         r#""diagnostic":{"dynamicRegistration":false,"relatedDocumentSupport":false},"#,
         r#""definition":{"linkSupport":true},"implementation":{"linkSupport":true},"#,
