@@ -4,8 +4,10 @@
 //! 片段表写出并替换原文件，界面线程上可以继续编辑。写完时期间没有再改就改为引用刚写好的文件；
 //! 期间又改过则继续引用原文件（已被改名替换，打开着的文件句柄仍指向原来的内容）。
 //!
-//! 远端主机上的普通文档：发起时复制文本（与文档共用，不复制内容），后台先确认远端的文件自上次
-//! 读写后没有被其他程序修改，再写出。界面线程上不能等待远端的应答，这项检查因此放在这里。
+//! 远端主机上的普通文档：发起时复制文本（与文档共用，不复制内容），在后台写出。
+//!
+//! 远端主机上的文件，后台写出前先确认它自上次读写后没有被其他程序修改。界面线程上不能等待远端的
+//! 应答，这项检查因此放在这里。
 
 use super::*;
 
@@ -20,6 +22,8 @@ pub struct SaveJob {
     target: PathBuf,
     /// 发起时的内容。
     text: Snapshot,
+    /// 发起时记录的上次读写时文件的修改时间和大小。
+    known: (Option<Stamp>, u64),
     /// 发起时的撤销版本，即 [`winc_core::History::seal`] 的返回值。
     version: u64,
     /// 发起时的文档版本号（`revision`）。
@@ -34,12 +38,8 @@ enum Snapshot {
         text: Box<LargeText>,
         encoding: Encoding,
     },
-    /// 普通文档的文本、编码，以及上次读写时文件的修改时间和大小。
-    Rope {
-        rope: Rope,
-        format: SaveFormat,
-        known: (Option<Stamp>, u64),
-    },
+    /// 普通文档的文本和编码。
+    Rope { rope: Rope, format: SaveFormat },
 }
 
 /// 后台保存的结果，交给 [`Document::finish_save`]。
@@ -112,8 +112,13 @@ impl SaveJob {
     /// 写出并改名替换原文件（在后台线程上调用）。大文件随后打开写好的文件并建好行索引，耗时
     /// 和文件大小成正比。
     pub fn run(self) -> Saved {
-        let mut changed = None;
+        let changed = winc_backend::is_remote(&self.target)
+            .then(|| winc_backend::fs::metadata(&self.target).ok())
+            .flatten()
+            .map(|metadata| (metadata.modified, metadata.len))
+            .filter(|found| *found != self.known);
         let result = match &self.text {
+            _ if changed.is_some() => Err(io::Error::other(t!("editor-original-changed"))),
             // 片段引用原文件的字节范围，不用原地写入（会先截断原文件）。
             Snapshot::Large { text, encoding } => write_atomic(
                 &self.target,
@@ -136,25 +141,14 @@ impl SaveJob {
                     .and_then(|(text, found)| (found == *encoding).then_some(text)),
                 metadata: written,
             }),
-            Snapshot::Rope {
-                rope,
-                format,
-                known,
-            } => {
-                let found = winc_backend::fs::metadata(&self.target).ok();
-                let found = found.map(|metadata| (metadata.modified, metadata.len));
-                if found.is_some_and(|found| found != *known) {
-                    changed = found;
-                    Err(io::Error::other(t!("editor-original-changed")))
-                } else {
-                    write_rope(&self.target, rope, format, self.private, None, None, |_| {}).map(
-                        |(written, remote)| Written {
-                            remote,
-                            fresh: None,
-                            metadata: written,
-                        },
-                    )
-                }
+            Snapshot::Rope { rope, format } => {
+                write_rope(&self.target, rope, format, self.private, None, None, |_| {}).map(
+                    |(written, remote)| Written {
+                        remote,
+                        fresh: None,
+                        metadata: written,
+                    },
+                )
             }
         };
         Saved {
@@ -192,7 +186,6 @@ impl Document {
             Content::Rope(rope) => Snapshot::Rope {
                 rope: rope.clone(),
                 format: self.save_format(),
-                known: (self.disk_mtime, self.disk_len),
             },
             Content::Large(large) if large.original_changed() => {
                 return Err(io::Error::other(t!("editor-original-changed")));
@@ -206,6 +199,7 @@ impl Document {
             path: path.clone(),
             target: winc_config::files::canonicalize(path).unwrap_or_else(|_| path.clone()),
             text,
+            known: (self.disk_mtime, self.disk_len),
             version: self.history.seal(),
             revision: self.revision,
             private: false,
