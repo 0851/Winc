@@ -264,6 +264,17 @@ impl App {
             self.lsp_inlays_changed();
         }
         self.sync_problems_tab();
+        if !lsp_module {
+            let host = self.workspace_host();
+            let host = host.as_ref().map(winc_backend::Target::as_str);
+            let languages: Vec<_> = (self.editor.documents.iter())
+                .map(|doc| doc.highlighter.language().id)
+                .filter(|id| old.lsp_command(id, host) != self.config.lsp_command(id, host))
+                .collect();
+            if !languages.is_empty() {
+                self.plugin_lsp_changed(&languages);
+            }
+        }
         if lsp_servers {
             self.lsp_servers_changed();
         }
