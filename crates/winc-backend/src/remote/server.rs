@@ -917,6 +917,16 @@ fn this_program() -> io::Result<PathBuf> {
     Ok(program)
 }
 
+/// 使 `command` 启动的旧版 `ssh` 也运行 `SSH_ASKPASS` 指定的程序，只在 Windows 上生效。
+///
+/// OpenSSH 8.4 之前的版本不识别 `SSH_ASKPASS_REQUIRE`，没有 `DISPLAY` 时改从控制台读取，而命令的
+/// 控制台没有窗口，用户无从输入。这里在没有 `DISPLAY` 时补上一个占位的值。
+pub fn set_askpass_display(command: &mut Command) {
+    if cfg!(windows) && std::env::var_os("DISPLAY").is_none() {
+        command.env("DISPLAY", "winc");
+    }
+}
+
 /// 运行 `frame` 请求的命令：输出分段写到 `output`，结束时返回退出码；`job` 被要求结束时
 /// 强制结束命令并返回 [`io::ErrorKind::Interrupted`]。
 fn exec(frame: &Frame, job: &Arc<Job>, output: &Output) -> io::Result<Vec<u8>> {
@@ -988,7 +998,7 @@ fn exec(frame: &Frame, job: &Arc<Job>, output: &Output) -> io::Result<Vec<u8>> {
         return run_builtin(run, stdin, (frame.id, output), job, paced);
     }
     // 命令需要用户输入时运行服务进程自身来提问（`git` 和它启动的 `ssh` 各认一个变量）；
-    // `SSH_ASKPASS_REQUIRE` 使 `ssh` 不依赖 `DISPLAY` 和控制终端。通道随命令结束而关闭。
+    // `SSH_ASKPASS_REQUIRE` 使 `ssh` 不依赖控制终端。通道随命令结束而关闭。
     // 通道建不起来（临时目录不可写）时命令仍然运行，只是需要输入时会失败。
     let relay = ask
         .then(|| Relay::open(frame.id, job, output).ok())
@@ -1000,6 +1010,7 @@ fn exec(frame: &Frame, job: &Arc<Job>, output: &Output) -> io::Result<Vec<u8>> {
             .env("SSH_ASKPASS", &this)
             .env("SSH_ASKPASS_REQUIRE", "force")
             .env(super::ASKPASS_SOCKET, relay.address());
+        set_askpass_display(&mut command);
     }
 
     // 取消时连同命令启动的子进程一起结束，否则子进程继续占着输出的管道。

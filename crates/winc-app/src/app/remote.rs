@@ -547,11 +547,12 @@ fn connect(
     };
     let prepare = |mut command: Command| {
         if let Some(askpass) = &askpass {
-            // `SSH_ASKPASS_REQUIRE` 使 `ssh` 不依赖 `DISPLAY` 和控制终端。
+            // `SSH_ASKPASS_REQUIRE` 使 `ssh` 不依赖控制终端。
             command
                 .env("SSH_ASKPASS", &askpass.program)
                 .env("SSH_ASKPASS_REQUIRE", "force")
                 .env(ASKPASS_ENDPOINT, &askpass.endpoint);
+            remote::set_askpass_display(&mut command);
         }
         command
     };
