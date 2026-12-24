@@ -1245,7 +1245,8 @@ pub fn move_at(root: &Path, path: &Path, dir: &Path) -> io::Result<winc_backend:
 /// 只改大小写的改名：先改成同一目录下的临时名字，再改成 `target`。
 ///
 /// 不区分大小写的文件系统上，有的环境（部分网络位置、Wine）把只改大小写的改名当作改成自己，
-/// 名字不变也不报错。临时名字换不成 `target` 时改回原来的名字。
+/// 名字不变也不报错。临时名字换不成 `target` 时改回原来的名字。改成临时名字后 `target` 仍在，说明它
+/// 是另一项（区分大小写的目录中的另一个文件，或同一文件的另一个硬链接），按名字已被占用处理。
 fn rename_case(
     path: &Path,
     target: PathBuf,
@@ -1257,9 +1258,18 @@ fn rename_case(
         .unwrap_or_default();
     let temp = path.with_file_name(format!(".{name}.{}.rename", std::process::id()));
     winc_backend::fs::rename(path, &temp)?;
-    winc_backend::fs::Destination::rename(&temp, target, resolve).inspect_err(|_| {
+    let renamed = if occupied(&target) {
+        Err(io::Error::new(
+            io::ErrorKind::AlreadyExists,
+            t!("workspace-tree-name-taken"),
+        ))
+    } else {
+        winc_backend::fs::Destination::rename(&temp, target, resolve)
+    };
+    if renamed.is_err() {
         let _ = winc_backend::fs::rename(&temp, path);
-    })
+    }
+    renamed
 }
 
 /// 是否 `path` 上已有任何条目。
@@ -1326,8 +1336,8 @@ fn free_name(dir: &Path, name: &Path) -> PathBuf {
 
 /// 是否两个路径指向磁盘上的同一项：不区分大小写的文件系统上，`a` 和 `A` 就是同一项。
 ///
-/// 区分大小写的文件系统上它们是两个文件，把其中一个改成另一个的名字会覆盖对方。文件位于 Windows
-/// 时没有设备号和文件号可比，名字只有大小写不同的两个路径视为同一项。
+/// 区分大小写的文件系统上它们是两个文件，把其中一个改成另一个的名字会覆盖对方。没有
+/// 设备号和文件号可比时只比较名字，只有大小写不同就返回 `true`，由 [`rename_case`] 再确认。
 fn same_entry(a: &Path, b: &Path) -> bool {
     let metadata = winc_backend::fs::symlink_metadata;
     let (Ok(x), Ok(y)) = (metadata(a), metadata(b)) else {
