@@ -827,8 +827,6 @@ pub(crate) struct CommitState {
     /// 其他仓库在换仓库那一刻的 `HEAD`：它们的 `HEAD` 变了以后，带过来的按处取消勾选的记录
     /// 作废（与当前仓库的 [`CommitState::head_is`] 相同）。
     other_heads: HashMap<PathBuf, Option<String>>,
-    /// 「提交并同步」要先确认强制推送时，一并提交了、确认以后要推送的其他仓库。
-    force_others: Vec<PathBuf>,
     /// 这次提交一并写入的其他仓库的根目录：提交成功后据此清掉它们的勾选，「提交并推送」
     /// 「提交并同步」时一并推送。
     committed_with: Vec<PathBuf>,
@@ -1051,7 +1049,6 @@ impl Default for CommitState {
             other_skipped: HashMap::new(),
             other_kept: None,
             other_heads: HashMap::new(),
-            force_others: Vec::new(),
             committed_with: Vec::new(),
             others_left: 0,
             carry_in: false,

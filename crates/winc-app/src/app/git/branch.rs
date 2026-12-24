@@ -7,7 +7,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 
 use winc_editor::git::{Branch, BranchDeleted, Carried, Git, Operation, Remote, Stash};
@@ -204,7 +204,7 @@ pub(super) enum Then {
     /// 检查完要移除的工作树：确认以后移除（[`App::confirm_remove_worktree`]），不说做完了。
     ConfirmRemove(RemoveCheck),
     /// 同步需要强制推送：确认以后推送（[`App::confirm_force_push`]），不说做完了；内容是上游将被
-    /// 替换的提交数。
+    /// 替换的提交数。随结果交回的说明不为空时是没有推送成功的其他仓库。
     ConfirmForcePush(usize),
     /// 操作已完成，但有需要用户处理的情况：显示这条提示，不说做完了。
     Warn(String),
@@ -245,7 +245,7 @@ pub(crate) struct BranchState {
     /// 正在询问的登录请求的「记住密码」标记；该请求不提供此选项时为 `None`。
     pub(in crate::app) remember: Option<Arc<AtomicBool>>,
     /// 用户是否取消了当前操作的输入请求；为真时该操作的失败不按错误提示。
-    pub(in crate::app) declined: bool,
+    pub(in crate::app) declined: Arc<AtomicBool>,
     /// 可以取消的操作（克隆）的编号及其取消标记；操作结束时清除。
     pub(in crate::app) cancel: Option<(u64, winc_editor::format::Cancel)>,
     /// 登录对话框中填写的密码、提问的来源及其远程地址，用于答复同一来源随后的密码请求，
@@ -263,7 +263,7 @@ impl Default for BranchState {
             questions: channel(),
             asking: None,
             remember: None,
-            declined: false,
+            declined: Arc::default(),
             cancel: None,
             password: None,
         }
@@ -1267,7 +1267,7 @@ impl App {
         let sender = self.git.branch.results.0.clone();
         self.git.branch.running = Some(what.clone());
         self.git.branch.finished = None;
-        self.git.branch.declined = false;
+        self.git.branch.declined.store(false, Ordering::Relaxed);
         self.git.branch.started += 1;
         let id = self.git.branch.started;
         let wake = self.link.proxy.clone();
@@ -1288,6 +1288,9 @@ impl App {
                         listener.finish(match &result {
                             Err(error) => Some(error.as_str()),
                             Ok((_, Then::Warn(warning))) => Some(warning.as_str()),
+                            Ok((warning, Then::ConfirmForcePush(_))) if !warning.is_empty() => {
+                                Some(warning.as_str())
+                            }
                             Ok(_) => None,
                         });
                     }
@@ -1334,10 +1337,10 @@ impl App {
                 let root = done.root.unwrap_or_default();
                 let name = winc_editor::display_name(&root);
                 match done.result {
+                    Ok((warning, Then::ConfirmForcePush(_))) => self.warn_unpushed(warning),
                     Ok((
                         _,
                         Then::ConfirmRemove(_)
-                        | Then::ConfirmForcePush(_)
                         | Then::ConfirmForceDelete(..)
                         | Then::RebasePlan(_)
                         | Then::History(_),
@@ -1370,7 +1373,7 @@ impl App {
             }
             match done.result {
                 Ok((_, Then::ConfirmRemove(check))) => self.confirm_remove_worktree(check),
-                Ok((_, Then::ConfirmForcePush(count))) => self.confirm_force_push(count),
+                Ok((warning, Then::ConfirmForcePush(n))) => self.confirm_force_push(n, warning),
                 Ok((_, Then::Warn(warning))) => self.notify(NoticeKind::Warning, warning),
                 Ok((_, Then::RebasePlan(plan))) => self.open_rebase_dialog(*plan),
                 Ok((_, Then::History(loaded))) => self.history_loaded(*loaded),

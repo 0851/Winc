@@ -1,6 +1,7 @@
 //! 提交和回滚：先保存要提交的文件、请用户确认回滚，在后台运行 git 并收下结果。
 
 use std::ffi::OsString;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, PoisonError};
 
 use crate::app::git::{PushPreview, PushRepoEntry};
@@ -132,31 +133,35 @@ impl App {
     }
 
     /// 在后台同步（[`winc_editor::git::Git::sync`]）；需要强制推送而 `force` 为假时转为询问。
-    /// 确认强制推送以后，询问前一并提交了的其他仓库仍然推送出去。
     pub(in crate::app) fn run_git_sync(&mut self, force: bool) {
-        let others = match force {
-            true => std::mem::take(&mut self.git.commit.force_others),
-            false => Vec::new(),
-        };
-        self.run_git_sync_with(others, force);
+        self.run_git_sync_with(Vec::new(), force);
     }
 
-    /// 同步当前分支，之后把一并提交了的其他仓库 `others` 推送出去（见 [`push_others`]）。
-    /// 需要先确认强制推送时记下 `others`，确认以后再推（见 [`App::run_git_sync`]）。
+    /// 同步当前分支，之后把一并提交了的其他仓库 `others` 推送出去（见 [`push_with_others`]）。
+    /// 当前分支需要先确认强制推送时，`others` 不等确认，失败的原因随询问一起交回。
     fn run_git_sync_with(&mut self, others: Vec<PathBuf>, force: bool) {
-        self.git.commit.force_others = others.clone();
         let rebase = self.pull_mode();
+        let declined = Arc::clone(&self.git.branch.declined);
         self.git_operate_then(t!("git-op-sync").into(), move |git, root| {
-            let (synced, then) = keep_changes(git, root, t!("git-op-sync"), |git| {
+            let synced = keep_changes(git, root, t!("git-op-sync"), |git| {
                 git.sync(root, force, rebase)
-            })?;
-            Ok(match synced {
-                Synced::Done(summary) => {
-                    push_others(git, &others)?;
-                    (summary, then)
+            });
+            let (own, then) = match synced {
+                Ok((Synced::NeedsForce(count), _)) => {
+                    let failed = push_others(git, &others, &declined);
+                    let warning = match failed.is_empty() {
+                        true => String::new(),
+                        false => {
+                            let error = failed.join(t!("common-list-separator"));
+                            t!("git-op-failed", what = t!("git-op-push"), error = error)
+                        }
+                    };
+                    return Ok((warning, Then::ConfirmForcePush(count)));
                 }
-                Synced::NeedsForce(count) => (String::new(), Then::ConfirmForcePush(count)),
-            })
+                Ok((Synced::Done(summary), then)) => (Ok(summary), then),
+                Err(error) => (Err(error), Then::Nothing),
+            };
+            push_with_others(git, root, own, &others, &declined).map(|summary| (summary, then))
         });
     }
 
@@ -445,25 +450,35 @@ impl App {
     }
 
     /// 按 `intent` 推送当前分支，之后把一并提交了的其他仓库 `others` 推送出去（见
-    /// [`push_others`]）。
+    /// [`push_with_others`]）。
     fn run_push_with(&mut self, intent: PushIntent, others: Vec<PathBuf>) {
+        let declined = Arc::clone(&self.git.branch.declined);
         match intent {
             PushIntent::Publish(remote) => {
                 self.git_operate(t!("git-op-push").into(), move |git, root| {
-                    let summary = git.publish(root, &remote)?;
-                    push_others(git, &others).map(|()| summary)
+                    let own = git.publish(root, &remote);
+                    push_with_others(git, root, own, &others, &declined)
                 });
             }
             PushIntent::Push => self.git_operate(t!("git-op-push").into(), move |git, root| {
-                let summary = git.push(root, true)?;
-                push_others(git, &others).map(|()| summary)
+                let own = git.push(root, true);
+                push_with_others(git, root, own, &others, &declined)
             }),
             PushIntent::Sync => self.run_git_sync_with(others, false),
         }
     }
 
-    /// 同步需要强制推送：用提示框询问，确认后才替换上游的 `count` 个提交。
-    pub(in crate::app) fn confirm_force_push(&mut self, count: usize) {
+    /// 提示没有推送成功的其他仓库，`warning` 为空时不提示。
+    pub(in crate::app::git) fn warn_unpushed(&mut self, warning: String) {
+        if !warning.is_empty() {
+            self.notify(NoticeKind::Warning, warning);
+        }
+    }
+
+    /// 同步需要强制推送：用提示框询问，确认后才替换上游的 `count` 个提交。`warning` 说明没有推送
+    /// 成功的其他仓库，不为空时先提示。
+    pub(in crate::app) fn confirm_force_push(&mut self, count: usize, warning: String) {
+        self.warn_unpushed(warning);
         let branch = (self.git.branches.iter())
             .find(|b| b.current)
             .map_or("HEAD", |b| b.name.as_str());
@@ -1132,14 +1147,26 @@ impl App {
                             // 「提交并推送」「提交并同步」已经确认过，推送、同步不再询问。没有上游
                             // 时同步无从谈起，与推送一样发布到远程。
                             let sync = std::mem::take(&mut self.git.commit.sync_after);
-                            if std::mem::take(&mut self.git.commit.push_after)
-                                && let Some(intent) = self.push_intent()
-                            {
-                                match (sync, intent) {
-                                    (true, PushIntent::Push) => {
+                            if std::mem::take(&mut self.git.commit.push_after) {
+                                match self.push_intent() {
+                                    Some(PushIntent::Push) if sync => {
                                         self.run_git_sync_with(others, false)
                                     }
-                                    (_, intent) => self.run_push_with(intent, others),
+                                    Some(intent) => self.run_push_with(intent, others),
+                                    // 当前仓库没有远程，已经说明：只推送其他仓库。
+                                    None if !others.is_empty() => {
+                                        let declined = Arc::clone(&self.git.branch.declined);
+                                        self.git_operate(t!("git-op-push").into(), move |git, _| {
+                                            let failed = push_others(git, &others, &declined);
+                                            match failed.is_empty() {
+                                                true => Ok(String::new()),
+                                                false => {
+                                                    Err(failed.join(t!("common-list-separator")))
+                                                }
+                                            }
+                                        })
+                                    }
+                                    None => {}
                                 }
                             }
                             // 勾上的都提交了：清理本次提交的路径，其余文件的勾选不变。
@@ -1347,9 +1374,11 @@ fn rollback_message(paths: &[PathBuf]) -> String {
 }
 
 /// 「提交并推送」「提交并同步」时把一并提交了的其他仓库 `others` 的当前分支依次推到各自的
-/// 上游，没有上游时发布。只推送、不拉取。当前仓库这时已经推送了：一个仓库失败不影响其余的，
-/// 最后的说明写明当前仓库已推送、哪些仓库失败及原因，由用户到那些仓库同步。
-fn push_others(git: &Git, others: &[PathBuf]) -> Result<(), String> {
+/// 上游，没有上游时发布。只推送、不拉取。一个仓库失败不影响其余的，返回失败的仓库及原因，由用户
+/// 到那些仓库同步。
+///
+/// 推送以后清除取消输入的标记 `declined`：结果按仓库逐个说明，不以「已取消」代替。
+fn push_others(git: &Git, others: &[PathBuf], declined: &AtomicBool) -> Vec<String> {
     let mut failed = Vec::new();
     for other in others {
         let tracked = crate::app::git::repo_has_upstream(git, other);
@@ -1357,11 +1386,36 @@ fn push_others(git: &Git, others: &[PathBuf]) -> Result<(), String> {
             failed.push(format!("{}: {error}", winc_editor::display_name(other)));
         }
     }
-    if !failed.is_empty() {
-        let failed = failed.join(t!("common-list-separator"));
-        return Err(t!("git-push-others-failed", failed = failed));
+    declined.store(false, Ordering::Relaxed);
+    failed
+}
+
+/// 当前仓库 `root` 的推送以 `own` 结束之后推送其他仓库（见 [`push_others`]），返回合在一起的
+/// 结果：当前仓库失败时其他仓库仍然推送，说明中写明每个失败的仓库。用户在推送当前仓库时取消了
+/// 输入（`declined`）则不再推送其他仓库。
+fn push_with_others(
+    git: &Git,
+    root: &Path,
+    own: Result<String, String>,
+    others: &[PathBuf],
+    declined: &AtomicBool,
+) -> Result<String, String> {
+    if others.is_empty() || (own.is_err() && declined.load(Ordering::Relaxed)) {
+        return own;
     }
-    Ok(())
+    let mut failed = push_others(git, others, declined);
+    let separator = t!("common-list-separator");
+    match own {
+        Ok(summary) if failed.is_empty() => Ok(summary),
+        Ok(_) => Err(t!(
+            "git-push-others-failed",
+            failed = failed.join(separator)
+        )),
+        Err(error) => {
+            failed.insert(0, format!("{}: {error}", winc_editor::display_name(root)));
+            Err(failed.join(separator))
+        }
+    }
 }
 
 /// 一次提交依次写入几个仓库时，已经提交了的：失败时的说明里写明哪些仓库已经提交，用户不会
