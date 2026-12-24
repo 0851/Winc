@@ -110,7 +110,10 @@ impl Canvas<'_, '_> {
                             x = 0.;
                             continue;
                         }
-                        x -= cut + spaces as f32 * self.frame.advance(font, ' ');
+                        // 新行的横坐标从行首算起，留在新行内的断点随之平移。
+                        let gone = cut + spaces as f32 * self.frame.advance(font, ' ');
+                        x -= gone;
+                        split.1 -= gone;
                     }
                     x += step;
                 }
