@@ -8,16 +8,17 @@
 //!
 //! ```text
 //! 标准输出：  S            开始监视
-//!            P<路径>       路径发生变化
+//!            P<路径>       路径发生变化，同一批中的路径不重复，先后顺序不定
 //!            R            通知丢失或监视出错，需要重新扫描；两次之间至少间隔 `RESCAN_INTERVAL`
 //!            E            超出系统允许的监视数量，随后退出
 //! 标准输入：  W<路径>       另外监视该目录
 //!            U<路径>       不再监视该目录
 //! ```
 
+use std::collections::HashSet;
 use std::io::{self, BufRead, Write};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError, mpsc};
 use std::time::{Duration, Instant};
 
 use notify::event::EventKind;
@@ -29,11 +30,18 @@ use notify::{ErrorKind, RecursiveMode, Watcher as _};
 /// 多久更新。
 const RESCAN_INTERVAL: Duration = Duration::from_secs(5);
 
+/// 收到第一条变化之后到发送这一批之前的等待时间（毫秒）：连续写入时每条通知都带着同样的路径，
+/// 合并后只发送一次。取值小于 winc 收到变化后等待的时间。
+const BATCH: Duration = Duration::from_millis(50);
+
+/// 等待发送的变化最多有多少条（条）。放满后送通知的线程等待，输出停滞时不会占用更多内存。
+const QUEUE: usize = 4096;
+
 /// 一次通知要做的事。
 #[derive(Debug, PartialEq, Eq)]
 enum Outcome {
     /// 发送这些消息（可以为空）。
-    Send(Vec<u8>),
+    Send(Vec<Vec<u8>>),
     /// 要求重新扫描。
     Rescan,
     /// 超出系统允许的监视数量。
@@ -59,13 +67,28 @@ struct Throttle {
 /// `E` 再返回错误。
 pub fn run(root: &Path) -> notify::Result<()> {
     let throttle = Arc::new(Mutex::new(Throttle::default()));
+    let (changes, queued) = mpsc::sync_channel::<Vec<u8>>(QUEUE);
+    std::thread::spawn(move || {
+        while let Ok(first) = queued.recv() {
+            std::thread::sleep(BATCH);
+            let batch: HashSet<Vec<u8>> = (std::iter::once(first))
+                .chain(queued.try_iter().take(QUEUE))
+                .collect();
+            send(&batch.into_iter().collect::<Vec<_>>().concat());
+        }
+    });
     // 不跟随符号链接：文件树不展开链接到的目录，监视它们只会多占监视名额。
     let config = notify::Config::default().with_follow_symlinks(false);
     let handler = move |event: notify::Result<notify::Event>| match classify(&event) {
-        Outcome::Send(messages) => send(&messages),
+        Outcome::Send(messages) => {
+            for message in messages {
+                let _ = changes.send(message);
+            }
+        }
         Outcome::Rescan => request_rescan(&throttle),
+        // 还在等待发送的变化不再送出，由重新扫描弥补。
         Outcome::Limit => {
-            send(b"E\0");
+            send(b"R\0E\0");
             std::process::exit(1);
         }
     };
@@ -148,7 +171,7 @@ fn classify(event: &notify::Result<notify::Event>) -> Outcome {
             event
                 .paths
                 .iter()
-                .flat_map(|path| {
+                .map(|path| {
                     let mut message = vec![b'P'];
                     message.extend_from_slice(&path_bytes(path));
                     message.push(0);
