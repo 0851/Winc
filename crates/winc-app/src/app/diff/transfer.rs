@@ -627,7 +627,7 @@ fn update_in_place(view: &mut DiffView, updates: [SideUpdate; 2]) {
 /// 把 `text` 中的换行（`\r\n`、单独的 `\r` 或 `\n`）统一为 `ending`；已经一致时借用原文。
 ///
 /// 两个文件的换行风格可以不同，复制过去的行沿用目标文件的风格。
-fn with_line_ending<'a>(text: &'a str, ending: &str) -> Cow<'a, str> {
+pub(in crate::app) fn with_line_ending<'a>(text: &'a str, ending: &str) -> Cow<'a, str> {
     let unified = if text.contains('\r') {
         Cow::Owned(text.replace("\r\n", "\n").replace('\r', "\n"))
     } else {
