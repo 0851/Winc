@@ -136,8 +136,21 @@ impl App {
             .map(|e| e.path.clone())
             .collect();
         self.git.commit.committed_paths = checked.clone();
+        // 修改上次提交、合并或变基暂停时只动当前仓库。
+        let alone = self.git.commit.amend || status.operation.is_some();
         if !self.save_dirty_documents(&checked) {
             return;
+        }
+        if !alone {
+            // 改名前的路径没有勾选，不在保存之列。
+            let others = self.other_plans().into_iter().flat_map(|(_, plan, _)| {
+                let partial = plan.partial.into_iter().map(|file| file.path);
+                plan.whole.into_iter().chain(partial)
+            });
+            let others: Vec<PathBuf> = others.filter(|path| self.other_checked(path)).collect();
+            if !self.save_dirty_documents(&others) {
+                return;
+            }
         }
         let Some(status) = self.git.status.as_ref() else {
             return;
@@ -168,8 +181,7 @@ impl App {
             .flat_map(|e| std::iter::once(e.path.clone()).chain(e.from.clone()))
             .collect();
         let amend = state.amend;
-        // 修改上次提交、合并或变基暂停时只动当前仓库。
-        let others = if amend || status.operation.is_some() {
+        let others = if alone {
             Vec::new()
         } else {
             self.other_plans()
