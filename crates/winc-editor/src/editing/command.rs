@@ -353,6 +353,7 @@ impl Document {
                     inlays: &mut self.inlays,
                     run: &mut self.run,
                     snippet: &mut self.snippet_edits,
+                    hold: false,
                 };
                 let result = if undo {
                     self.history.undo(&mut text)

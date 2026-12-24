@@ -24,7 +24,7 @@ use crate::Document;
 use crate::document::content::Content;
 use crate::document::measure;
 use crate::editing::command::Command;
-use crate::editing::folding::Tracked;
+use crate::editing::folding::{Tracked, settle};
 use crate::editing::search::MAX_MATCHES;
 
 /// 主选区以外的其余选区（多光标）。
@@ -761,6 +761,7 @@ impl Document {
                 inlays: &mut self.inlays,
                 run: &mut self.run,
                 snippet: &mut self.snippet_edits,
+                hold: true,
             });
             typing &= transaction.kind == EditKind::Typing;
             first = first.min(transaction.first_offset());
@@ -768,6 +769,13 @@ impl Document {
             current.apply(members, command, &transaction);
             changes.extend(transaction.changes);
         }
+        settle(
+            &self.text,
+            &mut self.folds,
+            &self.whole,
+            &mut self.parked,
+            &mut self.inlays,
+        );
 
         // 只移动了光标而没有改动文本的修改（例如跳过已有的右括号）不记入撤销栈。
         changes.retain(|c| c.removed != c.inserted);

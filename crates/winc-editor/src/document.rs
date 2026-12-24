@@ -1348,6 +1348,7 @@ impl Document {
             inlays: &mut self.inlays,
             run: &mut self.run,
             snippet: &mut self.snippet_edits,
+            hold: false,
         });
         self.selection = transaction.after.clamped(self.text.end_pos());
         let extra = transaction.extra_after.clone();
