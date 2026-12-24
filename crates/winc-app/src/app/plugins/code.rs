@@ -589,7 +589,7 @@ pub(crate) struct CodeProcesses {
     crashes: VecDeque<(String, Instant)>,
     /// 已确认可执行文件缺失的插件，避免自动激活每分钟重复弹通知。
     missing_programs: std::collections::HashSet<String>,
-    /// 等待项目设置生效后再打开的页面所属插件。
+    /// 等待项目设置生效或目录操作结束后恢复页面和文档订阅的插件。
     suspended: Vec<String>,
     documents: documents::Subscriptions,
     /// 插件为跟踪的文档给出的颜色，每个文档按插件分开保存。

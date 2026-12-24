@@ -1140,6 +1140,7 @@ impl App {
         self.bars.search.case_sensitive = !query.ignore_case;
         self.bars.search.whole_word = false;
         self.bars.find.input.set_text(&query.regex);
+        self.bars.find.filter_key = None;
     }
 
     /// 格式化第 `first` 至 `last` 行：复用格式化选区，之后选区收回为光标。

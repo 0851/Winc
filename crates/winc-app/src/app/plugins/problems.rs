@@ -406,6 +406,7 @@ fn diagnostic(item: ProblemMatch<'_>, source: &str) -> Diagnostic {
             .code
             .map(|code| winc_lsp::DiagnosticCode::String(code.to_owned())),
         tags: Default::default(),
+        data: None,
     }
 }
 

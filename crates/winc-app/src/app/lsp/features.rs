@@ -3,7 +3,7 @@
 //! 文档可以同时使用多个服务器。悬停说明逐份显示，补全、代码操作与内联提示等全部应答后合并。
 //! 其余请求按顺序交给第一个支持的服务器，签名、导航和符号在结果为空或出错时改问下一个。
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use winc_lsp::{InteractiveResponse, PositionEncoding, Request, RequestError, RequestId, Response};
 
@@ -242,6 +242,59 @@ pub(super) struct Group {
 ///
 /// 服务器加载项目或分析刚结束时，头几个请求常被拒绝；重新发出的请求通常立即得到结果。
 const CONTENT_RETRIES: u8 = 2;
+
+/// 查询失败后重新请求的首次等待时长（毫秒，360），之后每次加倍。
+const RETRY_DELAY: Duration = Duration::from_millis(360);
+
+/// 同一文档版本上失败后最多重新请求的次数，与语义标记的全文请求相同。
+const RETRIES: u32 = 4;
+
+/// 某一文档版本上连续失败的查询。
+#[derive(Default)]
+pub(super) struct Failures {
+    /// 查询失败的文档和版本。
+    source: Option<(DocumentId, u64)>,
+    /// 失败的次数。
+    count: u32,
+    /// 不早于此时重新请求。
+    until: Option<Instant>,
+}
+
+impl Failures {
+    /// 记下 `pending` 失败一次，返回是否应重新请求。
+    pub(super) fn retry(&mut self, pending: &Pending) -> bool {
+        let source = Some((pending.doc, pending.revision));
+        if self.source != source {
+            *self = Self {
+                source,
+                ..Self::default()
+            };
+        }
+        if self.count >= RETRIES {
+            return false;
+        }
+        self.until = Some(Instant::now() + RETRY_DELAY * (1 << self.count));
+        self.count += 1;
+        true
+    }
+
+    /// 返回文档 `id` 的版本 `revision` 可以重新请求的时间，没有失败时为 `None`。
+    pub(super) fn until(&self, id: DocumentId, revision: u64) -> Option<Instant> {
+        (self.source == Some((id, revision))).then_some(self.until)?
+    }
+
+    /// 清除文档 `id` 的失败记录，重新计数。
+    pub(super) fn forget(&mut self, id: DocumentId) {
+        if self.source.is_some_and(|source| source.0 == id) {
+            *self = Self::default();
+        }
+    }
+}
+
+/// 应答是否为服务器报告的错误或超时，稍后重新请求可能成功。
+pub(super) fn retryable(result: &Result<Response, RequestError>) -> bool {
+    matches!(result, Err(RequestError::Server(_) | RequestError::Timeout))
+}
 
 /// 一次待处理的查询及其对应的编辑器状态。
 pub(super) struct Pending {
@@ -715,7 +768,11 @@ impl App {
                 return;
             }
             Feature::Symbols => {
-                if let Ok(Response::Interactive(InteractiveResponse::Symbols(symbols))) = result {
+                if retryable(&result) {
+                    self.lsp_symbols_failed(&pending);
+                } else if let Ok(Response::Interactive(InteractiveResponse::Symbols(symbols))) =
+                    result
+                {
                     self.accept_lsp_symbols(pending.doc, pending.revision, encoding, symbols);
                 }
                 return;

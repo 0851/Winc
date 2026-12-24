@@ -223,7 +223,8 @@ impl App {
         if !doc.shows_text() {
             return None;
         }
-        if !(doc.selection.from()..=doc.selection.to()).contains(&pos) {
+        let inside = (doc.selections().0.iter()).any(|s| (s.from()..=s.to()).contains(&pos));
+        if !inside {
             doc.selection = Selection::point(pos);
             doc.goal_cell = None;
         }

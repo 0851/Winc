@@ -1213,15 +1213,15 @@ const KEYBOARD: &[Field] = &[
                 problems.push(t!("config-shortcuts-invalid", name = name));
                 return;
             };
+            // 只略过写错的命令，其余命令的快捷键照常生效，保存时也不会丢失。
             let mut entries = BTreeMap::new();
-            let mut valid = true;
             for (command, keys) in object {
                 let problems = &mut problems.key(command);
                 let Some(keys) = keys.as_array() else {
                     problems.push(t!("config-not-array", name = command.as_str()));
-                    valid = false;
                     continue;
                 };
+                let mut valid = true;
                 let mut list = Vec::new();
                 for (index, key) in keys.iter().enumerate() {
                     if let Some(key) = key.as_str() {
@@ -1233,11 +1233,11 @@ const KEYBOARD: &[Field] = &[
                         valid = false;
                     }
                 }
-                entries.insert(command.clone(), list);
+                if valid {
+                    entries.insert(command.clone(), list);
+                }
             }
-            if valid {
-                config.shortcuts = entries;
-            }
+            config.shortcuts = entries;
         },
         write: |config| {
             (!config.shortcuts.is_empty()).then(|| {

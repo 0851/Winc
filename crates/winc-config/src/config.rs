@@ -9,7 +9,7 @@ use completion::Hint;
 mod display;
 mod edit;
 mod fields;
-pub use edit::{Backup, Saved, move_server_options, server_settings_span};
+pub use edit::{Backup, CommandConflict, Saved, move_server_options, server_settings_span};
 mod plugins;
 mod proxy;
 mod remote_host;
@@ -1383,6 +1383,7 @@ impl Config {
     /// # Errors
     ///
     /// 原文件无法读取、命令编辑与磁盘上的修改冲突、备份失败、目录创建失败或写入失败时返回错误。
+    /// 命令编辑的冲突可由 [`CommandConflict::of`] 取出。
     pub fn save_to(&self, path: &Path, base: &Config) -> std::io::Result<Saved> {
         let old = match std::fs::read(path) {
             Ok(bytes) => bytes,
@@ -1404,7 +1405,8 @@ impl Config {
                 } else {
                     source
                 };
-                let edited = edit::prepare_command_save(self, base, root, source)?;
+                let edited = edit::prepare_command_save(self, base, root, source)
+                    .map_err(|e| edit::CommandConflict::wrap(&e, source))?;
                 let servers = if edited.is_none() {
                     edit::merge_lsp_server_settings(self, base, root)?
                 } else {

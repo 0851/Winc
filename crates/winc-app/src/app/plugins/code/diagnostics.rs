@@ -140,6 +140,7 @@ fn problem(item: &Json) -> Option<Diagnostic> {
             unnecessary: tag("unnecessary"),
             deprecated: tag("deprecated"),
         },
+        data: None,
     })
 }
 

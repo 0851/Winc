@@ -319,6 +319,6 @@ config-local-port = local 字段应为 1 至 65535 之间的整数
 config-remote-port = remote 字段应为端口号或「db.internal:5432」这样的字符串
 config-lsp-command-location = 请在 lsp.commands 中为相应语言设置 { $key }
 config-lsp-command-item = { $name } 中的每一项应为命令字符串或命令对象
-config-lsp-edit-conflict = 「{ $field }」已在磁盘上更改。请重新读取配置后再编辑。
+config-lsp-edit-conflict = 「{ $field }」已在磁盘上更改，本次修改已放弃。请查看 config.json 后再编辑。
 config-project-user-only = 请在用户配置文件 config.json 中设置 { $key }。项目配置不能设置服务器的命令、参数或环境变量
 config-move-options = 移动服务器选项

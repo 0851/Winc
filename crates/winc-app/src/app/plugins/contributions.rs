@@ -135,8 +135,6 @@ pub(crate) struct PluginCommand {
     pub(in crate::app) git_variables: Vec<ContextVariable>,
     /// 命令引用了 `${plugin:dir}` 时为插件所在的目录，命令只能在本机运行。
     pub(in crate::app) plugin_dir: Option<PathBuf>,
-    /// 输入对话框的预览代入的当前文件与项目变量，打开对话框时取得。
-    pub(in crate::app) context: Vec<(ContextVariable, String)>,
     /// `${file:nearest:<name>}` 引用的名称，运行前在后台查找。
     pub(in crate::app) nearest: Vec<String>,
     /// 插件和命令需要的程序及引用的设置的当前值，运行前在后台查找。
@@ -500,7 +498,6 @@ impl CommandFrom<'_> {
             plugin_dir: command_references(command)
                 .any(|reference| reference == Reference::Context(ContextVariable::PluginDir))
                 .then(|| self.installed.folder.clone()),
-            context: Vec::new(),
             nearest: command_references(command)
                 .filter_map(|reference| match reference {
                     Reference::Nearest(name) => Some(name.to_owned()),

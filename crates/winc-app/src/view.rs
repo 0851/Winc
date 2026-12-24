@@ -212,7 +212,9 @@ fn draw_linux_window_border(app: &App, frame: &mut Frame<'_>) {
 }
 
 fn draw_contents(app: &mut App, frame: &mut Frame<'_>) {
-    app.overlays.swatch_hits.borrow_mut().clear();
+    if !app.frame.incremental.partial {
+        app.overlays.swatch_hits.borrow_mut().clear();
+    }
     app.track_card(Card::Plugin, app.overlays.plugin_input.is_some());
     // 设置浮层出现、消失的动画期间，下方的窗口和卡片内容不变，用动画开始时保存的快照绘制。
     if settings::draw_cached(app, frame) {

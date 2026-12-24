@@ -570,19 +570,6 @@ impl Document {
         self.conflict
     }
 
-    /// 读出磁盘上的当前内容（按文档的编码解码，换行统一为 `\n`），用于和未保存的内容比较。
-    ///
-    /// # Errors
-    ///
-    /// 没有路径、读取失败、文件变成二进制、超过大小上限，或是按需读取的大文件时返回 [`OpenError`]。
-    pub fn disk_text(&self) -> Result<String, OpenError> {
-        let path = self
-            .path
-            .as_deref()
-            .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, t!("editor-file-no-path")))?;
-        saved_text(path, self.encoding)
-    }
-
     /// 解决冲突：换成磁盘上的内容，放弃未保存的修改。
     ///
     /// 在调用的线程上读取和比较；界面线程上用 [`Document::begin_take_disk_version`]，交给后台。

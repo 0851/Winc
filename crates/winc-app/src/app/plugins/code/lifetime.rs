@@ -198,12 +198,12 @@ impl App {
             .as_ref()
             .is_some_and(|p| p.pages.any_of(plugin));
         self.code_remove(plugin, false);
+        if let Some(plugins) = self.plugins.as_mut()
+            && !plugins.code.suspended.iter().any(|id| id == plugin)
+        {
+            plugins.code.suspended.push(plugin.to_owned());
+        }
         if has_pages {
-            if let Some(plugins) = self.plugins.as_mut()
-                && !plugins.code.suspended.iter().any(|id| id == plugin)
-            {
-                plugins.code.suspended.push(plugin.to_owned());
-            }
             self.suspend_plugin_pages(plugin);
             self.request_redraw();
         }
@@ -421,6 +421,8 @@ impl App {
         plugins.code.suspended = still_locked;
         if !ready.is_empty() {
             self.sidebar_pages_changed();
+            // 操作未改变插件时贡献不变，仍须重新核对已打开的文档才能再次启动进程。
+            self.code_subscriptions();
         }
         for id in ready {
             if self.plugins.as_ref().is_some_and(|p| p.pages.any_of(&id))

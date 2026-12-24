@@ -581,8 +581,10 @@ fn draw_tree(app: &mut App, frame: &mut Frame<'_>) {
     if removed.is_empty()
         && let Some((_, slot)) = app.tree_dragging().and_then(|d| d.folder_insert)
     {
-        let line_y =
-            (tree.y - scroll + slot as f32 * TREE_ROW).clamp(tree.y + 1.0, tree.bottom() - 1.0);
+        // 文件树的高度可能为 0，此时上界小于下界，不能用 `clamp`。
+        let line_y = (tree.y - scroll + slot as f32 * TREE_ROW)
+            .min(tree.bottom() - 1.0)
+            .max(tree.y + 1.0);
         let bar = Rect::new(tree.x + 8.0, (line_y - 1.0).round(), tree.w - 16.0, 2.0);
         frame.rect_clipped(bar, 1.0, p.accent, tree);
     }

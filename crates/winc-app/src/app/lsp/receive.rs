@@ -66,7 +66,8 @@ impl App {
                 Delivery::Diagnostics(key, diagnostics) => {
                     let session = self.lsp.sessions.entry(key.clone()).or_default();
                     let (id, keep) = take_diagnostics(session, &mut self.editor, &diagnostics);
-                    if id.is_some() {
+                    if let Some(id) = id {
+                        self.refresh_lsp_actions(id);
                         self.lsp.bump_diagnostics();
                         redraw = true;
                     }
