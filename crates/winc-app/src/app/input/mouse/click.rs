@@ -329,7 +329,10 @@ impl App {
                 self.close_table_filter();
             }
         }
-        if self.git.log.refs_popover.is_some() && button == MouseButton::Left {
+        if self.git.log.refs_popover.is_some()
+            && button == MouseButton::Left
+            && !self.covered_by_overlay(x, y)
+        {
             let double = self.click_count(x, y) == 2;
             if self.click_log_refs_popover(x, y, double) {
                 return;

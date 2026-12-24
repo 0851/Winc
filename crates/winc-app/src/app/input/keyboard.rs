@@ -109,7 +109,14 @@ impl App {
                 _ => {}
             }
         }
-        if event.logical_key == Key::Named(NamedKey::Escape) && self.close_log_refs_popover() {
+        // 对话框、设置、命令面板和菜单盖着完整引用弹窗时，Escape 先交给它们。
+        if event.logical_key == Key::Named(NamedKey::Escape)
+            && !self.overlays.has_dialog()
+            && !self.overlays.picker.open
+            && !self.settings.open
+            && self.popup().is_none()
+            && self.close_log_refs_popover()
+        {
             return;
         }
         if self.preview.table_layout.filter_popover.is_some()
