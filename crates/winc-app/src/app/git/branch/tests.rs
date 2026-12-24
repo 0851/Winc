@@ -12,6 +12,7 @@ impl App {
         let _ = self.git.branch.results.0.send(Done {
             id: 0,
             root: Some(root.into()),
+            target: root.into(),
             what,
             result: Ok((String::new(), Then::Nothing)),
         });

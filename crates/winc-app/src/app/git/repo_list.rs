@@ -5,6 +5,7 @@
 //! 现场中（[`winc_config::SessionRepositories`]），再次打开目录时沿用：移除的仓库不再自动加入，
 //! 手动添加的仓库即使查找不到也列出。
 
+use std::collections::{HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
 use std::sync::PoisonError;
 
@@ -29,6 +30,29 @@ fn lexical(path: &Path) -> PathBuf {
         }
     }
     out
+}
+
+/// 将 `path` 解析为规范路径用于等价比较：若叶目录刚被删除（如失效的工作树），回退到最深
+/// 存在的祖先目录做规范化后再拼回后缀，保证符号链接工作区下仍能准确匹配。
+fn resolve_canonical(path: &Path) -> PathBuf {
+    if let Ok(real) = winc_config::files::canonicalize(path) {
+        return real;
+    }
+    let mut missing = Vec::new();
+    let mut cur = path;
+    while let Some(parent) = cur.parent() {
+        if let Some(name) = cur.file_name() {
+            missing.push(name.to_os_string());
+        }
+        if let Ok(mut real) = winc_config::files::canonicalize(parent) {
+            for part in missing.into_iter().rev() {
+                real.push(part);
+            }
+            return real;
+        }
+        cur = parent;
+    }
+    lexical(path)
 }
 
 impl App {
@@ -80,6 +104,108 @@ impl App {
         }
         if self.git_adopt_repositories(nested) {
             self.git_read_summaries();
+            self.location_picker_refreshed();
+            self.request_redraw();
+        }
+        self.adopt_worktree_repositories();
+    }
+
+    /// 多仓库模式下，将已知仓库的可用工作树自动并入仓库列表，使其直接与已有仓库放在一起展示并保持
+    /// 一致的操作；同时移除目录已失效（`prunable`）的工作树。
+    fn adopt_worktree_repositories(&mut self) {
+        if self.git.repositories.len() < 2 {
+            return;
+        }
+        let mut listed_canonical: HashMap<PathBuf, PathBuf> =
+            HashMap::with_capacity(self.git.repositories.len());
+        for repo in &self.git.repositories {
+            listed_canonical
+                .entry(resolve_canonical(repo))
+                .or_insert_with(|| repo.clone());
+        }
+        let removed_canonical: HashSet<PathBuf> = self
+            .git
+            .edits
+            .removed
+            .iter()
+            .map(|r| resolve_canonical(r))
+            .collect();
+        let mut candidate_canonical = HashSet::new();
+        let mut candidates = Vec::new();
+        let mut stale = Vec::new();
+        let mut collect = |trees: &[winc_editor::git::Worktree]| {
+            if trees.len() < 2 {
+                return;
+            }
+            let resolved: Vec<(&winc_editor::git::Worktree, PathBuf)> = trees
+                .iter()
+                .map(|tree| (tree, resolve_canonical(&tree.path)))
+                .collect();
+            if !resolved
+                .iter()
+                .any(|(_, canon)| listed_canonical.contains_key(canon))
+            {
+                return;
+            }
+            for (tree, canon) in resolved {
+                if tree.prunable {
+                    if let Some(listed_path) = listed_canonical.get(&canon)
+                        && !stale.contains(listed_path)
+                    {
+                        stale.push(listed_path.clone());
+                    }
+                    continue;
+                }
+                if tree.head.is_some()
+                    && !listed_canonical.contains_key(&canon)
+                    && !removed_canonical.contains(&canon)
+                    && candidate_canonical.insert(canon)
+                {
+                    candidates.push(tree.path.clone());
+                }
+            }
+        };
+        collect(&self.git.worktrees);
+        {
+            let known = self
+                .git
+                .summary_worktrees
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            for trees in known.values() {
+                collect(trees);
+            }
+        }
+        let mut changed = false;
+        if !stale.is_empty() {
+            self.git.repositories.retain(|repo| !stale.contains(repo));
+            if self.git.root.as_ref().is_some_and(|r| stale.contains(r)) {
+                let next = self.git.repositories.first().cloned();
+                self.git_set_root(next);
+            }
+            self.git_forget_repositories(&stale);
+            changed = true;
+        }
+        if !candidates.is_empty() && self.git_adopt_repositories(candidates.clone()) {
+            let missing_status: Vec<PathBuf> = {
+                let summaries = self
+                    .git
+                    .summaries
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner);
+                candidates
+                    .into_iter()
+                    .filter(|path| {
+                        self.git.root.as_ref() != Some(path) && !summaries.contains_key(path)
+                    })
+                    .collect()
+            };
+            if !missing_status.is_empty() {
+                self.git_reread_summaries(missing_status);
+            }
+            changed = true;
+        }
+        if changed {
             self.location_picker_refreshed();
             self.request_redraw();
         }
@@ -223,5 +349,98 @@ impl App {
         let name = winc_editor::display_name(root).into_owned();
         self.flash(t!("git-repository-removed", name = name));
         self.request_redraw();
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use std::os::unix::fs::symlink;
+
+    use winc_editor::git::{Head, Worktree};
+
+    use super::*;
+
+    #[test]
+    fn adopt_worktree_repositories_matches_symlink_and_cleans_prunable() {
+        let base = std::env::temp_dir().join(format!(
+            "winc-repo-list-symlink-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&base);
+        let real_ws = base.join("real-ws");
+        let link_ws = base.join("link-ws");
+        let repo_a = real_ws.join("repo-a");
+        let repo_b = real_ws.join("repo-b");
+        let wt_live = base.join("ext-wt-live");
+        let wt_dead_real = real_ws.join("wt-dead");
+        std::fs::create_dir_all(&repo_a).unwrap();
+        std::fs::create_dir_all(&repo_b).unwrap();
+        std::fs::create_dir_all(&wt_live).unwrap();
+        symlink(&real_ws, &link_ws).unwrap();
+
+        let link_a = link_ws.join("repo-a");
+        let link_b = link_ws.join("repo-b");
+        let link_dead = link_ws.join("wt-dead");
+        let real_b = winc_config::files::canonicalize(&repo_b).unwrap();
+        let real_live = winc_config::files::canonicalize(&wt_live).unwrap();
+        let real_dead = resolve_canonical(&wt_dead_real);
+
+        let mut app = App::for_test(
+            winc_editor::Editor::default(),
+            winc_config::Config::default(),
+        );
+        app.git.root = Some(link_a.clone());
+        app.git.repositories = vec![link_a.clone(), link_b.clone(), link_dead.clone()];
+        {
+            let mut known = app.git.summary_worktrees.lock().unwrap();
+            known.insert(
+                link_b.clone(),
+                vec![
+                    Worktree {
+                        path: real_b.clone(),
+                        head: Some(Head::Branch("main".into())),
+                        oid: None,
+                        locked: false,
+                        prunable: false,
+                    },
+                    Worktree {
+                        path: real_live.clone(),
+                        head: Some(Head::Branch("feat/symlink".into())),
+                        oid: None,
+                        locked: false,
+                        prunable: false,
+                    },
+                    Worktree {
+                        path: real_dead,
+                        head: None,
+                        oid: None,
+                        locked: false,
+                        prunable: true,
+                    },
+                ],
+            );
+        }
+
+        app.adopt_worktree_repositories();
+
+        assert!(
+            !app.git.repositories.contains(&link_dead),
+            "目录已删除的符号链接工作树应从仓库列表中移除"
+        );
+        assert!(
+            app.git.repositories.contains(&real_live),
+            "即使主仓库按符号链接路径列出，外部附属工作树也应自动并入"
+        );
+        assert_eq!(
+            app.git
+                .repositories
+                .iter()
+                .filter(|r| resolve_canonical(r) == real_b)
+                .count(),
+            1,
+            "主仓库不应因符号链接与规范路径写法不同而重复加入"
+        );
+
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

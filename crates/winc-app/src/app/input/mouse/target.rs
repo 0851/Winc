@@ -573,6 +573,17 @@ impl App {
         if self.hits.tree_more.is_some_and(|more| more.contains(x, y)) {
             return Target::TreeMore;
         }
+        // 大纲和本地历史标题行的上沿跨在侧栏各区之间，先于列表和滚动条判定。
+        if self.outline_divider().contains(x, y) {
+            return Target::OutlineDivider;
+        }
+        if self.local_history_panel_divider().contains(x, y) {
+            return Target::LocalHistoryPanelDivider;
+        }
+        // 提交视图中提交历史、工作树与储藏区域的上沿分隔线，先于滚动条、标题行和相邻列表判定。
+        if let Some(drawer) = self.commit_drawer_divider_at(x, y) {
+            return Target::CommitDrawerDivider(drawer);
+        }
         // 搜索结果、改动列表的滚动条位于行的右端，先于行判断。显示全名的那一行覆盖在滚动条
         // 之上：鼠标移到这一行的右端时全名保持显示，按下作用于这一行。
         let over_commit_row = self.over_commit_overflow_row(y);
@@ -596,17 +607,6 @@ impl App {
             && !(over_result_row && bar == Scrollbar::Panel)
         {
             return Target::Scrollbar(bar, grab);
-        }
-        // 大纲标题行的上沿跨在文件树和大纲之间，先于两者判定。
-        if self.outline_divider().contains(x, y) {
-            return Target::OutlineDivider;
-        }
-        if self.local_history_panel_divider().contains(x, y) {
-            return Target::LocalHistoryPanelDivider;
-        }
-        // 提交视图中提交历史、工作树与储藏区域的上沿分隔线，先于标题行和相邻列表判定。
-        if let Some(drawer) = self.commit_drawer_divider_at(x, y) {
-            return Target::CommitDrawerDivider(drawer);
         }
         if let Some(hover) = self.panel_hover_at(x, y) {
             return Target::Panel(hover);

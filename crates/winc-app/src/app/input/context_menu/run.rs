@@ -737,7 +737,13 @@ impl App {
                 MenuCommand::LocationReveal => self.reveal_in_file_manager(&path),
                 MenuCommand::LocationPrune => {
                     self.close_picker();
-                    self.prune_worktrees();
+                    if worktree.is_some() {
+                        self.prune_worktrees();
+                    } else if let Some((repo_root, _, _)) = self.worktree_entry(&path) {
+                        self.prune_worktrees_in(repo_root);
+                    } else {
+                        self.prune_worktrees();
+                    }
                 }
                 MenuCommand::LocationForget => self.remove_repository(&path),
                 MenuCommand::LocationMerge => {
@@ -750,6 +756,8 @@ impl App {
                 MenuCommand::LocationRemove => {
                     if let Some(i) = worktree {
                         self.remove_worktree(i);
+                    } else {
+                        self.remove_worktree_at(&path);
                     }
                 }
                 _ => {}

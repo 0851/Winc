@@ -65,8 +65,11 @@ impl App {
     }
 
     /// 返回工作树一组不在过渡中时的高度（逻辑像素）。
+    ///
+    /// 多仓库开启「显示全部仓库」时，各仓库的工作树已直接并入上方仓库列表统一展示和操作，
+    /// 底部不再重复显示独立的工作树分组。
     pub(super) fn worktree_settled_height(&self) -> f32 {
-        if !self.git_has_worktrees() {
+        if !self.git_has_worktrees() || self.commit_shows_others() {
             return 0.0;
         }
         if self.git.commit.worktrees.open {

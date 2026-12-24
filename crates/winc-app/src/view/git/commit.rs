@@ -730,6 +730,32 @@ pub(in crate::view) fn draw_count_pill_in(
     caps_label(frame, app, size, (pill.x + 6.0, pill), count, ink, clip);
 }
 
+/// 在仓库名称之后绘制「工作树」小圆角徽标，用于区分附属工作树与普通仓库；返回徽标右边缘坐标。
+pub(super) fn draw_worktree_badge(
+    app: &App,
+    frame: &mut Frame<'_>,
+    x: f32,
+    row: Rect,
+    muted: bool,
+    clip: Rect,
+) -> f32 {
+    let p = &*app.palette;
+    let text = t!("git-worktree-badge");
+    let size = (app.fonts.ui_small - 1.0).max(9.0);
+    let pad = 5.0;
+    let w = frame.measure(Font::ui(size), text) + pad * 2.0;
+    let h = (row.h - 8.0).clamp(14.0, 16.0);
+    let rect = Rect::new(x + 6.0, (row.y + (row.h - h) / 2.0).round(), w, h);
+    let (fill, ink) = if muted {
+        (p.accent.alpha(0.10), p.accent.alpha(0.80))
+    } else {
+        (p.accent.alpha(0.15), p.accent)
+    };
+    frame.rect_clipped(rect, 3.5, fill, clip);
+    label(frame, app, size, (rect.x + pad, rect), text, ink, clip);
+    rect.right()
+}
+
 /// 组、目录行（第 `i` 行）前面的箭头：展开时朝下，收起时朝右；这一行正在展开或收起时
 /// 跟着动画转到对应角度。
 fn chevron(

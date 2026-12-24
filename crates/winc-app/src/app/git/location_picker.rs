@@ -4,12 +4,12 @@
 //! 工作树选择器只列当前仓库的工作树，新建工作树的入口在底栏。各行显示分支、
 //! 与上游的差异和未提交的更改数。
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use winc_editor::git::{Branch, Head, LastCommit, Stash, Status, Worktree};
+use winc_editor::git::{Branch, Head, LastCommit, Operation, Stash, Status, Worktree};
 use winc_i18n::t;
 
 use crate::app::input::context_menu::{MenuCommand, MenuEntry, MenuLabel, MenuTarget};
@@ -40,8 +40,20 @@ pub struct Place {
 
 /// 一个仓库的各个位置：仓库的名字、主工作树的目录、位置。
 pub(crate) type PlaceGroup = (String, PathBuf, Vec<Place>);
-/// 排好的全部位置及其缓存键：Git 状态的代数、各仓库状态的版本、仓库数。
-pub(super) type PlacesCache = ((u64, u64, usize), Rc<Vec<PlaceGroup>>, Rc<Vec<Place>>);
+/// 排好的全部位置与工作树分组及其缓存键：Git 状态的代数、各仓库状态的版本、仓库数。
+pub(super) struct PlacesCache {
+    key: (u64, u64, usize),
+    all_groups: Rc<Vec<PlaceGroup>>,
+    own_groups: Rc<Vec<PlaceGroup>>,
+    own_places: Rc<Vec<Place>>,
+    all_worktree_groups: Rc<Vec<PlaceGroup>>,
+    /// 附属工作树路径（含符号链接等价的仓库列表路径）到所属主工作树路径的映射。
+    linked_worktrees: HashMap<PathBuf, PathBuf>,
+    /// 拥有附属工作树的主工作树路径集合（含符号链接等价的仓库列表路径）。
+    main_worktrees: HashSet<PathBuf>,
+    /// 仓库列表中符号链接路径到规范真实路径的映射，供状态汇总查询回退使用。
+    canonical_aliases: HashMap<PathBuf, PathBuf>,
+}
 
 /// 一个工作树相对当前 `HEAD` 的差异：据以计算的两个提交号，以及落后和领先的提交数。
 pub(super) type Divergence = ((String, String), (u32, u32));
@@ -72,6 +84,15 @@ impl PlaceState {
             changes: status.entries.len(),
         }
     }
+}
+
+/// 悬停仓库提示所需的轻量状态摘要。
+struct RepoStatusSummary {
+    head: Option<Head>,
+    ahead: u32,
+    behind: u32,
+    changes: usize,
+    operation: Option<Operation>,
 }
 
 /// 离开一个仓库时记下的内容，见 `GitState::kept`。
@@ -191,14 +212,14 @@ impl App {
         self.open_places_from(false, GitAnchor::StatusWorktree);
     }
 
-    /// 打开提交视图并展开选择器：`all` 为真时列出各仓库，否则列出当前仓库的工作树。
+    /// 打开提交视图并展开选择器：`all` 为真时列出各仓库，否则列出工作树。
     ///
     /// 只切换工作树、提交视图没开、状态栏上有工作树名时，和「切换分支」一样从状态栏展开。
     pub(in crate::app) fn switch_location(&mut self, all: bool) {
         let any = if all {
             self.git.repositories.len() >= 2
         } else {
-            self.git_has_worktrees()
+            self.git_has_worktrees() || self.commit_has_worktrees()
         };
         if !any {
             self.flash(t!("git-location-only-one"));
@@ -236,46 +257,286 @@ impl App {
         if current || self.git.root.as_deref() == Some(repo) {
             return self.git.worktrees.clone();
         }
-        (self.git.summary_worktrees.lock())
-            .unwrap_or_else(PoisonError::into_inner)
-            .get(repo)
-            .cloned()
-            .unwrap_or_default()
+        let known = self
+            .git
+            .summary_worktrees
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if let Some(trees) = known.get(repo).or_else(|| {
+            known
+                .values()
+                .find(|trees| trees.iter().any(|w| w.path == repo))
+        }) {
+            return trees.clone();
+        }
+        if let Some(kept) = self.git.kept.get(repo) {
+            return kept.worktrees.clone();
+        }
+        Vec::new()
+    }
+
+    /// 查找工作树 `path` 所属仓库的主工作树目录、在所属仓库工作树列表中的下标，以及对应的 [`Worktree`]。
+    pub(crate) fn worktree_entry(&self, path: &Path) -> Option<(PathBuf, usize, Worktree)> {
+        if let Some(i) = self.git.worktrees.iter().position(|w| w.path == path) {
+            return Some((
+                self.git.worktrees[0].path.clone(),
+                i,
+                self.git.worktrees[i].clone(),
+            ));
+        }
+        {
+            let known = self
+                .git
+                .summary_worktrees
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            for trees in known.values() {
+                if let Some(i) = trees.iter().position(|w| w.path == path) {
+                    return Some((trees[0].path.clone(), i, trees[i].clone()));
+                }
+            }
+        }
+        for kept in self.git.kept.values() {
+            if let Some(i) = kept.worktrees.iter().position(|w| w.path == path) {
+                return Some((kept.worktrees[0].path.clone(), i, kept.worktrees[i].clone()));
+            }
+        }
+        None
     }
 
     /// 全部位置，按仓库分组：（仓库的名字，主工作树的目录，位置）。
     ///
     /// 工作树放在打开的目录里时，它本身也会被当作仓库找到：只算在它所属的仓库下面。
     fn location_groups(&self) -> Rc<Vec<PlaceGroup>> {
-        self.cached_places().0
+        self.with_places_cache(|cache| Rc::clone(&cache.all_groups))
+    }
+
+    /// 提交视图「工作树」一组要展示的各仓库工作树分组。
+    ///
+    /// 多仓库开启「显示全部仓库」时列出工作区中所有存在多个工作树的仓库；
+    /// 否则只列当前仓库的工作树。
+    pub(crate) fn commit_worktree_groups(&self) -> Rc<Vec<PlaceGroup>> {
+        let all = self.commit_shows_others();
+        self.with_places_cache(|cache| {
+            if all {
+                Rc::clone(&cache.all_worktree_groups)
+            } else {
+                Rc::clone(&cache.own_groups)
+            }
+        })
+    }
+
+    /// 提交视图「工作树」一组是否应该显示：当前仓库有多个工作树，或多仓库下任一仓库有多个工作树。
+    pub(crate) fn commit_has_worktrees(&self) -> bool {
+        !self.commit_worktree_groups().is_empty()
     }
 
     /// 当前仓库的各个工作树，主工作树在前；目录已不在的也在其中（`missing`）。
     pub(crate) fn worktree_places(&self) -> Rc<Vec<Place>> {
-        self.cached_places().1
+        self.with_places_cache(|cache| Rc::clone(&cache.own_places))
     }
 
-    /// 返回全部位置和其中当前仓库的各个工作树，按 Git 状态和各仓库状态的版本缓存。
-    fn cached_places(&self) -> (Rc<Vec<PlaceGroup>>, Rc<Vec<Place>>) {
+    /// 仓库 `path` 是否为附属工作树（非主工作树）。
+    pub(crate) fn is_linked_worktree(&self, path: &Path) -> bool {
+        self.with_places_cache(|cache| cache.linked_worktrees.contains_key(path))
+    }
+
+    /// 仓库 `path` 是否为拥有附属工作树的主工作树。
+    pub(crate) fn is_main_worktree_with_linked(&self, path: &Path) -> bool {
+        self.with_places_cache(|cache| cache.main_worktrees.contains(path))
+    }
+
+    /// 仓库 `path` 为附属工作树时，返回其所属主仓库的显示名称。
+    pub(crate) fn linked_worktree_parent_name(&self, path: &Path) -> Option<String> {
+        let main = self.with_places_cache(|cache| cache.linked_worktrees.get(path).cloned())?;
+        if let Some(index) = self.git.repositories.iter().position(|r| r == &main) {
+            return Some(self.git_repository_name(index));
+        }
+        Some(winc_editor::display_name(&main).into_owned())
+    }
+
+    /// 返回悬停仓库或工作树行时的多行提示：名称与角色、真实目录、所属主仓库（仅附属工作树）、
+    /// 当前分支/进行中的操作/上游差异与未提交更改数。全部从内存缓存读取，不触发磁盘 I/O。
+    pub(crate) fn repository_tooltip(&self, path: &Path, missing: bool) -> String {
+        let name = if let Some(index) = self.git.repositories.iter().position(|r| r == path) {
+            self.git_repository_name(index)
+        } else if self.git.root.as_deref() == Some(path) {
+            self.git_current_repository_name()
+        } else {
+            winc_editor::display_name(path).into_owned()
+        };
+        let header = if self.is_linked_worktree(path) {
+            format!("{name} · {}", t!("git-worktree-badge"))
+        } else if self.is_main_worktree_with_linked(path) {
+            format!("{name} · {}", t!("git-location-main-worktree"))
+        } else {
+            name
+        };
+        let dir = winc_backend::display(path).unwrap_or_else(|| path.display().to_string());
+        let mut lines = vec![header, t!("git-repo-tip-path", path = dir.as_str())];
+        if let Some(parent) = self.linked_worktree_parent_name(path) {
+            lines.push(t!("git-repo-tip-parent", parent = parent.as_str()));
+        }
+        if missing {
+            lines.push(t!("git-worktree-missing").to_owned());
+        } else if let Some(summary) = self.repository_status_summary(path) {
+            let mut parts = Vec::new();
+            if let Some(head) = summary.head {
+                parts.push(match head {
+                    Head::Branch(branch) => {
+                        t!("git-repo-tip-branch", branch = branch.as_str())
+                    }
+                    Head::Detached(oid) => {
+                        t!("git-worktree-detached", oid = oid.as_str())
+                    }
+                });
+            }
+            if let Some(op) = summary.operation {
+                parts.push(t!("git-repo-tip-operation", op = op.label()));
+            }
+            let sync = match (summary.ahead > 0, summary.behind > 0) {
+                (true, true) => Some(format!("↑{} ↓{}", summary.ahead, summary.behind)),
+                (true, false) => Some(format!("↑{}", summary.ahead)),
+                (false, true) => Some(format!("↓{}", summary.behind)),
+                (false, false) => None,
+            };
+            if let Some(sync) = sync {
+                parts.push(sync);
+            }
+            if summary.changes > 0 {
+                parts.push(t!("git-repo-tip-changes", count = summary.changes));
+            } else {
+                parts.push(t!("git-repo-tip-clean").to_owned());
+            }
+            if !parts.is_empty() {
+                lines.push(parts.join(" · "));
+            }
+        }
+        lines.join("\n")
+    }
+
+    /// 读取 `path` 已缓存的轻量状态摘要，避免克隆完整的改动文件列表。
+    fn repository_status_summary(&self, path: &Path) -> Option<RepoStatusSummary> {
+        let extract = |status: &Status| RepoStatusSummary {
+            head: status.head.clone(),
+            ahead: status.ahead,
+            behind: status.behind,
+            changes: status.entries.len(),
+            operation: status.operation,
+        };
+        if self.git.root.as_deref() == Some(path) {
+            return self.git.status.as_ref().map(extract);
+        }
+        let alias = self.with_places_cache(|cache| cache.canonical_aliases.get(path).cloned());
+        let summaries = self
+            .git
+            .summaries
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        summaries
+            .get(path)
+            .or_else(|| alias.as_deref().and_then(|real| summaries.get(real)))
+            .map(extract)
+    }
+
+    /// 收集当前已知的所有附属工作树路径及其主工作树路径，同时覆盖仓库列表中符号链接等价路径。
+    fn build_linked_worktrees(
+        &self,
+    ) -> (
+        HashMap<PathBuf, PathBuf>,
+        HashSet<PathBuf>,
+        HashMap<PathBuf, PathBuf>,
+    ) {
+        let mut linked = HashMap::new();
+        let mut mains = HashSet::new();
+        let mut aliases = HashMap::new();
+        let mut record = |trees: &[Worktree]| {
+            if trees.len() < 2 {
+                return;
+            }
+            let main = &trees[0].path;
+            mains.insert(main.clone());
+            for tree in &trees[1..] {
+                linked
+                    .entry(tree.path.clone())
+                    .or_insert_with(|| main.clone());
+            }
+        };
+        record(&self.git.worktrees);
+        {
+            let known = self
+                .git
+                .summary_worktrees
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            for trees in known.values() {
+                record(trees);
+            }
+        }
+        for kept in self.git.kept.values() {
+            record(&kept.worktrees);
+        }
+        let mut extra_linked = Vec::new();
+        let mut extra_mains = Vec::new();
+        for repo in &self.git.repositories {
+            if let Ok(real) = winc_config::files::canonicalize(repo)
+                && real != *repo
+            {
+                aliases.insert(repo.clone(), real.clone());
+                if !linked.contains_key(repo) && !mains.contains(repo) {
+                    if let Some(main) = linked.get(&real) {
+                        extra_linked.push((repo.clone(), main.clone()));
+                    } else if mains.contains(&real) {
+                        extra_mains.push(repo.clone());
+                    }
+                }
+            }
+        }
+        linked.extend(extra_linked);
+        mains.extend(extra_mains);
+        (linked, mains, aliases)
+    }
+
+    /// 确保按 Git 状态和各仓库状态版本缓存的 [`PlacesCache`] 已最新，并读取其中所需视图。
+    fn with_places_cache<T>(&self, read: impl FnOnce(&PlacesCache) -> T) -> T {
         let key = (
             self.git.generation,
             self.git.summaries_version(),
             self.git.repositories.len(),
         );
         let mut cache = self.git.places.borrow_mut();
-        if let Some((cached, groups, own)) = cache.as_ref()
-            && *cached == key
-        {
-            return (Rc::clone(groups), Rc::clone(own));
+        if !cache.as_ref().is_some_and(|cached| cached.key == key) {
+            let all_groups = self.build_location_groups();
+            let (linked_worktrees, main_worktrees, canonical_aliases) =
+                self.build_linked_worktrees();
+            let own_group = all_groups
+                .iter()
+                .find(|(_, _, places)| places.len() >= 2 && places.iter().any(|p| p.current))
+                .cloned();
+            let own_places = Rc::new(
+                own_group
+                    .as_ref()
+                    .map(|(_, _, places)| places.clone())
+                    .unwrap_or_default(),
+            );
+            let own_groups = Rc::new(own_group.into_iter().collect());
+            let all_worktree_groups: Vec<PlaceGroup> = all_groups
+                .iter()
+                .filter(|(_, _, places)| places.len() >= 2)
+                .cloned()
+                .collect();
+            *cache = Some(PlacesCache {
+                key,
+                all_groups: Rc::new(all_groups),
+                own_groups,
+                own_places,
+                all_worktree_groups: Rc::new(all_worktree_groups),
+                linked_worktrees,
+                main_worktrees,
+                canonical_aliases,
+            });
         }
-        let groups = self.build_location_groups();
-        let own = groups
-            .iter()
-            .find(|(_, _, places)| places.iter().any(|p| p.current));
-        let own = Rc::new(own.map(|(_, _, places)| places.clone()).unwrap_or_default());
-        let groups = Rc::new(groups);
-        *cache = Some((key, Rc::clone(&groups), Rc::clone(&own)));
-        (groups, own)
+        read(cache.as_ref().expect("places cache initialized"))
     }
 
     /// 排出全部位置，见 [`App::location_groups`]。
@@ -289,8 +550,17 @@ impl App {
             .iter()
             .map(|w| &w.path)
             .collect::<Vec<_>>();
-        let repositories = (self.git.repositories.iter().enumerate())
-            .map(|(i, repo)| (self.git_repository_name(i), repo.clone()));
+        let mut repositories: Vec<(String, PathBuf)> = (self.git.repositories.iter().enumerate())
+            .map(|(i, repo)| (self.git_repository_name(i), repo.clone()))
+            .collect();
+        if let Some(current_root) = root
+            && !repositories.iter().any(|(_, repo)| repo == current_root)
+        {
+            repositories.push((
+                self.git_current_repository_name(),
+                current_root.to_path_buf(),
+            ));
+        }
         for (name, repo) in repositories {
             if seen.contains(&repo) {
                 continue;
@@ -361,13 +631,33 @@ impl App {
             });
             return rows.collect();
         }
-        // 列出工作树时只列当前仓库的，每个工作树一行。
-        let own = groups
-            .into_iter()
-            .find(|(_, _, places)| places.iter().any(|p| p.current));
-        let Some((_, _, places)) = own else {
+        // 列出工作树时：多仓库开启「显示全部仓库」下列出所有有多个工作树的仓库；否则只列当前仓库。
+        let worktree_groups = self.commit_worktree_groups();
+        let show_repo_prefix = self.commit_shows_others()
+            && (worktree_groups.len() > 1
+                || worktree_groups
+                    .first()
+                    .is_some_and(|(_, _, places)| !places.iter().any(|p| p.current)));
+        let places: Vec<Place> = worktree_groups
+            .iter()
+            .flat_map(|(repo_label, _, places)| {
+                places.iter().map(move |place| {
+                    let label = if show_repo_prefix {
+                        format!("{repo_label} / {}", place.label)
+                    } else {
+                        place.label.clone()
+                    };
+                    Place {
+                        label,
+                        depth: 0,
+                        ..place.clone()
+                    }
+                })
+            })
+            .collect();
+        if places.is_empty() {
             return Vec::new();
-        };
+        }
         // 按工作树名和分支筛选，有连续命中时不计字符分散命中的工作树。
         let score = |place: &Place| {
             let text = format!("{} {}", place.label, self.place_head(place));
@@ -378,8 +668,7 @@ impl App {
         let hit = |place: &Place| {
             !searching || score(place).is_some_and(|s| !contiguous || s < SCATTERED)
         };
-        let shown = places.into_iter().filter(|place| hit(place));
-        shown.map(|place| Place { depth: 0, ..place }).collect()
+        places.into_iter().filter(|place| hit(place)).collect()
     }
 
     fn place_head(&self, place: &Place) -> String {
@@ -400,12 +689,10 @@ impl App {
             .unwrap_or_default()
     }
 
-    /// 当前仓库的其他工作树中有未提交的更改的个数。
+    /// 展示中的其他工作树里有未提交更改的个数。
     pub(crate) fn git_other_changes(&self) -> usize {
-        let groups = self.location_groups();
-        let own = (groups.iter()).filter(|(_, _, places)| places.iter().any(|p| p.current));
-        let places = own.flat_map(|(_, _, places)| places);
-        places
+        self.worktree_places()
+            .iter()
             .filter(|p| !p.current && !p.missing && self.place_state(&p.path).changes > 0)
             .count()
     }
@@ -487,45 +774,79 @@ impl App {
                     root
                 };
                 let trees = git.worktrees(&root, &cancel).unwrap_or_default();
+                if !trees.is_empty() {
+                    // 同一仓库的主工作树与附属工作树同时出现在队列中时，本次已涵盖全部工作树，
+                    // 移除队列里其余路径，避免重复读取和反向覆盖提交差。
+                    let mut queue = queue.lock().unwrap_or_else(PoisonError::into_inner);
+                    if let Some(pending) = queue.as_mut() {
+                        pending.retain(|repo| !trees.iter().any(|w| w.path == *repo));
+                    }
+                }
                 let paths: Vec<PathBuf> = if trees.is_empty() {
                     vec![root.clone()]
                 } else {
                     let usable = trees.iter().filter(|w| w.head.is_some() && !w.prunable);
                     usable.map(|w| w.path.clone()).collect()
                 };
-                // 当前仓库的其他工作树各有多少提交不在当前分支上；提交号未变时沿用上次的结果。
-                let here = current
+                // 每个有多个工作树的仓库计算其他工作树相对基准工作树的提交差：
+                // 当前仓库以当前工作树为基准，其余仓库一律以主工作树为基准；提交号未变时沿用上次结果。
+                let base_wt = current
                     .as_deref()
-                    .and_then(|c| trees.iter().find(|w| w.path == c));
-                if let Some((here, base)) = here.and_then(|w| Some((w, w.oid.clone()?))) {
-                    // 计算期间界面读取上次的结果，计算完成后一次替换。
+                    .and_then(|c| trees.iter().find(|w| w.path == c))
+                    .or_else(|| trees.first());
+                let mut fresh = HashMap::new();
+                if trees.len() >= 2
+                    && let Some((base_wt, base)) = base_wt.and_then(|w| Some((w, w.oid.clone()?)))
+                {
                     let old = divergence
                         .lock()
                         .unwrap_or_else(PoisonError::into_inner)
                         .clone();
-                    let mut fresh = HashMap::new();
-                    let others = trees.iter().filter(|w| w.path != here.path && !w.prunable);
+                    let others = trees
+                        .iter()
+                        .filter(|w| w.path != base_wt.path && !w.prunable);
                     for (tree, tip) in others.filter_map(|w| Some((w, w.oid.clone()?))) {
                         let basis = (base.clone(), tip);
                         let known = old.get(&tree.path).filter(|(b, _)| *b == basis);
                         let count = match known {
                             Some((_, count)) => Some(*count),
-                            None => git.divergence(&here.path, &basis.0, &basis.1, &cancel),
+                            None => git.divergence(&base_wt.path, &basis.0, &basis.1, &cancel),
                         };
                         if let Some(count) = count {
                             fresh.insert(tree.path.clone(), (basis, count));
                         }
                     }
-                    if !cancel.is_cancelled() {
-                        *divergence.lock().unwrap_or_else(PoisonError::into_inner) = fresh;
-                        version.fetch_add(1, std::sync::atomic::Ordering::Release);
-                    }
                 }
                 if !cancel.is_cancelled() {
-                    worktrees
-                        .lock()
-                        .unwrap_or_else(PoisonError::into_inner)
-                        .insert(root, trees);
+                    let mut old_trees = Vec::new();
+                    {
+                        let mut known = worktrees.lock().unwrap_or_else(PoisonError::into_inner);
+                        let key = trees
+                            .first()
+                            .map(|w| w.path.clone())
+                            .unwrap_or_else(|| root.clone());
+                        for tree in &trees {
+                            if tree.path != key
+                                && let Some(stale) = known.remove(&tree.path)
+                            {
+                                old_trees.extend(stale);
+                            }
+                        }
+                        if let Some(prev) = known.insert(key, trees.clone()) {
+                            old_trees.extend(prev);
+                        }
+                    }
+                    {
+                        let mut map = divergence.lock().unwrap_or_else(PoisonError::into_inner);
+                        for tree in old_trees {
+                            map.remove(&tree.path);
+                        }
+                        for tree in &trees {
+                            map.remove(&tree.path);
+                        }
+                        map.extend(fresh);
+                    }
+                    version.fetch_add(1, std::sync::atomic::Ordering::Release);
                 }
                 for path in paths {
                     if cancel.is_cancelled() {
@@ -549,18 +870,20 @@ impl App {
         });
     }
 
-    /// 返回工作树 `path` 相对当前 `HEAD` 落后和领先的提交数；未读到时为 `None`。
+    /// 返回工作树 `path` 相对基准工作树 `HEAD` 落后和领先的提交数；未读到时为 `None`。
     pub(crate) fn worktree_divergence(&self, path: &Path) -> Option<(u32, u32)> {
         let counts = self.git.summary_divergence.lock();
         let counts = counts.unwrap_or_else(PoisonError::into_inner);
         counts.get(path).map(|(_, count)| *count)
     }
 
-    /// 工作树 `place` 的分支是否已合并到当前分支：没有不在当前分支上的提交（判断同
+    /// 工作树 `place` 的分支是否已合并到所属仓库的基准分支：没有不在基准分支上的提交（判断同
     /// `git branch --merged`），并且没有未提交的更改。主工作树、当前工作树和锁定的工作树除外。
     pub(crate) fn worktree_merged(&self, place: &Place) -> bool {
-        let linked = place.worktree.filter(|i| *i > 0);
-        let tree = linked.and_then(|i| self.git.worktrees.get(i));
+        let tree = self
+            .worktree_entry(&place.path)
+            .filter(|(_, i, _)| *i > 0)
+            .map(|(_, _, w)| w);
         tree.is_some_and(|w| !w.locked)
             && !place.current
             && !place.missing
@@ -657,12 +980,12 @@ impl App {
         self.request_redraw();
     }
 
-    /// 切换到位置 `place`：打开的目录里的仓库只换当前仓库，其余的（别处的工作树）在当前窗口打开
-    /// 那个目录，文件树和编辑区跟着换。
+    /// 切换到位置 `place`：打开的目录里的仓库只换当前仓库，其余的（别处的工作树）按工作树设置
+    /// 在新窗口或当前窗口打开。
     pub(in crate::app) fn go_to_place(&mut self, place: &Place) {
         // 和失效的分支一样：点击弹出它能做的事。
         if place.missing {
-            if place.worktree.is_some() {
+            if place.worktree.is_some() || self.worktree_entry(&place.path).is_some() {
                 self.open_location_row_menu(self.overlays.picker.selected, place);
             } else {
                 self.flash(t!("git-worktree-missing"));
@@ -679,6 +1002,8 @@ impl App {
             self.keep_commit_scroll(scroll);
         } else if let Some(i) = place.worktree {
             self.open_worktree_asking(i);
+        } else if self.worktree_entry(&place.path).is_some() {
+            self.open_worktree_path_asking(&place.path);
         } else {
             self.switch_folder(&place.path);
         }
@@ -709,7 +1034,11 @@ impl App {
         path: &Path,
         worktree: Option<usize>,
     ) -> Vec<MenuEntry> {
-        let tree = worktree.and_then(|i| self.git.worktrees.get(i));
+        let same_repo = worktree.is_some();
+        let entry = worktree
+            .and_then(|i| self.git.worktrees.get(i).cloned().map(|w| (i, w)))
+            .or_else(|| self.worktree_entry(path).map(|(_, i, w)| (i, w)));
+        let tree = entry.as_ref().map(|(_, w)| w);
         let idle = self.git.branch.running.is_none();
         // 目录已不存在：只能清理。
         if tree.is_some_and(|w| w.prunable) {
@@ -720,21 +1049,24 @@ impl App {
         if !winc_backend::is_remote(path) {
             menu.push(MenuEntry::Item(MenuCommand::LocationReveal, true));
         }
+        let here = self.git.root.as_deref() == Some(path) || self.editor.root() == Some(path);
         // 只有工作树可以在此窗口中打开；当前所在的工作树该项不可用。
         if tree.is_some() {
-            let here = self.git.root.as_deref() == Some(path);
             menu.insert(0, MenuEntry::Item(MenuCommand::LocationThisWindow, !here));
         }
-        let other = tree.filter(|_| self.git.current_worktree() != worktree);
-        // 其他工作树有提交不在当前分支上时可以合并。
-        if let Some(other) = other.filter(|w| w.branch().is_some()) {
+        let other_in_current =
+            tree.filter(|_| same_repo && self.git.current_worktree() != worktree);
+        // 当前仓库的其他工作树有提交不在当前分支上时可以合并。
+        if let Some(other) = other_in_current.filter(|w| w.branch().is_some()) {
             let ahead = self.worktree_divergence(&other.path);
             let any = ahead.is_none_or(|(_, ahead)| ahead > 0);
             menu.push(MenuEntry::Separator);
             menu.push(MenuEntry::Item(MenuCommand::LocationMerge, idle && any));
         }
-        if worktree.is_some_and(|i| i > 0) {
-            let removable = other.is_some_and(|w| !w.locked) && idle;
+        if let Some((wt_index, wt)) = &entry
+            && *wt_index > 0
+        {
+            let removable = !here && !wt.locked && idle;
             menu.push(MenuEntry::Separator);
             menu.push(MenuEntry::Item(MenuCommand::LocationRemove, removable));
         }
@@ -785,5 +1117,99 @@ mod tests {
         assert!(!running.is_cancelled());
         let queued = app.git.summaries_queue.lock().unwrap().clone().unwrap();
         assert_eq!(queued, VecDeque::from([c, b]));
+    }
+
+    #[test]
+    fn repository_tooltip_includes_real_directory_role_and_status() {
+        let mut app = App::for_test(
+            winc_editor::Editor::default(),
+            winc_config::Config::default(),
+        );
+        let alpha = PathBuf::from("/workspace/repo-alpha");
+        let beta = PathBuf::from("/workspace/repo-beta");
+        let beta_wt = PathBuf::from("/external/wt/beta-feat");
+        app.git.root = Some(alpha.clone());
+        app.git.repositories = vec![alpha.clone(), beta.clone(), beta_wt.clone()];
+        app.git.status = Some(Status {
+            head: Some(Head::Branch("main".into())),
+            ahead: 2,
+            behind: 1,
+            entries: vec![winc_editor::git::Entry {
+                path: PathBuf::from("src/lib.rs"),
+                from: None,
+                staged: None,
+                unstaged: Some(winc_editor::git::Change::Modified),
+                is_dir: false,
+                is_submodule: false,
+            }],
+            ..Status::default()
+        });
+        {
+            let mut worktrees = app.git.summary_worktrees.lock().unwrap();
+            worktrees.insert(
+                beta.clone(),
+                vec![
+                    Worktree {
+                        path: beta.clone(),
+                        head: Some(Head::Branch("main".into())),
+                        oid: None,
+                        locked: false,
+                        prunable: false,
+                    },
+                    Worktree {
+                        path: beta_wt.clone(),
+                        head: Some(Head::Branch("feat/login".into())),
+                        oid: None,
+                        locked: false,
+                        prunable: false,
+                    },
+                ],
+            );
+        }
+        {
+            let mut summaries = app.git.summaries.lock().unwrap();
+            summaries.insert(
+                beta.clone(),
+                Status {
+                    head: Some(Head::Branch("main".into())),
+                    ..Status::default()
+                },
+            );
+            summaries.insert(
+                beta_wt.clone(),
+                Status {
+                    head: Some(Head::Branch("feat/login".into())),
+                    operation: Some(Operation::Rebase),
+                    ..Status::default()
+                },
+            );
+        }
+        app.git.generation += 1;
+
+        let alpha_tip = app.repository_tooltip(&alpha, false);
+        assert!(alpha_tip.contains("repo-alpha"));
+        assert!(alpha_tip.contains("/workspace/repo-alpha"));
+        assert!(alpha_tip.contains("main"));
+        assert!(alpha_tip.contains("↑2 ↓1"));
+        assert!(alpha_tip.contains(&t!("git-repo-tip-changes", count = 1)));
+
+        let beta_tip = app.repository_tooltip(&beta, false);
+        assert!(beta_tip.contains(t!("git-location-main-worktree")));
+        assert!(beta_tip.contains("/workspace/repo-beta"));
+        assert!(beta_tip.contains(t!("git-repo-tip-clean")));
+
+        let wt_tip = app.repository_tooltip(&beta_wt, false);
+        assert!(wt_tip.contains(t!("git-worktree-badge")));
+        assert!(wt_tip.contains("/external/wt/beta-feat"));
+        assert!(wt_tip.contains(&t!("git-repo-tip-parent", parent = "repo-beta")));
+        assert!(wt_tip.contains("feat/login"));
+        assert!(wt_tip.contains(&t!(
+            "git-repo-tip-operation",
+            op = Operation::Rebase.label()
+        )));
+
+        let missing_tip = app.repository_tooltip(&beta_wt, true);
+        assert!(missing_tip.contains("/external/wt/beta-feat"));
+        assert!(missing_tip.contains(t!("git-worktree-missing")));
     }
 }

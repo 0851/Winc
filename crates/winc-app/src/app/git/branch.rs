@@ -219,8 +219,10 @@ pub(super) enum Then {
 struct Done {
     /// 第几个操作（[`BranchState::started`]）：换目录以后又起了新操作时，认得出这是之前的。
     id: u64,
-    /// 在哪个仓库里做的；操作开始时当前目录不是仓库时为 `None`。
+    /// 发起操作时的当前仓库；操作开始时当前目录不是仓库时为 `None`。
     root: Option<PathBuf>,
+    /// 实际执行该操作的目录（跨仓库操作时可与 `root` 不同）。
+    target: PathBuf,
     /// 做的是什么（「推送」「签出「dev」」），用在提示里。
     what: String,
     result: Result<(String, Then), String>,
@@ -1298,6 +1300,7 @@ impl App {
             let _ = sender.send(Done {
                 id,
                 root,
+                target: dir,
                 what,
                 result,
             });
@@ -1331,8 +1334,8 @@ impl App {
             // 操作时根目录对得上但不是正在做的这个，同样按旧结果处理，不清掉新操作的 `running`。
             let stale = self.git.branch.running.is_none() || self.git.branch.started != done.id;
             if stale || self.git.root != done.root {
-                let root = done.root.unwrap_or_default();
-                let name = winc_editor::display_name(&root);
+                let target = done.target;
+                let name = winc_editor::display_name(&target);
                 match done.result {
                     Ok((
                         _,
@@ -1353,15 +1356,21 @@ impl App {
                     Err(e) => {
                         let what = done.what;
                         let message = t!("git-op-failed-in", name = name, what = &what, error = e);
-                        self.report_git_failure(Some(&root), &what, message);
+                        self.report_git_failure(Some(&target), &what, message);
                     }
                 }
                 continue;
             }
             self.git.branch.running = None;
-            // 只读出范围、要推送的提交时仓库没有变化，日志不必重读。
+            // 只读出范围、要推送的提交或检查待移除工作树时仓库没有变化，日志与摘要不必重读。
             let ok = done.result.is_ok();
-            let read = matches!(done.result, Ok((_, Then::RebasePlan(_) | Then::History(_))));
+            let read = matches!(
+                done.result,
+                Ok((
+                    _,
+                    Then::RebasePlan(_) | Then::History(_) | Then::ConfirmRemove(_)
+                ))
+            );
             self.git.logs_outdated |= ok && !read;
             // 操作由表单对话框发起时：成功则关闭对话框，失败则在对话框中显示原因。
             let error = done.result.as_ref().err().map(String::as_str);
@@ -1395,7 +1404,7 @@ impl App {
                 Err(e) => {
                     let what = done.what;
                     let message = t!("git-op-failed", what = &what, error = e);
-                    self.report_git_failure(done.root.as_deref(), &what, message);
+                    self.report_git_failure(Some(&done.target), &what, message);
                 }
             }
             // 切换分支、拉取、合并都会改工作区里的文件。

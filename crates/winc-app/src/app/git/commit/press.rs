@@ -22,7 +22,16 @@ impl App {
                 | CommitTarget::StashFile(_)
                 | CommitTarget::StashApply(_)
                 | CommitTarget::StashMenu(_)
-                | CommitTarget::History(_, HistoryTarget::Commit(_))
+                | CommitTarget::History(
+                    _,
+                    HistoryTarget::Commit(_)
+                        | HistoryTarget::Repo(_)
+                        | HistoryTarget::RepoLog(_)
+                        | HistoryTarget::RepoCommit(..)
+                        | HistoryTarget::DetailAll { .. }
+                        | HistoryTarget::DetailFile { .. }
+                        | HistoryTarget::RepoMore(_)
+                )
         );
         let stale = self.git.commit.hits_generation != self.git.generation
             || match target {
