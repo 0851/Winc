@@ -423,6 +423,10 @@ impl App {
             crate::winc::SettingsTarget::Plugin(index) => {
                 self.open_plugin_settings_local(index);
             }
+            crate::winc::SettingsTarget::Marketplace(query) => {
+                self.settings_show_page(SettingsPage::Plugins);
+                self.search_community_plugins(&query);
+            }
             crate::winc::SettingsTarget::Shortcut(row) => {
                 self.settings_show_page(SettingsPage::Keys);
                 self.set_recording(false);

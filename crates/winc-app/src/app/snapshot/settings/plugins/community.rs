@@ -478,3 +478,38 @@ fn plugin_lists_filter_and_search_by_category() {
     shoot_if_asked(&mut app, "settings-plugins-category-empty");
     delete_for_test(&dir).unwrap();
 }
+
+/// 无法显示的二进制文件提供在插件市场中搜索的按钮，搜索词是扩展名。插件模块关闭或文件没有扩展名时
+/// 没有这个按钮。
+#[test]
+fn unsupported_files_offer_a_marketplace_search() {
+    use crate::app::PlaceholderAction;
+
+    let dir = search_folder("settings-plugins-unsupported");
+    let path = dir.join("model.NORD");
+    std::fs::write(&path, [0, 159, 146, 150]).unwrap();
+    std::fs::write(dir.join("blob"), [0, 159, 146, 150]).unwrap();
+    let mut app = plugin_app(&dir, &dir.join("plugins"));
+    let offered = |app: &mut App| {
+        paint(app);
+        (app.hits.placeholder.iter())
+            .any(|(_, action)| *action == PlaceholderAction::SearchMarketplace)
+    };
+    app.open_path(&dir.join("blob"));
+    assert!(!offered(&mut app));
+    app.open_path(&path);
+    assert!(offered(&mut app));
+    shoot_if_asked(&mut app, "editor-unsupported-marketplace");
+    app.run_placeholder_action(PlaceholderAction::SearchMarketplace);
+    assert!(app.settings.open);
+    assert!(app.overlays.alert.is_some());
+    app.overlays.alert = None;
+    app.load_community_body_for_test(COMMUNITY_SAMPLE);
+    assert_eq!(app.settings.listed.plugin_tab, PluginTab::Marketplace);
+    assert_eq!(app.settings.listed.community_matches, [1]);
+    shoot_if_asked(&mut app, "settings-plugins-unsupported-search");
+    app.close_settings();
+    app.config.plugins_enabled = Some(false);
+    assert!(!offered(&mut app));
+    delete_for_test(&dir).unwrap();
+}

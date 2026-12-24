@@ -49,6 +49,8 @@ pub enum PlaceholderAction {
     OpenWithDefaultApp,
     /// 在系统文件管理器中显示。
     Reveal,
+    /// 在插件市场中搜索文件的扩展名。
+    SearchMarketplace,
     /// SVG 预览无法绘制时切回源代码。
     ShowSource,
     /// 阅读标签的内容未能取回时，在浏览器中查看。
@@ -655,6 +657,12 @@ impl App {
             }
             PlaceholderAction::OpenWithDefaultApp => self.open_with_default_app(&path),
             PlaceholderAction::Reveal => self.reveal_in_file_manager(&path),
+            PlaceholderAction::SearchMarketplace => {
+                if let Some(extension) = path.extension() {
+                    let query = extension.to_string_lossy().to_lowercase();
+                    self.open_settings_target(crate::winc::SettingsTarget::Marketplace(query));
+                }
+            }
             PlaceholderAction::OpenInBrowser
             | PlaceholderAction::RestartPlugin
             | PlaceholderAction::ShowPluginLog => {}

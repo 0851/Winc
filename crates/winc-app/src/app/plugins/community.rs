@@ -152,6 +152,17 @@ impl App {
         self.show_plugin_tab(winc_layout::PluginTab::Marketplace);
     }
 
+    /// 在插件市场中搜索 `query`，不按分类筛选。
+    pub(in crate::app) fn search_community_plugins(&mut self, query: &str) {
+        if !self.plugins_enabled() {
+            return;
+        }
+        self.settings.plugin_query.set_text(query);
+        self.settings.listed.plugin_category = None;
+        self.plugin_search_changed();
+        self.browse_community_plugins();
+    }
+
     pub(in crate::app) fn allow_community_plugins(&mut self) {
         if self.plugins_enabled() {
             self.update_state(|state| state.community_plugins_allowed = true);
