@@ -375,13 +375,16 @@ impl App {
         items
     }
 
-    /// 变更列表模式下从文件右键「提交文件…」触发：切到提交面板、仅勾选该文件并聚焦提交信息框。
+    /// 变更列表模式下从文件右键「提交文件…」触发：切到提交面板、在全部仓库中仅勾选该文件
+    /// 并聚焦提交信息框。
     pub(in crate::app) fn commit_file(&mut self, path: &Path) {
         if let Some(status) = self.git.status.as_ref() {
             for entry in &status.entries {
                 self.git.commit.set_checked(entry, entry.path == path);
             }
         }
+        self.git.commit.other_checked.clear();
+        self.git.commit.other_skipped.clear();
         self.show_commit_sidebar();
         self.set_focus(Focus::CommitMessage);
         self.request_redraw();
