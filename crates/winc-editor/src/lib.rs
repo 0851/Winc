@@ -39,8 +39,8 @@ pub use document::swatches::{ColorFormat, SWATCH_CELLS, format_color};
 pub use document::{
     ByteEdit, COPY_LIMIT, DiskChange, Document, DocumentId, EDIT_LIMIT, LARGE_FILE,
     LanguageDefaults, OpenError, PictureState, PreviewKind, PreviewMode, Reading, SaveFormat,
-    TableState, TableView, Unsupported, line_highlight_tokens, looks_binary, opens_as_large,
-    size_text,
+    TableRows, TableState, TableView, Unsupported, line_highlight_tokens, looks_binary,
+    opens_as_large, size_text,
 };
 pub use document::{editorconfig, encoding};
 pub use editing::command::{Command, normalize_newlines};

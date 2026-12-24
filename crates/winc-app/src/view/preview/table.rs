@@ -74,7 +74,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, index: usize, 
     let filtered = visible_rows.is_some();
     let display_rows = visible_rows
         .as_ref()
-        .map_or_else(|| sheet.row_count(), Vec::len);
+        .map_or_else(|| sheet.row_count(), |rows| rows.len());
     let sheet_row = |display: usize| {
         visible_rows.as_ref().map_or(display, |rows| {
             rows.get(display).copied().unwrap_or(display)
