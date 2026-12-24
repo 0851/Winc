@@ -10,6 +10,7 @@ use std::ops::Range;
 
 use cpui_render::{Color, ColorStop, Font, Frame, GradientShape, Rect, Stroke};
 use unicode_segmentation::UnicodeSegmentation;
+use winc_core::movement::is_attached;
 use winc_editor::EntryKind;
 use winc_i18n::t;
 
@@ -1358,9 +1359,11 @@ fn line_occurrences<'a>(
                 continue;
             }
             if whole_word {
-                let before = start.checked_sub(1).map(|i| chars[i]);
+                let before = (chars[..start].iter().rev()).find(|&&c| !is_attached(c));
                 let after = chars.get(start + n).copied();
-                if before.is_some_and(is_word_char) || after.is_some_and(is_word_char) {
+                if before.is_some_and(|&c| is_word_char(c))
+                    || after.is_some_and(|c| is_word_char(c) || is_attached(c))
+                {
                     continue;
                 }
             }

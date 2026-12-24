@@ -944,7 +944,8 @@ impl Document {
     /// 不在词上时返回 `None`。
     fn word_around(&self, pos: usize) -> Option<(usize, usize)> {
         let (a, b) = movement::word_at(&self.text, pos);
-        let word = a < b && self.text.substring(a, b).chars().all(is_word_char);
+        let part = |c| is_word_char(c) || movement::is_attached(c);
+        let word = a < b && self.text.substring(a, b).chars().all(part);
         word.then_some((a, b))
     }
 
@@ -987,9 +988,11 @@ impl Document {
         each_byte_match(rope, needle.as_bytes(), rope.char_to_byte(from), |at| {
             let start = rope.byte_to_char(at);
             if whole_word {
-                let before = start.checked_sub(1).and_then(|c| rope.get_char(c));
+                let before = (rope.chars_at(start).reversed()).find(|&c| !movement::is_attached(c));
                 let after = rope.get_char(start + len);
-                if before.is_some_and(is_word_char) || after.is_some_and(is_word_char) {
+                if before.is_some_and(is_word_char)
+                    || after.is_some_and(|c| is_word_char(c) || movement::is_attached(c))
+                {
                     return true;
                 }
             }

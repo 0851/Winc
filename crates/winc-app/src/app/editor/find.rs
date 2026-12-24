@@ -908,7 +908,8 @@ fn usable_seed(
     }
     let text = read(from, to)?;
     let usable = if selection.is_empty() {
-        text.chars().all(|c| c.is_alphanumeric() || c == '_')
+        let attached = winc_core::movement::is_attached;
+        (text.chars()).all(|c| c.is_alphanumeric() || c == '_' || attached(c))
     } else {
         text.chars().count() < 200 && !text.contains(['\n', '\r'])
     };
