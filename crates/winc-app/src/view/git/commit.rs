@@ -1205,17 +1205,12 @@ fn row_text(
         }),
         CommitRow::File { index, depth } => {
             let entry = status.entries.get(*index)?;
-            let name = entry
-                .path
-                .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_default();
+            let name = winc_editor::display_name(&entry.path).into_owned();
             let dir = entry
                 .path
                 .parent()
-                .and_then(|p| p.strip_prefix(root).ok())
-                .filter(|p| app.git.commit.flat() && !p.as_os_str().is_empty())
-                .map(|p| p.to_string_lossy().into_owned());
+                .and_then(|p| winc_backend::relative_lossy(p, root))
+                .filter(|p| app.git.commit.flat() && !p.is_empty());
             let side = app
                 .git
                 .commit

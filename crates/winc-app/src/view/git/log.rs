@@ -580,8 +580,8 @@ fn draw_rail(
 fn file_chip(app: &App, frame: &mut Frame<'_>, query: &LogQuery) -> Option<(String, f32)> {
     let path = query.path.as_ref()?;
     let root = app.git.root.as_deref();
-    let shown = root.and_then(|r| path.strip_prefix(r).ok()).unwrap_or(path);
-    let text = t!("git-log-filter-file", path = shown.to_string_lossy());
+    let shown = winc_editor::display_path(path, root);
+    let text = t!("git-log-filter-file", path = shown);
     let w = frame
         .measure(Font::ui(app.fonts.ui_small), &text)
         .min(320.0)

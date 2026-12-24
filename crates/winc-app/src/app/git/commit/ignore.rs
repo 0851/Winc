@@ -73,10 +73,10 @@ impl App {
         let Some((root, _)) = self.repo_of(path) else {
             return;
         };
-        let Some(line) = path
-            .strip_prefix(&root)
-            .ok()
-            .and_then(|p| ignore_line(p, kind))
+        // 名字不是 UTF-8 时写不出规则。
+        let Some(line) = winc_backend::relative_lossy(path, &root)
+            .filter(|p| !p.contains(char::REPLACEMENT_CHARACTER))
+            .and_then(|p| ignore_line(Path::new(&p), kind))
         else {
             return;
         };

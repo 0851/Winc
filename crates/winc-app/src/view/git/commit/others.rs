@@ -579,9 +579,8 @@ fn draw_other_file(
     let p = &*app.palette;
     let read = |root: &Path, status: &Status| {
         let entry = status.entries.get(entry)?;
-        let name = entry.path.file_name()?.to_string_lossy().into_owned();
-        let dir = entry.path.parent().and_then(|d| d.strip_prefix(root).ok());
-        let dir = dir.map(|d| d.to_string_lossy().into_owned());
+        let name = winc_editor::display_name(&entry.path).into_owned();
+        let dir = (entry.path.parent()).and_then(|d| winc_backend::relative_lossy(d, root));
         let change = file_change(entry, side);
         let stats = if app.git_line_counts_shown() {
             file_line_stats(status, entry, side.is_some(), side == Some(true))
