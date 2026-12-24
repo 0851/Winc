@@ -28,6 +28,7 @@ mod commit;
 mod find;
 mod scroll;
 mod selection;
+mod sync;
 
 use commit::Arrival;
 pub(crate) use commit::Source;
@@ -389,8 +390,12 @@ impl App {
 
     /// 视口顶边落在第几段、离这一段开头多远：重新排版后据此把这个位置放回原处。
     fn combined_anchor(&self) -> Option<(usize, f64)> {
+        self.combined_anchor_in(&self.combined_starts())
+    }
+
+    /// 同 [`Self::combined_anchor`]，`starts` 是已经算好的各段起始位置。
+    fn combined_anchor_in(&self, starts: &[f64]) -> Option<(usize, f64)> {
         let scroll = self.combined_scroll();
-        let starts = self.combined_starts();
         let i = starts.partition_point(|&s| s <= scroll).checked_sub(1)?;
         (i + 1 < starts.len()).then(|| (i, scroll - starts[i]))
     }
@@ -666,44 +671,27 @@ impl App {
         let Some(index) = self.combined_index().filter(|_| self.combined_active()) else {
             return;
         };
-        let anchor = self.combined_anchor();
         let before = self.combined_starts();
-        for i in self.combined_out_of_sync() {
+        let anchor = self.combined_anchor_in(&before);
+        let stale = self.combined_out_of_sync();
+        // 高度没有变化的帧（例如滚动）不再算一遍各段的位置。
+        let mut changed = !stale.is_empty();
+        for i in stale {
             self.draw_combined_section(i, |app| app.sync_diff_source(index));
         }
-        self.sync_combined_wrap();
+        changed |= self.sync_combined_wrap();
         // 折叠的过渡中标签逐帧变短：滚到底时跟着往回收，不在结束时跳一下。
         if self.combined_tab().is_some_and(CombinedTab::folding) {
             self.clamp_scroll();
+            changed = true;
         }
-        if self.combined_starts() != before
+        if changed
+            && self.combined_starts() != before
             && let Some(anchor) = anchor
         {
             self.combined_restore(anchor);
         }
         self.sync_combined_title();
-    }
-
-    /// 右侧跟着的编辑器文档有了新版本、需要重新比较的段（见 `App::sync_diff_source`）：每帧
-    /// 只换进这些段，不逐段换进换出。
-    fn combined_out_of_sync(&self) -> Vec<usize> {
-        let Some(tab) = self.combined_tab() else {
-            return Vec::new();
-        };
-        let revision = |path: &Path| {
-            (self.editor.documents.iter())
-                .find(|d| d.path.as_deref() == Some(path))
-                .map(|d| d.revision)
-        };
-        (tab.sections.iter().enumerate())
-            .filter_map(|(i, section)| {
-                let Body::Ready(view) = &section.body else {
-                    return None;
-                };
-                let now = revision(view.new.path.as_deref()?)?;
-                (view.source != Some(now)).then_some(i)
-            })
-            .collect()
     }
 
     /// 后台重新比较完的差异（大文件在编辑器中改了以后，见 `App::poll_rediffs`）属于「未提交的
