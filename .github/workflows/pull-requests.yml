@@ -39,8 +39,9 @@ jobs:
     name: PR rate limit
     if: >-
       github.repository == 'DEEIX-AI/Winc'
-      && github.event_name == 'pull_request_target'
-      && contains(fromJSON('["opened", "reopened"]'), github.event.action)
+      && (github.event_name == 'workflow_dispatch'
+          || (github.event_name == 'pull_request_target'
+              && contains(fromJSON('["opened", "reopened"]'), github.event.action)))
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -48,7 +49,7 @@ jobs:
       pull-requests: write
     # Serialize checks per author so burst pull requests cannot race past the counter.
     concurrency:
-      group: pr-limit-${{ github.event.pull_request.user.login }}
+      group: pr-limit-${{ github.event.pull_request.user.login || 'all' }}
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@v7

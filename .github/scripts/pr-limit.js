@@ -21,30 +21,8 @@ module.exports = async ({ github, context, core }) => {
   const WINDOW_MS = 24 * 60 * 60 * 1000;
   const MARKER = "<!-- pr-limit -->";
 
-  const pr = context.payload.pull_request;
-  if (!pr || pr.state !== "open") return;
-
-  const author = pr.user;
-  if (!author || author.type === "Bot") return;
-
   const { owner, repo } = context.repo;
-  const login = author.login;
-  const lower = login.toLowerCase();
   const isPrivileged = createPrivilegeChecker(github, { owner, repo }, core);
-
-  if (await isPrivileged(login, pr.author_association)) return;
-
-  // Allow maintainers to manually reopen a rate-limited pull request without fighting the bot.
-  const sender = context.payload.sender;
-  if (
-    context.payload.action === "reopened" &&
-    sender &&
-    sender.login.toLowerCase() !== lower &&
-    (await isPrivileged(sender.login))
-  ) {
-    return;
-  }
-
   const guide = `https://github.com/${owner}/${repo}/blob/HEAD/.github/CONTRIBUTING.md#pull-request-review`;
   const byAge = (a, b) => Date.parse(a.created_at) - Date.parse(b.created_at) || a.number - b.number;
 
@@ -69,18 +47,9 @@ module.exports = async ({ github, context, core }) => {
     await github.rest.pulls.update({ owner, repo, pull_number: number, state: "closed" });
   };
 
-  // Rule 1: at most MAX_OPEN_PRS concurrent open pull requests per author.
-  const openPulls = await github.paginate(github.rest.pulls.list, {
-    owner,
-    repo,
-    state: "open",
-    per_page: 100,
-  });
-  const authorOpen = openPulls
-    .filter((item) => item.user?.login?.toLowerCase() === lower)
-    .sort(byAge);
-  const closed = new Set();
-  if (authorOpen.length > MAX_OPEN_PRS) {
+  const enforceOpenLimit = async (login, authorOpen, closed) => {
+    authorOpen.sort(byAge);
+    if (authorOpen.length <= MAX_OPEN_PRS) return;
     const kept = authorOpen.slice(0, MAX_OPEN_PRS).map((item) => `#${item.number}`);
     for (const excess of authorOpen.slice(MAX_OPEN_PRS)) {
       await closeWithComment(
@@ -90,7 +59,64 @@ module.exports = async ({ github, context, core }) => {
       closed.add(excess.number);
       core.info(`#${excess.number}: closed (author ${login} exceeded ${MAX_OPEN_PRS} open PRs).`);
     }
+  };
+
+  // Manual sweep via workflow_dispatch: enforce MAX_OPEN_PRS across all open pull requests.
+  if (context.eventName === "workflow_dispatch") {
+    const openPulls = await github.paginate(github.rest.pulls.list, {
+      owner,
+      repo,
+      state: "open",
+      per_page: 100,
+    });
+    const byAuthor = new Map();
+    for (const item of openPulls) {
+      const user = item.user;
+      if (!user || user.type === "Bot") continue;
+      if (await isPrivileged(user.login, item.author_association)) continue;
+      const key = user.login.toLowerCase();
+      if (!byAuthor.has(key)) byAuthor.set(key, { login: user.login, pulls: [] });
+      byAuthor.get(key).pulls.push(item);
+    }
+    const closed = new Set();
+    for (const { login, pulls } of byAuthor.values()) {
+      await enforceOpenLimit(login, pulls, closed);
+    }
+    return;
   }
+
+  const pr = context.payload.pull_request;
+  if (!pr || pr.state !== "open") return;
+
+  const author = pr.user;
+  if (!author || author.type === "Bot") return;
+
+  const login = author.login;
+  const lower = login.toLowerCase();
+
+  if (await isPrivileged(login, pr.author_association)) return;
+
+  // Allow maintainers to manually reopen a rate-limited pull request without fighting the bot.
+  const sender = context.payload.sender;
+  if (
+    context.payload.action === "reopened" &&
+    sender &&
+    sender.login.toLowerCase() !== lower &&
+    (await isPrivileged(sender.login))
+  ) {
+    return;
+  }
+
+  // Rule 1: at most MAX_OPEN_PRS concurrent open pull requests per author.
+  const openPulls = await github.paginate(github.rest.pulls.list, {
+    owner,
+    repo,
+    state: "open",
+    per_page: 100,
+  });
+  const authorOpen = openPulls.filter((item) => item.user?.login?.toLowerCase() === lower);
+  const closed = new Set();
+  await enforceOpenLimit(login, authorOpen, closed);
 
   // Rule 2: at most MAX_DAILY_PRS newly created pull requests per author in 24 hours.
   if (context.payload.action === "opened") {
