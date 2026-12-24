@@ -465,6 +465,7 @@ impl App {
         if modifiers.control_key() || modifiers.alt_key() || modifiers.super_key() {
             return;
         }
+        self.set_page_keyboard(true);
         if self.document_key(doc, key) {
             return;
         }

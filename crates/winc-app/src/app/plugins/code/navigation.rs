@@ -46,11 +46,25 @@ impl App {
         }
     }
 
+    /// 正在接收键盘输入的页面，被浮层遮挡时为 `None`。
     fn page_with_keyboard(&self) -> Option<DocumentId> {
         if !editor_or_page(self.focus) || self.page_covered() {
             return None;
         }
         self.keyboard_page()
+    }
+
+    /// 记下最近一次操作是页面上的按键（`on` 为真）还是鼠标按下。
+    pub(in crate::app) fn set_page_keyboard(&mut self, on: bool) {
+        if let Some(plugins) = &mut self.plugins {
+            plugins.pages.keyboard = on;
+        }
+    }
+
+    /// 是否在页面 `doc` 的控件上绘制焦点环：页面正在接收键盘输入，且最近一次操作是按键。
+    pub(crate) fn page_shows_focus(&self, doc: DocumentId) -> bool {
+        self.plugins.as_ref().is_some_and(|p| p.pages.keyboard)
+            && self.page_with_keyboard() == Some(doc)
     }
 
     /// 关闭或停止页面时撤销定位权限。

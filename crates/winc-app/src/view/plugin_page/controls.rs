@@ -96,7 +96,7 @@ pub(super) fn draw(
     let clip = rect.intersect(paint.area);
     let p = app.palette.clone();
     let focused = paint.focused(id);
-    let high = paint.focus.as_deref().and_then(|s| s.strip_suffix(HIGH)) == Some(id);
+    let high = paint.ring_key().and_then(|s| s.strip_suffix(HIGH)) == Some(id);
     let widget = paint.controls.patches.get(id).unwrap_or(widget);
     let mut ring = rect;
     let mut focus = focused;

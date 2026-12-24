@@ -344,8 +344,10 @@ struct RowPaint {
     /// 焦点环的绘制范围：容器的绘制范围在内容未被滚走的几侧向外扩出 [`FOCUS_BLEED`]，
     /// 使贴着容器边缘的控件的焦点环完整。
     ring: Rect,
-    /// 显示焦点的节点的焦点键。
+    /// 焦点所在节点的焦点键。
     focus: Option<String>,
+    /// 是否绘制焦点环，见 [`App::page_shows_focus`]。
+    keyboard: bool,
     /// 键盘输入所在的输入框。
     typing: Option<String>,
     /// 输入框与绘制缓存。
@@ -421,9 +423,14 @@ impl RowPaint {
         frame.rect(rect.intersect(clip), color);
     }
 
+    /// 显示焦点环的节点的焦点键，不绘制焦点环时为 `None`。
+    fn ring_key(&self) -> Option<&str> {
+        self.focus.as_deref().filter(|_| self.keyboard)
+    }
+
     /// 焦点键为 `key` 的节点是否显示焦点。
     fn focused(&self, key: &str) -> bool {
-        self.focus.as_deref() == Some(key)
+        self.ring_key() == Some(key)
     }
 
     /// 表格 `key` 的横向滚动位置，限制在 `0..=max` 内。
@@ -723,6 +730,7 @@ fn draw_ready(app: &mut App, frame: &mut Frame<'_>, doc: DocumentId, area: Rect)
         area,
         ring: area,
         focus,
+        keyboard: background.is_none() && app.page_shows_focus(doc),
         typing,
         inputs,
         wraps,

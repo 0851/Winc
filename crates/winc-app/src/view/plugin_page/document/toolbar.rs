@@ -146,7 +146,7 @@ fn symbol(
 pub(super) fn draw(
     app: &mut App,
     frame: &mut Frame<'_>,
-    (doc, id): (DocumentId, &Arc<str>),
+    (doc, id, keyboard): (DocumentId, &Arc<str>, bool),
     (view, bar): (u64, Toolbar),
     area: Rect,
     clip: Rect,
@@ -193,7 +193,7 @@ pub(super) fn draw(
             p.text_muted
         };
         symbol(app, frame, (&bar, b), rect, colour, hit);
-        if bar.focus == Some(i) {
+        if keyboard && bar.focus == Some(i) {
             crate::view::dialog::focus_outline(
                 frame,
                 rect.inset(1., 1.),
