@@ -1280,6 +1280,7 @@ impl Winc {
         self.activate(key);
         let app = self.by_key(key)?;
         match &folder {
+            Some(folder) if app.opens_remote_project(folder) => {}
             Some(folder) => app.open_folder_now(folder),
             None => app.show_startup_view(),
         }

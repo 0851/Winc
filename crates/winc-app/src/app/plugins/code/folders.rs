@@ -38,13 +38,9 @@ impl App {
         let Ok(path) = path else {
             return;
         };
-        let elsewhere = winc_backend::locate(&path)
-            .is_some_and(|at| self.code_connected_host() != Some(at.target));
         if new_window {
             self.open_in_new_window(&path);
-        } else if elsewhere {
-            self.reopen_remote(&path);
-        } else {
+        } else if !self.reopen_remote(&path) {
             self.switch_folder(&path);
         }
         self.request_redraw();
@@ -71,7 +67,8 @@ impl App {
             None => (self.code_reach(folder)).map_err(|error| (host::UNREACHABLE, error.text()))?,
         };
         receipt.bind((!known).then_some(path.as_path()))?;
-        let opens = known && (winc_backend::is_remote(&path) || is_project(&path));
+        // 远端的目录是否存在在打开时向远端查询，不在界面线程上判断。
+        let opens = winc_backend::is_remote(&path) || known && is_project(&path);
         if !opens && !winc_backend::fs::is_dir(&path) {
             let shown = super::place::shown(&path);
             let text = t!("plugin-log-code-not-folder", target = shown);
