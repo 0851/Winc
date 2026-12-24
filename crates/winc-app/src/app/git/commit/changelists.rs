@@ -219,15 +219,20 @@ impl CommitState {
 impl App {
     /// 新窗口读出状态之后，从 `self.state.changelists` 载入各仓库的自定义变更列表。
     pub(crate) fn load_changelists_from_state(&mut self) {
+        self.sync_changelists();
+        if let Some(root) = self.git.root.clone() {
+            self.git.commit.restore_picks_for(&root);
+        }
+    }
+
+    /// 各仓库的变更列表换成 `self.state.changelists` 中的（其他窗口可能改过），当前的勾选不变。
+    pub(in crate::app) fn sync_changelists(&mut self) {
         self.git.commit.changelists = self
             .state
             .changelists
             .iter()
             .map(|(k, v)| (k.clone(), v.clone()))
             .collect();
-        if let Some(root) = self.git.root.clone() {
-            self.git.commit.restore_picks_for(&root);
-        }
         self.git.commit.layout += 1;
     }
 
