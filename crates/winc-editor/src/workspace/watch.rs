@@ -68,7 +68,8 @@ struct Pending {
     repository: bool,
     /// 是否超出了系统允许的监视数量且尚未告知用户。
     limit: bool,
-    /// 本机的系统监视器是否超出过系统允许的监视数量：有的目录没有监视，通知不完整。
+    /// 本机的系统监视器是否超出过系统允许的监视数量，或已因出错而停止：有的目录没有监视，
+    /// 通知不完整。
     limited: bool,
     /// 在打开的目录之外另外监视的公共 Git 目录。
     git_dir: Option<PathBuf>,
@@ -236,7 +237,11 @@ impl Watcher {
                     Err(error) if matches!(error.kind, ErrorKind::MaxFilesWatch) => {
                         pending.limit_reached();
                     }
-                    Err(_) => pending.rescan = true,
+                    Err(_) => {
+                        // Windows 上读取通知出错后不再监视该目录。
+                        pending.limited |= cfg!(windows);
+                        pending.rescan = true;
+                    }
                 }
                 if pending.wake_due() {
                     drop(pending);
@@ -288,7 +293,8 @@ impl Watcher {
 
     /// 变化通知是否可靠：为假时调用方应在窗口获得焦点时自行重新检查。
     ///
-    /// 远端监视程序开始监视之前和退出之后都没有通知，本机超出系统允许的监视数量之后通知不完整。
+    /// 远端监视程序开始监视之前和退出之后都没有通知，本机超出系统允许的监视数量之后或 Windows 上
+    /// 监视出错之后通知不完整。
     pub fn reliable(&self) -> bool {
         match &self.inner {
             Inner::System(_) => {

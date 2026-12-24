@@ -176,25 +176,34 @@ fn update_watches(
     if next == *watched {
         return false;
     }
-    // 一次提交全部增减：部分系统上每次增减都要重新建立监视。
+    // 一次提交全部增减：部分系统上每次增减都要重新建立监视。Windows 上各目录互不影响，逐个增减。
+    #[cfg(not(windows))]
     let mut paths = watcher.paths_mut();
     let mut now = BTreeMap::new();
     for (path, mode) in watched.iter() {
         if next.get(path) == Some(mode) {
             now.insert(path.clone(), *mode);
         } else {
+            #[cfg(not(windows))]
             let _ = paths.remove(path);
+            #[cfg(windows)]
+            let _ = watcher.unwatch(path);
         }
     }
     for (path, mode) in &next {
         if now.contains_key(path) {
             continue;
         }
-        match paths.add(path, *mode) {
+        #[cfg(not(windows))]
+        let added = paths.add(path, *mode);
+        #[cfg(windows)]
+        let added = watcher.watch(path, *mode);
+        match added {
             Ok(()) => drop(now.insert(path.clone(), *mode)),
             Err(error) => eprintln!("winc: {error}"),
         }
     }
+    #[cfg(not(windows))]
     if let Err(error) = paths.commit() {
         eprintln!("winc: {error}");
     }
