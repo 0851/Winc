@@ -1369,10 +1369,7 @@ impl App {
         if !wanted {
             return;
         }
-        let (Some(root), Some(git)) = (self.git.root.as_deref(), self.git.tool.get()) else {
-            return;
-        };
-        let message = git.merge_message(root);
+        let message = self.git.status.as_ref().and_then(|s| s.message.clone());
         self.git.commit.prefilled_at = stopped_at;
         if message != self.git.commit.prefilled {
             let text = message.as_deref().unwrap_or_default();
