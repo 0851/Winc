@@ -304,6 +304,9 @@ impl App {
             return false;
         };
         doc.assign_path(path, found);
+        if found.is_none() {
+            self.disk.saves.creating.insert(id);
+        }
         self.write_document_with(id, None, false, true)
     }
 

@@ -19,6 +19,9 @@ pub(super) use save_job::write_atomic;
 use save_job::write_rope;
 pub use save_job::{HandedSave, SaveJob, Saved};
 
+/// 把文档的内容写到给定路径的操作，由 [`Document::copy_job`] 创建。
+pub type CopyJob = Box<dyn FnOnce(&Path) -> io::Result<()> + Send>;
+
 /// [`Document::check_disk`] 的结果。
 #[derive(Debug)]
 pub enum DiskSync {
@@ -379,6 +382,35 @@ impl Document {
     pub fn write_copy(&self, path: &Path, private: bool) -> io::Result<()> {
         let target = winc_config::files::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
         self.write_content(&target, private).map(drop)
+    }
+
+    /// 同 [`Document::write_copy`]，返回在后台线程上调用的写入操作。
+    ///
+    /// # Errors
+    ///
+    /// 大文件的原文件在打开后被其他程序修改，或复制文件句柄失败时返回 `std::io::Error`。
+    pub fn copy_job(&self) -> io::Result<CopyJob> {
+        Ok(match &self.text {
+            Content::Rope(rope) => {
+                let (rope, format) = (rope.clone(), self.save_format());
+                Box::new(move |target| {
+                    write_rope(target, &rope, &format, false, None, None, |_| {}).map(drop)
+                })
+            }
+            Content::Large(large) if large.original_changed() => {
+                return Err(io::Error::other(t!("editor-original-changed")));
+            }
+            Content::Large(large) => {
+                let (text, encoding) = (large.try_clone()?, self.encoding);
+                let bom = encoding == Encoding::Utf8Bom;
+                Box::new(move |target| {
+                    write_atomic(target, bom, false, false, |out| {
+                        text.write_as(out, encoding)
+                    })
+                    .map(drop)
+                })
+            }
+        })
     }
 
     /// 把文档的内容按当前的编码写到 `target`，先写临时文件再改名替换，返回写入后的文件信息。

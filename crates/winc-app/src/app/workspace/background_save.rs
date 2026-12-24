@@ -30,6 +30,8 @@ pub(crate) struct BackgroundSaves {
     pub(in crate::app) running: HashSet<DocumentId>,
     /// 保存期间又请求保存的文档，以及那次请求是否不提示：本次保存完成后再保存一次。
     pub(in crate::app) again: HashMap<DocumentId, bool>,
+    /// 保存后才有对应文件的文档：写成后把新文件加入文件树和文件表。
+    pub(in crate::app) creating: HashSet<DocumentId>,
     results: (mpsc::Sender<Done>, mpsc::Receiver<Done>),
 }
 
@@ -38,6 +40,7 @@ impl Default for BackgroundSaves {
         Self {
             running: HashSet::new(),
             again: HashMap::new(),
+            creating: HashSet::new(),
             results: mpsc::channel(),
         }
     }
@@ -156,14 +159,19 @@ impl App {
                 }
                 self.snippet_file_saved(id);
                 self.theme_file_saved(id);
+                let created = self.disk.saves.creating.remove(&id);
                 if let Some(path) = &path
-                    && self
-                        .editor
-                        .workspace
-                        .as_ref()
-                        .is_some_and(|ws| ws.listing().metadata())
+                    && (created
+                        || self
+                            .editor
+                            .workspace
+                            .as_ref()
+                            .is_some_and(|ws| ws.listing().metadata()))
                 {
                     self.rescan_tree_paths(std::slice::from_ref(path));
+                }
+                if created && let Some(path) = &path {
+                    self.picker_touched(vec![path.clone()]);
                 }
                 self.run_plugins_after_save(id);
                 self.request_redraw();

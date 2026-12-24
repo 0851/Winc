@@ -547,8 +547,33 @@ impl App {
         if !unknown && self.may_exist(&to) && !force {
             return self.flash(t!("editor-vim-file-exists"));
         }
+        // 界面线程不发出远端的请求：写到远端的在后台进行。
+        let remote = winc_backend::is_remote(&to);
         if doc.path.is_none() {
-            self.save_document(id, Some(to));
+            if remote {
+                let at = to.clone();
+                let find = move || winc_backend::fs::metadata(&at).ok();
+                self.file_work(&to.clone(), find, move |app, found| {
+                    app.save_to_remote(id, to, found.as_ref());
+                });
+            } else {
+                self.save_document(id, Some(to));
+            }
+            return;
+        }
+        if remote {
+            let write = match doc.copy_job() {
+                Ok(write) => write,
+                Err(error) => return self.vim_copy_written(to, Err(error)),
+            };
+            let at = to.clone();
+            self.file_work(
+                &to.clone(),
+                move || write(&at),
+                move |app, written| {
+                    app.vim_copy_written(to, written);
+                },
+            );
             return;
         }
         let private = self.is_user_config(&to);
@@ -558,8 +583,14 @@ impl App {
         let Some(doc) = self.vim_document() else {
             return;
         };
+        let written = doc.write_copy(&to, private);
+        self.vim_copy_written(to, written);
+    }
+
+    /// 文档的内容已写到 `to`，结果为 `written`：成功时更新文件树和文件表，并提示结果。
+    fn vim_copy_written(&mut self, to: std::path::PathBuf, written: std::io::Result<()>) {
         let name = winc_editor::display_name(&to).into_owned();
-        match doc.write_copy(&to, private) {
+        match written {
             Ok(()) => {
                 if let Some(workspace) = &mut self.editor.workspace {
                     workspace.refresh_paths(std::slice::from_ref(&to));
