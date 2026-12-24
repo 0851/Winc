@@ -838,7 +838,7 @@ impl App {
             }
         };
         for c in keys.into_iter().filter(|c| *c != ' ') {
-            self.vim_press(winc_vim::Key::char(c));
+            self.vim_press_as(winc_vim::Key::char(c), false);
         }
     }
 

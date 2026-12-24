@@ -297,6 +297,16 @@ impl Vim {
         handled
     }
 
+    /// 处理由宿主的命令换成的按键 `key`：同 [`Vim::key`]，但不经过用户的映射。
+    pub fn key_unmapped(&mut self, shared: &mut Shared, host: &mut impl Host, key: Key) -> bool {
+        self.begin_key(shared);
+        self.map_timeout(shared, host);
+        self.record(key);
+        let handled = self.key_raw(shared, host, key);
+        self.finish_key(shared, host);
+        handled
+    }
+
     /// 最外层的一次按键开始时清除失败与中止的状态。
     fn begin_key(&mut self, shared: &mut Shared) {
         self.failed = false;
