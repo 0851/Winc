@@ -718,10 +718,20 @@ pub struct Tooltip {
 pub(crate) const TOOLTIP_FADE: Duration = DETAILS_FADE;
 
 impl App {
-    /// 当前悬停目标对应的提示延迟：行尾 Git Blame 卡片更长，普通提示用 [`TOOLTIP_DELAY`]。
+    /// 行尾 Git Blame 悬浮卡片的显示延迟（毫秒，默认 900 ms，可在配置中调整）。
+    pub(crate) fn inline_blame_hover_delay(&self) -> Duration {
+        Duration::from_millis(
+            self.config
+                .git_inline_blame_hover_delay
+                .unwrap_or(winc_config::Config::GIT_INLINE_BLAME_HOVER_DELAY),
+        )
+    }
+
+    /// 当前悬停目标对应的提示延迟：行尾 Git Blame 卡片使用 [`Self::inline_blame_hover_delay`]，
+    /// 普通提示用 [`TOOLTIP_DELAY`]。
     pub(crate) fn tooltip_delay(&self) -> Duration {
         if matches!(self.pointer.hover, Hover::InlineBlame(_)) {
-            winc_theme::BLAME_HOVER_DELAY
+            self.inline_blame_hover_delay()
         } else {
             winc_theme::TOOLTIP_DELAY
         }

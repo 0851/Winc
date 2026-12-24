@@ -408,6 +408,8 @@ pub enum Setting {
     GitClearTrustedRepos,
     /// 光标所在行末尾的追溯提示（`git.inlineBlame`）。
     GitInlineBlame,
+    /// 行尾 Git Blame 悬浮卡片显示延迟（毫秒）。
+    GitInlineBlameHoverDelay,
     /// 提交视图中的提交历史（`git.commitHistory`）。
     GitCommitHistory,
     /// 提交视图中的增删行数（`git.lineCounts`）。
