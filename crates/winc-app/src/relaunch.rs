@@ -73,13 +73,15 @@ fn spawn_waiter() -> std::io::Result<()> {
 #[cfg(windows)]
 fn spawn_waiter() -> std::io::Result<()> {
     use std::os::windows::process::CommandExt;
-    // 以 `-Command` 传入，不受执行策略限制（同更新程序，见 `updates::installer`）。
+    // 以 `-Command` 传入，不受执行策略限制，并移除 `PSModulePath`（同更新程序，见
+    // `updates::installer`）。
     let script = "Wait-Process -Id $env:WINC_RESTART_PARENT -ErrorAction SilentlyContinue; \
                   Start-Process -FilePath $env:WINC_RESTART_PROGRAM";
     Command::new(crate::updates::system_powershell())
         .args(["-NoProfile", "-NonInteractive", "-Command", script])
         .env("WINC_RESTART_PARENT", std::process::id().to_string())
         .env("WINC_RESTART_PROGRAM", program()?)
+        .env_remove("PSModulePath")
         // `CREATE_NO_WINDOW`：不弹出控制台窗口。
         .creation_flags(0x0800_0000)
         .stdin(Stdio::null())
