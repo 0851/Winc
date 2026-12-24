@@ -284,6 +284,11 @@ fn mappings_wait_for_more_keys_and_do_not_recurse() {
 fn writing_and_closing_never_fall_back_to_the_current_document() {
     let mut s = Session::new("one\ntwo");
     for line in [
+        "w !sudo tee %",
+        "%w !cat",
+        "up !cat",
+        "w >> log.txt",
+        "w! >>log.txt",
         "wq other.txt",
         "x other.txt",
         "bd! 2",
