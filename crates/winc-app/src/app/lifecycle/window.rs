@@ -882,6 +882,8 @@ pub struct WindowState {
     /// 建窗口时按桌面的设置确定（Linux 上见 `crate::gnome`），设置变化时更新。
     pub(in crate::app) buttons: WindowControls,
     pub(crate) focused: bool,
+    /// 窗口失去过焦点，现场等待记录（见 `Winc::record_windows`）。
+    pub(crate) session_due: bool,
     /// 窗口是否已关闭（隐藏）而应用仍在运行。
     ///
     /// macOS 上关闭窗口不退出应用，点击程序坞中的图标时重新显示窗口。
@@ -944,6 +946,7 @@ impl Default for WindowState {
             controls: false,
             buttons: WindowControls::default(),
             focused: true,
+            session_due: false,
             hidden: false,
             settings_only: false,
             frame: None,
