@@ -9,8 +9,10 @@
 use std::sync::{PoisonError, mpsc};
 use std::time::{Duration, Instant};
 
+use winc_editor::diff_view::DiffView;
 use winc_editor::{
-    Changes, DirListing, DiskChange, DiskRead, DiskSync, DiskTaken, EncodingRead, Watcher,
+    Changes, DirListing, DiskChange, DiskRead, DiskSync, DiskTaken, EncodingRead, OpenError,
+    Watcher,
 };
 
 use super::*;
@@ -35,6 +37,9 @@ pub(crate) enum DiskBack {
     Reencoded(EncodingRead),
     /// 「使用磁盘版本」读到的内容和比较结果，交给 `Document::finish_take_disk_version`。
     Taken(DiskTaken),
+    /// 冲突的文档与磁盘版本比较的结果，以及比较时的文档版本，交给
+    /// [`App::finish_compare_with_disk`]。
+    Compared(u64, Result<Box<DiffView>, OpenError>),
 }
 
 /// 在后台检查、重读被其他程序修改过的文件。
@@ -46,7 +51,7 @@ pub(crate) enum DiskBack {
 pub(crate) struct Rereads {
     /// 各文档最近一次发出的检查或重读：同一个文件连续被修改时只采用最后一次。
     pub(in crate::app) tickets: Tickets<DocumentId>,
-    /// 各文档最近一次由用户发起的读取：「通过编码重新打开」和「使用磁盘版本」。
+    /// 各文档最近一次由用户发起的读取：「通过编码重新打开」、「使用磁盘版本」和「比较」。
     ///
     /// 与 `tickets` 分开：确认框关闭后窗口重新获得焦点，会对所有文档发出检查，共用读取代号时
     /// 这次检查会使用户发起的读取作废。
@@ -616,12 +621,15 @@ impl App {
         let mut rereads = Vec::new();
         let mut reencoded = Vec::new();
         let mut taken = Vec::new();
+        let mut compared = Vec::new();
         let mut reloaded = Vec::new();
         let active = self.editor.active().map(|d| d.id);
 
         while let Ok((id, ticket, back)) = self.disk.rereads.results.1.try_recv() {
             let tickets = match back {
-                DiskBack::Reencoded(_) | DiskBack::Taken(_) => &mut self.disk.rereads.reencodes,
+                DiskBack::Reencoded(_) | DiskBack::Taken(_) | DiskBack::Compared(..) => {
+                    &mut self.disk.rereads.reencodes
+                }
                 _ => &mut self.disk.rereads.tickets,
             };
             if !tickets.redeem(&id, ticket) || self.disk.saves.running.contains(&id) {
@@ -671,6 +679,10 @@ impl App {
                     taken.push((id, read));
                     continue;
                 }
+                DiskBack::Compared(revision, view) => {
+                    compared.push((id, revision, view));
+                    continue;
+                }
             };
             if !read.applies_to(doc) {
                 recheck.extend(doc.path.clone());
@@ -712,6 +724,9 @@ impl App {
         }
         for (id, read) in taken {
             self.finish_take_disk_version(id, read);
+        }
+        for (id, revision, view) in compared {
+            self.finish_compare_with_disk(id, revision, view);
         }
         // 重读的内容正是命令看到的那一版时（命令自己改写了文件），装回它的报错。
         for id in reloaded {

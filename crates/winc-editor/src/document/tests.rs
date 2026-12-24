@@ -292,7 +292,10 @@ fn conflicts_can_take_the_disk_version_or_keep_mine() {
     assert!(!doc.in_conflict());
     assert!(doc.check_overwrite());
     assert!(doc.in_conflict());
-    assert_eq!(doc.disk_text().unwrap(), "one\ntwo\nthree\nfour\n");
+    assert_eq!(
+        crate::saved_text(&path, doc.encoding).unwrap(),
+        "one\ntwo\nthree\nfour\n"
+    );
 
     // 后台读取期间文档又被编辑：读取结果与文档不再对应，不替换内容，冲突仍然保留。
     let take = doc.begin_take_disk_version().unwrap();
