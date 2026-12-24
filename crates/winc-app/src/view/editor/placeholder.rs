@@ -62,11 +62,13 @@ fn draw_page(
             PlaceholderAction::OpenWithDefaultApp | PlaceholderAction::Reveal
         )
     };
-    // 插件模块关闭或文件没有扩展名时不能在插件市场中搜索。
+    // 插件模块关闭或文件没有扩展名时不能在插件市场中搜索。单个字符的扩展名几乎匹配全部插件，
+    // 也不提供。
     let searchable = app.plugins_enabled()
         && (app.editor.active())
             .and_then(|doc| doc.path.as_deref())
-            .is_some_and(|path| path.extension().is_some());
+            .and_then(std::path::Path::extension)
+            .is_some_and(|extension| extension.len() > 1);
     let kept: Vec<(PlaceholderAction, &str)> = (actions.iter().copied())
         .filter(|&(action, _)| !(remote && local_only(action)))
         .filter(|&(action, _)| action != PlaceholderAction::SearchMarketplace || searchable)
