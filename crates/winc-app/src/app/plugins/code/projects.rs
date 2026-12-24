@@ -141,7 +141,7 @@ impl App {
             });
             process.send(body.clone(), now);
         }
-        Some(now + GAP)
+        None
     }
 
     /// 插件 `plugin` 获准读取的项目列表中位置为 `folder` 的项目，不在列表中或未获准时为 `None`。
