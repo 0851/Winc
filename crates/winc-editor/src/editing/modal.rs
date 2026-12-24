@@ -47,11 +47,19 @@ impl Marks {
         self.marks.is_empty() && self.changes.is_empty() && self.tracked.is_empty()
     }
 
-    /// 文本 `text` 即将被修改：从 `start` 起的 `removed` 个字符换成 `inserted` 个字符。
+    /// 文本 `text` 即将被修改：从 `start` 起的 `removed` 个字符换成 `inserted`。
     ///
-    /// 所在的行被整行删除的标记一并删除，其余位置随修改移动。
-    pub(crate) fn edit(&mut self, text: &Content, start: usize, removed: usize, inserted: usize) {
+    /// 所在的行被整行删除的标记一并删除，其余位置随修改移动。字符数与行数都不变的替换（如切换
+    /// 大小写）不移动也不删除任何位置。
+    pub(crate) fn edit(&mut self, text: &Content, start: usize, removed: usize, inserted: &str) {
         let end = start + removed;
+        let newlines = inserted.matches('\n').count();
+        let inserted = inserted.chars().count();
+        if removed == inserted
+            && text.line_of(end.min(text.end_pos())) - text.line_of(start) == newlines
+        {
+            return;
+        }
         let moved = |pos: usize| {
             if pos < start {
                 pos
