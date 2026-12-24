@@ -1127,6 +1127,7 @@ impl App {
                         let name = winc_editor::display_name(&root);
                         match result {
                             Ok(oid) => {
+                                self.git.commit.forget_draft(&root, &message);
                                 // 多仓库时换仓库带着提交信息：已经提交的清掉。
                                 if self.commit_shows_others()
                                     && self.git.commit.commit_message() == message

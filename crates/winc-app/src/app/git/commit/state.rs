@@ -65,6 +65,13 @@ impl CommitState {
         }
     }
 
+    /// 位置 `root` 名下记着的提交信息就是已经提交的 `message` 时清掉。
+    pub(in crate::app::git) fn forget_draft(&mut self, root: &Path, message: &str) {
+        if (self.drafts.get(root)).is_some_and(|text| text.trim() == message) {
+            self.drafts.remove(root);
+        }
+    }
+
     /// 提交信息框中是否仍是自动填入的合并（拣选、还原）信息，用户没有改动过。
     pub(in crate::app::git) fn prefill_untouched(&self) -> bool {
         self.prefilled.as_deref() == Some(self.message.text())
