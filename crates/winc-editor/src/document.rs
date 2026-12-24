@@ -1191,11 +1191,16 @@ impl Document {
 
     /// 返回包含第 `line` 行的块的层数，即粘滞滚动时顶部需要固定的行数。
     pub fn scope_depth(&mut self, line: usize, tab_width: usize) -> usize {
+        let settled = self.prepare_highlight(line);
         let language = self.highlighter.language();
         let (text, highlighter) = (&self.text, &mut self.highlighter);
         let mut quoted = |line| starts_quoted(highlighter, text, line);
-        let memo = self.sticky_memo.get(self.revision, tab_width);
-        scopes::depth(text, language, line, tab_width, &mut quoted, memo)
+        let memo = self.sticky_memo.records(self.revision, tab_width);
+        let depth = scopes::depth(text, language, line, tab_width, &mut quoted, memo);
+        if !settled {
+            self.sticky_memo.discard();
+        }
+        depth
     }
 
     /// 返回位置 `from` 到 `to` 之间的文本（字符偏移），用于复制；
