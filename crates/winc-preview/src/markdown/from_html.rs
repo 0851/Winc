@@ -242,6 +242,8 @@ impl Writer {
             match name {
                 "table" => table.nested += 1,
                 "td" | "th" if table.nested == 0 => {
+                    // 表格标题里没有收尾的样式先关闭：之后再关闭会改动 `at` 之前的文字。
+                    self.close_spans(0);
                     let at = self.inline.len();
                     if let Some(table) = self.table.as_mut() {
                         table.cell = Some(at);
@@ -439,6 +441,7 @@ impl Writer {
                 "table" => {
                     let table = self.table.take().unwrap_or_default();
                     self.inline.clear();
+                    self.spans.clear();
                     self.write_table(table.rows);
                     return;
                 }
