@@ -479,7 +479,9 @@ impl App {
         let (name, language, directory) = match target {
             PluginTarget::Active => self.editor.active().map_or((None, None, false), |doc| {
                 (
-                    doc.path.as_deref().and_then(winc_editor::file_name),
+                    (doc.path.as_deref())
+                        .or_else(|| self.plugin_page_file(doc.id))
+                        .and_then(winc_editor::file_name),
                     Some(doc.highlighter.language().id),
                     false,
                 )
