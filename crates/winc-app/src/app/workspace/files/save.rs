@@ -100,7 +100,7 @@ impl App {
 
     /// 同 [`Self::write_document_with`]；`as_is` 为真时不做保存前的整理（见
     /// `Document::tidy_for_save`），原样写出。
-    fn write_document_as(
+    pub(in crate::app) fn write_document_as(
         &mut self,
         id: DocumentId,
         to: Option<PathBuf>,
@@ -173,6 +173,11 @@ impl App {
             );
             return false;
         }
+        // 自动保存不改动已推迟的保存，后者写出时取最新的内容。
+        let deferred = &self.disk.file_work.deferred;
+        if quiet && background && !saved_as && deferred.iter().any(|(known, ..)| *known == id) {
+            return true;
+        }
         // 项目配置（`.winc/config.json`）写了的以它为准，其次是用户设置；原样写出时不整理。
         let defaults = (!as_is).then(|| {
             let project = self.project_format();
@@ -199,14 +204,10 @@ impl App {
             .and_then(|doc| doc.path.as_deref())
             .is_some_and(|path| self.file_work_affects(path));
         if background && to.is_none() && affected {
-            if !self
-                .disk
-                .file_work
-                .deferred
-                .iter()
-                .any(|(known, _)| *known == id)
-            {
-                self.disk.file_work.deferred.push((id, quiet));
+            let deferred = &mut self.disk.file_work.deferred;
+            match deferred.iter_mut().find(|(known, ..)| *known == id) {
+                Some(entry) => entry.2 = as_is,
+                None => deferred.push((id, quiet, as_is)),
             }
             return true;
         }
