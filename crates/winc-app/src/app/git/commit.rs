@@ -872,8 +872,10 @@ pub(crate) struct CommitState {
     index: HashMap<PathBuf, IndexText>,
     /// 暂存区每被界面改动一次加 1：此前发出的读取结果不再采用。
     index_version: u64,
-    /// 这次合并（拣选、还原）的提交信息草稿已经填进去过了：用户清空以后不再填。
-    pub(super) prefilled: bool,
+    /// 这次合并（拣选、还原）已经填入的提交信息草稿，尚未填入时为 `None`：用户清空以后不再填。
+    pub(super) prefilled: Option<String>,
+    /// 填入 `prefilled` 时的操作及其停在的提交（见 [`Status::stopped_at`]）。
+    pub(super) prefilled_at: Option<(Option<winc_editor::git::Operation>, Option<String>)>,
     /// 当前仓库的提交信息模板（`commit.template`）。
     template: compose::Template,
     /// 收起的组。
@@ -1070,7 +1072,8 @@ impl Default for CommitState {
             status_outdated: false,
             index: HashMap::new(),
             index_version: 0,
-            prefilled: false,
+            prefilled: None,
+            prefilled_at: None,
             template: compose::Template::default(),
             collapsed: HashSet::new(),
             flat: true,

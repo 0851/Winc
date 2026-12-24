@@ -1308,25 +1308,44 @@ impl App {
     /// 合并、拣选或还原中断时，将 `git` 生成的提交信息（`MERGE_MSG`）填入提交信息框。
     ///
     /// 每次中断只填入一次；提交信息框已有内容时不修改。
+    /// 填入后没有改动过的信息随中断更新：停在下一个提交时换成该提交的信息，操作结束后清空。
     fn prefill_merge_message(&mut self) {
         use winc_editor::git::Operation;
-        let operation = self.git.status.as_ref().and_then(|s| s.operation);
+        let status = self.git.status.as_ref();
+        let operation = status.and_then(|s| s.operation);
+        let stopped_at = status.map(|s| (s.operation, s.stopped_at.clone()));
+        let untouched = self.git.commit.prefill_untouched();
         if !matches!(
             operation,
             Some(Operation::Merge | Operation::CherryPick | Operation::Revert)
         ) {
-            self.git.commit.prefilled = false;
+            // 正在提交时信息由提交的结果清空。
+            if self.git.commit.busy {
+                return;
+            }
+            self.git.commit.prefilled = None;
+            if untouched {
+                self.git.commit.message.set_text("");
+                self.git.commit.template_used();
+            }
             return;
         }
-        if self.git.commit.prefilled || !self.git.commit.message_unwritten() {
+        let wanted = match self.git.commit.prefilled {
+            Some(_) => untouched && self.git.commit.prefilled_at != stopped_at,
+            None => self.git.commit.message_unwritten(),
+        };
+        if !wanted {
             return;
         }
         let (Some(root), Some(git)) = (self.git.root.as_deref(), self.git.tool.get()) else {
             return;
         };
-        if let Some(message) = git.merge_message(root) {
-            self.git.commit.message.set_text(&message);
-            self.git.commit.prefilled = true;
+        let message = git.merge_message(root);
+        self.git.commit.prefilled_at = stopped_at;
+        if message != self.git.commit.prefilled {
+            let text = message.as_deref().unwrap_or_default();
+            self.git.commit.message.set_text(text);
+            self.git.commit.prefilled = message;
         }
     }
 

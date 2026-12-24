@@ -65,10 +65,17 @@ impl CommitState {
         }
     }
 
-    /// 用户自己写的提交信息：修改上一次提交时是打开该模式之前写的那一段。
+    /// 提交信息框中是否仍是自动填入的合并（拣选、还原）信息，用户没有改动过。
+    pub(in crate::app::git) fn prefill_untouched(&self) -> bool {
+        self.prefilled.as_deref() == Some(self.message.text())
+    }
+
+    /// 用户自己写的提交信息：修改上一次提交时是打开该模式之前写的那一段，自动填入的信息不算。
     pub(in crate::app) fn draft_text(&self) -> String {
         if self.amend {
             self.draft.clone().unwrap_or_default()
+        } else if self.prefill_untouched() {
+            String::new()
         } else {
             self.message.text().to_owned()
         }
