@@ -36,7 +36,8 @@ pub fn reveal_label() -> &'static str {
 ///
 /// # Errors
 ///
-/// 无法启动系统的打开命令（`open`、`rundll32`、`xdg-open`）时返回 `io::Error`。
+/// 无法启动系统的打开命令（`open`、`xdg-open`）或创建后台线程时返回 `io::Error`。Windows 上没有
+/// 对应的应用或文件不存在时由系统提示。
 pub fn open_with_default_app(path: &Path) -> io::Result<()> {
     // 交给本机的程序，只接受本机路径：远端主机上的文件无法由本机的程序打开。
     winc_backend::ensure_local(path)?;
@@ -49,14 +50,20 @@ pub fn open_with_default_app(path: &Path) -> io::Result<()> {
     if cfg!(target_os = "macos") {
         spawn(Command::new("open").arg(path))
     } else if cfg!(windows) {
-        // 不经过 `cmd /C start`：`cmd` 会解释参数中的 `&`、`|`、`%`，网址或文件名中的这些
-        // 字符可以拼出另一条命令。`url.dll` 的 `FileProtocolHandler` 按默认应用打开网址和文件，
-        // 参数原样交给它，不再经过任何解释。
-        spawn(
-            Command::new("rundll32.exe")
-                .arg("url.dll,FileProtocolHandler")
-                .arg(path),
-        )
+        #[cfg(windows)]
+        if !cfg!(test) {
+            // 不经过 `cmd /C start`：`cmd` 会解释参数中的 `&`、`|`、`%`，网址或文件名中的这些
+            // 字符可以拼出另一条命令。外壳的接口原样接收网址和文件的路径，不再经过任何解释。
+            let path = path.to_path_buf();
+            std::thread::Builder::new()
+                .name("winc-open".to_owned())
+                .spawn(move || {
+                    if let Err(e) = crate::windows::shell_open(&path, None) {
+                        eprintln!("winc: 无法用默认应用打开：{e}");
+                    }
+                })?;
+        }
+        Ok(())
     } else {
         spawn(Command::new("xdg-open").arg(path))
     }
