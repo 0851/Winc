@@ -136,6 +136,22 @@ impl Toolbar {
             .chain([Colour, Smaller, Larger, Undo, Redo])
             .chain(self.file.then_some([Save, Revert]).into_iter().flatten())
     }
+    /// 按视图的宽高排列按钮，宽度不足时换行，返回列数以及单个按钮的宽和高。
+    pub(crate) fn grid(&self, area: Rect) -> (usize, f32, f32) {
+        let n = self.buttons().count();
+        let cols = ((area.w / 28.) as usize).clamp(1, n);
+        let rows = n
+            .div_ceil(cols)
+            .min(((area.h - 40.) / 27.).max(1.) as usize);
+        let cols = n.div_ceil(rows);
+        let width = (area.w / cols as f32).min(32.);
+        (cols, width, 28f32.min(width.max(20.)))
+    }
+    /// 工具栏在视图上沿占的高度。
+    pub(crate) fn height(&self, area: Rect) -> f32 {
+        let (cols, _, height) = self.grid(area);
+        height * self.buttons().count().div_ceil(cols) as f32 + 6.
+    }
     pub(crate) fn enabled(&self, b: Button) -> bool {
         if self.locked {
             return false;

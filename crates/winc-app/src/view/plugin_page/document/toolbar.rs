@@ -151,15 +151,8 @@ pub(super) fn draw(
     area: Rect,
     clip: Rect,
 ) -> Rect {
-    let n = bar.buttons().count();
-    let cols = ((area.w / 28.) as usize).clamp(1, n);
-    let rows = n
-        .div_ceil(cols)
-        .min(((area.h - 40.) / 27.).max(1.) as usize);
-    let cols = n.div_ceil(rows);
-    let width = (area.w / cols as f32).min(32.);
-    let height = 28f32.min(width.max(20.));
-    let h = height * rows as f32 + 6.;
+    let (cols, width, height) = bar.grid(area);
+    let h = bar.height(area);
     let left = area.x + (area.w - width * cols as f32) * 0.5;
     let p = app.palette.clone();
     frame.rect_clipped(Rect::new(area.x, area.y, area.w, h), 0., p.editor_bg, clip);

@@ -674,6 +674,31 @@ impl App {
         true
     }
 
+    /// 编辑区右上角的查找条让开文档视图工具栏时的上沿。查找条未打开或其下没有铺满页面的文档视图
+    /// 时返回 `None`。
+    pub(in crate::app) fn document_search_top(&self) -> Option<f32> {
+        const GAP: f32 = 8.;
+        let (bar, editor) = (self.layout.search, self.layout.editor);
+        if bar.h <= 0. {
+            return None;
+        }
+        let (doc, area) = match self.preview_page() {
+            Some(doc) => (doc, self.preview_page_area()),
+            None => (
+                self.editor.active().filter(|d| page_input::is_page(d))?.id,
+                editor,
+            ),
+        };
+        let m = self
+            .views()?
+            .mounts
+            .iter()
+            .find(|m| m.doc == doc && !m.retired && m.spec.height.is_none())?;
+        let below = area.y == editor.y && area.right() > bar.x && area.x < bar.right();
+        let toolbar = m.edit.as_ref().filter(|_| below);
+        Some(editor.y + toolbar.map_or(0., |e| e.bar.height(area)) + GAP)
+    }
+
     /// 查找的是插件页面或其中的文档视图：没有可替换的文字，也没有可筛选的行。
     pub(crate) fn searches_page(&self) -> bool {
         self.document_findable() || self.editor.active().is_some_and(page_input::is_page)

@@ -1273,6 +1273,13 @@ impl App {
         if !views.jobs.is_empty() || !views.mounts.is_empty() || !views.saved_ports.is_empty() {
             self.plugins.as_mut()?.code.views = Some(views)
         }
+        // 批注会话开始或结束时工具栏随之出现或消失。
+        if self
+            .document_search_top()
+            .is_some_and(|y| y != self.layout.search.y)
+        {
+            self.relayout();
+        }
         wake
     }
 
