@@ -234,6 +234,15 @@ type Indexed = (usize, Vec<u8>);
 ///
 /// 远端路径由一次请求完成，不逐个往返。
 pub fn metadata_many<P: AsRef<Path>>(paths: &[P]) -> Vec<io::Result<Metadata>> {
+    lookup_many(paths, true)
+}
+
+/// 同 [`metadata_many`]，但不跟随符号链接。
+pub fn symlink_metadata_many<P: AsRef<Path>>(paths: &[P]) -> Vec<io::Result<Metadata>> {
+    lookup_many(paths, false)
+}
+
+fn lookup_many<P: AsRef<Path>>(paths: &[P], follow: bool) -> Vec<io::Result<Metadata>> {
     let mut results: Vec<Option<io::Result<Metadata>>> = Vec::new();
     // 远端的路径按主机分组，每个主机一次往返；本机的路径逐个取。
     let mut groups: Vec<(crate::Target, Vec<Indexed>)> = Vec::new();
@@ -241,8 +250,12 @@ pub fn metadata_many<P: AsRef<Path>>(paths: &[P]) -> Vec<io::Result<Metadata>> {
         let path = path.as_ref();
         match locate(path) {
             None => {
-                let found = std::fs::metadata(path).map(|m| Metadata::from(&m));
-                results.push(Some(found));
+                let found = if follow {
+                    std::fs::metadata(path)
+                } else {
+                    std::fs::symlink_metadata(path)
+                };
+                results.push(Some(found.map(|m| Metadata::from(&m))));
             }
             Some(at) => {
                 results.push(None);
@@ -255,7 +268,7 @@ pub fn metadata_many<P: AsRef<Path>>(paths: &[P]) -> Vec<io::Result<Metadata>> {
     }
     for (target, group) in groups {
         let remote: Vec<&[u8]> = group.iter().map(|(_, path)| path.as_slice()).collect();
-        let found = remote::connection(&target).and_then(|c| c.metadata_many(&remote));
+        let found = remote::connection(&target).and_then(|c| c.metadata_many(&remote, follow));
         match found {
             Ok(found) => {
                 for ((index, _), metadata) in group.iter().zip(found) {

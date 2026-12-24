@@ -69,10 +69,13 @@ impl Git {
         self.require_trust(root)?;
         let cancel = Cancel::default();
         if !added.is_empty() {
+            let sparse = self.sparse(root).then_some("--sparse");
             for batch in path_batches(root, added) {
                 let mut command = self.command(root);
                 command
-                    .args(["rm", "--cached", "--quiet", "--"])
+                    .args(["rm", "--cached", "--quiet"])
+                    .args(sparse)
+                    .arg("--")
                     .args(batch);
                 self.run(&mut command, OPERATION_TIMEOUT, &cancel)?;
             }
@@ -86,6 +89,57 @@ impl Git {
             }
         }
         Ok(())
+    }
+
+    /// 仓库 `root` 是否为稀疏检出，且 `git add`、`git rm` 要加 `--sparse` 才处理检出范围之外的文件
+    /// （`git` 2.34 起）。没有稀疏检出的规则文件时不运行 `git`。
+    pub(super) fn sparse(&self, root: &Path) -> bool {
+        let cancel = Cancel::default();
+        git_dir(root).is_some_and(|dir| winc_backend::fs::exists(dir.join("info/sparse-checkout")))
+            && self.require_trust(root).is_ok()
+            && self.turned_on(root, "core.sparseCheckout", &cancel)
+            && self.version(root, &cancel) >= Some((2, 34))
+    }
+
+    /// 在稀疏检出的仓库中暂存 `paths`，含检出范围之外的文件，其余同 [`Git::stage`]。
+    ///
+    /// `git add --sparse` 找不到范围之外已删除的文件，磁盘上没有的文件由 `git update-index` 移出
+    /// 暂存区。因稀疏检出而不在磁盘上的文件没有被删除（`git ls-files --deleted` 不列出），保持
+    /// 暂存区中的内容。
+    pub(super) fn stage_sparse(&self, root: &Path, paths: &[PathBuf]) -> Result<String, String> {
+        let (mut gone, mut present) = (Vec::new(), Vec::new());
+        let found = winc_backend::fs::symlink_metadata_many(paths);
+        for (path, metadata) in paths.iter().cloned().zip(found) {
+            if metadata.is_err_and(|e| winc_backend::fs::is_absent(&e)) {
+                gone.push(path);
+            } else {
+                present.push(path);
+            }
+        }
+        let mut said = String::new();
+        if !gone.is_empty() {
+            for batch in path_batches(root, &gone) {
+                let mut command = self.command(root);
+                command
+                    .args(["ls-files", "--deleted", "-z", "--"])
+                    .args(batch);
+                let deleted = self.run(&mut command, STATUS_TIMEOUT, &Cancel::default())?;
+                if !deleted.is_empty() {
+                    let args = ["update-index", "--force-remove", "-z", "--stdin"];
+                    said = self.operate_fed(root, &args, deleted)?;
+                }
+            }
+        }
+        if !present.is_empty() {
+            for batch in path_batches(root, &present) {
+                let mut args: Vec<OsString> = ["add", "--all", "--sparse", "--"]
+                    .map(OsString::from)
+                    .into();
+                args.extend(batch);
+                said = self.operate(root, &args)?;
+            }
+        }
+        Ok(said)
     }
 
     /// 把子模块 `paths` 的工作区更新为父仓库暂存区记录的 gitlink 提交
