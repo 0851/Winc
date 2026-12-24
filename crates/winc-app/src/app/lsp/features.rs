@@ -745,7 +745,11 @@ impl App {
                 return;
             }
             Feature::Symbols => {
-                if let Ok(Response::Interactive(InteractiveResponse::Symbols(symbols))) = result {
+                if retryable(&result) {
+                    self.lsp_symbols_failed(&pending);
+                } else if let Ok(Response::Interactive(InteractiveResponse::Symbols(symbols))) =
+                    result
+                {
                     self.accept_lsp_symbols(pending.doc, pending.revision, encoding, symbols);
                 }
                 return;
