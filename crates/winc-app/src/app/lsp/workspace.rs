@@ -10,8 +10,8 @@ use super::*;
 
 /// 一组编辑完成后要执行的操作。
 pub(super) enum AfterEdit {
-    /// 重命名修改本身就是全部操作。
-    Rename,
+    /// 重命名修改本身就是全部操作，附带编辑所依据的各文档版本。
+    Rename(Vec<(DocumentId, u64)>),
     /// 修改完成后可执行一个服务器命令。
     Action(Option<ServerCommand>),
     /// 将成功或失败发回服务器，附带中心分配的编辑请求编号。
@@ -80,8 +80,7 @@ impl std::fmt::Debug for WorkspaceResult {
 impl App {
     /// 校验文档版本，已有内容直接使用，尚未打开的文件交给后台读取。
     pub(super) fn apply_lsp_workspace(&mut self, wake: u64, edit: WorkspaceEdit, after: AfterEdit) {
-        let confine_root = matches!(after, AfterEdit::Reply(_));
-        let prepared = self.prepare_workspace(wake, edit, confine_root);
+        let prepared = self.prepare_workspace(wake, edit, &after);
         let Some((encoding, open, unopened)) = prepared else {
             self.finish_lsp_workspace(WorkspaceResult {
                 wake,
@@ -138,8 +137,9 @@ impl App {
         &mut self,
         wake: u64,
         edit: WorkspaceEdit,
-        confine_root: bool,
+        after: &AfterEdit,
     ) -> Option<(PositionEncoding, Vec<OpenEdit>, Vec<Unopened>)> {
+        let confine_root = matches!(after, AfterEdit::Reply(_));
         if edit.resource_operations || self.editor.all_locked() {
             return None;
         }
@@ -201,7 +201,15 @@ impl App {
                     Some(sent) => sent.version_stale(item.version) || sent.has_unsent_edits(doc),
                     None => item.version.is_some() || doc.is_dirty(),
                 };
-                if stale {
+                // 等待应答期间的修改已经发给服务器，不带版本的编辑按发出请求时的版本核对。
+                let edited = match after {
+                    AfterEdit::Rename(synced) if item.version.is_none() => {
+                        (synced.iter().find(|(id, _)| *id == doc.id))
+                            .map_or(doc.is_dirty(), |&(_, revision)| revision != doc.revision)
+                    }
+                    _ => false,
+                };
+                if stale || edited {
                     return None;
                 }
                 open.push(OpenEdit {
