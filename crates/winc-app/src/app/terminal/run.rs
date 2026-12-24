@@ -352,8 +352,14 @@ fn nu_double(text: &str) -> String {
 }
 
 /// 拼出交给 shell 的命令行：命令加上加了引号的参数。
+///
+/// cmd 把未加引号的程序名中的 `/` 当作选项的开头，以 `./` 或 `../` 开头的程序名改用 `\`。
 fn command_line(config: &RunConfig, kind: ShellKind) -> String {
     let mut line = config.command.clone();
+    if kind == ShellKind::Cmd && (line.starts_with("./") || line.starts_with("../")) {
+        let end = line.find(char::is_whitespace).unwrap_or(line.len());
+        line.replace_range(..end, &line[..end].replace('/', "\\"));
+    }
     for arg in &config.args {
         line.push(' ');
         line.push_str(&quote(arg, kind));
