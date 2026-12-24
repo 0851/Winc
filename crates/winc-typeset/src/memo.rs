@@ -422,7 +422,9 @@ impl Cx<'_, '_> {
                 Item::Text {
                     span: Some(span), ..
                 } if ds != 0 => span.source = span.source.map(shifted),
-                Item::Image { at: Some(at), .. } if ds != 0 => at.1 = shifted(at.1),
+                Item::Image { at: Some(at), .. } | Item::Spot { at, .. } if ds != 0 => {
+                    at.1 = shifted(at.1);
+                }
                 _ => {}
             }
             item
