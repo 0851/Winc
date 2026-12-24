@@ -133,6 +133,7 @@ fn convert_archive(archive: &Archive<'_>) -> Result<Converted, String> {
         counters: HashMap::new(),
         blocks: Vec::new(),
         notes: Vec::new(),
+        note_depth: 0,
         media: Vec::new(),
         pending: Vec::new(),
         list_depth: None,
@@ -574,6 +575,11 @@ struct Block {
     list: Option<String>,
 }
 
+/// 脚注、尾注和批注互相引用的层数上限（层），更深的引用不转换。
+///
+/// 两层是脚注上的批注。损坏的文件里脚注可以引用自己，不限制时转换不会结束。
+const MAX_NOTE_DEPTH: usize = 2;
+
 /// 转换过程中的状态。
 struct Converter<'a, 'i> {
     /// docx 压缩包。
@@ -596,6 +602,8 @@ struct Converter<'a, 'i> {
     blocks: Vec<Block>,
     /// 脚注定义：引用标签和内容（Markdown），按首次引用的顺序。
     notes: Vec<(String, String)>,
+    /// 正在转换的脚注、尾注和批注的层数，见 [`MAX_NOTE_DEPTH`]。
+    note_depth: usize,
     /// 引用到的图片：地址和内容。
     media: Vec<(String, Arc<[u8]>)>,
     /// 段落中的文本框转换成的块：段落写完后接在它后面。
@@ -898,7 +906,7 @@ impl<'a, 'i> Converter<'a, 'i> {
         prefix: Option<String>,
         out: &mut String,
     ) {
-        let Some(note) = note else {
+        let Some(note) = note.filter(|_| self.note_depth < MAX_NOTE_DEPTH) else {
             return;
         };
         let label = (self.notes.len() + 1).to_string();
@@ -906,12 +914,14 @@ impl<'a, 'i> Converter<'a, 'i> {
         if let Some(prefix) = prefix {
             escape(&prefix, &mut text);
         }
+        self.note_depth += 1;
         let paragraphs: Vec<String> = note
             .children()
             .filter(|n| n.tag_name().name() == "p")
             .map(|p| self.inline(p, Format::default()).trim().to_owned())
             .filter(|t| !t.is_empty())
             .collect();
+        self.note_depth -= 1;
         text.push_str(&paragraphs.join("<br>"));
         out.push_str(&format!("[^{label}]"));
         self.notes.push((label, text));
