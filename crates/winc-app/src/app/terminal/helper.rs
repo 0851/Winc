@@ -752,6 +752,11 @@ impl App {
                 .flatten()
                 .unwrap_or((size, slack));
             for mut start in std::mem::take(&mut t.run_queue) {
+                // 旧终端还在时在它的位置上重新运行。
+                let old = (start.replaces).and_then(|old| Some((t.group_of(old)?, old)));
+                let (size, slack) = old
+                    .and_then(|(at, _)| geometry.get(at).copied().flatten())
+                    .unwrap_or((size, slack));
                 // 本地配置里的显式设置优先，远端配置只影响远端的命令。
                 let vars = &start.entry.config.env;
                 if !vars.iter().any(|(key, _)| key == "SSH_AUTH_SOCK")
@@ -780,9 +785,14 @@ impl App {
                 tab.slack = slack;
                 tab.name = start.label;
                 tab.run = Some(start.entry);
-                t.place_tab(group, tab, None);
+                match old {
+                    Some((at, old)) => {
+                        t.replace_terminal(at, old, tab);
+                        replaced.push(old);
+                    }
+                    None => t.place_tab(group, tab, None),
+                }
                 t.focus_sent = false;
-                replaced.extend(start.replaces.map(|old| (id, old)));
             }
         }
         t.client = Some(owned);

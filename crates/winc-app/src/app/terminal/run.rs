@@ -1224,20 +1224,12 @@ impl App {
         }
     }
 
-    /// 替换已退出的旧标签：新标签放回旧标签的位置，旧标签的终端随之关闭。
-    pub(super) fn retire_run_tabs(&mut self, replaced: Vec<(u16, u16)>) {
-        for (new, old) in replaced {
-            let t = &mut self.terminal;
-            let (Some(from), Some(to)) = (t.index_of(new), t.index_of(old)) else {
-                continue;
-            };
-            if let Some(client) = &t.client {
+    /// 关闭已被新终端换下的旧终端 `replaced`。
+    pub(super) fn retire_run_tabs(&mut self, replaced: Vec<u16>) {
+        for old in replaced {
+            if let Some(client) = &self.terminal.client {
                 client.send(&ToHelper::Close { tab: old });
             }
-            let tab = t.tabs.remove(from);
-            let to = if from < to { to - 1 } else { to };
-            t.tabs[to] = tab;
-            t.active = to;
             self.forget_terminal_tab(old);
         }
     }

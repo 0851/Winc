@@ -47,6 +47,19 @@ impl PaneLayout {
         }
     }
 
+    /// 把终端 `old` 的位置交给终端 `new`，份额不变。
+    pub(super) fn replace(&mut self, old: u16, new: u16) {
+        match self {
+            Self::Pane(id) if *id == old => *id = new,
+            Self::Pane(_) => {}
+            Self::Split { children, .. } => {
+                for (_, node) in children {
+                    node.replace(old, new);
+                }
+            }
+        }
+    }
+
     pub(super) fn remove(&mut self, id: u16) -> bool {
         let Self::Split { children, .. } = self else {
             return false;
