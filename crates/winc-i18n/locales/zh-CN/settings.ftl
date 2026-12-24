@@ -619,7 +619,7 @@ settings-terminal-prompt-desc = 替换默认提示符，显示目录、Git 分�
 settings-terminal-mark-errors-desc = 命令失败时，在输出指向的代码行上标出错误和警告
 settings-terminal-git-editor-desc = git 需要填写提交信息等内容时在编辑区的标签页中打开，关闭标签页后继续；对新终端生效
 settings-terminal-shell-integration-desc = { $platform ->
-    [windows] 按命令分块显示 WSL 输出，自动加载 Python 环境
+    [windows] 按命令分块显示 WSL、Git Bash 和 MSYS2 的输出，自动加载 Python 环境
    *[other] 按命令分块显示输出，自动加载 Python 环境
 }
 settings-terminal-application-priority-desc = 快捷键优先交给终端程序，终端管理和复制、粘贴除外

@@ -228,6 +228,7 @@ impl App {
                     self.focus_tab_number(index);
                 }
             }
+            SelectLastTab => self.focus_last_tab(),
             SwitchTab => self.switch_tab(true),
             SwitchTabBack => self.switch_tab(false),
             CloseFolder => self.close_folder(),

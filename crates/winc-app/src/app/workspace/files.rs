@@ -1066,6 +1066,13 @@ impl App {
         }
     }
 
+    /// 切到当前窗格的最后一个标签页；没有标签页时不做处理。
+    pub(in crate::app) fn focus_last_tab(&mut self) {
+        if let Some(last) = self.editor.tab_count().checked_sub(1) {
+            self.activate_tab(last);
+        }
+    }
+
     /// 设置什么时候自动保存。
     pub(in crate::app) fn set_auto_save(&mut self, choice: AutoSave) {
         self.config.auto_save = Some(choice);

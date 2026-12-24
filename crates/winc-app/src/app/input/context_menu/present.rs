@@ -1575,8 +1575,7 @@ impl App {
                     let _ = proxy.send_event(UserEvent::NativeMenuClosed(id));
                 }
             });
-            if !shown && self.overlays.native_menu == Some(id) {
-                self.overlays.native_menu = None;
+            if !shown && self.overlays.end_native_menu(id) {
                 self.end_pane_hold_after_press();
             }
         }

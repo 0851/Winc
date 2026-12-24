@@ -128,6 +128,8 @@ format-tool-turned-off = 已在设置中停用 { $language } 的{ $task ->
        *[other] 格式化
     }
 format-command-empty = 命令为空
+format-command-winc-dir-remote = { "{winc-dir}" } 仅适用于在本机运行的工具
+format-command-winc-dir-failed = 无法确定 Winc 所在的目录
 format-command-unclosed-single-quote = 命令中的单引号未闭合
 format-command-unclosed-double-quote = 命令中的双引号未闭合
 format-no-formatter-installed = 未安装 { $language } 格式化工具（{ $names }）
