@@ -489,9 +489,24 @@ impl Vim {
             let insert = insertion(start, format!("{ending}{moved}"));
             (vec![removal, insert], dest + count - 1)
         };
+        // 移动的行上的标记，记为所在的行与范围首行的距离和所在的列。
+        let marks: Vec<(char, usize, usize)> = ('a'..='z')
+            .chain(['<', '>'])
+            .filter_map(|name| {
+                let (line, col) = text.pos_to_line_col(host.mark(name)?);
+                (first..=last)
+                    .contains(&line)
+                    .then(|| (name, line - first, col))
+            })
+            .collect();
         let cursor = self.caret(host);
         if !self.edit(host, changes, cursor, first.min(dest)) {
             return Err(Failed);
+        }
+        let start = landed + 1 - count;
+        for (name, line, col) in marks {
+            let pos = host.text().line_start(start + line) + col;
+            host.set_mark(name, pos);
         }
         let text = host.text();
         let pos = text::first_non_blank(text, landed.min(text::last_line(text)));
