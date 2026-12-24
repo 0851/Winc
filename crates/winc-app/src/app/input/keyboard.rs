@@ -88,7 +88,7 @@ impl App {
         }
         self.clear_ime_empty_wait();
         // 模态提示框先于下层的筛选、取色和拖动处理按键。
-        let cmd = self.command_held();
+        let cmd = self.command_held() && !self.types_altgr(event);
         if self.alert_key(&event.logical_key, cmd) || self.lsp_tip_key(event) {
             return;
         }
@@ -382,6 +382,20 @@ impl App {
             return None;
         }
         Stroke::from_event(key, base, physical, location, self.pointer.modifiers)
+    }
+
+    /// Windows 上按键 `event` 是否为以左侧的 `Ctrl`+`Alt` 代替 `AltGr` 键入的字符。没有绑定快捷键的
+    /// 这种组合按输入处理，两个修饰键不起作用。
+    ///
+    /// 只计入与不含修饰键时不同的可见字符，不区分二者的布局上的组合不算输入。
+    pub(in crate::app) fn types_altgr(&self, event: &KeyEvent) -> bool {
+        cfg!(windows)
+            && self.pointer.modifiers.control_key()
+            && self.pointer.modifiers.alt_key()
+            && event.text.as_deref().is_some_and(|text| {
+                !text.chars().any(char::is_control)
+                    && event.key_without_modifiers().to_text() != Some(text)
+            })
     }
 
     /// 按键 `event` 是否为应用在当前上下文中绑定的 `Alt` 组合；`Ctrl`+`Alt`（AltGr）不算。
