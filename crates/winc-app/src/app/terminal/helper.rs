@@ -525,13 +525,18 @@ impl App {
     pub(in crate::app) fn sync_terminal(&mut self) {
         let shown = (0..self.terminal.group_count()).any(|at| self.terminal_group_laid_out(at));
         // 编辑区有终端、或要在编辑区新建终端时，面板收起也要建标签。
+        let t = &self.terminal;
+        let rerun_in_editor = (t.run_queue.iter())
+            .filter_map(|start| t.group_of(start.replaces?))
+            .any(|at| t.editor_at(at).is_some());
         let editor_waiting = !self.terminal.want.is_empty()
             && (self
                 .terminal
                 .groups
                 .iter()
                 .any(|group| group.editor.is_some())
-                || self.terminal.want_editor.iter().any(Option::is_some));
+                || self.terminal.want_editor.iter().any(Option::is_some))
+            || rerun_in_editor;
         if !shown && !editor_waiting {
             return;
         }
@@ -547,6 +552,13 @@ impl App {
         {
             self.size_terminal_groups();
             return;
+        }
+        // 要替换的终端已关闭的运行配置改放默认面板。
+        let t = &self.terminal;
+        if (t.run_queue.iter())
+            .any(|start| start.replaces.and_then(|old| t.group_of(old)).is_none())
+        {
+            self.ensure_terminal_panel_group();
         }
         let size = self.terminal_size();
         let slack = self.terminal_slack();

@@ -912,20 +912,25 @@ impl App {
                 }
             })
         };
-        let column = (0..self.terminal.group_count())
-            .find(|&at| (self.terminal.group_tabs(at).iter().flat_map(TermTab::panes)).any(has));
-        if let Some(at) = column {
+        // 还在运行的优先于已退出的。
+        let find = |running: bool| {
+            (0..self.terminal.group_count()).find_map(|at| {
+                (self.terminal.group_tabs(at).iter().flat_map(TermTab::panes))
+                    .find(|pane| has(pane) && pane.ended.is_none() == running)
+                    .map(|pane| (at, pane.id, running))
+            })
+        };
+        let old = find(true).or_else(|| find(false));
+        if let Some((at, ..)) = old {
             self.focus_terminal_group(at);
         }
-        let t = &mut self.terminal;
-        let old = (t.tabs.iter().enumerate())
-            .flat_map(|(index, tab)| tab.panes().map(move |pane| (index, pane)))
-            .find(|(_, pane)| has(pane))
-            .map(|(index, pane)| (index, pane.id, pane.ended.is_none()));
-        if let Some((index, id, true)) = old {
-            t.active = index;
+        if let Some((_, id, true)) = old {
+            let t = &mut self.terminal;
+            if let Some(index) = t.index_of(id) {
+                t.active = index;
+            }
             if entry.install.is_some() {
-                self.reveal_run_panel();
+                self.reveal_run_panel(Some(id));
                 return;
             }
             if let Some(tab) = t.by_id(id) {
@@ -937,7 +942,7 @@ impl App {
                 client.send(&ToHelper::Stop { tab: id });
             }
             self.drop_other_tab_state();
-            self.reveal_run_panel();
+            self.reveal_run_panel(Some(id));
             return;
         }
         // 运行配置不经过交互式 shell 的集成脚本，不涉及 Python 环境的加载。
@@ -985,23 +990,29 @@ impl App {
         };
         let banner = banner(shown, kind.unwrap_or(launch_kind(&launch, cfg!(windows))));
         let label = self.run.label(&entry);
+        let replaces = old.map(|(_, id, _)| id);
         self.terminal.run_queue.push(RunStart {
             entry,
             launch,
             env,
             banner,
             label,
-            replaces: old.map(|(_, id, _)| id),
+            replaces,
         });
-        self.reveal_run_panel();
+        self.reveal_run_panel(replaces);
     }
 
-    /// 显示终端面板并启动辅助进程。焦点留在原处，不打断正在进行的编辑。
-    fn reveal_run_panel(&mut self) {
-        self.ensure_terminal_panel_group();
-        self.reveal_terminal_dock(super::Dock::Primary);
-        self.set_terminal_open(true);
-        self.hide_aux_tab(super::Dock::Primary);
+    /// 显示终端 `old` 所在的面板并启动辅助进程，`old` 不存在时显示默认面板，在编辑区中时不动
+    /// 面板。焦点留在原处，不打断正在进行的编辑。
+    fn reveal_run_panel(&mut self, old: Option<u16>) {
+        let at = (old.and_then(|id| self.terminal.group_of(id)))
+            .unwrap_or_else(|| self.ensure_terminal_panel_group());
+        if self.terminal.editor_at(at).is_none() {
+            let dock = self.terminal.group_dock(at);
+            self.reveal_terminal_dock(dock);
+            self.set_dock_open(dock, true);
+            self.hide_aux_tab(dock);
+        }
         if self.terminal.height <= 0.0 {
             self.terminal.height = super::DEFAULT_HEIGHT;
         }
