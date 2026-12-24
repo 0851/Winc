@@ -936,7 +936,10 @@ impl Builder<'_> {
             Some(Container::List(..)) => TagEnd::List(false),
             Some(Container::Item(..)) => TagEnd::Item,
             Some(Container::Footnote(..)) => TagEnd::FootnoteDefinition,
-            Some(Container::Table(..)) => TagEnd::Table,
+            Some(Container::Table(..)) => {
+                self.end_html_row();
+                TagEnd::Table
+            }
             Some(Container::Details(..)) => return self.end_details(),
             None => return,
         };

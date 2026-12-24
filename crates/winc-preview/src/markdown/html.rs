@@ -380,7 +380,7 @@ impl Builder<'_> {
     }
 
     /// HTML 表格的一行结束（`</tr>`、下一个 `<tr>`、`</table>`）。
-    fn end_html_row(&mut self) {
+    pub(super) fn end_html_row(&mut self) {
         self.end_html_cell();
         self.finish_html_leaf();
         if let Some(Container::Table(_, rows, row, _)) = self.stack.last_mut()
