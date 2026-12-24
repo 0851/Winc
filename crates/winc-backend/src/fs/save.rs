@@ -17,7 +17,8 @@ use std::path::{Path, PathBuf};
 
 use super::Metadata;
 use crate::local::{
-    create_temporary, is_desktop, replace_file, restore_permissions, sync_dir, sync_file,
+    create_temporary, is_desktop, is_held_open, is_sharing_violation, remove_held,
+    replace_file_within, restore_permissions, sync_dir, sync_file,
 };
 use crate::{locate, remote};
 
@@ -154,8 +155,20 @@ pub(super) fn save_local(
         if options.expected == Some(&None) {
             return crate::local::publish_new_file(tmp, dest);
         }
-        replace_file(tmp, dest)
+        // 替换不了还能覆盖内容时少等一些：保存可能在界面线程上进行。
+        let tries = if can_overwrite(options) && dest.exists() {
+            8
+        } else {
+            20
+        };
+        replace_file_within(tmp, dest, tries)
     })
+}
+
+/// 选项是否允许直接改写已有文件的内容。这样会先截断文件，无法在发布前再次核对版本，也不能换成
+/// 私有权限。
+fn can_overwrite(options: &SaveOptions<'_>) -> bool {
+    options.in_memory && options.expected.is_none() && !(cfg!(unix) && options.private)
 }
 
 /// 保存到已解析的本机路径，由调用方决定如何发布写好的临时文件。
@@ -267,7 +280,7 @@ impl StagedSave {
             check_version(&self.anchor.path, Some(&Some(self.expected)))
         })?;
         #[cfg(not(any(unix, windows)))]
-        replace_file(&self.temporary, &self.anchor.path)?;
+        crate::local::replace_file(&self.temporary, &self.anchor.path)?;
         self.temporary.clear();
         sync_dir(self.target.parent().unwrap_or(Path::new(".")));
         Ok(())
@@ -317,11 +330,7 @@ fn write_local(
         return Err(SaveError::ReadOnly);
     }
     // 原地写入会先截断文件，无法在发布前再次核对版本或锁住父目录句柄。
-    let in_place = !bounded
-        && options.expected.is_none()
-        && !private
-        && options.in_memory
-        && existing.is_some();
+    let in_place = !bounded && can_overwrite(options) && existing.is_some();
     // 桌面上图标的位置按目录项记录：改名替换删除原有的目录项，图标会移到第一个空位。
     if in_place && (options.prefer_in_place || is_desktop(dir)) {
         return Ok(write_in_place(path, options.bom, write)?);
@@ -382,19 +391,16 @@ fn write_local(
         drop(file);
         let written = Metadata::from(&std::fs::metadata(&tmp)?);
         check_version(path, options.expected)?;
-        let refused = match overwrite {
-            true => None,
-            false => match publish(&tmp, path) {
-                Err(e) if in_place && replace_refused(&e) => Some(e),
+        if !overwrite {
+            match publish(&tmp, path) {
+                Err(e) if in_place && replace_refused(&e) => {}
                 result => return result.map(|()| written),
-            },
-        };
-        let result = overwrite_from(&tmp, path, &mut keep);
-        // 目标没有改动时返回改名的错误。
-        result.map_err(|e| refused.filter(|_| !keep).unwrap_or(e))
+            }
+        }
+        overwrite_from(&tmp, path, &mut keep)
     })();
     if result.is_err() && !keep {
-        let _ = std::fs::remove_file(&tmp);
+        remove_held(&tmp);
     }
     result.map_err(SaveError::Io)
 }
@@ -456,9 +462,9 @@ fn write_in_place(
 }
 
 /// 改名替换的错误 `error` 是否表示系统不允许替换目标，而直接写入目标仍可能成功：目标是单独挂载的
-/// 文件。
+/// 文件，或 Windows 上有程序打开着文件而不允许删除它。
 fn replace_refused(error: &io::Error) -> bool {
-    cfg!(unix) && error.kind() == io::ErrorKind::ResourceBusy
+    is_held_open(error) || cfg!(unix) && error.kind() == io::ErrorKind::ResourceBusy
 }
 
 /// 用已写好并落盘的临时文件 `tmp` 覆盖 `path` 的内容，成功后删除 `tmp`，返回写入后的文件信息。
@@ -467,7 +473,27 @@ fn replace_refused(error: &io::Error) -> bool {
 /// 错误的说明中带有它的路径。
 fn overwrite_from(tmp: &Path, path: &Path, keep: &mut bool) -> io::Result<Metadata> {
     let mut source = std::fs::File::open(tmp)?;
-    let target = std::fs::OpenOptions::new().write(true).open(path)?;
+    let mut tries = 0;
+    let target = loop {
+        match std::fs::OpenOptions::new().write(true).open(path) {
+            // 正在读取文件的程序可能不允许同时写入，通常很快关闭：每隔几毫秒重试，累计约 0.9 秒。
+            Err(e) if is_sharing_violation(&e) && tries < 18 => {
+                tries += 1;
+                std::thread::sleep(std::time::Duration::from_millis(5 * tries));
+            }
+            result => break result?,
+        }
+    };
+    // Windows 上其他程序锁住的内容不能写入，却会被截断，因此先确认能锁住整个文件。锁随即放开，
+    // 其他程序在写入期间仍可读取。文件系统不支持锁时照常写入。
+    if cfg!(windows) {
+        if let Err(std::fs::TryLockError::WouldBlock) = target.try_lock() {
+            /// 其他程序锁住了文件的一部分（`ERROR_LOCK_VIOLATION`）。
+            const LOCK_VIOLATION: i32 = 33;
+            return Err(io::Error::from_raw_os_error(LOCK_VIOLATION));
+        }
+        let _ = target.unlock();
+    }
     target.set_len(0)?;
     *keep = true;
     let written = write_content(target, false, |out| io::copy(&mut source, out).map(drop))
@@ -478,7 +504,7 @@ fn overwrite_from(tmp: &Path, path: &Path, keep: &mut bool) -> io::Result<Metada
         })
         .map_err(|e| io::Error::new(e.kind(), format!("{e} ({})", tmp.display())))?;
     drop(source);
-    let _ = std::fs::remove_file(tmp);
+    remove_held(tmp);
     Ok(Metadata::from(&written))
 }
 

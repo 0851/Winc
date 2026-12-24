@@ -140,13 +140,17 @@ fn the_in_place_preference_and_the_callback_apply_to_existing_files_only() {
 }
 
 /// 系统拒绝替换目标时用临时文件覆盖它的内容，返回的是目标的文件信息，没有留下临时文件。
-#[cfg(unix)]
 #[test]
 fn a_refused_replacement_overwrites_the_content() {
     let dir = scratch("refused");
     let file = dir.join("note.txt");
     std::fs::write(&file, "a longer old text").unwrap();
-    let refuse = |_: &Path, _: &Path| Err(io::ErrorKind::ResourceBusy.into());
+    let refuse = |_: &Path, _: &Path| {
+        Err(match cfg!(windows) {
+            true => io::ErrorKind::PermissionDenied.into(),
+            false => io::ErrorKind::ResourceBusy.into(),
+        })
+    };
     let write = |out: &mut dyn Write| out.write_all(b"new");
     let written = save_local_with(&file, &in_memory(), write, refuse).unwrap();
     assert_eq!(std::fs::read(&file).unwrap(), b"new");
