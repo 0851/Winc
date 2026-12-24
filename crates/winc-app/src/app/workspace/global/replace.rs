@@ -1,6 +1,6 @@
 //! 全局搜索中的跨文件替换、单项替换与结果统计。
 
-use winc_editor::{replace_in_document, replace_in_file};
+use winc_editor::{replace_in_document, replace_in_file, replace_in_file_with_capture};
 
 use super::*;
 
@@ -15,6 +15,8 @@ pub(super) struct ReplaceTally {
     opened: usize,
     /// 替换失败的文件，每项是文件名和原因（显示给用户的文字）。
     failed: Vec<String>,
+    /// 本机磁盘文件替换前后的文本，供本地历史记录一次批量替换修订。
+    recorded: Vec<(PathBuf, String, String)>,
 }
 
 impl ReplaceTally {
@@ -161,12 +163,35 @@ impl App {
             return;
         }
 
+        let mut capture_paths = Vec::with_capacity(closed.len());
+        for file in &closed {
+            let enabled = (!winc_backend::is_remote(&file.path))
+                && self
+                    .folder_root(&file.path)
+                    .is_some_and(|root| self.local_history_settings(&root).enabled);
+            capture_paths.push(enabled);
+        }
+
         let (sender, receiver) = mpsc::channel();
         self.panels.global.replacing = Some((receiver, expected));
         self.spawn_then(UserEvent::Replaced, move || {
-            for file in &closed {
-                let result = replace_in_file(&file.path, &query, &replacement, &file.matches);
-                tally.add(&file.path, result, false);
+            for (file, capture) in closed.iter().zip(capture_paths) {
+                let result = replace_in_file_with_capture(
+                    &file.path,
+                    &query,
+                    &replacement,
+                    &file.matches,
+                    capture,
+                );
+                match result {
+                    Ok((n, captured)) => {
+                        if let Some((before, after)) = captured {
+                            tally.recorded.push((file.path.clone(), before, after));
+                        }
+                        tally.add(&file.path, Ok(n), false);
+                    }
+                    Err(err) => tally.add(&file.path, Err(err), false),
+                }
             }
             let _ = sender.send(tally);
         });
@@ -208,7 +233,11 @@ impl App {
             count,
             opened,
             failed,
+            recorded,
         } = tally;
+        if !recorded.is_empty() {
+            self.local_history_replace_all(&recorded);
+        }
         let mut message = t!("workspace-replace-all-done", files = files, count = count);
 
         if opened > 0 {

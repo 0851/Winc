@@ -217,7 +217,10 @@ impl Action {
             | FormatSelection
             | Fix
             | CompareWithClipboard
-            | CompareWithSaved => Group::Edit,
+            | CompareWithSaved
+            | LocalHistory
+            | LocalHistoryFolder
+            | LocalHistoryPutLabel => Group::Edit,
             Find | Replace | FindNext | FindPrevious | HighlightWord | ClearWordHighlights
             | ReplaceOne | ReplaceAll | SelectAllMatches | ToggleCase | ToggleWord
             | ToggleRegex | FilterLines | FindInFiles | OpenSearchDialog | ReplaceInFiles

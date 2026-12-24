@@ -130,6 +130,7 @@ impl App {
         }
 
         self.place_open_editors();
+        self.place_local_history_panel();
         self.place_outline();
         self.place_tree_filter();
         // 搜索有自己的列表，不能命中工作区文件树原来的区域。
@@ -253,6 +254,7 @@ impl App {
         self.layout.minimap = Rect::default();
         let shows_code = self.editor.active().is_some_and(|doc| {
             doc.shows_text()
+                && !doc.local_history
                 && doc.diff.is_none()
                 && doc.log.is_none()
                 && doc.preview_mode() != winc_editor::PreviewMode::Preview

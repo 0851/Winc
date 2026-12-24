@@ -308,3 +308,4 @@ menu-md-block-callout-tip = 技巧
 menu-md-block-callout-important = 重要
 menu-md-block-callout-warning = 警告
 menu-md-block-callout-caution = 注意
+menu-local-history = 本地历史

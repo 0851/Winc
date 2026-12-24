@@ -686,6 +686,7 @@ impl App {
             self.lsp_documents_changed();
             self.cancel_load(doc.id);
             self.forget_git_document(doc.id, doc.path.as_deref());
+            self.local_history_tab_closed(doc.id, doc.path.as_deref());
             self.preview.markdown.forget(doc.id);
             self.preview.latex.forget(doc.id);
         }
@@ -731,6 +732,7 @@ impl App {
             }
             self.cancel_load(doc.id);
             self.forget_git_document(doc.id, doc.path.as_deref());
+            self.local_history_tab_closed(doc.id, doc.path.as_deref());
             self.preview.markdown.forget(doc.id);
             self.preview.latex.forget(doc.id);
         }

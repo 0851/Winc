@@ -42,8 +42,10 @@ pub(crate) enum ScrollTarget {
     CommitStashes,
     /// 文件视图顶部的「已打开的编辑器」列表。
     OpenEditors,
-    /// 文件视图底部的大纲列表。
+    /// 文件视图底部大纲列表。
     Outline,
+    /// 文件视图底部「本地历史」分节列表。
+    LocalHistoryPanel,
     /// 调试面板的一个列表。
     Debug(DebugPane),
     /// 问题面板的列表。
@@ -219,6 +221,9 @@ impl App {
             ScrollTarget::CommitStashes
         } else if self.open_editors_list().contains(x, y) {
             ScrollTarget::OpenEditors
+        } else if self.local_history_panel_shown() && self.local_history_panel_list().contains(x, y)
+        {
+            ScrollTarget::LocalHistoryPanel
         } else if self.outline_shown() && self.outline_list().contains(x, y) {
             ScrollTarget::Outline
         } else if let Some(pane) = self.debug_pane_at(x, y) {
@@ -371,6 +376,7 @@ impl App {
             | ScrollTarget::CommitStashes
             | ScrollTarget::OpenEditors
             | ScrollTarget::Outline
+            | ScrollTarget::LocalHistoryPanel
             | ScrollTarget::Debug(_)
             | ScrollTarget::Problems
             | ScrollTarget::Results
@@ -418,6 +424,7 @@ impl App {
             ScrollTarget::CommitStashes => Some(self.git.commit.stashes.scroll),
             ScrollTarget::OpenEditors => Some(self.panels.open_editors.scroll),
             ScrollTarget::Outline => Some(self.panels.outline.scroll),
+            ScrollTarget::LocalHistoryPanel => Some(self.local_history.panel.scroll),
             ScrollTarget::Debug(pane) => Some(self.debug_scroll(pane)),
             ScrollTarget::Problems => Some(self.problems_scroll()),
             ScrollTarget::Results => Some(self.panels.global.scroll),
@@ -453,6 +460,7 @@ impl App {
             ScrollTarget::CommitStashes => self.stash_max_scroll(),
             ScrollTarget::OpenEditors => self.open_editors_max_scroll(),
             ScrollTarget::Outline => self.outline_max_scroll(),
+            ScrollTarget::LocalHistoryPanel => self.local_history_panel_max_scroll(),
             ScrollTarget::Debug(pane) => self.debug_max_scroll(pane),
             ScrollTarget::Problems => self.problems_max_scroll(),
             ScrollTarget::Results => self.results_max_scroll(),
@@ -498,6 +506,7 @@ impl App {
             ScrollTarget::CommitStashes => self.git.commit.stashes.scroll = scroll,
             ScrollTarget::OpenEditors => self.panels.open_editors.scroll = scroll,
             ScrollTarget::Outline => self.panels.outline.scroll = scroll,
+            ScrollTarget::LocalHistoryPanel => self.local_history.panel.scroll = scroll,
             ScrollTarget::Debug(pane) => self.set_debug_scroll(pane, scroll),
             ScrollTarget::Problems => self.lsp.panel.scroll = scroll,
             ScrollTarget::Results => self.panels.global.scroll = scroll,

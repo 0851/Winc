@@ -730,3 +730,60 @@ fn remote_default_server_dir_and_env_round_trip() {
     assert_eq!(reparsed.remote_server_dir, config.remote_server_dir);
     assert_eq!(reparsed.remote_env, config.remote_env);
 }
+
+/// `localHistory` 节在用户配置与项目配置中正常解析、范围校验和往返写回。
+#[test]
+fn local_history_section_round_trips_and_validates_bounds() {
+    let text = r#"{
+        "localHistory": {
+            "enabled": true,
+            "storageDir": ".winc/my-history",
+            "retentionDays": 45,
+            "maxSizeMb": 512,
+            "maxFileSizeKb": 4096,
+            "trackExternalChanges": false,
+            "respectGitignore": false,
+            "exclude": ["*.log", "dist/**"]
+        }
+    }"#;
+    let (config, problems) = Config::parse(text);
+    assert!(problems.is_empty(), "{problems:?}");
+    assert_eq!(config.local_history_enabled, Some(true));
+    assert_eq!(
+        config.local_history_storage_dir.as_deref(),
+        Some(".winc/my-history")
+    );
+    assert_eq!(config.local_history_retention_days, Some(45));
+    assert_eq!(config.local_history_max_size_mb, Some(512));
+    assert_eq!(config.local_history_max_file_size_kb, Some(4096));
+    assert_eq!(config.local_history_track_external, Some(false));
+    assert_eq!(config.local_history_respect_gitignore, Some(false));
+    assert_eq!(
+        config.local_history_exclude.as_deref(),
+        Some(&["*.log".to_string(), "dist/**".to_string()][..])
+    );
+
+    let (reparsed, reparsed_problems) = Config::parse(&config.to_json());
+    assert!(reparsed_problems.is_empty());
+    assert_eq!(reparsed, config);
+
+    // 项目配置同样允许覆盖 localHistory，并校验越界数字。
+    let dir = std::env::temp_dir().join(format!("winc-config-lh-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join(".winc")).unwrap();
+    std::fs::write(
+        dir.join(".winc/config.json"),
+        r#"{"localHistory":{"enabled":true,"retentionDays":99999,"storageDir":".custom-hist"}}"#,
+    )
+    .unwrap();
+    let (loaded, proj_problems) = Config::load_project(&dir).unwrap();
+    let loaded = loaded.unwrap();
+    assert_eq!(loaded.local_history_enabled, Some(true));
+    assert_eq!(
+        loaded.local_history_storage_dir.as_deref(),
+        Some(".custom-hist")
+    );
+    assert_eq!(loaded.local_history_retention_days, None);
+    assert_eq!(proj_problems.len(), 1);
+    let _ = std::fs::remove_dir_all(&dir);
+}

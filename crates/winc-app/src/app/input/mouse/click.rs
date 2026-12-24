@@ -112,6 +112,7 @@ impl App {
                 Scrollbar::Panel
                     | Scrollbar::Commit
                     | Scrollbar::Outline
+                    | Scrollbar::LocalHistoryPanel
                     | Scrollbar::CommitHistory(_)
                     | Scrollbar::GitPanel
                     | Scrollbar::LogBranches,
@@ -527,6 +528,7 @@ impl App {
                 bar @ (Scrollbar::Panel
                 | Scrollbar::Commit
                 | Scrollbar::Outline
+                | Scrollbar::LocalHistoryPanel
                 | Scrollbar::CommitHistory(_)
                 | Scrollbar::GitPanel
                 | Scrollbar::LogBranches
@@ -782,7 +784,14 @@ impl App {
                     self.pointer.drag = Drag::LogText;
                 }
             }
-            Target::Editor | Target::InlineBlame(_) => self.click_editor(x, y),
+            Target::Editor | Target::InlineBlame(_) => {
+                if self.local_history_active() {
+                    let count = self.click_count(x, y);
+                    let _ = self.local_history_click(x, y, count >= 2);
+                } else {
+                    self.click_editor(x, y);
+                }
+            }
             Target::Picture => self.click_picture(x, y),
             Target::Table => {
                 self.set_focus(Focus::Editor);
@@ -913,9 +922,23 @@ impl App {
                     first: if vertical { first.h } else { first.w },
                 };
             }
+            Target::OutlineDivider if self.click_count(x, y) == 2 => {
+                self.reset_outline_height();
+            }
             Target::OutlineDivider => {
                 let (start, size) = self.outline_drag_start(y);
                 self.pointer.drag = Drag::OutlineDivider { start, size };
+            }
+            Target::LocalHistoryPanelDivider if self.click_count(x, y) == 2 => {
+                self.reset_local_history_panel_height();
+            }
+            Target::LocalHistoryPanelDivider => {
+                let (start, size, outline_size) = self.local_history_panel_drag_start(y);
+                self.pointer.drag = Drag::LocalHistoryPanelDivider {
+                    start,
+                    size,
+                    outline_size,
+                };
             }
             Target::CommitDrawerDivider(drawer) if self.click_count(x, y) == 2 => {
                 self.reset_commit_drawer_height(drawer);
@@ -943,6 +966,18 @@ impl App {
                 self.pointer.drag = Drag::GitPanelDivider { start: y, size };
             }
             Target::GitPanel(hit) => self.press_git_panel(hit),
+            Target::TerminalDivider(dock) if self.click_count(x, y) == 2 => {
+                self.terminal.dock_mut(dock).grow = None;
+                self.terminal.dock_mut(dock).maximized = false;
+                if self.dock_right(dock) {
+                    self.terminal.width = crate::app::terminal::DEFAULT_WIDTH;
+                } else {
+                    self.terminal.height = crate::app::terminal::DEFAULT_HEIGHT;
+                }
+                self.relayout();
+                self.remember_session();
+                self.request_redraw();
+            }
             Target::TerminalDivider(dock) => {
                 // 最大化、还原途中按下时停在终点，从当前大小开始拖。
                 self.terminal.dock_mut(dock).grow = None;

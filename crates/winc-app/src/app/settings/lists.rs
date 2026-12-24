@@ -40,6 +40,36 @@ impl App {
         self.request_redraw();
     }
 
+    /// 提交本地历史自定义存储目录并写回配置；清空或等于默认 `.winc-history` 时恢复默认。
+    pub(super) fn settings_commit_local_history_storage_dir(&mut self, value: Option<String>) {
+        self.settings_close_field();
+        let next = value
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && *s != winc_history::DEFAULT_STORAGE_DIR)
+            .map(ToOwned::to_owned);
+        if self.config.local_history_storage_dir != next {
+            self.config.local_history_storage_dir = next;
+            self.save_config();
+            self.refresh_exclude();
+            self.local_history_config_changed();
+        }
+        self.request_redraw();
+    }
+
+    /// 提交本地历史额外排除模式列表并写回配置。
+    pub(super) fn settings_commit_local_history_exclude(&mut self, value: Option<String>) {
+        self.settings_close_field();
+        let patterns = parse_exclude(value.as_deref().unwrap_or(""));
+        let next = (!patterns.is_empty()).then_some(patterns);
+        if self.config.local_history_exclude != next {
+            self.config.local_history_exclude = next;
+            self.save_config();
+            self.local_history_config_changed();
+        }
+        self.request_redraw();
+    }
+
     /// 离开提交成功的输入框，回到设置列表。
     fn settings_close_field(&mut self) {
         self.settings.editing = None;
@@ -79,6 +109,12 @@ pub(crate) fn exclude_text(patterns: &Option<Vec<String>>) -> Option<String> {
         Some(patterns) => patterns.join(", "),
         None => DEFAULT_EXCLUDE.join(", "),
     };
+    (!text.is_empty()).then_some(text)
+}
+
+/// 返回设置中显示的本地历史额外排除列表；为空时返回 `None`。
+pub(crate) fn local_history_exclude_text(patterns: &Option<Vec<String>>) -> Option<String> {
+    let text = patterns.as_deref()?.join(", ");
     (!text.is_empty()).then_some(text)
 }
 

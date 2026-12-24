@@ -1095,6 +1095,14 @@ fn draw_field(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect
             crate::app::exclude_text(&app.config.files_exclude),
             t!("settings-files-exclude-none"),
         ),
+        Setting::LocalHistoryStorageDir => (
+            app.config.local_history_storage_dir.clone(),
+            winc_history::DEFAULT_STORAGE_DIR,
+        ),
+        Setting::LocalHistoryExclude => (
+            crate::app::local_history_exclude_text(&app.config.local_history_exclude),
+            t!("settings-files-exclude-none"),
+        ),
         Setting::AiBaseUrl => (
             app.config.ai_base_url.clone(),
             t!("settings-ai-base-url-default"),

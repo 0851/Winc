@@ -226,6 +226,22 @@ pub enum Setting {
     ExpandLongNames,
     /// 文件树、快速打开和全局搜索排除的条目（`files.exclude`）。
     FilesExclude,
+    /// 是否启用本地文件与目录修改历史（`localHistory.enabled`）。
+    LocalHistoryEnabled,
+    /// 本地历史存储目录（`localHistory.storageDir`）。
+    LocalHistoryStorageDir,
+    /// 本地历史保留天数（`localHistory.retentionDays`）。
+    LocalHistoryRetentionDays,
+    /// 本地历史单工作区容量上限（`localHistory.maxSizeMb`）。
+    LocalHistoryMaxSizeMb,
+    /// 本地历史单文件大小上限（`localHistory.maxFileSizeKb`）。
+    LocalHistoryMaxFileSizeKb,
+    /// 本地历史是否记录外部程序触发的修改（`localHistory.trackExternalChanges`）。
+    LocalHistoryTrackExternal,
+    /// 本地历史是否遵循 `.gitignore` 过滤（`localHistory.respectGitignore`）。
+    LocalHistoryRespectGitignore,
+    /// 本地历史额外排除的路径模式（`localHistory.exclude`）。
+    LocalHistoryExclude,
     /// 切换、打开文件时在文件树中定位该文件。
     AutoReveal,
     /// 在文件树中拖动移动文件或目录前确认（`tree.confirmDragAndDrop`）。

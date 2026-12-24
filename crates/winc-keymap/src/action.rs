@@ -316,6 +316,12 @@ pub enum Action {
     CompareWithClipboard,
     /// 把当前文档与磁盘上已保存的版本比较。
     CompareWithSaved,
+    /// 打开当前文件的本地修改历史标签页。
+    LocalHistory,
+    /// 打开当前工作区或选中目录的本地修改历史标签页。
+    LocalHistoryFolder,
+    /// 为当前本地历史添加一个手动标签检查点。
+    LocalHistoryPutLabel,
 
     Find,
     Replace,

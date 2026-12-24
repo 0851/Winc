@@ -6,7 +6,7 @@ use cpui_render::{Font, Frame, Rect};
 use winc_i18n::t;
 
 use super::*;
-use crate::app::{Focus, OutlineTarget, ResultRow, SyncState};
+use crate::app::{Focus, LocalHistoryPanelTarget, OutlineTarget, ResultRow, SyncState};
 use winc_layout::{
     PANEL_CHEVRON, PANEL_LEFT, PANEL_TEXT, PanelButton, PanelParts, PanelTool, RowAction,
     SearchButton, SidebarView, row_actions,
@@ -1121,6 +1121,29 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
                 t!("workspace-outline-tool-collapse-all")
             } else {
                 t!("workspace-outline-tool-expand-all")
+            };
+            Some((rect, label.to_owned()))
+        }
+        Hover::LocalHistoryPanel(
+            target @ (LocalHistoryPanelTarget::OpenFull
+            | LocalHistoryPanelTarget::RowCompare(_)
+            | LocalHistoryPanelTarget::RowRestore(_)),
+        ) => {
+            let rect = app
+                .hits
+                .sidebar_local_history
+                .iter()
+                .find(|(_, t)| *t == target)?
+                .0;
+            let label = match target {
+                LocalHistoryPanelTarget::OpenFull => t!("workspace-local-history-open-full"),
+                LocalHistoryPanelTarget::RowCompare(_) => {
+                    t!("workspace-local-history-compare-tooltip")
+                }
+                LocalHistoryPanelTarget::RowRestore(_) => {
+                    t!("workspace-local-history-restore-tooltip")
+                }
+                _ => return None,
             };
             Some((rect, label.to_owned()))
         }

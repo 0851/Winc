@@ -130,6 +130,14 @@ impl App {
                 }
                 self.blame_saved(id);
                 self.git_document_saved(id);
+                self.local_history_document_saved(
+                    id,
+                    if quiet {
+                        winc_history::ChangeSource::AutoSave
+                    } else {
+                        winc_history::ChangeSource::Save
+                    },
+                );
                 self.latex_saved(id);
                 self.lsp_saved(id);
                 self.run_file_saved(id);

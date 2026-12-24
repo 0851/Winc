@@ -54,6 +54,8 @@ pub(crate) enum ScrollArea {
     GitPanel,
     /// 文件视图底部大纲的符号列表。
     Outline,
+    /// 文件视图底部「本地历史」的列表。
+    LocalHistoryPanel,
     /// 调试面板的调用栈。
     DebugStack,
     /// 调试面板的变量。
@@ -110,7 +112,7 @@ impl ScrollArea {
 
 impl ScrollArea {
     /// 全部区域，遍历时用。浮在其他区域之上的选择面板和查找对话框排在前面，悬停时先匹配。
-    const ALL: [ScrollArea; 36] = [
+    const ALL: [ScrollArea; 37] = [
         ScrollArea::PluginInput,
         ScrollArea::Picker,
         ScrollArea::SearchResults,
@@ -127,6 +129,7 @@ impl ScrollArea {
         ScrollArea::CommitHistory(HistorySlot::Lines),
         ScrollArea::GitPanel,
         ScrollArea::Outline,
+        ScrollArea::LocalHistoryPanel,
         ScrollArea::DebugStack,
         ScrollArea::DebugVariables,
         ScrollArea::DebugConsole,
@@ -166,6 +169,7 @@ impl ScrollArea {
             ScrollArea::CommitHistory(slot) => Some(Scrollbar::CommitHistory(slot)),
             ScrollArea::GitPanel => Some(Scrollbar::GitPanel),
             ScrollArea::Outline => Some(Scrollbar::Outline),
+            ScrollArea::LocalHistoryPanel => Some(Scrollbar::LocalHistoryPanel),
             ScrollArea::LogBranches => Some(Scrollbar::LogBranches),
             ScrollArea::Settings => Some(Scrollbar::Settings),
             ScrollArea::SettingsNav => Some(Scrollbar::SettingsNav),

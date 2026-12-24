@@ -563,6 +563,22 @@ pub struct Config {
     /// 保存时是否在文件末尾补一个换行（`files.insertFinalNewline`），默认为否；`.editorconfig`
     /// 写了的以它为准。
     pub files_insert_final_newline: Option<bool>,
+    /// 是否启用本地文件与目录修改历史（`localHistory.enabled`），默认为否。
+    pub local_history_enabled: Option<bool>,
+    /// 本地历史存储目录（`localHistory.storageDir`），默认为项目内隐藏目录 `.winc-history`。
+    pub local_history_storage_dir: Option<String>,
+    /// 本地历史保留天数（`localHistory.retentionDays`），默认 30 天，`0` 表示不按时间清理。
+    pub local_history_retention_days: Option<u32>,
+    /// 单个工作区本地历史总容量上限（MiB，`localHistory.maxSizeMb`），默认 256，`0` 表示不限。
+    pub local_history_max_size_mb: Option<u32>,
+    /// 参与内容增量记录的单文件大小上限（KiB，`localHistory.maxFileSizeKb`），默认 2048，`0` 表示不限。
+    pub local_history_max_file_size_kb: Option<u32>,
+    /// 本地历史是否记录外部程序触发的文件修改（`localHistory.trackExternalChanges`），默认为是。
+    pub local_history_track_external: Option<bool>,
+    /// 本地历史是否遵循 `.gitignore` 规则过滤文件（`localHistory.respectGitignore`），默认为是。
+    pub local_history_respect_gitignore: Option<bool>,
+    /// 本地历史额外排除的路径模式（`localHistory.exclude`），按 `.gitignore` 语法。
+    pub local_history_exclude: Option<Vec<String>>,
     /// 保存时先格式化，默认为否。
     pub format_on_save: Option<bool>,
     /// 保存时不格式化的语言（语言的 id）；手动格式化（`⇧⌥F`）仍然生效。
@@ -1069,6 +1085,12 @@ impl Config {
     ///
     /// 上限 21 是 WCAG 对比度的最大值，即黑底白字之比。
     pub const CONTRAST_RANGE: std::ops::RangeInclusive<f32> = 0.0..=21.0;
+    /// 本地历史保留天数的合法范围（0 表示不按时间清理，上限 3650 天）。
+    pub const LOCAL_HISTORY_RETENTION_DAYS_RANGE: std::ops::RangeInclusive<f32> = 0.0..=3650.0;
+    /// 本地历史单工作区容量上限的合法范围（MiB，0 表示不限，上限 16384 MiB）。
+    pub const LOCAL_HISTORY_MAX_SIZE_MB_RANGE: std::ops::RangeInclusive<f32> = 0.0..=16384.0;
+    /// 本地历史单文件大小上限的合法范围（KiB，0 表示不限，上限 65536 KiB）。
+    pub const LOCAL_HISTORY_MAX_FILE_SIZE_KB_RANGE: std::ops::RangeInclusive<f32> = 0.0..=65536.0;
 
     /// 读取用户级配置，返回配置和读取过程中发现的问题（可能有多条）。
     ///

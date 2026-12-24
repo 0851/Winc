@@ -242,10 +242,11 @@ impl App {
 
     /// 磁盘上的 `path` 已改名为 `target`：文件树和已打开的文档换成新路径。
     pub(in crate::app) fn renamed_on_disk(&mut self, path: &Path, target: &Path) {
-        if target != path
-            && let Some(ws) = &mut self.editor.workspace
-        {
-            ws.relocated(path, target);
+        if target != path {
+            if let Some(ws) = &mut self.editor.workspace {
+                ws.relocated(path, target);
+            }
+            self.local_history_renamed(path, target, winc_history::ChangeSource::Rename);
         }
         self.paths_moved(path, target);
     }
@@ -327,6 +328,7 @@ impl App {
             return;
         }
         let changes = Some(paths.to_vec());
+        let snapshots = self.local_history_capture_before_delete(paths);
         let (trash, mut paths) = (self.trash, paths.to_vec());
         let delete = move || {
             // 先排队的删除已经删掉的路径不再删除，也不算失败。
@@ -337,7 +339,7 @@ impl App {
             crate::system::remove_many(paths).into_iter().unzip()
         };
         self.file_work_in_background(changes, delete, move |app, (paths, results)| {
-            app.entries_deleted(paths, results, permanent);
+            app.entries_deleted(paths, results, permanent, snapshots);
         });
     }
 
@@ -371,6 +373,7 @@ impl App {
         paths: Vec<PathBuf>,
         results: Vec<std::io::Result<()>>,
         permanent: bool,
+        snapshots: Vec<(PathBuf, winc_history::DeleteSnapshot)>,
     ) {
         let (mut deleted, mut failed) = (Vec::new(), Vec::new());
         for (path, result) in paths.into_iter().zip(results) {
@@ -385,6 +388,7 @@ impl App {
         if deleted.is_empty() {
             return;
         }
+        self.local_history_entries_deleted(snapshots, &deleted);
 
         let in_deleted = |d: &winc_editor::Document| {
             d.path

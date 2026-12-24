@@ -501,6 +501,7 @@ impl App {
             self.notify(NoticeKind::Error, failure);
         }
         if !copies.is_empty() {
+            self.local_history_copied(&copies);
             let copies = copies.clone();
             self.set_focus(Focus::Tree);
             self.rescan_tree(move |app| {
@@ -611,10 +612,11 @@ impl App {
         for (from, result) in paths.iter().zip(results) {
             match result {
                 Ok(target) => {
-                    if target != *from
-                        && let Some(ws) = &mut self.editor.workspace
-                    {
-                        ws.relocated(from, &target);
+                    if target != *from {
+                        if let Some(ws) = &mut self.editor.workspace {
+                            ws.relocated(from, &target);
+                        }
+                        self.local_history_renamed(from, &target, winc_history::ChangeSource::Move);
                     }
                     self.paths_moved(from, &target);
                     // 从别的窗口剪切来的：原窗口打开的文件、文件树也要跟着改。
@@ -668,6 +670,7 @@ impl App {
             || doc.is_locked()
             || doc.diff.is_some()
             || doc.terminal
+            || doc.local_history
             || doc.hex.is_some()
         {
             return false;

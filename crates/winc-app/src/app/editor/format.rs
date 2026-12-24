@@ -993,6 +993,9 @@ impl App {
         let (key, count) = (task.key(), lines);
 
         if running.save {
+            if applied && lines > 0 {
+                self.local_history_mark_formatted_save(id);
+            }
             let note = (applied && lines > 0).then(|| {
                 t!(
                     "format-save-note",
@@ -1123,10 +1126,12 @@ impl App {
             .partition::<Vec<_>, _>(|(d, _)| *d == id);
         self.format.notes = others;
         let Some(name) = self.editor.document(id).map(|d| d.name().into_owned()) else {
+            self.local_history_clear_formatted_save(id);
             self.plugin_command_save_done(id, false);
             return;
         };
         if !self.save_document(id, None) {
+            self.local_history_clear_formatted_save(id);
             self.plugin_command_save_done(id, false);
             return;
         }

@@ -108,6 +108,9 @@ config-label-ai-timeout = model response timeout in seconds
 config-label-lsp-initialize-timeout = language server initialization timeout in seconds
 config-label-lines = line count
 config-label-contrast = contrast
+config-label-local-history-retention-days = local history retention days
+config-label-local-history-max-size-mb = local history storage limit
+config-label-local-history-max-file-size-kb = local history max file size
 
 config-plugin-invalid = Invalid plugin field: { $field }
 config-plugin-entry = { $field }[{ $index }]: { $reason }

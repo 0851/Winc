@@ -529,6 +529,8 @@ pub struct Document {
     pub hex: Option<Box<crate::hex::HexView>>,
     /// 编辑区显示终端而不是文本；会话由界面层管理，没有对应的文件。
     pub terminal: bool,
+    /// 编辑区显示本地文件或目录的修改历史视图；状态由界面层管理，只读且不对应文件。
+    pub local_history: bool,
     /// 切换到预览之前的 `readonly`：SVG 的预览期间强制只读，切回源代码时恢复该值。
     readonly_before_preview: bool,
     /// 分栏预览（`PreviewMode::Split`）：文本仍然显示，右侧的预览由界面管理。
@@ -702,6 +704,7 @@ impl Document {
             log: None,
             hex: None,
             terminal: false,
+            local_history: false,
             readonly_before_preview: false,
             split: false,
             rendered: false,
@@ -881,6 +884,15 @@ impl Document {
         document.title = Some(title.to_owned());
         document.readonly = true;
         document.terminal = true;
+        document
+    }
+
+    /// 创建本地修改历史标签，标题为 `title`；只读且不对应文件，内容与交互由界面层管理。
+    pub fn local_history(id: DocumentId, title: &str) -> Self {
+        let mut document = Self::empty(id);
+        document.title = Some(title.to_owned());
+        document.readonly = true;
+        document.local_history = true;
         document
     }
 

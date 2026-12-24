@@ -161,6 +161,7 @@ pub(super) const SECTIONS: &[(&str, &[Field])] = &[
     ("keyboard", KEYBOARD),
     ("format", FORMAT),
     ("files", FILES),
+    ("localHistory", LOCAL_HISTORY),
     ("lsp", LSP),
     ("debug", DEBUG),
     ("plugins", super::plugins::PLUGINS),
@@ -169,6 +170,7 @@ pub(super) const SECTIONS: &[(&str, &[Field])] = &[
 pub(super) const PROJECT_SECTIONS: &[(&str, &[Field])] = &[
     ("format", FORMAT),
     ("files", FILES),
+    ("localHistory", LOCAL_HISTORY),
     ("plugins", super::plugins::PROJECT_PLUGINS),
     ("lsp", PROJECT_LSP),
     ("window", WINDOW),
@@ -1217,6 +1219,80 @@ pub(super) const FILES: &[Field] = &[
         },
         write: |config| {
             let patterns = config.files_exclude.as_ref()?;
+            Some(Json::Array(
+                patterns.iter().cloned().map(Json::String).collect(),
+            ))
+        },
+    },
+];
+
+/// `localHistory` 一节，用户配置和项目配置共用。
+pub(super) const LOCAL_HISTORY: &[Field] = &[
+    bool_field!("enabled", local_history_enabled),
+    string_field!("storageDir", local_history_storage_dir),
+    Field {
+        key: "retentionDays",
+        hint: Hint::Number,
+        read: |config, value, name, problems| {
+            let label = t!("config-label-local-history-retention-days");
+            let range = Config::LOCAL_HISTORY_RETENTION_DAYS_RANGE;
+            config.local_history_retention_days =
+                read_number(value, name, range, label, problems).map(|v| v.round() as u32);
+        },
+        write: |config| {
+            config
+                .local_history_retention_days
+                .map(|v| number(v as f32))
+        },
+    },
+    Field {
+        key: "maxSizeMb",
+        hint: Hint::Number,
+        read: |config, value, name, problems| {
+            let label = t!("config-label-local-history-max-size-mb");
+            let range = Config::LOCAL_HISTORY_MAX_SIZE_MB_RANGE;
+            config.local_history_max_size_mb =
+                read_number(value, name, range, label, problems).map(|v| v.round() as u32);
+        },
+        write: |config| config.local_history_max_size_mb.map(|v| number(v as f32)),
+    },
+    Field {
+        key: "maxFileSizeKb",
+        hint: Hint::Number,
+        read: |config, value, name, problems| {
+            let label = t!("config-label-local-history-max-file-size-kb");
+            let range = Config::LOCAL_HISTORY_MAX_FILE_SIZE_KB_RANGE;
+            config.local_history_max_file_size_kb =
+                read_number(value, name, range, label, problems).map(|v| v.round() as u32);
+        },
+        write: |config| {
+            config
+                .local_history_max_file_size_kb
+                .map(|v| number(v as f32))
+        },
+    },
+    bool_field!("trackExternalChanges", local_history_track_external),
+    bool_field!("respectGitignore", local_history_respect_gitignore),
+    Field {
+        key: "exclude",
+        hint: Hint::Array,
+        read: |config, value, name, problems| {
+            let Some(items) = value.as_array() else {
+                problems.push(t!("config-not-array", name = name));
+                return;
+            };
+            let strings = items.iter().enumerate().filter_map(|(index, item)| {
+                let problems = &mut problems.index(index);
+                let text = item.as_str();
+                if text.is_none() {
+                    problems.push(t!("config-item-not-string", name = name));
+                }
+                text.map(str::to_owned)
+            });
+            config.local_history_exclude = Some(strings.collect());
+        },
+        write: |config| {
+            let patterns = config.local_history_exclude.as_ref()?;
             Some(Json::Array(
                 patterns.iter().cloned().map(Json::String).collect(),
             ))

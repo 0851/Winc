@@ -15,6 +15,7 @@ pub(crate) mod hits;
 mod hover;
 mod input;
 mod lifecycle;
+pub(crate) mod local_history;
 pub(crate) mod lsp;
 pub(crate) mod plugins;
 pub(crate) mod preview;
@@ -85,11 +86,14 @@ pub(crate) use lifecycle::title_bar::resize_cursor;
 pub use lifecycle::title_bar::{WindowControl, WindowControls};
 pub(crate) use lifecycle::wallpaper::Layer as WallpaperLayer;
 use lifecycle::window::frame_interval;
+pub use local_history::LocalHistoryPanelTarget;
 pub(crate) use plugins::rulers;
 pub(crate) use scroll::ScrollTarget;
 pub(crate) use settings::about::UpdateAction;
 pub(crate) use settings::shortcuts::KeyEdit;
-pub(crate) use settings::{CommunityInlineReadme, exclude_text, rulers_text};
+pub(crate) use settings::{
+    CommunityInlineReadme, exclude_text, local_history_exclude_text, rulers_text,
+};
 pub use settings::{DialogCache, SettingsState};
 pub(crate) use status::install_extension_languages;
 pub(crate) use status::language_picker::LanguageRow;
@@ -305,6 +309,8 @@ pub enum UserEvent {
     CommandMenu(isize),
     /// 删除确认框中确认了删除，参数是要删除的各个路径，以及是否不经废纸篓直接删除。
     Delete(Vec<PathBuf>, bool),
+    /// 本地历史目录批量回滚确认框中确认了回滚：工作区根、相对目录与目标修订号。
+    LocalHistoryRestoreDir(PathBuf, String, u64),
     /// 已确认移到回收站的用户主题文件。等待确认时主题列表可能已经重新排序。
     DeleteTheme(PathBuf),
     /// 「要保存修改吗」提示框中的一个按钮被点击。
@@ -786,6 +792,13 @@ enum Drag {
         start: f32,
         size: f32,
     },
+    /// 拖动侧栏「本地历史」分节标题行的上沿：按下时的纵坐标、列表当时的高度，以及若上方大纲
+    /// 处于展开状态时大纲符号列表当时的高度（逻辑像素）。
+    LocalHistoryPanelDivider {
+        start: f32,
+        size: f32,
+        outline_size: Option<f32>,
+    },
     /// 拖动提交视图中提交历史、工作树或储藏区域的上沿分隔线：区域、按下时纵坐标、区域当时的高度
     /// （逻辑像素）。
     CommitDrawerDivider {
@@ -971,6 +984,8 @@ pub struct App {
     pub(crate) debug: debug::Debugger,
     /// 远端目录的项目配置（排除规则和格式化设置）。
     pub(crate) remote_projects: workspace::exclude::RemoteProjects,
+    /// 本地文件与目录增量修改历史的状态与打开的历史标签页。
+    pub(crate) local_history: local_history::LocalHistoryState,
     /// 当前生效的配置。
     pub config: Config,
     /// 本窗口的插件状态，模块关闭时为空。

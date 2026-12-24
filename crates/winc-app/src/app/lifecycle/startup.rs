@@ -60,6 +60,7 @@ impl App {
             run: terminal::run::RunConfigs::default(),
             debug: Default::default(),
             remote_projects: Default::default(),
+            local_history: Default::default(),
             store: crate::app::settings::Store {
                 problems: Vec::new(),
                 languages: (config.plugins_enabled != Some(true))

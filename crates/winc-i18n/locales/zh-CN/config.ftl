@@ -108,6 +108,9 @@ config-label-ai-timeout = 等待模型响应的秒数
 config-label-lsp-initialize-timeout = 语言服务器初始化超时的秒数
 config-label-lines = 行数
 config-label-contrast = 对比度
+config-label-local-history-retention-days = 本地历史保留天数
+config-label-local-history-max-size-mb = 本地历史容量上限
+config-label-local-history-max-file-size-kb = 本地历史单文件大小上限
 
 config-plugin-invalid = 插件字段无效：{ $field }
 config-plugin-entry = { $field }[{ $index }]：{ $reason }

@@ -136,6 +136,7 @@ impl App {
                 | Drag::TerminalGroupSplit { .. }
                 | Drag::TerminalListEdge { .. }
                 | Drag::OutlineDivider { .. }
+                | Drag::LocalHistoryPanelDivider { .. }
                 | Drag::CommitDrawerDivider { .. }
         );
         let persist_layout = matches!(
@@ -143,6 +144,10 @@ impl App {
             Drag::TerminalDivider { .. }
                 | Drag::TerminalListEdge { .. }
                 | Drag::OutlineDivider { .. }
+                | Drag::LocalHistoryPanelDivider {
+                    outline_size: Some(_),
+                    ..
+                }
         );
         if matches!(self.pointer.drag, Drag::TerminalDivider { .. }) {
             self.terminal_dragging(false);
@@ -219,6 +224,21 @@ impl App {
             return;
         }
         self.dismiss_hover_card();
+        if self.local_history_active() && !covered && self.layout.editor.contains(x, y) {
+            let dy = match delta {
+                MouseScrollDelta::LineDelta(_, lines) => {
+                    -lines * 3.0 * crate::app::local_history::LOCAL_HISTORY_ROW_H
+                }
+                MouseScrollDelta::PixelDelta(p) => {
+                    let scale =
+                        (self.frame.renderer.as_ref()).map_or(1.0, |renderer| renderer.scale());
+                    -(p.y as f32) / scale
+                }
+            };
+            if self.local_history_scroll(x, y, dy) {
+                return;
+            }
+        }
         if self.git.log.refs_popover.is_some() && !covered {
             let dy = match delta {
                 MouseScrollDelta::LineDelta(_, lines) => lines * 3.0 * crate::app::PICKER_ROW,

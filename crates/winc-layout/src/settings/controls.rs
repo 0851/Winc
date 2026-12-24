@@ -15,6 +15,8 @@ impl Setting {
                 | Setting::EditorRulers
                 | Setting::WordSeparators
                 | Setting::FilesExclude
+                | Setting::LocalHistoryStorageDir
+                | Setting::LocalHistoryExclude
                 | Setting::AiHeader(_)
                 | Setting::GithubToken
                 | Setting::RemoteServerDir
@@ -117,6 +119,9 @@ impl Setting {
             | Setting::MarkdownSize
             | Setting::TabWidth
             | Setting::MaxTabs
+            | Setting::LocalHistoryRetentionDays
+            | Setting::LocalHistoryMaxSizeMb
+            | Setting::LocalHistoryMaxFileSizeKb
             | Setting::GitScanDepth
             | Setting::LspInitializeTimeout
             | Setting::AiTimeout => SettingControl::Stepper,
@@ -198,6 +203,9 @@ impl Setting {
             | Setting::AiVerifyCertificate
             | Setting::TrimTrailingWhitespace
             | Setting::InsertFinalNewline
+            | Setting::LocalHistoryEnabled
+            | Setting::LocalHistoryTrackExternal
+            | Setting::LocalHistoryRespectGitignore
             | Setting::FormatOnSave
             | Setting::FixOnSave
             | Setting::LspAutoStart
@@ -257,6 +265,8 @@ impl Setting {
             | Setting::EditorRulers
             | Setting::WordSeparators
             | Setting::FilesExclude
+            | Setting::LocalHistoryStorageDir
+            | Setting::LocalHistoryExclude
             | Setting::AiBaseUrl
             | Setting::AiModel
             | Setting::AiReasoningEffort

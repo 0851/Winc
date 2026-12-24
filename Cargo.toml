@@ -14,6 +14,7 @@ homepage = "https://winc.si"
 [workspace.dependencies]
 winc-config = { path = "crates/winc-config" }
 winc-core = { path = "crates/winc-core" }
+winc-history = { path = "crates/winc-history" }
 winc-emoji = { path = "crates/winc-emoji" }
 winc-syntax = { path = "crates/winc-syntax" }
 winc-search = { path = "crates/winc-search" }
@@ -58,6 +59,8 @@ regex-automata = { version = "0.4.18", default-features = false, features = ["st
 arboard = { version = "3", default-features = false }
 # 全局搜索遍历目录：遵守 .gitignore、.ignore 和全局忽略规则（`ripgrep` 使用的规则集）。
 ignore = "0.4"
+# 增量历史基线帧与大增量帧压缩；依赖树中已由 `png` 引入，不增加新的二进制依赖。
+flate2 = { version = "1.1", default-features = false, features = ["zlib-rs"] }
 # 格式化超时时连同子进程一起杀掉整个进程组（`kill(-pgid)`）。
 # 本来就在依赖树里（winit 用它）。
 libc = "0.2"

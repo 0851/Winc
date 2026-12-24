@@ -115,6 +115,24 @@ impl App {
                 self.config.max_tabs.unwrap_or(0) as f32,
                 Config::MAX_TABS_RANGE,
             ),
+            Setting::LocalHistoryRetentionDays => (
+                self.config
+                    .local_history_retention_days
+                    .unwrap_or(winc_history::DEFAULT_RETENTION_DAYS) as f32,
+                Config::LOCAL_HISTORY_RETENTION_DAYS_RANGE,
+            ),
+            Setting::LocalHistoryMaxSizeMb => (
+                self.config
+                    .local_history_max_size_mb
+                    .unwrap_or(winc_history::DEFAULT_MAX_SIZE_MB) as f32,
+                Config::LOCAL_HISTORY_MAX_SIZE_MB_RANGE,
+            ),
+            Setting::LocalHistoryMaxFileSizeKb => (
+                self.config
+                    .local_history_max_file_size_kb
+                    .unwrap_or(winc_history::DEFAULT_MAX_FILE_SIZE_KB) as f32,
+                Config::LOCAL_HISTORY_MAX_FILE_SIZE_KB_RANGE,
+            ),
             Setting::GitScanDepth => (
                 self.repository_scan_depth() as f32,
                 Config::REPOSITORY_SCAN_DEPTH_RANGE,
@@ -135,6 +153,16 @@ impl App {
         let text = match setting {
             Setting::EditorLineHeight | Setting::TerminalLineHeight => line_height_text(value),
             Setting::MaxTabs if value == 0.0 => t!("settings-max-tabs-unlimited").to_owned(),
+            Setting::LocalHistoryRetentionDays
+            | Setting::LocalHistoryMaxSizeMb
+            | Setting::LocalHistoryMaxFileSizeKb
+                if value == 0.0 =>
+            {
+                t!("settings-local-history-retention-unlimited").to_owned()
+            }
+            Setting::LocalHistoryRetentionDays => {
+                t!("settings-local-history-days-unit", count = value as u32)
+            }
             _ => format!("{value:.0}"),
         };
         (text, value <= *range.start(), value >= *range.end())
@@ -220,6 +248,45 @@ impl App {
             Setting::MaxTabs => {
                 let current = self.config.max_tabs.unwrap_or(0) as f32;
                 self.config.max_tabs = Some(step(current, up, Config::MAX_TABS_RANGE) as usize);
+            }
+            Setting::LocalHistoryRetentionDays => {
+                let current = self
+                    .config
+                    .local_history_retention_days
+                    .unwrap_or(winc_history::DEFAULT_RETENTION_DAYS);
+                self.config.local_history_retention_days = Some(step_u64(
+                    u64::from(current),
+                    5,
+                    Config::LOCAL_HISTORY_RETENTION_DAYS_RANGE,
+                    up,
+                ) as u32);
+                self.local_history_config_changed();
+            }
+            Setting::LocalHistoryMaxSizeMb => {
+                let current = self
+                    .config
+                    .local_history_max_size_mb
+                    .unwrap_or(winc_history::DEFAULT_MAX_SIZE_MB);
+                self.config.local_history_max_size_mb = Some(step_u64(
+                    u64::from(current),
+                    64,
+                    Config::LOCAL_HISTORY_MAX_SIZE_MB_RANGE,
+                    up,
+                ) as u32);
+                self.local_history_config_changed();
+            }
+            Setting::LocalHistoryMaxFileSizeKb => {
+                let current = self
+                    .config
+                    .local_history_max_file_size_kb
+                    .unwrap_or(winc_history::DEFAULT_MAX_FILE_SIZE_KB);
+                self.config.local_history_max_file_size_kb = Some(step_u64(
+                    u64::from(current),
+                    512,
+                    Config::LOCAL_HISTORY_MAX_FILE_SIZE_KB_RANGE,
+                    up,
+                ) as u32);
+                self.local_history_config_changed();
             }
             // 加深后查找新增的层；减少层数不移除已列出的仓库。
             Setting::GitScanDepth => {

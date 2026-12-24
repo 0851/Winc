@@ -181,6 +181,16 @@ impl App {
             MenuTarget::AuxTab(tab)
         } else if self.outline_header_context_target(x, y) {
             MenuTarget::OutlineHeader
+        } else if self.layout.local_history_panel.contains(x, y) {
+            let row = match winc_layout::hit(&self.hits.sidebar_local_history, x, y) {
+                Some(
+                    crate::app::LocalHistoryPanelTarget::Row(i)
+                    | crate::app::LocalHistoryPanelTarget::RowCompare(i)
+                    | crate::app::LocalHistoryPanelTarget::RowRestore(i),
+                ) => Some(i),
+                _ => None,
+            };
+            MenuTarget::LocalHistoryPanel(row)
         } else if self.layout.open_editors.contains(x, y)
             && let Some(
                 crate::app::OpenEditorTarget::Row(id) | crate::app::OpenEditorTarget::Close(id),
@@ -468,6 +478,14 @@ impl App {
                     menu.push(MenuEntry::Separator);
                     menu.push(MenuEntry::Submenu(t!("menu-git").into(), git_items));
                 }
+                if !remote
+                    && let Some(target_path) = path.as_deref().or(self.editor.root())
+                    && let Some(root) = self.folder_root(target_path)
+                    && self.local_history_settings(&root).enabled
+                {
+                    menu.push(MenuEntry::Separator);
+                    menu.push(MenuEntry::Item(MenuCommand::LocalHistory, true));
+                }
                 menu
             }
             MenuTarget::Picture => vec![MenuEntry::Item(MenuCommand::CopyImage, true)],
@@ -666,6 +684,42 @@ impl App {
             .into_iter()
             .map(|position| MenuEntry::Item(MenuCommand::MoveOutline(position), true))
             .collect(),
+            MenuTarget::LocalHistoryPanel(row) => {
+                let mut items = Vec::new();
+                if let Some(i) = row {
+                    let is_file = matches!(
+                        self.local_history.panel.scope,
+                        Some((_, crate::app::local_history::LocalHistoryScope::File { .. }))
+                    );
+                    let can_file_ver = !is_file
+                        || self
+                            .local_history
+                            .panel
+                            .file_entries
+                            .get(*i)
+                            .is_some_and(|e| e.version.is_some());
+                    items.push(MenuEntry::Item(
+                        MenuCommand::LocalHistoryCompare,
+                        can_file_ver,
+                    ));
+                    if is_file {
+                        let has_prev = self
+                            .local_history
+                            .panel
+                            .file_entries
+                            .get(*i)
+                            .is_some_and(|e| e.prev_version.is_some() && e.version.is_some());
+                        items.push(MenuEntry::Item(MenuCommand::LocalHistoryDiffPrev, has_prev));
+                    }
+                    items.push(MenuEntry::Item(
+                        MenuCommand::LocalHistoryRestore,
+                        can_file_ver,
+                    ));
+                    items.push(MenuEntry::Separator);
+                }
+                items.push(MenuEntry::Item(MenuCommand::LocalHistory, true));
+                items
+            }
             // 块把手菜单：作用在被点击把手的那个单元上。
             MenuTarget::MarkdownBlock(element, _) => block_menu(self, *element),
             MenuTarget::TerminalTab(id) => vec![
@@ -854,6 +908,16 @@ impl App {
                     ]);
                     menu.extend(self.git_change_items(path));
                     menu.extend(ignore_menus(&self.ignore_kinds(path)));
+                }
+                if let Some(path) = path
+                    && !winc_backend::is_remote(path)
+                    && let Some(root) = self.folder_root(path)
+                    && self.local_history_settings(&root).enabled
+                {
+                    menu.extend([
+                        MenuEntry::Separator,
+                        MenuEntry::Item(MenuCommand::LocalHistory, true),
+                    ]);
                 }
                 menu
             }

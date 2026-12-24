@@ -42,8 +42,23 @@ pub(in crate::view) fn draw_outline(app: &mut App, frame: &mut Frame<'_>) {
         let clip = app.layout.sidebar.intersect(section);
         // 文件树滚到底时最后几行延伸到大纲下方：先铺侧栏底色遮住它们，再画分隔线。
         frame.surface_clipped(section, 0.0, p.sidebar_bg, clip);
-        let line = Rect::new(section.x, section.y, section.w, 1.0);
-        frame.rect_clipped(line, 0.0, p.separator, clip);
+        let active_divider = app.outline_divider_active();
+        let line = Rect::new(
+            section.x,
+            section.y,
+            section.w,
+            if active_divider { 2.0 } else { 1.0 },
+        );
+        frame.rect_clipped(
+            line,
+            0.0,
+            if active_divider {
+                p.accent
+            } else {
+                p.separator
+            },
+            clip,
+        );
         draw_header(app, frame, clip, &mut hits);
     }
 

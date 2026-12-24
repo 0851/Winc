@@ -1026,7 +1026,7 @@ impl App {
     /// 让文件表失效并重新遍历整个目录。
     ///
     /// 用户点击刷新目录，或没有监视目录时需要使用 `⌘P`，都会调用。
-    pub(super) fn picker_invalidate(&mut self) {
+    pub(in crate::app) fn picker_invalidate(&mut self) {
         self.overlays.picker.stale = false;
         let Some(root) = self.overlays.picker.index.root().map(Path::to_path_buf) else {
             return;

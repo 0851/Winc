@@ -56,16 +56,40 @@ pub fn replace_in_file(
     replacement: &str,
     matches: &[LineMatch],
 ) -> Result<usize, String> {
+    replace_in_file_with_capture(path, query, replacement, matches, false).map(|(n, _)| n)
+}
+
+/// 替换未打开文件中 `matches` 列出的匹配，并在 `capture` 为 `true` 且至少替换一处时同时返回
+/// 替换前后的完整文本，供本地历史单次读盘录制增量。
+///
+/// # Errors
+///
+/// 无法打开、含无法解码的字节或写入失败时返回原因。
+pub fn replace_in_file_with_capture(
+    path: &Path,
+    query: &Query,
+    replacement: &str,
+    matches: &[LineMatch],
+    capture: bool,
+) -> Result<(usize, Option<(String, String)>), String> {
     let mut doc = Document::open(DocumentId(u64::MAX), path.to_path_buf())
         .map_err(|e| Into::<crate::Unsupported>::into(e).to_string())?;
+    let before = capture
+        .then(|| doc.text().rope().map(ToString::to_string))
+        .flatten();
     let count =
         replace_in_document(&mut doc, query, replacement, matches).map_err(str::to_owned)?;
 
     if count > 0 {
         doc.save().map_err(|e| e.to_string())?;
+        let captured = before.and_then(|old| {
+            let new = doc.text().rope().map(ToString::to_string)?;
+            Some((old, new))
+        });
+        return Ok((count, captured));
     }
 
-    Ok(count)
+    Ok((count, None))
 }
 
 /// 结果列表中显示的「替换后」文本：正则模式下展开分组引用。
