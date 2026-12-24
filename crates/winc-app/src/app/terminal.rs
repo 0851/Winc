@@ -662,6 +662,10 @@ impl App {
         t.want_into.clear();
         t.want_editor.clear();
         t.want_active = None;
+        // 排队的程序和等着送的输入属于原目录。
+        t.run_queue.clear();
+        t.env_wait.clear();
+        t.pending_input = None;
         t.active = 0;
         t.client = None;
         t.ready = false;
@@ -669,6 +673,8 @@ impl App {
         for id in ids {
             self.forget_terminal_tab(id);
         }
+        self.code_terminals_lost();
+        self.drop_lost_debug_build();
         for document in documents {
             self.detach_terminal_editor_document(document);
         }
