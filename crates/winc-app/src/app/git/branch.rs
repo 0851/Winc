@@ -781,7 +781,7 @@ impl App {
             }
             run_switch(git, root, &branch.name, &local, track)
                 .map_err(|error| restored_error(git, root, &error))?;
-            let Err(error) = git.operate(root, &["stash", "pop"]) else {
+            let Err(error) = git.restore_stash(root) else {
                 return Ok((String::new(), Then::Nothing));
             };
             // 恢复失败不一定有冲突：未跟踪的文件在新分支上已存在时，git 不写冲突标记。
@@ -1462,7 +1462,7 @@ pub(super) fn keep_changes<T>(
 
 /// 切换失败后恢复储藏，返回写明更改位置的错误。
 fn restored_error(git: &Git, root: &Path, error: &str) -> String {
-    match git.operate(root, &["stash", "pop"]) {
+    match git.restore_stash(root) {
         Ok(_) => t!("git-switch-failed-restored", error = error),
         Err(_) => t!("git-switch-failed-stashed", error = error),
     }
