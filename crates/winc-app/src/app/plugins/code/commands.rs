@@ -20,8 +20,8 @@ const NO_VIM: i32 = -32014;
 /// 插件可以通过 `winc/runCommand` 和 `winc/sendKeys` 执行的安全命令白名单（其余默认拒绝）。
 ///
 /// 排除：退出/重启/窗口控制、配置文件与持久设置写入、运行配置、插件管理、终端与调试、程序执行
-/// （LSP 启动/格式化/修复）、Git 子进程命令、历史跳转重开文件、外部应用与系统弹窗、文件保存与只读
-/// 开关，以及所有读写系统剪贴板的命令。
+/// （LSP 启动/格式化/修复）、Git 子进程命令、历史跳转重开文件、打开后等同用户亲自打开文件的
+/// 命令、外部应用与系统弹窗、文件保存与只读开关，以及所有读写系统剪贴板的命令。
 const ALLOWED: &[Action] = &[
     Action::QuickOpen,
     Action::GoToSymbol,
@@ -32,8 +32,6 @@ const ALLOWED: &[Action] = &[
     Action::GoToSupertypes,
     Action::GoToDeclaration,
     Action::GoToTypeDefinition,
-    Action::SwitchHeaderSource,
-    Action::GoToRelatedFile,
     Action::FindReferences,
     Action::JumpHistory,
     Action::NextTab,
@@ -186,7 +184,6 @@ const ALLOWED: &[Action] = &[
     Action::PreviousDifference,
     Action::NextDiffFile,
     Action::PreviousDiffFile,
-    Action::DiffOpenSource,
     Action::GitGoToRevision,
     Action::GitGoToChildCommit,
     Action::GitGoToParentCommit,
