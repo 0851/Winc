@@ -15,7 +15,7 @@ use crate::app::preview::markdown::resize::ImageAt;
 use crate::app::preview::markdown::{ImageSlot, TableBar};
 use crate::app::{App, Focus, ScrollArea};
 use crate::icons;
-use crate::view::find_bar::{draw_match, outline_match};
+use crate::view::find_bar::draw_match;
 use crate::view::preview::typeset_items::draw_check;
 use winc_theme::{PROSE_FONT, Palette};
 
@@ -497,36 +497,30 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                         if let Some(span) = span {
                             let from = laid.starts[i] + span.start;
                             let to = from + span.advances.len();
-                            // `ends` 仅用于查找的当前匹配：它是否在这一段的左、右边缘之内结束。
-                            let mut mark =
-                                |a: usize,
-                                 b: usize,
-                                 color: Color,
-                                 point: bool,
-                                 ends: Option<(bool, bool)>| {
-                                    let (a, b) = (a.max(from), b.min(to));
-                                    if a > b || (a == b && !point) {
-                                        return;
-                                    }
-                                    let (a, b) = (a - from, b - from);
-                                    let x0: f32 = span.advances[..a].iter().sum();
-                                    let x1: f32 = x0 + span.advances[a..b].iter().sum::<f32>();
-                                    let (y0, h) = line_box(top + baseline, font.size);
-                                    let width = if point { 2.0 } else { x1 - x0 };
-                                    let r = Rect::new(left + x + x0, y0, width, h);
-                                    frame.rect_clipped(r, 2.0, color, area);
-                                    if let Some(ends) = ends {
-                                        outline_match(frame, p, r, 2.0, ends, area);
-                                    }
-                                };
+                            let mut mark = |a: usize, b: usize, color: Color, point: bool| {
+                                let (a, b) = (a.max(from), b.min(to));
+                                if a > b || (a == b && !point) {
+                                    return;
+                                }
+                                let (a, b) = (a - from, b - from);
+                                let x0: f32 = span.advances[..a].iter().sum();
+                                let x1: f32 = x0 + span.advances[a..b].iter().sum::<f32>();
+                                let (y0, h) = line_box(top + baseline, font.size);
+                                let width = if point { 2.0 } else { x1 - x0 };
+                                let r = Rect::new(left + x + x0, y0, width, h);
+                                frame.rect_clipped(r, 2.0, color, area);
+                            };
                             if let Some((a, b)) = selection {
-                                mark(a, b, p.selection, false, None);
+                                mark(a, b, p.selection, false);
                             }
                             if let Some((search, current)) = matches {
                                 for &(a, b) in search.matches_in(from, to) {
-                                    let current = current == Some((a, b));
-                                    let ends = current.then_some((a >= from, b <= to));
-                                    mark(a, b, p.search_match, a == b, ends);
+                                    let color = if current == Some((a, b)) {
+                                        p.search_current
+                                    } else {
+                                        p.search_match
+                                    };
+                                    mark(a, b, color, a == b);
                                 }
                             }
                             let start = laid.ranges.get(i).map_or(0, |r| r.start);
@@ -534,13 +528,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                             if span.source.is_some() {
                                 for (a, b) in live_marks.into_iter().flatten() {
                                     if a < b {
-                                        mark(
-                                            from + local(a),
-                                            from + local(b),
-                                            p.selection,
-                                            false,
-                                            None,
-                                        );
+                                        mark(from + local(a), from + local(b), p.selection, false);
                                     }
                                 }
                             }
@@ -552,13 +540,16 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                                 let byte = |c: usize| rope.char_to_byte(c.min(rope.len_chars()));
                                 let (c0, c1) = (chars(start + first), chars(start + last));
                                 for &(a, b) in search.matches_in(c0, c1) {
-                                    let current = current == Some((a, b));
+                                    let color = if current == Some((a, b)) {
+                                        p.search_current
+                                    } else {
+                                        p.search_match
+                                    };
                                     mark(
                                         from + local(byte(a)),
                                         from + local(byte(b)),
-                                        p.search_match,
+                                        color,
                                         a == b,
-                                        current.then_some((a >= c0, b <= c1)),
                                     );
                                 }
                             }

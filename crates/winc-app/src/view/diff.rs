@@ -335,7 +335,10 @@ fn edit_state(app: &App, view: &DiffView, scroll: Scroll, height: f32) -> EditSt
     let primary = source.selection;
     let span = |s: &Selection| (text.pos_to_line_col(s.from()), text.pos_to_line_col(s.to()));
     let mut selections: Vec<_> = extra.clone().filter(|s| !s.is_empty()).map(span).collect();
-    if !primary.is_empty() && primary.to() >= from && primary.from() <= to {
+    let primary_is_match = snapshot == Some(side)
+        && source.extra_selections().is_empty()
+        && app.bars.search.current_match() == Some((primary.from(), primary.to()));
+    if !primary.is_empty() && !primary_is_match && primary.to() >= from && primary.from() <= to {
         let primary = span(&primary);
         let at = selections.partition_point(|s| s.0 < primary.0);
         selections.insert(at, primary);

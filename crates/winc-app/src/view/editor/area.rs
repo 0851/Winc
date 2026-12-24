@@ -907,7 +907,14 @@ impl Screen<'_> {
     fn draw_selections(&self, frame: &mut Frame<'_>) {
         let row_y = |line: usize| self.row_y(line);
         let line_y = |line: usize| self.line_y(line);
-        let selections = std::iter::once(&self.selection).chain(self.extra);
+        // 当前查找匹配已经用独立的高亮底色和描边标出；主选区恰好等于该匹配时不重复画选区，
+        // 避免蓝色选区底色与暖色高亮叠加发脏，以及选区上下边缘从圆角高亮后方露出。
+        let primary = (!self.show_matches
+            || !self.extra.is_empty()
+            || self.app.bars.search.current_match()
+                != Some((self.selection.from(), self.selection.to())))
+        .then_some(&self.selection);
+        let selections = primary.into_iter().chain(self.extra);
         // 按住修饰键时鼠标下的链接：下划线。
         let link = (self.app.pointer.link.as_ref())
             .filter(|link| {

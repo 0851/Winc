@@ -445,7 +445,6 @@ fn draw_content(app: &mut App, frame: &mut Frame<'_>, focused: bool) {
         };
         // ⌘↑ ⌘↓ 跳到的命令行、选区和查找的匹配：绘制在样式的底色之上、字的下面。
         let mut marks = Vec::new();
-        let mut current = None;
         if jumped.is_some_and(|b| b.command == number) {
             marks.push((0, usize::from(tab.size.cols), p.current_line));
         }
@@ -472,16 +471,16 @@ fn draw_content(app: &mut App, frame: &mut Frame<'_>, focused: bool) {
                 } else {
                     usize::from(tab.size.cols)
                 };
-                if find.current == Some(i) {
-                    current = Some((from, to));
-                }
-                marks.push((from, to, p.search_match));
+                let color = if find.current == Some(i) {
+                    p.search_current
+                } else {
+                    p.search_match
+                };
+                marks.push((from, to, color));
             }
         }
         let baseline = baseline_in(row, ascent, descent);
-        draw_line(
-            app, frame, &colors, line, row, baseline, &marks, current, view,
-        );
+        draw_line(app, frame, &colors, line, row, baseline, &marks, view);
         // 按住 ⌘ 时鼠标下的链接：强调色的下划线。
         if let Some(link) = app
             .terminal
@@ -743,7 +742,7 @@ fn draw_sticky(
     );
     match tab.sticky_line(index) {
         Some(line) => {
-            draw_line(app, frame, colors, line, row, baseline, &[], None, clip);
+            draw_line(app, frame, colors, line, row, baseline, &[], clip);
             draw_outcome(app, frame, block, line, row, clip);
         }
         None => {
