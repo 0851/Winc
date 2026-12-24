@@ -343,11 +343,53 @@ fn draw_community_detail(app: &mut App, frame: &mut Frame<'_>, split: &PluginSpl
         let hovered = app.settings.hover == Some(part);
         match part {
             SettingsPart::Action(Setting::CommunityPlugin(_)) => {
-                let role = match item.action {
-                    CommunityAction::Open(_) | CommunityAction::Replace => ButtonRole::Normal,
-                    CommunityAction::Install | CommunityAction::Update(_) => ButtonRole::Primary,
-                };
-                draw_action_button(app, frame, rect, item.action.label(), role, true, hovered);
+                let downloading = app.downloading_registry_plugin() == Some(item.id.as_str());
+                let busy = app.downloading_registry_plugin().is_some();
+                if downloading && hovered {
+                    draw_action_button(
+                        app,
+                        frame,
+                        rect,
+                        t!("common-cancel"),
+                        ButtonRole::Normal,
+                        true,
+                        true,
+                    );
+                } else if downloading {
+                    let text = ellipsize(
+                        frame,
+                        t!("settings-plugin-registry-downloading"),
+                        app.fonts.ui,
+                        (rect.w - 28.0).max(0.0),
+                    );
+                    frame.rounded(rect, RADIUS_ROW, p.accent.alpha(0.12));
+                    let tw = frame.measure(Font::ui(app.fonts.ui), &text);
+                    let start = (center(rect).0 - (18.0 + tw) / 2.0).max(rect.x + 8.0);
+                    icons::refresh_turned(
+                        frame,
+                        (start + 6.0, center(rect).1),
+                        icons::spin_turn(),
+                        p.accent,
+                        rect,
+                    );
+                    ui_text(frame, app, start + 18.0, rect, &text, p.accent, rect);
+                } else {
+                    let role = match item.action {
+                        CommunityAction::Open(_) | CommunityAction::Replace => ButtonRole::Normal,
+                        CommunityAction::Install | CommunityAction::Update(_) => {
+                            ButtonRole::Primary
+                        }
+                    };
+                    draw_action_button(
+                        app,
+                        frame,
+                        rect,
+                        item.action.label(),
+                        role,
+                        !busy,
+                        hovered && !busy,
+                    );
+                }
             }
             SettingsPart::CommunityMenu(_) => {
                 draw_button(frame, p, rect, detail, hovered, false);

@@ -368,11 +368,18 @@ impl App {
         }
     }
 
-    /// 执行前重新检查来源，避免插件目录刷新后沿用旧的安装序号。
+    /// 执行前重新检查来源，避免插件目录刷新后沿用旧的安装序号。正在下载该插件时再次点击即取消。
     pub(in crate::app) fn run_community_plugin_button(&mut self, index: usize) {
         let Some(item) = self.community_plugin_at(index) else {
             return;
         };
+        if self.downloading_registry_plugin() == Some(item.id.as_str()) {
+            self.cancel_plugin_git();
+            return;
+        }
+        if self.downloading_registry_plugin().is_some() {
+            return;
+        }
         let plugin = match self.community_action(item) {
             CommunityAction::Install | CommunityAction::Replace => {
                 return self.install_community_plugin(index);

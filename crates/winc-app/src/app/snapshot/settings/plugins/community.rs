@@ -30,8 +30,7 @@ fn standalone_community_install_keeps_errors_visible_and_accepts_retry_and_cance
     let mut app = plugin_app(&dir, &dir.join("plugins"));
     app.window.settings_only = true;
     let fail_download = |app: &mut App| {
-        let dialog = app.overlays.form_dialog.as_ref().unwrap();
-        let job = dialog.running.unwrap();
+        let job = app.downloading_registry_job().unwrap();
         app.plugin_git_finished(
             job,
             PluginGitOutcome::Failed(crate::web::Failure::Network.message()),
@@ -42,29 +41,21 @@ fn standalone_community_install_keeps_errors_visible_and_accepts_retry_and_cance
     app.load_community_body_for_test(COMMUNITY_SAMPLE);
     click_part(&mut app, SettingsPart::Action(Setting::CommunityPlugin(0)));
     assert!(!app.window.hidden);
-    assert_eq!(app.focus, Focus::Dialog);
-    fail_download(&mut app);
-    paint(&mut app);
-    let dialog = app.overlays.form_dialog.as_ref().unwrap();
-    assert!(dialog.error.is_some());
-    assert!(dialog.confirm_width.is_some());
-    shoot_if_asked(&mut app, "settings-community-install-error");
-
-    // 重新提交会再次返回错误；取消后同一个插件列表仍可操作。
-    app.overlays.form_dialog.as_mut().unwrap().error = None;
-    let confirm = app.dialog_layout().confirm;
-    click(
-        &mut app,
-        (confirm.x + confirm.w / 2.0, confirm.y + confirm.h / 2.0),
-    );
-    fail_download(&mut app);
-    assert!(app.overlays.form_dialog.as_ref().unwrap().error.is_some());
-    let cancel = app.dialog_layout().cancel;
-    click(
-        &mut app,
-        (cancel.x + cancel.w / 2.0, cancel.y + cancel.h / 2.0),
-    );
     assert!(app.overlays.form_dialog.is_none());
+    assert_eq!(app.focus, Focus::Settings);
+    assert_eq!(app.downloading_registry_plugin(), Some("acme.zig"));
+    paint(&mut app);
+    fail_download(&mut app);
+    assert!(app.downloading_registry_plugin().is_none());
+    assert!(app.overlays.alert.is_some());
+    assert!(app.alert_key(&Key::Named(NamedKey::Escape), false));
+    assert!(app.overlays.alert.is_none());
+
+    // 再次点击安装可重试，下载中再次点击同一按钮即可取消，列表仍可操作。
+    click_part(&mut app, SettingsPart::Action(Setting::CommunityPlugin(0)));
+    assert_eq!(app.downloading_registry_plugin(), Some("acme.zig"));
+    click_part(&mut app, SettingsPart::Action(Setting::CommunityPlugin(0)));
+    assert!(app.downloading_registry_plugin().is_none());
     assert_eq!(app.focus, Focus::Settings);
     assert!(!app.window.hidden);
     assert_eq!(app.settings_layout().page, SettingsPage::Plugins);
