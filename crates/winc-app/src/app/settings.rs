@@ -1294,13 +1294,13 @@ impl App {
 
     pub(super) fn apply_saved_config(&mut self, config: Config) {
         self.store.saved_config = config.clone();
+        // `:set` 的改动不写进配置文件：比较时换回配置文件中的值，读入之后照样保留。
+        self.vim_swap_options();
         if config != self.config {
             self.store.config_rev += 1;
-            // `:set` 的改动不写进配置文件，读入之后照样保留。
-            self.vim_swap_options();
             self.adopt_config(config);
-            self.vim_swap_options();
         }
+        self.vim_swap_options();
     }
 
     /// 把配置写入配置文件。

@@ -558,6 +558,8 @@ pub enum UserEvent {
     ProjectIconSaved(Result<(), String>),
     /// 后台检查完刚打开的配置文档。
     ConfigChecked(DocumentId, Box<settings::diagnostics::Checked>),
+    /// 后台重新读取了用户配置文件。
+    ConfigReread(Box<settings::diagnostics::Reread>),
     /// 后台读好了恢复标签要用的备份和文件信息。
     TabsPrepared,
     /// 状态文件读写完毕：本窗口请求号、状态及成功时的共享许可序号。

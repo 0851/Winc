@@ -1325,6 +1325,7 @@ impl App {
         self.sync_documents(|_| true);
         let reading = self.git_rediscover();
         self.restart_exited_watcher();
+        self.check_user_config();
         self.check_user_snippets();
         // `.git` 在可靠监视范围内时，获焦期间的变化已由监视实时报告，只补查未被监视的仓库。
         self.git_recheck_unwatched(reading);
