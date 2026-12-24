@@ -675,7 +675,8 @@ fn terminate(_: &Child) -> bool {
 
 impl Link {
     /// 断开：关闭输入，等待对端结束它启动的命令并退出，最长 [`SHUTDOWN`]，之后强制结束子进程。
-    /// 别的连接还经同一个 `ssh` 进行时，等到它们都断开之后才强制结束。
+    /// 别的连接还经同一个 `ssh` 进行时，等到它们都断开之后才强制结束。正在建立的连接最多等
+    /// [`STALL`]，网络已中断时它也在等这个 `ssh`。
     ///
     /// 仍在等待应答的请求立即以 [`io::ErrorKind::BrokenPipe`] 结束，不等对端退出。
     fn shutdown(&self) {
@@ -695,7 +696,11 @@ impl Link {
         if exited(SHUTDOWN) {
             return;
         }
+        let started = Instant::now();
         while self.carries_others() {
+            if started.elapsed() >= STALL {
+                self.stalled.store(true, Ordering::Relaxed);
+            }
             self.close_output();
             thread::sleep(SHARED_POLL);
             if !self.with_child(|_| ()) {
