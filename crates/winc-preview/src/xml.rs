@@ -324,8 +324,9 @@ pub(crate) fn declares_markup(text: &str) -> bool {
         };
         let quote = rest.as_bytes()[open];
         let value = &rest[open + 1..];
+        // 引号没有收尾：注释里的 `<!ENTITY "` 会让之后用另一种引号的声明落在这个值里。
         let Some(close) = value.bytes().position(|b| b == quote) else {
-            return false;
+            return true;
         };
         let value = &value[..close];
         if value.contains('<') || unescape(value).contains('<') {
