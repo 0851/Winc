@@ -358,7 +358,7 @@ pub(in crate::app::terminal) fn remote_command_launch(
     if let Some(distro) = at.target.distro() {
         return Launch {
             program: Some(b"wsl.exe".to_vec()),
-            args: ["-d", distro, "--cd", "~", "--exec", "sh", "-c", &command]
+            args: ["~", "-d", distro, "--exec", "sh", "-c", &command]
                 .into_iter()
                 .map(|arg| arg.as_bytes().to_vec())
                 .collect(),
