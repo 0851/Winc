@@ -2,7 +2,8 @@
 //!
 //! 重新解析的窗口向两侧扩展到与相邻块隔着空行的位置；窗口的解析结果替换其中的块，之后的块
 //! 只平移位置和行号。改动可能影响窗口之外的结构时不做局部解析，由调用方解析全文：YAML 头、
-//! 脚注、链接引用定义、围栏和 HTML 块、目录中的标题，以及跨空行延续的列表。
+//! 脚注、链接引用定义、围栏和 HTML 块、延续到其他块的 HTML 对齐和样式、目录中的标题，以及跨空行
+//! 延续的列表。
 
 use std::ops::Range;
 
@@ -218,6 +219,14 @@ impl Markdown {
         if old_start > old_edit.start || old_end < old_edit.end {
             return None;
         }
+        // 改动可能去掉标记，因此按改动前的范围判断。
+        if self
+            .linked
+            .iter()
+            .any(|r| r.start < old_end && r.end > old_start)
+        {
+            return None;
+        }
         let replaced = &self.blocks[first..end];
         let heading = |b: &Block| matches!(b, Block::Heading(..));
         if replaced.iter().any(block_may_affect_boundary)
@@ -360,6 +369,9 @@ impl Markdown {
             }
             for leaf in &mut self.leaves[leaves.end..] {
                 leaf.range = shift_range(&leaf.range, byte_delta);
+            }
+            for range in self.linked.iter_mut().filter(|r| r.start >= old.end) {
+                *range = shift_range(range, byte_delta);
             }
         }
 

@@ -67,6 +67,9 @@ pub struct Markdown {
     pub len: usize,
     /// 原文是否包含链接引用定义（`[id]: url`）：存在时局部重解析回退全文解析。
     has_link_defs: bool,
+    /// 原文中与其他块相互影响的范围：脚注引用，以及 HTML 标签的对齐、样式或锚点延续到其他块时
+    /// 经过的各块。改动涉及这些范围时局部重解析回退全文解析。
+    linked: Vec<Range<usize>>,
     /// 文档中的链接引用定义（用于可编辑预览单段重排时解析引用式链接与图片）。
     pub link_defs: Option<std::sync::Arc<str>>,
     /// 文档是否包含 `[TOC]` / `[[TOC]]` 目录占位：存在时编辑标题回退全文解析。
@@ -520,6 +523,10 @@ struct Builder<'s> {
     /// 还没有落到段落或标题上的锚点（见 [`Inline::ids`]）：写在段落之外，或者所在的段落没有
     /// 文字，记到下一个段落或标题上。
     ids: Vec<String>,
+    /// 见 [`Markdown::linked`]。
+    linked: Vec<Range<usize>>,
+    /// 上一个块结束时是否有延续到其后的 HTML 状态（见 [`Builder::link_open_html`]）。
+    html_open: bool,
 }
 
 impl Builder<'_> {
@@ -896,6 +903,28 @@ impl Builder<'_> {
         inline.push(IMAGE_MARK.encode_utf8(&mut [0; 4]), style);
     }
 
+    /// 记下与其他块相互影响的原文范围，与上一个相接时合并。
+    fn link_range(&mut self, range: Range<usize>) {
+        match self.linked.last_mut() {
+            Some(last) if range.start <= last.end => {
+                *last = last.start.min(range.start)..last.end.max(range.end);
+            }
+            _ => self.linked.push(range),
+        }
+    }
+
+    /// 原文 `range` 处理完、没有正在收集的行内文字时调用：HTML 标签的对齐、样式或锚点延续到其后，
+    /// 或者从之前延续到这里时，记下这段范围。
+    fn link_open_html(&mut self, range: Range<usize>) {
+        let open = self.aligns.last().is_some_and(|a| *a != Align::None)
+            || self.style() != Style::default()
+            || !self.ids.is_empty()
+            || self.sources != (None, None);
+        if std::mem::replace(&mut self.html_open, open) || open {
+            self.link_range(range);
+        }
+    }
+
     fn finish_blocks(&mut self, source: &str) -> usize {
         self.end_html(0);
         let main = self.root.len();
@@ -977,6 +1006,7 @@ impl Builder<'_> {
             leaves,
             len: source.len(),
             has_link_defs,
+            linked: self.linked,
             link_defs,
             has_toc,
             blank_lines: false,

@@ -50,6 +50,7 @@ impl Builder<'_> {
                 None => self.html(&html, false),
             },
             Event::FootnoteReference(label) => {
+                self.link_range(self.start..self.end);
                 let n = match self.notes.iter().position(|l| *l == *label) {
                     Some(i) => i + 1,
                     None => {
