@@ -48,11 +48,14 @@ const IC_TIMEOUT: Duration = Duration::from_millis(500);
 const RAW_KEY_TIMEOUT: Duration = Duration::from_millis(50);
 /// How long a forwarded key press stays buffered before assuming the input method consumed it
 /// silently (for example, an IME toggle hotkey that emits neither `ForwardEvent` nor preedit).
-const PENDING_KEY_TTL: Duration = Duration::from_millis(200);
+/// Long enough for a server that is still starting or under load to return the key.
+const PENDING_KEY_TTL: Duration = Duration::from_secs(5);
+/// 按键转发后预期得到答复的时长：其间以 [`FAST_POLL`] 查询，之后按平常的间隔等待迟到的答复。
+const PROMPT_REPLY: Duration = Duration::from_millis(200);
 /// How often a failed connection to an input method is tried again.
 const RETRY: Duration = Duration::from_secs(5);
-/// Fast polling interval while forwarded key presses are awaiting an asynchronous reply from the
-/// input method server.
+/// Fast polling interval while recently forwarded key presses are awaiting an asynchronous reply
+/// from the input method server.
 const FAST_POLL: Duration = Duration::from_millis(2);
 /// How often the event loop checks the input method while a text field is focused, so that
 /// commits and preedit changes that arrive without a window event (such as picking a candidate
@@ -178,18 +181,21 @@ pub(crate) fn close(window: &WinitWindow) {
     }
 }
 
-/// Next polling interval for the XIM connection: fast while forwarded key presses are awaiting a
-/// reply, normal while a text field is focused, or `None` when inactive.
+/// Next polling interval for the XIM connection: fast while recent key presses are awaiting a
+/// reply, normal while a text field is focused or an older key press may still be returned, or
+/// `None` when inactive.
 pub(crate) fn poll_interval() -> Option<Duration> {
     let state = lock();
     let xim = state.xim.as_ref()?;
-    if xim.handler.has_pending_keys() {
+    if xim.handler.expects_reply(Instant::now()) {
         return Some(FAST_POLL);
     }
-    xim.windows
-        .values()
-        .any(|window| window.enabled && window.focused)
-        .then_some(POLL)
+    let active = !xim.handler.pending_keys.is_empty()
+        || xim
+            .windows
+            .values()
+            .any(|window| window.enabled && window.focused);
+    active.then_some(POLL)
 }
 
 /// Handles the input method's pending messages and returns whether any events are ready.
@@ -797,6 +803,13 @@ struct PendingKey {
     modifiers: ModifiersState,
 }
 
+impl PendingKey {
+    /// 在时刻 `now` 是否转发不久，见 [`PROMPT_REPLY`]。
+    fn is_recent(&self, now: Instant) -> bool {
+        now.saturating_duration_since(self.sent_at) < PROMPT_REPLY
+    }
+}
+
 #[derive(Default)]
 struct Handler {
     im_id: u16,
@@ -856,8 +869,11 @@ impl Handler {
         }
     }
 
-    fn has_pending_keys(&self) -> bool {
-        self.pending_keys.values().any(|keys| !keys.is_empty())
+    /// 在时刻 `now` 是否有转发不久、尚未得到答复的按键，见 [`PROMPT_REPLY`]。
+    fn expects_reply(&self, now: Instant) -> bool {
+        self.pending_keys
+            .values()
+            .any(|keys| keys.back().is_some_and(|key| key.is_recent(now)))
     }
 
     fn expire_pending_keys(&mut self, now: Instant) {
@@ -872,12 +888,20 @@ impl Handler {
         });
     }
 
+    /// 取出键码为 `detail`、时间为 `time` 的待答复按键。
+    ///
+    /// 时间不一致时只按键码匹配转发不久的按键：更早的按键多已被输入法消费，与输入法自行产生的
+    /// 按键无关。
     fn take_pending_key(&mut self, ic: u16, detail: u8, time: u32) -> Option<PendingKey> {
+        let now = Instant::now();
         let keys = self.pending_keys.get_mut(&ic)?;
         let index = keys
             .iter()
             .position(|key| key.detail == detail && key.time == time)
-            .or_else(|| keys.iter().position(|key| key.detail == detail))?;
+            .or_else(|| {
+                keys.iter()
+                    .position(|key| key.detail == detail && key.is_recent(now))
+            })?;
         let pending = keys.remove(index)?;
         if keys.is_empty() {
             self.pending_keys.remove(&ic);
