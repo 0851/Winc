@@ -689,13 +689,7 @@ impl App {
                 let local = local.to_owned();
                 self.git_operate(
                     t!("git-op-checkout", name = local.as_str()),
-                    move |git, root| {
-                        if exists {
-                            git.operate(root, &["switch", "--end-of-options", &local])
-                        } else {
-                            git.operate(root, &["switch", "--track", "--end-of-options", &name])
-                        }
-                    },
+                    move |git, root| run_switch(git, root, &name, &local, !exists),
                 );
             }
             BranchOp::Checkout => self.git_operate(
@@ -1343,8 +1337,9 @@ fn stash_changes(git: &Git, root: &Path, message: &str) -> Result<bool, String> 
     Ok(git.stash_tip(root) != before)
 }
 
-/// 切换到本地分支 `local`；`track` 时新建跟踪远程分支 `name` 的本地分支。
-fn run_switch(
+/// 切换到本地分支 `local`；`track` 时新建跟踪远程分支 `name` 的本地分支。远程分支写作
+/// `remotes/<名称>`，与标签同名时也能识别。
+pub(super) fn run_switch(
     git: &Git,
     root: &Path,
     name: &str,
@@ -1352,7 +1347,8 @@ fn run_switch(
     track: bool,
 ) -> Result<String, String> {
     if track {
-        git.operate(root, &["switch", "--track", "--end-of-options", name])
+        let remote = format!("remotes/{name}");
+        git.operate(root, &["switch", "--track", "--end-of-options", &remote])
     } else {
         git.operate(root, &["switch", "--end-of-options", local])
     }
