@@ -61,6 +61,10 @@ const FAST_POLL: Duration = Duration::from_millis(2);
 /// commits and preedit changes that arrive without a window event (such as picking a candidate
 /// with the pointer) are shown.
 const POLL: Duration = Duration::from_millis(50);
+/// 超过 [`IDLE_AFTER`] 没有活动且没有组字时的查询间隔，使空闲的窗口较少唤醒程序。
+const IDLE_POLL: Duration = Duration::from_millis(250);
+/// 上一次活动之后保持 [`POLL`] 的时长，活动指按键、获得输入焦点和输入法发来的消息。
+const IDLE_AFTER: Duration = Duration::from_secs(10);
 
 /// The XIM connection, made on the first focused text field and dropped when it fails.
 static XIM: OnceLock<Mutex<State>> = OnceLock::new();
@@ -182,12 +186,13 @@ pub(crate) fn close(window: &WinitWindow) {
 }
 
 /// Next polling interval for the XIM connection: fast while recent key presses are awaiting a
-/// reply, normal while a text field is focused or an older key press may still be returned, or
-/// `None` when inactive.
+/// reply, normal while a text field is focused or an older key press may still be returned, slow
+/// after a while without activity, or `None` when inactive.
 pub(crate) fn poll_interval() -> Option<Duration> {
     let state = lock();
     let xim = state.xim.as_ref()?;
-    if xim.handler.expects_reply(Instant::now()) {
+    let now = Instant::now();
+    if xim.handler.expects_reply(now) {
         return Some(FAST_POLL);
     }
     let active = !xim.handler.pending_keys.is_empty()
@@ -195,7 +200,9 @@ pub(crate) fn poll_interval() -> Option<Duration> {
             .windows
             .values()
             .any(|window| window.enabled && window.focused);
-    active.then_some(POLL)
+    let idle = now.saturating_duration_since(xim.last_activity) >= IDLE_AFTER
+        && xim.handler.preedit.values().all(|p| p.text.is_empty());
+    active.then_some(if idle { IDLE_POLL } else { POLL })
 }
 
 /// Handles the input method's pending messages and returns whether any events are ready.
@@ -297,6 +304,8 @@ struct Xim {
     /// The window whose input context has the input focus.
     active: Option<Window>,
     protocol: Atom,
+    /// 上一次活动的时刻，见 [`IDLE_AFTER`]。
+    last_activity: Instant,
 }
 
 #[derive(Default)]
@@ -332,6 +341,7 @@ impl Xim {
             windows: HashMap::from([(window, WindowState::default())]),
             active: None,
             protocol,
+            last_activity: Instant::now(),
         };
         let deadline = Instant::now() + OPEN_TIMEOUT;
         let ready = xim
@@ -430,6 +440,7 @@ impl Xim {
             let _ = self.select_keys(old, false);
         }
         if let Some(new) = desired {
+            self.last_activity = Instant::now();
             if let Some(&ic) = self.handler.ics.get(&new) {
                 self.client.set_focus(im, ic).map_err(|_| ())?;
                 if let Some(spot) = self.windows.get(&new).and_then(|state| state.spot) {
@@ -504,6 +515,7 @@ impl Xim {
             return Ok(false);
         }
         let now = Instant::now();
+        self.last_activity = now;
         self.handler.expire_pending_keys(now);
         self.handler
             .pending_keys
@@ -643,6 +655,7 @@ impl Xim {
         if message.type_ != self.protocol {
             return Ok(false);
         }
+        self.last_activity = Instant::now();
         let (data, property) = match message.format {
             8 => (message.data.as_data8().to_vec(), None),
             32 => {
