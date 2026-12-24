@@ -27,7 +27,7 @@ pub(crate) use options::option_names;
 pub use options::{Options, option_list};
 pub use search::Prompt;
 
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 
 use winc_core::{Change, Lines, Selection, movement};
 
@@ -132,6 +132,9 @@ pub struct Shared {
     substitute: Option<substitute::Substitution>,
     /// 上一次回放的寄存器名。
     last_macro: Option<char>,
+    /// 含有不经过映射的按键的宏，以寄存器名为键：存入时寄存器中的文本，以及各按键是否经过用户的
+    /// 映射。寄存器的文本不再相同时不使用。
+    unmapped: BTreeMap<char, (String, Vec<(Key, bool)>)>,
     /// 用户的映射。
     mappings: Vec<Mapping>,
     /// 最近一次按键中是否有命令失败；回放按键时据此中止。
@@ -304,7 +307,7 @@ impl Vim {
     /// 用户的映射；命令引发的回放在返回之前执行完毕。
     pub fn key(&mut self, shared: &mut Shared, host: &mut impl Host, key: Key) -> bool {
         self.begin_key(shared);
-        self.record(key);
+        self.record(key, true);
         let handled = self.key_mapped(shared, host, key);
         self.finish_key(shared, host);
         handled
@@ -322,7 +325,7 @@ impl Vim {
     pub fn key_unmapped(&mut self, shared: &mut Shared, host: &mut impl Host, key: Key) -> bool {
         self.begin_key(shared);
         self.map_timeout(shared, host);
-        self.record(key);
+        self.record(key, false);
         let handled = self.key_raw(shared, host, key);
         self.finish_key(shared, host);
         handled
