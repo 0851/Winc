@@ -129,7 +129,7 @@ impl App {
         }
         self.git.commit.busy = false;
         if count == 0 {
-            self.git.commit.todo_passed = true;
+            self.pass_commit_checks();
             self.git_commit_resumed();
             return;
         }
@@ -145,11 +145,17 @@ impl App {
         }
     }
 
+    /// TODO 检查通过：检查在整理完之后才开始，两者都放行下一次尝试，不再整理一遍。
+    fn pass_commit_checks(&mut self) {
+        self.git.commit.reformat_passed = true;
+        self.git.commit.todo_passed = true;
+    }
+
     /// 新增 TODO 的确认框选了 `ok`（仍然提交）或取消。
     pub(in crate::app) fn todo_confirmed(&mut self, ok: bool) {
         self.git.commit.todo_asked = false;
         if ok {
-            self.git.commit.todo_passed = true;
+            self.pass_commit_checks();
             self.git_commit_resumed();
         } else {
             self.git.commit.drop_push_intent();
