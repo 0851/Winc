@@ -166,7 +166,13 @@ impl App {
                     Ok((Synced::Done(summary), then)) => (Ok(summary), then),
                     Err(error) => (Err(error), Then::Nothing),
                 };
-                push_with_others(git, root, own, &others, declined).map(|summary| (summary, then))
+                match (push_with_others(git, root, own, &others, declined), then) {
+                    // 未提交的更改没有恢复到工作区：与推送失败一并说明。
+                    (Err(error), Then::Warn(warning)) => {
+                        Ok((String::new(), Then::Warn(format!("{warning}\n{error}"))))
+                    }
+                    (pushed, then) => pushed.map(|summary| (summary, then)),
+                }
             },
         );
     }
