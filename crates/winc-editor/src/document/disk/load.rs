@@ -16,7 +16,8 @@ pub(super) fn load_as(
     progress: Option<&ReadProgress>,
     observe: impl FnOnce(&[u8]),
 ) -> Result<Loaded, OpenError> {
-    let mut opened = winc_backend::fs::open(path, 0)?;
+    // 开头两个字节用来判断有没有 UTF-16 的 BOM。
+    let mut opened = winc_backend::fs::open(path, 2)?;
     let mtime = opened.metadata.modified;
     if opened.metadata.len > OPEN_LIMIT
         && (!cfg!(target_pointer_width = "64") || winc_backend::is_remote(path))
@@ -403,6 +404,7 @@ fn load_large(
 ) -> Result<Loaded, OpenError> {
     let (len, mtime) = (opened.metadata.len, opened.metadata.modified);
     let source = Some(loaded::Source::opened(&opened));
+    let utf16_bom = charset::utf16_bom(&opened.head);
     let (large, encoding) = read_large(path, opened, chosen, progress)?;
     Ok(Loaded {
         source,
@@ -413,7 +415,7 @@ fn load_large(
         },
         text: Content::Large(Box::new(large)),
         encoding,
-        utf16_bom: true,
+        utf16_bom,
         mtime,
         len,
         origin: None,

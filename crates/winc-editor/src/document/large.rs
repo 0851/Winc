@@ -945,13 +945,15 @@ impl LargeText {
     /// 调用方不能用它替换原文件。写完时原文件已被其他程序修改（`LargeText::original_changed`）
     /// 同样返回错误：写出的内容可能混有修改前后的字节，替换原文件还会丢失该程序的修改。
     pub fn write_to(&self, out: &mut (impl Write + ?Sized)) -> io::Result<()> {
-        self.write_as(out, Encoding::Utf8)
+        self.write_as(out, Encoding::Utf8, false)
     }
 
+    /// 按 `encoding` 写出，编码是 UTF-16 且 `utf16_bom` 为真时先写 BOM。其余同 [`Self::write_to`]。
     pub(super) fn write_as(
         &self,
         out: &mut (impl Write + ?Sized),
         encoding: Encoding,
+        utf16_bom: bool,
     ) -> io::Result<()> {
         let mut result = Ok(());
         let mut written = 0u64;
@@ -961,7 +963,7 @@ impl LargeText {
             _ => None,
         };
         let wide = matches!(encoding, Encoding::Utf16Le | Encoding::Utf16Be);
-        if wide {
+        if wide && utf16_bom {
             out.write_all(encoding.bom())?;
         }
         let mut buffer = if encoder.is_some() {
@@ -994,7 +996,7 @@ impl LargeText {
                 let bytes = encoding
                     .encode(part)
                     .map_err(|c| super::disk::unencodable(c, encoding))?;
-                out.write_all(&bytes[encoding.bom().len()..])?; // UTF-16 BOM 已在文件开头写过。
+                out.write_all(&bytes[encoding.bom().len()..])?; // UTF-16 BOM 只在文件开头写。
                 text = rest;
             }
             Ok(())

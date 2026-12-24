@@ -35,10 +35,11 @@ pub struct SaveJob {
 
 /// 发起保存时的内容。
 enum Snapshot {
-    /// 大文件的片段表副本和写出编码。
+    /// 大文件的片段表副本、写出编码，以及 UTF-16 是否带 BOM。
     Large {
         text: Box<LargeText>,
         encoding: Encoding,
+        utf16_bom: bool,
     },
     /// 普通文档的文本和编码。
     Rope { rope: Rope, format: SaveFormat },
@@ -134,12 +135,16 @@ impl SaveJob {
             _ if deleted => Err(io::ErrorKind::NotFound.into()),
             _ if changed.is_some() => Err(io::Error::other(t!("editor-original-changed"))),
             // 片段引用原文件的字节范围，不用原地写入（会先截断原文件）。
-            Snapshot::Large { text, encoding } => write_atomic(
+            Snapshot::Large {
+                text,
+                encoding,
+                utf16_bom,
+            } => write_atomic(
                 &self.target,
                 *encoding == Encoding::Utf8Bom,
                 false,
                 self.private,
-                |out| text.write_as(out, *encoding),
+                |out| text.write_as(out, *encoding, *utf16_bom),
             )
             .map(|(written, remote)| Written {
                 remote,
@@ -208,6 +213,7 @@ impl Document {
             Content::Large(large) => Snapshot::Large {
                 text: Box::new(large.try_clone()?),
                 encoding: self.encoding,
+                utf16_bom: self.utf16_bom,
             },
         };
         Ok(Some(SaveJob {

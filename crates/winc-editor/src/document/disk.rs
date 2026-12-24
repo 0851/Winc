@@ -408,7 +408,7 @@ impl Document {
 
                 // 片段引用原文件的字节范围，原地写入会在读取这些片段之前截断原文件。
                 write_atomic(target, bom, false, private, |out| {
-                    large.write_as(out, self.encoding)
+                    large.write_as(out, self.encoding, self.utf16_bom)
                 })?
                 // 继续引用被替换掉的原文件（打开着的句柄仍指向原来的内容），与新文件内容相同：
                 // 重新打开要按文件大小重建行索引，同步保存在界面线程上执行（另存为、关闭前保存），
