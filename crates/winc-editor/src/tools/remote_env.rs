@@ -43,10 +43,11 @@ type Asked = (Weak<Connection>, LoginEnv);
 /// 值，例如转发的 `SSH_AUTH_SOCK`。
 static LOGIN_ENVS: Mutex<Option<HashMap<Target, Asked>>> = Mutex::new(None);
 
-/// 各台主机上用户的主目录（远端路径）；问不出来的记为 `None`，不反复再问。
+/// 各台主机上用户的主目录（远端路径）。答复中没有可用的值时记为 `None`，不反复再问。没有得到
+/// 答复时不记，下次再问。
 static HOMES: Mutex<Option<HashMap<Target, Option<Vec<u8>>>>> = Mutex::new(None);
 
-/// 各台 Windows 主机上服务进程的 `PATH`，问不出来的记为 `None`，不反复再问。
+/// 各台 Windows 主机上服务进程的 `PATH`，记法同 [`HOMES`]。
 static WINDOWS_PATHS: Mutex<Option<HashMap<Target, Option<String>>>> = Mutex::new(None);
 
 /// 在 `dir` 所在的主机上运行 `exec`，返回它的退出状态和标准输出；失败或超时时返回 `None`。
@@ -263,13 +264,11 @@ fn windows_path(target: &Target) -> Option<String> {
         return path;
     }
     let root = winc_backend::virtual_path(target, b"/");
-    let output = ask(&root, &Exec::this_server().arg("env"));
+    let env = ask(&root, &Exec::this_server().arg("env"))?;
+    let mut pairs = env.lines().filter_map(|line| line.split_once('='));
     // Windows 的环境变量名不区分大小写。
-    let path = output.and_then(|env| {
-        let mut pairs = env.lines().filter_map(|line| line.split_once('='));
-        let found = pairs.find(|(name, _)| name.eq_ignore_ascii_case("PATH"));
-        found.map(|(_, value)| value.to_owned())
-    });
+    let path = (pairs.find(|(name, _)| name.eq_ignore_ascii_case("PATH")))
+        .map(|(_, value)| value.to_owned());
     let mut paths = WINDOWS_PATHS.lock().unwrap_or_else(PoisonError::into_inner);
     paths
         .get_or_insert_default()
@@ -293,7 +292,7 @@ pub fn home_dir(dir: &Path) -> Option<PathBuf> {
         None => {
             let root = winc_backend::virtual_path(&at.target, b"/");
             let exec = Exec::new("sh").arg("-c").arg(r#"printf '%s' "$HOME""#);
-            let home = ask(&root, &exec)
+            let home = Some(ask(&root, &exec)?)
                 .filter(|home| home.starts_with('/'))
                 .map(String::into_bytes);
             let mut homes = HOMES.lock().unwrap_or_else(PoisonError::into_inner);
