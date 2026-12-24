@@ -68,7 +68,7 @@ pub const APP_USER_MODEL_ID: &str = "DEEIX.Winc";
 
 /// 返回目录 `dir` 的散列（64 位 FNV-1a），不区分大小写：Windows 上路径不区分大小写。
 ///
-/// 用于便携版的命名管道名与 AppUserModelID，同一目录在各次运行中得到相同的值。
+/// 用于便携版的命名管道名与 `AppUserModelID`，同一目录在各次运行中得到相同的值。
 pub(crate) fn path_tag(dir: &Path) -> u64 {
     let text = dir.to_string_lossy().to_lowercase();
     text.bytes().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
@@ -76,7 +76,7 @@ pub(crate) fn path_tag(dir: &Path) -> u64 {
     })
 }
 
-/// 返回当前进程应使用的显式 AppUserModelID。
+/// 返回当前进程应使用的显式 `AppUserModelID`。
 ///
 /// 安装版固定为 [`APP_USER_MODEL_ID`]；便携版按规范化后的便携数据目录派生
 /// （`DEEIX.Winc.Portable.<hash>`），使不同目录中的便携副本在任务栏各自独立分组，同时在
@@ -92,7 +92,7 @@ pub fn app_user_model_id() -> Cow<'static, str> {
     ))
 }
 
-/// 为当前进程设置显式 AppUserModelID，必须在创建任何窗口之前调用。
+/// 为当前进程设置显式 `AppUserModelID`，必须在创建任何窗口之前调用。
 #[allow(unsafe_code)] // SetCurrentProcessExplicitAppUserModelID
 pub fn set_app_user_model_id() {
     let wide: Vec<u16> = app_user_model_id()
