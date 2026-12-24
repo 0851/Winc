@@ -1317,11 +1317,11 @@ impl App {
     pub(in crate::app) fn check_disk(&mut self) {
         self.check_remote();
         self.sync_documents(|_| true);
-        self.git_rediscover();
+        let reading = self.git_rediscover();
         self.restart_exited_watcher();
         self.check_user_snippets();
         // `.git` 在可靠监视范围内时，获焦期间的变化已由监视实时报告，只补查未被监视的仓库。
-        self.git_recheck_unwatched();
+        self.git_recheck_unwatched(reading);
         let live = self
             .disk
             .watcher
