@@ -187,6 +187,19 @@ fn child<'a, 'i>(node: Node<'a, 'i>, name: &str) -> Option<Node<'a, 'i>> {
     node.children().find(|n| n.tag_name().name() == name)
 }
 
+/// 返回 `parent` 中本地名称为 `name` 的子元素，包括外面套着内容控件或自定义标记的。
+fn wrapped<'a, 'i>(parent: Node<'a, 'i>, name: &str) -> Vec<Node<'a, 'i>> {
+    let mut found = Vec::new();
+    for node in parent.children() {
+        match node.tag_name().name() {
+            tag if tag == name => found.push(node),
+            "sdt" | "sdtContent" | "customXml" => found.extend(wrapped(node, name)),
+            _ => {}
+        }
+    }
+    found
+}
+
 /// 开关属性（`<w:b/>`、`<w:i w:val="0"/>`）是否打开：没有 `val` 或值不为假时打开。
 fn on(node: Node<'_, '_>) -> bool {
     !matches!(attr(node, "val"), Some("0" | "false" | "off" | "none"))
@@ -1115,9 +1128,9 @@ impl<'a, 'i> Converter<'a, 'i> {
     /// 转换为引用块。
     fn table(&mut self, tbl: Node<'a, 'i>) -> String {
         let mut rows: Vec<Vec<String>> = Vec::new();
-        for tr in tbl.children().filter(|n| n.tag_name().name() == "tr") {
+        for tr in wrapped(tbl, "tr") {
             let mut row = Vec::new();
-            for tc in tr.children().filter(|n| n.tag_name().name() == "tc") {
+            for tc in wrapped(tr, "tc") {
                 let tcpr = child(tc, "tcPr");
                 let span = tcpr.and_then(|p| child(p, "gridSpan"));
                 let span = crate::convert::span(span.and_then(|n| attr(n, "val")));
