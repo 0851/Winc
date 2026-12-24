@@ -279,6 +279,7 @@ impl App {
     /// 立即打开目录 `path` 并恢复该目录上次的标签，启动时新建的文件尚未修改时先关掉。
     ///
     /// 不处理当前已打开的目录和其他标签，调用方须先完成这些处理。`path` 为项目文件时打开项目。
+    /// 目录所在的远端主机没有连接时先在后台连接。
     pub(crate) fn open_folder_now(&mut self, path: &Path) {
         if let Some((target, folder, virtual_root)) = self.wsl_remote_folder(path) {
             if winc_backend::remote::is_connected(&target) {
@@ -291,11 +292,12 @@ impl App {
         let Some((folder, project)) = self.folder_target(path) else {
             return;
         };
-        if let Some(project) = &project
-            && let Some(at) = winc_backend::locate(&folder)
+        if let Some(at) = winc_backend::locate(&folder)
             && !winc_backend::remote::is_connected(&at.target)
         {
-            self.remote.project = Some(project.file.clone());
+            if let Some(project) = project {
+                self.remote.project = Some(project.file);
+            }
             self.reopen_remote(&folder);
             return;
         }

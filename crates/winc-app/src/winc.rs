@@ -586,7 +586,8 @@ impl Winc {
     }
 
     /// 启动时把上次退出时其他窗口开着的目录 `folders` 也各开一个窗口（还在的），最后把第一个
-    /// 窗口（上次的当前窗口）切回前台。
+    /// 窗口（上次的当前窗口）切回前台。远端的目录此时没有连接，无法判断是否还在，由窗口在后台
+    /// 连接后打开。
     ///
     /// 第一个窗口在开始页上时（上次的当前窗口没开目录），第一个目录就开在它里面，不多留一个空
     /// 窗口。新窗口在事件循环开始以后建。
@@ -599,10 +600,16 @@ impl Winc {
         let mut folders = folders
             .iter()
             .filter(|f| {
-                let opens =
-                    winc_backend::fs::is_dir(f) || crate::app::workspace::project::is_project(f);
+                let opens = match winc_backend::locate(f) {
+                    Some(at) => slot.app.target_allowed(&at.target),
+                    None => {
+                        winc_backend::fs::is_dir(f) || crate::app::workspace::project::is_project(f)
+                    }
+                };
                 opens && Some(*f) != root.as_ref()
             })
+            .collect::<Vec<_>>()
+            .into_iter()
             .peekable();
         if root.is_none()
             && let Some(folder) = folders.next()
