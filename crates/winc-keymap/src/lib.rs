@@ -159,9 +159,9 @@ fn is_shortcut_mods(m: ModifiersState) -> bool {
 /// 按物理键位 `physical` 换成美式键盘上的字符（见 [`latin`]），俄文、希腊文等键盘上 Ctrl+A
 /// 所在的键输入的是「ф」，按住修饰键时仍是 Ctrl+A。
 ///
-/// Windows 上同时按住 Ctrl 和 Alt 时不换：`AltGr` 在那里报告为 Ctrl+Alt，是在输入键上的另一个
-/// 字符。死键（如美式国际键盘上的 `` ` ``）或无法识别的逻辑键在按住快捷键修饰键时同样按物理
-/// 键位回退。
+/// Windows 上同时按住 Ctrl 和 Alt 时只换字母键：其他键上这两个修饰键与 `AltGr` 一样，用来输入
+/// 键上的另一个字符。死键（如美式国际键盘上的 `` ` ``）或无法识别的逻辑键在按住快捷键修饰键时
+/// 同样按物理键位回退。
 pub fn base_of(plain: &Key, physical: PhysicalKey, m: ModifiersState) -> String {
     let shortcut = is_shortcut_mods(m);
     match plain {
@@ -170,6 +170,12 @@ pub fn base_of(plain: &Key, physical: PhysicalKey, m: ModifiersState) -> String 
             let mut chars = text.chars();
             match (chars.next(), chars.next()) {
                 (Some(c), None) if shortcut => latin(c, physical).to_string(),
+                (Some(c), None) if !c.is_ascii() && m.control_key() && m.alt_key() => {
+                    us_char(physical)
+                        .filter(char::is_ascii_alphabetic)
+                        .unwrap_or(c)
+                        .to_string()
+                }
                 _ => text,
             }
         }
