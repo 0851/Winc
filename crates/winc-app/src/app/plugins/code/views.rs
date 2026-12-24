@@ -6,7 +6,7 @@ mod gesture;
 mod objects;
 mod paint;
 use annotations::EditorState;
-pub(crate) use annotations::{Button, Tool, Toolbar};
+pub(crate) use annotations::{Button, PALETTE, Tool, Toolbar};
 use objects::{Layer, Mark};
 mod input;
 pub(super) mod live;

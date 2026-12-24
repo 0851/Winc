@@ -7,6 +7,7 @@ use cpui_render::Rect;
 use winc_editor::{ColorFormat, DocumentId, format_color};
 
 use crate::app::App;
+use crate::app::plugins::code::views::PALETTE;
 
 /// 编辑区中绘制的一个色块的命中信息（每帧绘制时记录）。
 #[derive(Debug, Clone, Copy)]
@@ -80,6 +81,8 @@ pub(crate) struct ColorPickerParts {
     pub hue_bar: Rect,
     /// 不透明度滑块条。
     pub alpha_bar: Rect,
+    /// 批注预设颜色的色块，与 [`PALETTE`] 依次对应，修改文档中的颜色时没有这一行。
+    pub swatches: Option<[Rect; PALETTE.len()]>,
 }
 
 impl ColorPicker {
@@ -124,20 +127,26 @@ impl ColorPicker {
         const BAR_H: f32 = 10.0;
         const FOOTER_H: f32 = 26.0;
         const GAP: f32 = 10.0;
-        const H: f32 = PAD + SV_H + GAP + CONTROLS_H + GAP + FOOTER_H + PAD;
+        const SWATCH: f32 = 18.0;
         const MARGIN: f32 = 8.0;
+        let presets = if self.ink.is_some() {
+            GAP + SWATCH
+        } else {
+            0.0
+        };
+        let h = PAD + SV_H + GAP + CONTROLS_H + GAP + FOOTER_H + presets + PAD;
 
         let x = self
             .anchor
             .x
             .clamp(MARGIN, (window_w - W - MARGIN).max(MARGIN));
         let below = self.anchor.bottom() + 6.0;
-        let y = if below + H + MARGIN <= window_h {
+        let y = if below + h + MARGIN <= window_h {
             below
         } else {
-            (self.anchor.y - H - 6.0).max(MARGIN)
+            (self.anchor.y - h - 6.0).max(MARGIN)
         };
-        let panel = Rect::new(x.round(), y.round(), W, H);
+        let panel = Rect::new(x.round(), y.round(), W, h);
         let inner_w = W - 2.0 * PAD;
         let inner_x = panel.x + PAD;
         let mut cy = panel.y + PAD;
@@ -156,6 +165,12 @@ impl ColorPicker {
 
         let tag_w = 44.0;
         let format_button = Rect::new(panel.right() - PAD - tag_w, cy, tag_w, FOOTER_H);
+        cy += FOOTER_H + GAP;
+
+        let step = (inner_w - SWATCH) / (PALETTE.len() - 1) as f32;
+        let swatches = self.ink.is_some().then(|| {
+            std::array::from_fn(|i| Rect::new(inner_x + i as f32 * step, cy, SWATCH, SWATCH))
+        });
 
         ColorPickerParts {
             panel,
@@ -165,6 +180,7 @@ impl ColorPicker {
             sv_box,
             hue_bar,
             alpha_bar,
+            swatches,
         }
     }
 }
@@ -323,7 +339,14 @@ impl App {
         .into_iter()
         .find(|(rect, _)| rect.contains(x, y))
         .map(|(_, drag)| drag);
-        let changed = if parts.preview_old.contains(x, y) {
+        let preset = (parts.swatches.iter().flatten().zip(PALETTE))
+            .find(|(rect, _)| rect.contains(x, y))
+            .map(|(_, rgb)| rgb);
+        let changed = if let Some(rgb) = preset {
+            let [_, r, g, b] = rgb.to_be_bytes();
+            (picker.h, picker.s, picker.v, _) = rgba_to_hsva([r, g, b, 255]);
+            true
+        } else if parts.preview_old.contains(x, y) {
             picker.restore_original()
         } else if parts.format_button.contains(x, y) {
             picker.format = picker.format.next();

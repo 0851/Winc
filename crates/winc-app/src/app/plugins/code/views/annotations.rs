@@ -5,6 +5,11 @@ use objects::{Point, colour, integer, scalar};
 use pages::ButtonImage;
 use std::collections::HashSet;
 
+/// 批注的预设颜色，按回车键时依次切换，取色器中逐个列出。
+pub(crate) const PALETTE: [u32; 9] = [
+    0x111827, 0xffffff, 0xdc2626, 0xf97316, 0xfacc15, 0x16a34a, 0x0891b2, 0x2563eb, 0x9333ea,
+];
+
 /// 声明中的工具与初始选项。尺寸和透明度按原始位保存。
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) struct Tool {
@@ -445,10 +450,6 @@ impl EditorState {
         }
         let tool = &mut Arc::make_mut(&mut self.bar.tools)[self.bar.active];
         if b == Button::Colour {
-            const PALETTE: [u32; 9] = [
-                0x111827, 0xffffff, 0xdc2626, 0xf97316, 0xfacc15, 0x16a34a, 0x0891b2, 0x2563eb,
-                0x9333ea,
-            ];
             let n = PALETTE
                 .iter()
                 .position(|&c| tool.rgb == c)
