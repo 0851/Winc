@@ -4,8 +4,8 @@
 //! 磁盘上是完整的旧文件或新文件。改名替换不可行、会改变文件属性或会移动桌面图标时退回原地写入，
 //! 见 [`save`]。
 //!
-//! 系统拒绝改名或目录所在的文件系统只读时，用已落盘的临时文件覆盖目标的内容。覆盖中途失败时
-//! 临时文件留在磁盘上，其中有完整的新内容。
+//! 系统拒绝改名、目录所在的文件系统只读，或 Windows 上改名会丢失硬链接或单独设置的权限时，用
+//! 已落盘的临时文件覆盖目标的内容。覆盖中途失败时临时文件留在磁盘上，其中有完整的新内容。
 
 #[cfg(test)]
 mod tests;
@@ -95,8 +95,8 @@ impl From<io::Error> for SaveError {
 /// 新文件使用默认权限。写入失败时删除临时文件，目标文件不变。Windows 桌面上的已有文件在内容
 /// 全部在内存中时原地写入，图标保持原位。
 ///
-/// 内容全部在内存中而系统拒绝替换已有文件时，用临时文件覆盖它的内容。此时开始覆盖后的失败会留下
-/// 临时文件，错误的说明中带有它的路径。
+/// 内容全部在内存中，而系统拒绝替换已有文件，或 Windows 上替换会丢失硬链接或单独设置的权限时，
+/// 用临时文件覆盖它的内容。此时开始覆盖后的失败会留下临时文件，错误的说明中带有它的路径。
 ///
 /// # Errors
 ///
@@ -335,14 +335,19 @@ fn write_local(
     if in_place && (options.prefer_in_place || is_desktop(dir)) {
         return Ok(write_in_place(path, options.bom, write)?);
     }
-    if existing.as_ref().is_some_and(rename_changes_identity) {
+    // Windows 上只在能覆盖内容时检查，其余的保存仍改名替换。
+    let changes_identity = (in_place || cfg!(unix))
+        && existing
+            .as_ref()
+            .is_some_and(|metadata| rename_changes_identity(path, metadata));
+    if changes_identity && cfg!(unix) {
         if in_place {
             return Ok(write_in_place(path, options.bom, write)?);
         }
         return Err(SaveError::IdentityWouldChange);
     }
     // 为真时不改名，用临时文件覆盖目标的内容。
-    let mut overwrite = false;
+    let mut overwrite = changes_identity;
     // 临时文件名带随机后缀且只新建、不跟随符号链接（`create_new`）：目录其他用户也能写时，
     // 对方预先放一个同名的符号链接就能让保存写进链接指向的文件。
     let (tmp, file) = match create_temporary(dir, &name, private || existing.is_some()) {
@@ -513,16 +518,105 @@ fn overwrite_from(tmp: &Path, path: &Path, keep: &mut bool) -> io::Result<Metada
 #[cfg(unix)]
 // 本函数只有对 `libc::geteuid` 的一次调用需要 `unsafe`，因此只在此处放开 `unsafe_code`。
 #[allow(unsafe_code)]
-fn rename_changes_identity(metadata: &std::fs::Metadata) -> bool {
+fn rename_changes_identity(_path: &Path, metadata: &std::fs::Metadata) -> bool {
     use std::os::unix::fs::MetadataExt;
     // SAFETY: `geteuid` 没有参数，不访问内存，总是成功。
     let user = unsafe { libc::geteuid() };
     metadata.nlink() > 1 || metadata.uid() != user
 }
 
-/// 改名替换是否会改变已有文件 `metadata` 的身份；非 Unix 平台不检查。
-#[cfg(not(unix))]
-fn rename_changes_identity(_metadata: &std::fs::Metadata) -> bool {
+/// 改名替换是否会改变已有文件 `path` 的身份：有多个硬链接，或访问控制列表不是全部从目录继承的
+/// （新文件只有从目录继承的权限）。读不到这些信息时视为不会改变。
+///
+/// 网络上的文件只检查硬链接：服务器可能把每个文件的权限都报为不继承，而覆盖内容时连接中断会使
+/// 文件残缺。
+#[cfg(windows)]
+// 本函数读取链接数和访问控制列表的系统调用需要 `unsafe`，因此只在此处放开 `unsafe_code`。
+#[allow(unsafe_code)]
+fn rename_changes_identity(path: &Path, _metadata: &std::fs::Metadata) -> bool {
+    use std::os::windows::fs::OpenOptionsExt;
+    use std::os::windows::io::AsRawHandle;
+    use std::ptr::null_mut;
+    use windows_sys::Win32::Security::{
+        ACE_HEADER, DACL_SECURITY_INFORMATION, GetAce, GetKernelObjectSecurity,
+        GetSecurityDescriptorControl, GetSecurityDescriptorDacl, INHERITED_ACE, SE_DACL_PROTECTED,
+    };
+    use windows_sys::Win32::Storage::FileSystem::{
+        BY_HANDLE_FILE_INFORMATION, FILE_READ_ATTRIBUTES, FILE_REMOTE_PROTOCOL_INFO,
+        FileRemoteProtocolInfo, GetFileInformationByHandle, GetFileInformationByHandleEx,
+        READ_CONTROL,
+    };
+    let Ok(file) = std::fs::OpenOptions::new()
+        .access_mode(READ_CONTROL | FILE_READ_ATTRIBUTES)
+        .open(path)
+    else {
+        return false;
+    };
+    let handle = file.as_raw_handle();
+    // SAFETY: 这个结构只有整数字段，全零是有效的值。
+    let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
+    // SAFETY: `handle` 有效，`info` 可写。
+    if unsafe { GetFileInformationByHandle(handle, &mut info) } != 0 && info.nNumberOfLinks > 1 {
+        return true;
+    }
+    // SAFETY: 这个结构只有整数字段，全零是有效的值。
+    let mut remote: FILE_REMOTE_PROTOCOL_INFO = unsafe { std::mem::zeroed() };
+    let size = size_of_val(&remote) as u32;
+    // SAFETY: `handle` 有效，`remote` 可写，长度与传入的一致。本机的文件没有这项信息，调用失败。
+    if unsafe {
+        GetFileInformationByHandleEx(
+            handle,
+            FileRemoteProtocolInfo,
+            (&raw mut remote).cast(),
+            size,
+        )
+    } != 0
+    {
+        return false;
+    }
+    let mut size = 0;
+    // SAFETY: `handle` 有效，缓冲区大小为 0 时只写入所需的大小。
+    unsafe {
+        GetKernelObjectSecurity(handle, DACL_SECURITY_INFORMATION, null_mut(), 0, &mut size);
+    }
+    // 安全描述符要求按指针大小对齐。
+    let mut buffer = vec![0u64; (size as usize).div_ceil(8)];
+    let descriptor = buffer.as_mut_ptr().cast();
+    let (mut control, mut revision) = (0, 0);
+    let (mut present, mut defaulted, mut acl) = (0, 0, null_mut());
+    // SAFETY: `descriptor` 指向至少 `size` 字节的缓冲区，前一个调用成功后其中是有效的安全描述符，
+    // 其余的指针都指向可写的局部变量。
+    let read = unsafe {
+        GetKernelObjectSecurity(
+            handle,
+            DACL_SECURITY_INFORMATION,
+            descriptor,
+            size,
+            &mut size,
+        ) != 0
+            && GetSecurityDescriptorControl(descriptor, &mut control, &mut revision) != 0
+            && GetSecurityDescriptorDacl(descriptor, &mut present, &mut acl, &mut defaulted) != 0
+    };
+    if !read || acl.is_null() {
+        return false;
+    }
+    if control & SE_DACL_PROTECTED != 0 {
+        return true;
+    }
+    // SAFETY: `acl` 指向 `buffer` 中有效的访问控制列表，`GetAce` 成功时 `ace` 指向其中的一项，
+    // 每一项都以 `ACE_HEADER` 开头。
+    unsafe {
+        (0..(*acl).AceCount).any(|index| {
+            let mut ace = null_mut();
+            GetAce(acl, index.into(), &mut ace) != 0
+                && u32::from((*ace.cast::<ACE_HEADER>()).AceFlags) & INHERITED_ACE == 0
+        })
+    }
+}
+
+/// 其他平台不检查。
+#[cfg(not(any(unix, windows)))]
+fn rename_changes_identity(_path: &Path, _metadata: &std::fs::Metadata) -> bool {
     false
 }
 

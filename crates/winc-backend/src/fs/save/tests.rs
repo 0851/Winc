@@ -163,6 +163,19 @@ fn a_refused_replacement_overwrites_the_content() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// 有多个硬链接的文件保存后，其他名字读到的仍是同一份新内容。
+#[test]
+fn hard_links_stay_together() {
+    let dir = scratch("links");
+    let (file, other) = (dir.join("note.txt"), dir.join("other.txt"));
+    std::fs::write(&file, "old").unwrap();
+    std::fs::hard_link(&file, &other).unwrap();
+    save(&file, &in_memory(), |out| out.write_all(b"new")).unwrap();
+    assert_eq!(std::fs::read(&other).unwrap(), b"new");
+    assert_eq!(names(&dir), ["note.txt", "other.txt"]);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 #[test]
 fn virtual_paths_need_a_connection() {
     let file = virtual_path(&Target::new("unconnected-save").unwrap(), b"/tmp/note.txt");
