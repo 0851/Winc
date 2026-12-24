@@ -758,7 +758,7 @@ impl App {
                 })
                 .collect(),
             Listing::Marks => {
-                let Some(doc) = self.editor.active() else {
+                let Some(doc) = self.vim_document().or(self.editor.active()) else {
                     return;
                 };
                 let text = doc.text();
