@@ -701,7 +701,10 @@ impl Document {
         for unit in order {
             let members = unit.members.clone();
             let selections = &current.selections;
-            self.selection = if members.len() == 1 {
+            // 合并行时同一行的几个光标等同于一个光标。
+            let joined = matches!(command, Command::JoinLines)
+                && selections[members.clone()].iter().all(Selection::is_empty);
+            self.selection = if members.len() == 1 || joined {
                 selections[members.start]
             } else {
                 self.line_span(selections[members.clone()].iter().copied())
