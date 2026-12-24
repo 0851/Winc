@@ -773,7 +773,7 @@ impl App {
                     let from = if above > 0 && ["```", "~~~", "$$"].contains(&last.trim_start()) {
                         rope.line_end(above - 1)
                     } else if let Some(cell) = last.strip_suffix('|') {
-                        from - (last.chars().count() - cell.trim_end().chars().count())
+                        rope.line_to_char(above) + cell.trim_end().chars().count()
                     } else {
                         from
                     };
