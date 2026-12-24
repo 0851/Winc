@@ -135,7 +135,6 @@ impl App {
         let checked: Vec<PathBuf> = (self.git.commit.picked_entries(status))
             .map(|e| e.path.clone())
             .collect();
-        self.git.commit.committed_paths = checked.clone();
         // 修改上次提交、合并或变基暂停时只动当前仓库。
         let alone = self.git.commit.amend || status.operation.is_some();
         if !self.save_dirty_documents(&checked) {
@@ -206,6 +205,11 @@ impl App {
         let committed: Vec<PathBuf> = others.iter().map(|(root, ..)| root.clone()).collect();
         self.git.commit.others_left = self.others_left(&committed);
         self.git.commit.committed_with = committed;
+        // 只提交一部分改动的文件仍有更改，留在原来的变更列表中。
+        let partial: HashSet<&PathBuf> = plan.partial.iter().map(|file| &file.path).collect();
+        self.git.commit.committed_paths = (checked.into_iter())
+            .filter(|path| !partial.contains(path))
+            .collect();
         let state = &self.git.commit;
         let options = CommitOptions {
             amend,

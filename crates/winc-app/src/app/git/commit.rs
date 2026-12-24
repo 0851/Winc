@@ -811,7 +811,7 @@ pub(crate) struct CommitState {
     pub(in crate::app::git) changelists: HashMap<PathBuf, winc_config::RepoChangelists>,
     /// 各仓库上次状态中已见的已跟踪非冲突文件（相对路径），用于把新出现的改动自动归入活动列表。
     seen_tracked: HashMap<PathBuf, HashSet<PathBuf>>,
-    /// 本次勾选式提交正在提交的路径列表，提交成功后据此清理对应记录而不影响其他未勾选列表。
+    /// 本次勾选式提交中整个提交的路径，提交成功后据此清理对应记录而不影响其他未勾选列表。
     committed_paths: Vec<PathBuf>,
     /// 提交视图中按下或正在拖动的文件。
     pub(crate) drag: Option<changelists::CommitDrag>,
