@@ -51,6 +51,7 @@ common-trash-unsupported = 此平台不支持移到回收站
 
 ## 打开链接（终端、Markdown 预览）
 common-link-scheme-not-allowed = 仅支持 http、https 和 mailto 链接
+common-link-invalid = 链接地址格式无效，无法打开
 
 ## 新建工作树、新建分支对话框
 

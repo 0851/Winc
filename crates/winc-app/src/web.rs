@@ -1,4 +1,5 @@
-//! 取回网络上的文件：运行系统的 `curl`，未安装时运行 `wget`，本程序不链接网络库。
+//! 取回网络上的文件：运行系统的 `curl`，未安装时普通请求改用 `wget`（HTTPS 专用请求仅使用
+//! `curl`），本程序不链接网络库。
 //!
 //! 应用内更新、更新日志和 Markdown 网络图片都经过这里，跟随系统的代理设置。
 
@@ -249,6 +250,16 @@ pub(crate) fn fetch_with(
     request(url, headers, timeout, limit, false, None)
 }
 
+/// 仅允许 HTTPS 且限制跳转，防止插件二进制下载被重定向降级到 HTTP 或其他协议。
+///
+/// 该请求必须使用 `curl`（以支持 `--proto =https --proto-redir =https`），不会回退到 `wget`。
+pub(crate) fn fetch_https(url: &str, timeout: u64, limit: Option<u64>) -> Result<Vec<u8>, Failure> {
+    if !url.starts_with("https://") {
+        return Err(Failure::Invalid);
+    }
+    request_inner(url, &[], timeout, limit, false, true, None)
+}
+
 /// 同 [`fetch`]，让 `curl` 协商压缩并自动解压。不支持压缩或使用 `wget` 时读取原文。
 ///
 /// # Errors
@@ -281,36 +292,55 @@ fn request(
     timeout: u64,
     limit: Option<u64>,
     compressed: bool,
+    on_progress: Option<&mut dyn FnMut(u8)>,
+) -> Result<Vec<u8>, Failure> {
+    request_inner(url, headers, timeout, limit, compressed, false, on_progress)
+}
+
+fn request_inner(
+    url: &str,
+    headers: &[&str],
+    timeout: u64,
+    limit: Option<u64>,
+    compressed: bool,
+    https_only: bool,
     mut on_progress: Option<&mut dyn FnMut(u8)>,
 ) -> Result<Vec<u8>, Failure> {
     let mut curl = curl_request(headers, timeout, limit);
+    if https_only {
+        curl.args([
+            "--proto",
+            "=https",
+            "--proto-redir",
+            "=https",
+            "--max-redirs",
+            "5",
+        ]);
+    }
     let proxied = winc_editor::proxy::configured(&curl);
     curl.arg(url).stdin(Stdio::null());
     if compressed && supports_compression() {
         curl.arg("--compressed");
     }
     let streaming = compressed || on_progress.is_some();
-    let (output, wget) = match run_command(&mut curl, limit, streaming, &mut on_progress) {
-        Err(e) if e.kind() == io::ErrorKind::NotFound => {
+    let (output, wget) = match run_command(&mut curl, limit, &mut on_progress) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound && !https_only => {
             let mut wget = wget();
             wget.args(["-q", "-T", &timeout.to_string(), "-O", "-"]);
-            if streaming {
+            if streaming || limit.is_some() {
                 // 静默模式下也输出 HTTP 状态行，以区分文件缺失与服务错误。
                 wget.arg("-S");
             }
             wget.args(headers.iter().map(|header| format!("--header={header}")))
                 .arg(url)
                 .stdin(Stdio::null());
-            (
-                run_command(&mut wget, limit, streaming, &mut on_progress),
-                true,
-            )
+            (run_command(&mut wget, limit, &mut on_progress), true)
         }
         output => (output, false),
     };
     let output = output.map_err(|e| Failure::Other(e.to_string()))?;
     if limit.is_some_and(|limit| output.stdout.len() as u64 > limit)
-        || (compressed && !wget && output.status.code() == Some(63))
+        || (limit.is_some() && !wget && output.status.code() == Some(63))
     {
         return Err(Failure::Invalid);
     }
@@ -323,11 +353,10 @@ fn request(
 fn run_command(
     cmd: &mut Command,
     limit: Option<u64>,
-    streaming: bool,
     on_progress: &mut Option<&mut dyn FnMut(u8)>,
 ) -> io::Result<Output> {
     match limit {
-        Some(limit) if streaming => bounded_output_with(cmd, limit, on_progress),
+        Some(limit) => bounded_output_with(cmd, limit, on_progress),
         _ => cmd.output(),
     }
 }

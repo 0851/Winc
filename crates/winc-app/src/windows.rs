@@ -296,6 +296,34 @@ pub(crate) fn set_ime_composition_position(
     }
 }
 
+/// 重新激活已持有键盘焦点窗口的输入法上下文。
+///
+/// winit 在 Windows 上通过 `ImmAssociateContextEx` 开关输入法；窗口已有焦点时重新绑定默认
+/// 上下文不会触发系统的 `WM_IME_SETCONTEXT`，部分 Windows 11 TSF 输入法（如豆包输入法）会因此
+/// 停留在英文直通状态且不响应中英文切换键。
+#[allow(unsafe_code)] // GetFocus、SendMessageW
+pub(crate) fn reactivate_ime_context(window: &winit::window::Window) {
+    use windows_sys::Win32::UI::Input::Ime::{ISC_SHOWUIALL, ISC_SHOWUICOMPOSITIONWINDOW};
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetFocus;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{SendMessageW, WM_IME_SETCONTEXT};
+    use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+
+    let Ok(handle) = window.window_handle() else {
+        return;
+    };
+    let RawWindowHandle::Win32(handle) = handle.as_raw() else {
+        return;
+    };
+    let hwnd = handle.hwnd.get() as _;
+    let show = (ISC_SHOWUIALL & !ISC_SHOWUICOMPOSITIONWINDOW) as isize;
+    // SAFETY: 句柄属于仍然存活的 `window`；仅在窗口持有焦点时通知其输入法上下文重新激活。
+    unsafe {
+        if GetFocus() == hwnd {
+            SendMessageW(hwnd, WM_IME_SETCONTEXT, 1, show);
+        }
+    }
+}
+
 /// 从命令行启动时接上该命令行的控制台，之后的 `println!`、`eprintln!` 输出到该控制台；从图形
 /// 界面启动（没有父控制台）时什么也不做。
 ///

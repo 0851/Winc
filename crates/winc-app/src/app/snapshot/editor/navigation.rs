@@ -59,7 +59,7 @@ fn a_member_call_goes_to_the_receiver_type_not_the_same_name_here() {
     let mut app = app_with(&dir, false);
     let open = |app: &mut App| app.open_path(&dir.join("LoginController.java"));
     let listed = |app: &App| -> Vec<(String, usize)> {
-        let places = app.overlays.picker.places.as_ref().unwrap();
+        let places = app.overlays.picker.places().unwrap();
         assert_eq!(places.kind, PlacesKind::Definitions);
         places
             .items
@@ -338,7 +338,7 @@ fn import_guided_definition_resolves_as_alias_namespace_and_beats_decoys() {
         app.editor.active().and_then(|d| d.path.as_deref()),
         Some(math_path.as_path())
     );
-    assert!(app.overlays.picker.places.is_none());
+    assert!(app.overlays.picker.places().is_none());
 
     // 2. 命名空间访问 `mathNs.computeTotal` 同样直接定位到 `src/utils/math.ts`。
     app.open_path(&dir.join("src/app.ts"));
@@ -348,7 +348,7 @@ fn import_guided_definition_resolves_as_alias_namespace_and_beats_decoys() {
         app.editor.active().and_then(|d| d.path.as_deref()),
         Some(math_path.as_path())
     );
-    assert!(app.overlays.picker.places.is_none());
+    assert!(app.overlays.picker.places().is_none());
 
     let _ = std::fs::remove_dir_all(&dir);
 }

@@ -19,6 +19,15 @@ pub enum Panel<'a> {
         /// 只能选这些扩展名（不含点）的文件，不能选目录；为空时不限。
         types: &'a [&'a str],
     },
+    /// 打开：只能选文件，不能选目录。
+    Files {
+        /// 面板上方的说明，为空时没有。
+        message: &'a str,
+        /// 只能选这些扩展名（不含点）的文件，为空时不限。
+        types: &'a [&'a str],
+        /// 是否可以多选。
+        multiple: bool,
+    },
     /// 保存：默认文件名、起始目录和允许的扩展名。
     Save {
         /// 默认文件名。
@@ -47,6 +56,16 @@ pub fn show_panel(
     panel: Panel<'_>,
     done: impl Fn(Option<PathBuf>) + 'static,
 ) -> bool {
+    show_panel_many(window, panel, move |paths| done(paths.into_iter().next()))
+}
+
+/// 同 [`show_panel`]，选中多个文件时 `done` 收到全部的路径，取消时为空。
+pub fn show_panel_many(
+    window: &Window,
+    panel: Panel<'_>,
+    done: impl Fn(Vec<PathBuf>) + 'static,
+) -> bool {
+    let open = !matches!(panel, Panel::Save { .. });
     let Some(ns_window) = ns_window(window) else {
         return false;
     };
@@ -62,7 +81,7 @@ pub fn show_panel(
         }
 
         let raw: *mut AnyObject = match panel {
-            Panel::Open { .. } => msg_send![class!(NSOpenPanel), openPanel],
+            Panel::Open { .. } | Panel::Files { .. } => msg_send![class!(NSOpenPanel), openPanel],
             Panel::Save { .. } => msg_send![class!(NSSavePanel), savePanel],
         };
         let Some(object) = Retained::retain(raw) else {
@@ -92,6 +111,35 @@ pub fn show_panel(
                 let () = msg_send![&*object, setAllowsMultipleSelection: false];
                 if let Some(prompt) = ns_string(winc_i18n::t!("common-open")) {
                     let () = msg_send![&*object, setPrompt: &*prompt];
+                }
+            }
+            Panel::Files {
+                message,
+                types,
+                multiple,
+            } => {
+                let () = msg_send![&*object, setCanChooseFiles: true];
+                let () = msg_send![&*object, setCanChooseDirectories: false];
+                let names: Vec<Retained<AnyObject>> =
+                    types.iter().filter_map(|name| ns_string(name)).collect();
+                if !names.is_empty() {
+                    let objects: Vec<*const AnyObject> =
+                        names.iter().map(Retained::as_ptr).collect();
+                    let array: *mut AnyObject = msg_send![
+                        class!(NSArray),
+                        arrayWithObjects: objects.as_ptr(),
+                        count: objects.len()
+                    ];
+                    let () = msg_send![&*object, setAllowedFileTypes: array];
+                }
+                let () = msg_send![&*object, setAllowsMultipleSelection: multiple];
+                if let Some(prompt) = ns_string(winc_i18n::t!("common-open")) {
+                    let () = msg_send![&*object, setPrompt: &*prompt];
+                }
+                if !message.is_empty()
+                    && let Some(message) = ns_string(message)
+                {
+                    let () = msg_send![&*object, setMessage: &*message];
                 }
             }
             Panel::Save { name, dir, types } => {
@@ -125,8 +173,12 @@ pub fn show_panel(
         let panel = object.clone();
         let handler = RcBlock::new(move |response: isize| {
             // NSModalResponseOK = 1，NSModalResponseCancel = 0。
-            let path = (response == 1).then(|| panel_path(&panel)).flatten();
-            done(path);
+            let paths = match (response == 1, open) {
+                (false, _) => Vec::new(),
+                (true, true) => panel_paths(&panel),
+                (true, false) => panel_path(&panel).into_iter().collect(),
+            };
+            done(paths);
         });
         let () = msg_send![
             &*object,
@@ -136,6 +188,29 @@ pub fn show_panel(
     }
 
     true
+}
+
+/// 返回打开面板上全部选中项（`URLs` 属性）的路径。
+///
+/// # Safety
+///
+/// `panel` 必须是有效的 NSOpenPanel，并在主线程上调用。
+unsafe fn panel_paths(panel: &AnyObject) -> Vec<PathBuf> {
+    // SAFETY: 由调用方保证 `panel` 有效。`URLs` 是 NSURL 的数组，逐项取出后立即转成路径，
+    // 下标不超过 `count`，数组在 `panel` 存活期间有效。
+    unsafe {
+        let urls: *mut AnyObject = msg_send![panel, URLs];
+        let Some(urls) = urls.as_ref() else {
+            return Vec::new();
+        };
+        let count: usize = msg_send![urls, count];
+        (0..count)
+            .filter_map(|index| {
+                let url: *mut AnyObject = msg_send![urls, objectAtIndex: index];
+                url_path(url.as_ref()?)
+            })
+            .collect()
+    }
 }
 
 /// 返回面板上选中项（`URL` 属性）的路径；没有选中项时返回 `None`。
@@ -207,6 +282,9 @@ pub struct MenuPlace {
     pub right_aligned: bool,
     /// 菜单的最小宽度（`AppKit` 的点）；没有要求时为 0。
     pub min_width: f64,
+    /// 菜单放在上方时，第一项左上角的纵坐标是它减去菜单高度（`AppKit` 的点）：设置且这样放置
+    /// 不超出窗口顶端时按它弹出，否则仍按 `at`。
+    pub above: Option<f64>,
 }
 
 /// 在窗口上按 `place` 弹出系统菜单，`items` 中的 `None` 表示分隔线。
@@ -233,9 +311,18 @@ pub fn popup_menu(
         let positioning = checked.filter(|_| place.at_checked);
         let mut at = place.at;
         let () = msg_send![&*menu, setMinimumWidth: place.min_width];
-        if place.right_aligned {
+        if place.right_aligned || place.above.is_some() {
             let size: CGSize = msg_send![&*menu, size];
-            at.0 -= size.width;
+            if place.right_aligned {
+                at.0 -= size.width;
+            }
+            if let Some(y) = place
+                .above
+                .map(|edge| edge - size.height)
+                .filter(|&y| y >= 0.0)
+            {
+                at.1 = y;
+            }
         }
         pop_up(window, menu, positioning, at, on_close)
     }

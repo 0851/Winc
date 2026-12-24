@@ -29,7 +29,28 @@ impl App {
         if self.lsp_renaming() && !renames_inline(action) {
             self.commit_lsp_rename();
         }
+        if matches!(action, Copy | SelectAll)
+            && self.plugins.is_some()
+            && matches!(
+                self.focus,
+                Focus::Editor | Focus::SidebarPage | Focus::PanelPage
+            )
+            && let Some(doc) = self.keyboard_page()
+        {
+            self.page_text_action(doc, action == SelectAll);
+            return true;
+        }
         if self.run_field_action(action) {
+            return true;
+        }
+        if matches!(action, Undo | Redo)
+            && self.plugins.is_some()
+            && matches!(
+                self.focus,
+                Focus::Editor | Focus::SidebarPage | Focus::PanelPage
+            )
+            && self.ink_history(action == Redo)
+        {
             return true;
         }
         // 「未提交的更改」中编辑的命令（复制、粘贴、撤销等）交给当前段，按差异标签处理。
@@ -119,7 +140,8 @@ impl App {
             }
             RecordKeys if self.settings.open => self.toggle_recording(),
             RecordKeys => return false,
-            NewPlugin => self.open_new_plugin_dialog(),
+            NewPlugin => self.open_new_plugin_dialog(false),
+            NewCodePlugin => self.open_new_plugin_dialog(true),
             EditSnippets => self.edit_snippet_file(SnippetPlace::User),
             EditProjectSnippets => self.edit_snippet_file(SnippetPlace::Project),
 
@@ -512,7 +534,10 @@ impl App {
             ReplaceAll if self.bars.find.open => self.replace_all(),
             ReplaceOne | ReplaceAll => return false,
             ToggleCase | ToggleWord | ToggleRegex
-                if matches!(self.focus, Focus::SearchDialog | Focus::SearchMask) =>
+                if matches!(
+                    self.focus,
+                    Focus::SearchDialog | Focus::SearchMask | Focus::SearchExclude
+                ) =>
             {
                 self.toggle_search_dialog_option(match action {
                     ToggleCase => PanelButton::Case,
@@ -594,6 +619,8 @@ impl App {
             ThemeDark => self.set_theme_choice(ThemeChoice::Dark),
             ToggleStickyScroll => self.settings_toggle(winc_layout::Setting::StickyScroll),
             ToggleVimMode => self.settings_toggle(winc_layout::Setting::VimMode),
+            PreviewWith => self.preview_menu(),
+            GoToSource | RevealInPreview => self.preview_jump(action == RevealInPreview),
             TogglePreview => self.toggle_preview(),
             ShowPreviewSource => self.choose_preview_mode(winc_editor::PreviewMode::Source),
             ShowPreviewSplit => self.choose_preview_mode(winc_editor::PreviewMode::Split),
@@ -887,6 +914,13 @@ impl App {
 
     /// 命令当前是否可用：属于某个模块的命令只在模块开着时可用。
     pub(in crate::app) fn action_available(&self, action: Action) -> bool {
+        if self.focus == Focus::Editor
+            && action.group() == Group::Edit
+            && !matches!(action, Action::Copy | Action::SelectAll)
+            && self.preview_has_focus()
+        {
+            return false;
+        }
         match action {
             Action::Save | Action::SaveWithoutFormatting | Action::SaveAs
                 if self.editor.active().is_some_and(|doc| doc.terminal) =>
@@ -932,14 +966,18 @@ impl App {
             }
             Action::InsertSnippet if !self.can_insert_plugin_snippet() => return false,
             Action::LspComplete
-                if self.focus != Focus::GitPanel && self.snippet_completion_available() =>
+                if self.focus != Focus::GitPanel
+                    && (self.snippet_completion_available()
+                        || self.completion_plugin_declared()) =>
             {
                 return true;
             }
             Action::RunCurrentFile if !self.may_run_active_file() => return false,
+            Action::PreviewWith => return self.provider_width() > 0.,
+            Action::GoToSource | Action::RevealInPreview => return self.preview_page().is_some(),
             Action::OpenInBrowser if self.browser_page().is_none() => return false,
             Action::ShowPreviewSource | Action::ShowPreviewSplit | Action::ShowPreviewOnly => {
-                return self.editor.active().is_some_and(|doc| doc.can_preview());
+                return self.can_show_preview();
             }
             Action::ToggleOtherTerminalPanel => {
                 return self.terminal.other.open || self.other_terminal_button();
@@ -1181,6 +1219,7 @@ impl App {
             SidebarView::Files => Focus::Tree,
             SidebarView::Search => Focus::GlobalQuery,
             SidebarView::Commit => self.commit_view_focus(),
+            SidebarView::Plugin(_) => Focus::SidebarPage,
         };
         self.set_focus(focus);
     }

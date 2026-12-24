@@ -108,15 +108,27 @@ impl App {
     /// 当前文档时不滚动。
     pub(in crate::app) fn scroll_editor_by_pixels(&mut self, id: DocumentId, dx: f32, dy: f32) {
         let lh = self.fonts.line_height;
+        // 三栏合并中鼠标位于左/右只读栏上时，横向滚动仅作用于该栏，纵向仍联动三栏。
+        let merge_side = if self.merge_panes_placed() && dx != 0.0 {
+            let (mx, my) = self.pointer.mouse;
+            (0..2).find(|&side| self.git.merge.pane_rects[side].contains(mx, my))
+        } else {
+            None
+        };
+        if let Some(side) = merge_side {
+            self.scroll_merge_side_x(side, dx);
+        }
         let Some(doc) = self.editor.active_mut().filter(|d| d.id == id) else {
             return;
         };
         set_scroll_line(doc, doc.scroll_line - f64::from(dy / lh));
-        // 展开的超长行可达数千万像素宽，`f32` 在该处的间隔大于一次滚动的距离：没有体现在滚动
-        // 位置上的部分留到下一次，不丢弃。
-        let x = f64::from(doc.scroll_x) - f64::from(dx) + self.scroll.wheel.carry_x;
-        doc.scroll_x = x as f32;
-        self.scroll.wheel.carry_x = x - f64::from(doc.scroll_x);
+        if merge_side.is_none() {
+            // 展开的超长行可达数千万像素宽，`f32` 在该处的间隔大于一次滚动的距离：没有体现在滚动
+            // 位置上的部分留到下一次，不丢弃。
+            let x = f64::from(doc.scroll_x) - f64::from(dx) + self.scroll.wheel.carry_x;
+            doc.scroll_x = x as f32;
+            self.scroll.wheel.carry_x = x - f64::from(doc.scroll_x);
+        }
         let wanted = doc.scroll_x;
 
         self.clamp_scroll();

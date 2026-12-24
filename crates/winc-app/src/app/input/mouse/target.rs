@@ -107,6 +107,8 @@ impl App {
         let l = &self.layout;
         let mut client = vec![
             l.sidebar_button,
+            l.plugin_panel,
+            l.plugin_panel_divider,
             l.terminal_divider,
             l.other_terminal_divider,
             l.split_divider,
@@ -122,7 +124,7 @@ impl App {
         client.extend(self.tab_bar_controls());
         client.extend(self.background_tab_controls());
         client.extend(self.pane_divider_grips());
-        client.extend(self.sidebar_tabs().iter().map(|(r, _)| *r));
+        client.extend(self.sidebar_tabs().map(|(r, _)| r));
         client.extend(self.hits.tree_tools.iter().map(|(r, _)| *r));
         client.extend(self.hits.terminal.iter().map(|(r, _)| *r));
         client.extend(self.hits.terminal_groups.iter().flatten().map(|(r, _)| *r));
@@ -161,7 +163,7 @@ impl App {
                 .iter()
                 .map(|h| h.tab.intersect(self.tabs.view)),
         );
-        if self.editor.active().is_some_and(|d| d.can_preview()) {
+        if self.can_show_preview() {
             controls.push(l.preview);
         }
         if l.terminal_return.w > 0.0 {
@@ -235,6 +237,7 @@ impl App {
                 | Target::Minimap
                 | Target::Splitter
                 | Target::TerminalDivider(_)
+                | Target::PluginPanelDivider
                 | Target::GitPanel(crate::app::git::panel::PanelHit::Divider)
                 | Target::OutlineDivider
                 | Target::LocalHistoryPanelDivider
@@ -255,8 +258,17 @@ impl App {
     /// 返回窗口坐标 (`x`, `y`)（逻辑像素）处的悬停目标。
     pub(in crate::app) fn hover_at(&self, x: f32, y: f32) -> Hover {
         let l = &self.layout;
-        // 窗口内的提示框和菜单位于最上层，打开期间下方的部件不产生悬停。
-        if self.modal_open() {
+        // 窗口内的提示框、菜单和项目图标弹窗位于最上层，打开期间下方的部件不产生悬停。
+        if self.modal_open() || self.overlays.project_icon_dialog.is_some() {
+            return Hover::None;
+        }
+        // 颜色选择器浮窗覆盖在编辑区上方，指针位于浮窗内时不触发下方部件悬停。
+        if self
+            .overlays
+            .color_picker
+            .as_ref()
+            .is_some_and(|p| p.parts(l.window.w, l.window.h).panel.contains(x, y))
+        {
             return Hover::None;
         }
         // 提交完整引用弹窗覆盖在日志列表上方，指针位于弹窗内时不触发下方行与提示框悬停。
@@ -326,6 +338,7 @@ impl App {
             Target::TabNav(forward) => Hover::TabNav(forward),
             Target::NewTab => Hover::NewTab,
             Target::TabList => Hover::TabList,
+            Target::PreviewProviders => Hover::Preview(winc_editor::PreviewMode::Preview),
             Target::Preview(mode) => Hover::Preview(mode),
             Target::BarButton(id) => Hover::BarButton(id),
             Target::MarkdownLink(link) => Hover::MarkdownLink(link),
@@ -357,6 +370,7 @@ impl App {
             Target::StatusMessage => Hover::StatusMessage,
             Target::Tree(row) => row.map_or(Hover::None, Hover::TreeRow),
             Target::Placeholder(action) => Hover::Placeholder(action),
+            Target::PluginPage(index) => Hover::PluginPage(index),
             Target::Diff(target) => Hover::Diff(target),
             Target::Combined(target) => Hover::Combined(target),
             Target::Log(target) => Hover::Log(target),
@@ -387,6 +401,7 @@ impl App {
             Target::Gutter => Hover::Gutter,
             Target::Breakpoint(line) => Hover::Breakpoint(line),
             Target::TerminalDivider(dock) => Hover::TerminalDivider(dock),
+            Target::PluginPanelDivider => Hover::PluginPanelDivider,
             Target::GitPanel(hit) => Hover::GitPanel(hit),
             Target::OutlineDivider => Hover::OutlineDivider,
             Target::LocalHistoryPanelDivider => Hover::LocalHistoryPanelDivider,
@@ -654,9 +669,14 @@ impl App {
             return Target::TabList;
         }
         // 切换到不可预览的文件后，三段切换收起的动画过程中不响应点击。
-        if l.preview.contains(x, y) && self.editor.active().is_some_and(|d| d.can_preview()) {
+        if l.preview.contains(x, y) && self.can_show_preview() {
             use winc_editor::PreviewMode::*;
-            let segments = winc_layout::preview_segments(l.preview);
+            let mut group = l.preview;
+            group.w = (group.w - self.provider_width()).max(0.);
+            if x >= group.right() && self.provider_width() > 0. {
+                return Target::PreviewProviders;
+            }
+            let segments = winc_layout::preview_segments(group);
             // 按钮之间的空隙归属于距离较近的一段，否则点击空隙时没有响应。
             let gap = |s: &cpui_render::Rect| (s.x - x).max(x - s.right()).max(0.0);
             let at = (0..3)
@@ -723,6 +743,9 @@ impl App {
         if l.other_terminal_divider.contains(x, y) {
             return Target::TerminalDivider(crate::app::terminal::Dock::Other);
         }
+        if l.plugin_panel_divider.contains(x, y) {
+            return Target::PluginPanelDivider;
+        }
         if l.split_divider.contains(x, y) {
             return Target::SplitDivider;
         }
@@ -741,7 +764,8 @@ impl App {
         if let Some(group) = self.terminal_list_edge_at(x, y) {
             return Target::TerminalListEdge(group);
         }
-        if y < TOP_BAR_END {
+        // 插件面板在顶栏所在的一行里也不拖动窗口。
+        if y < TOP_BAR_END && !l.plugin_panel.contains(x, y) {
             // 前台以外窗格的标签栏控件：按下时先切换到该窗格（见 `on_mouse_down`）。
             if self.background_tab_controls().any(|r| r.contains(x, y)) {
                 return Target::Blocked;
@@ -774,6 +798,17 @@ impl App {
         }
         if let Some(action) = hit(&self.hits.placeholder, x, y) {
             return Target::Placeholder(action);
+        }
+        if let Some(index) = self
+            .hits
+            .plugin_page
+            .iter()
+            .enumerate()
+            .find_map(|(i, (rect, _))| {
+                (rect.contains(x, y) && self.page_hit_at(i, (x, y)).is_some()).then_some(i)
+            })
+        {
+            return Target::PluginPage(index);
         }
         if let Some(target) = hit(&self.hits.diff, x, y) {
             return Target::Diff(target);
@@ -905,7 +940,11 @@ impl App {
         if self.active_shows_text() && self.table_at(x, y) {
             return Target::Table;
         }
-        if l.editor.contains(x, y) && self.editor.active.is_some() {
+        if (l.editor.contains(x, y)
+            || (self.merge_panes_placed()
+                && self.git.merge.pane_rects.iter().any(|r| r.contains(x, y))))
+            && self.editor.active.is_some()
+        {
             return Target::Editor;
         }
         Target::None
@@ -938,6 +977,17 @@ impl App {
     /// 只在区域内判断，区域外的标签和状态栏不受影响。内容无需滚动、没有滑块时返回 `None`。
     fn scrollbar_at(&self, x: f32, y: f32) -> Option<(Scrollbar, f32)> {
         let grab = scrollbar_grab;
+        if self.plugins.is_some()
+            && let Some(doc) = self.page_at(x, y).or_else(|| self.docked_page_at(x, y))
+        {
+            let (revision, view, ..) = self.page_hit_stamp(doc);
+            return self
+                .preview
+                .pages
+                .bars(doc, revision, view)
+                .find(|b| b.clip.contains(x, y) && x >= b.track.right() - SCROLLBAR_HIT)
+                .map(|b| (b.bar, grab(y, b.thumb.y, b.thumb.h)));
+        }
         // 搜索视图的结果列表与文件树占用侧栏中的同一区域，先判断结果列表。
         if self.panel_shown() {
             let results = self.panel_parts().results;
@@ -1145,6 +1195,20 @@ impl App {
                 });
         }
 
+        if self.merge_panes_placed()
+            && let Some(found) = DIFF_HSCROLL
+                .iter()
+                .enumerate()
+                .find_map(|(side, &(_, bar))| {
+                    let (track, scroll_x, max_x) = self.merge_side_hscroll(side)?;
+                    let thumb = hscrollbar_thumb(track, scroll_x, track.w + max_x)?;
+                    (track.contains(x, y) && y >= track.bottom() - SCROLLBAR_HIT)
+                        .then(|| (bar, grab(x, thumb.x, thumb.w)))
+                })
+        {
+            return Some(found);
+        }
+
         let track = self.text_hscroll_track();
         if track.contains(x, y)
             && y >= track.bottom() - SCROLLBAR_HIT
@@ -1291,6 +1355,8 @@ pub(super) enum Target {
     NewTab,
     /// 标签栏无法容纳全部标签时显示在最右端的「⌄」。
     TabList,
+    /// 打开预览提供者列表。
+    PreviewProviders,
     /// 标签栏右端「源代码 / 分栏 / 预览」三段切换中的一段。
     Preview(winc_editor::PreviewMode),
     /// 栏上的内置按钮或插件按钮。
@@ -1338,6 +1404,8 @@ pub(super) enum Target {
     /// 文件树（含向右展开显示全名的区域），参数为鼠标所在的行。
     Tree(Option<usize>),
     Placeholder(crate::app::PlaceholderAction),
+    /// 插件页面中的按钮，参数是按钮在本帧命中范围中的序号。
+    PluginPage(usize),
     Diff(crate::app::DiffTarget),
     Log(crate::app::git::log::LogTarget),
     Start(crate::app::StartAction),
@@ -1373,6 +1441,8 @@ pub(super) enum Target {
     Terminal,
     /// 编辑区与指定停靠面板之间的间距。
     TerminalDivider(crate::app::terminal::Dock),
+    /// 编辑区与插件面板之间的间距。
+    PluginPanelDivider,
     /// Git 面板中可点击的位置。
     GitPanel(crate::app::git::panel::PanelHit),
     /// 文件视图中大纲标题行的上沿。

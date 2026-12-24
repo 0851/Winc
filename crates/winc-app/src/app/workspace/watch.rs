@@ -695,7 +695,10 @@ impl App {
                         report.follow |= active == Some(id);
                     }
                 }
-                _ => {}
+                Ok(DiskChange::Unchanged | DiskChange::Conflict) => {}
+                Err(error) => {
+                    report.failed.push(format!("{}: {error}", doc.name()));
+                }
             }
         }
 
@@ -735,7 +738,12 @@ impl App {
             self.relayout();
             self.ensure_caret_visible();
         }
-        if !report.conflicts.is_empty() {
+        if !report.failed.is_empty() {
+            let messages = report
+                .failed
+                .join(winc_i18n::t!("workspace-list-separator"));
+            self.notify(NoticeKind::Error, messages);
+        } else if !report.conflicts.is_empty() {
             let names: Vec<String> = report
                 .conflicts
                 .iter()
@@ -760,6 +768,8 @@ impl App {
 struct DiskReport {
     /// 重新加载了的文档名。
     reloaded: Vec<String>,
+    /// 重读失败的文档及原因。
+    failed: Vec<String>,
     /// 标记为冲突的非当前文档名。
     conflicts: Vec<String>,
     /// 有文档标记为冲突（包括当前文档）。

@@ -579,15 +579,20 @@ impl App {
 
     /// 保存文档 `id` 之后关闭其标签；保存没有完成（失败、冲突、取消选择路径）时不关闭。
     fn vim_save_then_close(&mut self, id: DocumentId) {
-        if self.closing_pending() {
+        if self.close_dialog_pending() || self.page_request_pending(id) {
             return;
         }
         self.wait_for_saves();
-        let request = CloseRequest::Tabs(vec![id]);
+        let request = CloseRequest::Tabs(self.editor.panes.focused, vec![id]);
         self.save_then_close(SavePrompt {
             request: Some(request),
-            dirty: vec![id],
-            keep: Vec::new(),
+            confirmed: Vec::new(),
+            dirty: vec![(
+                id,
+                self.editor
+                    .document(id)
+                    .map_or((0, 0), |d| self.close_revision(d)),
+            )],
         });
     }
 
@@ -781,20 +786,9 @@ impl App {
                 .collect(),
         };
         self.finish_name_input();
-        self.overlays.picker.places = None;
         self.overlays.picker.log_choices = None;
-        self.overlays.picker.branch_rows = None;
-        self.overlays.picker.location_rows = None;
-        self.overlays.picker.folders = false;
-        self.overlays.picker.recent_files = false;
-        self.overlays.picker.languages = false;
-        self.overlays.picker.wsl_distros = false;
         self.overlays.picker.tab_windows = None;
-        self.overlays.picker.snippets = false;
-        self.overlays.picker.python = None;
-        self.overlays.picker.notices = false;
-        self.overlays.picker.remote = None;
-        self.overlays.picker.vim_list = Some(VimList {
+        self.overlays.picker.mode = crate::app::workspace::picker::PickerMode::Vim(VimList {
             kind: listing,
             rows,
         });
@@ -813,7 +807,7 @@ impl App {
     /// 按查询筛选列表：名字或内容中含有查询的各行，不区分大小写。
     pub(in crate::app) fn vim_list_refresh(&mut self) {
         let needle = self.overlays.picker.input.text().to_lowercase();
-        let Some(list) = &self.overlays.picker.vim_list else {
+        let Some(list) = self.overlays.picker.vim_list() else {
             return;
         };
         let fits = |row: &VimRow| {
@@ -827,7 +821,7 @@ impl App {
     /// 选中列表中的一行：粘贴寄存器、跳转到标记或切换到文档。
     pub(in crate::app) fn vim_list_accept(&mut self) {
         let row = (self.overlays.picker.hits.get(self.overlays.picker.selected))
-            .and_then(|index| self.overlays.picker.vim_list.as_ref()?.rows.get(*index));
+            .and_then(|index| self.overlays.picker.vim_list()?.rows.get(*index));
         let Some(target) = row.map(|row| row.target) else {
             return;
         };

@@ -330,6 +330,10 @@ impl App {
     /// 读取，返回 [`BaseState::Pending`]。
     fn line_change_base(&mut self, index: usize) -> BaseState {
         let doc = &self.editor.documents[index];
+        // 插件给出行标记的文档不再比较。
+        if self.has_plugin_line_marks(doc.id) {
+            return BaseState::None;
+        }
         let Some(path) = doc
             .path
             .clone()

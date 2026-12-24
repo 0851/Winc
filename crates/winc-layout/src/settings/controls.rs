@@ -18,6 +18,7 @@ impl Setting {
                 | Setting::LocalHistoryStorageDir
                 | Setting::LocalHistoryExclude
                 | Setting::AiHeader(_)
+                | Setting::AiApiKey
                 | Setting::GithubToken
                 | Setting::RemoteServerDir
                 | Setting::RemoteEnv(_)
@@ -84,11 +85,11 @@ impl Setting {
         )
     }
 
-    /// 是否为调用模型的一项文本设置：接口地址、模型名、推理强度或密钥。
+    /// 是否为调用模型的一项文本设置：接口地址、模型名或推理强度。
     pub fn is_ai_text(self) -> bool {
         matches!(
             self,
-            Setting::AiBaseUrl | Setting::AiModel | Setting::AiReasoningEffort | Setting::AiApiKey
+            Setting::AiBaseUrl | Setting::AiModel | Setting::AiReasoningEffort
         )
     }
 }
@@ -239,6 +240,7 @@ impl Setting {
             | Setting::PluginCheckUpdates
             | Setting::Plugin(_)
             | Setting::PluginHeader(_)
+            | Setting::PluginFilePage(..)
             | Setting::RemoteRememberPasswords
             | Setting::RemoteGitIdentity
             | Setting::RemoteAutoForwardPorts

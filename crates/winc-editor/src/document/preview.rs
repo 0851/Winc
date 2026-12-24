@@ -93,6 +93,7 @@ impl Document {
         let Some(kind) = self.preview_kind() else {
             return false;
         };
+        self.plugin_changed();
         if self.previewing() {
             self.picture = None;
             self.rendered = false;

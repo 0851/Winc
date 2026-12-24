@@ -548,7 +548,8 @@ pub struct Config {
     pub ai_model: Option<String>,
     /// 随请求发送的推理强度，可用的值由模型决定；未设置时不发送。
     pub ai_reasoning_effort: Option<String>,
-    /// 接口的密钥；不需要认证的接口（如本地部署的模型）不设置。
+    /// 写在配置文件中的接口密钥。设置页把密钥保存在系统凭据存储中，那里没有时才使用本项；不需要
+    /// 认证的接口（如本地部署的模型）两处都不设置。
     pub ai_api_key: Option<String>,
     /// 等待模型响应的最长时间（秒），默认 [`Config::AI_TIMEOUT`]，可用范围见
     /// [`Config::AI_TIMEOUT_RANGE`]。

@@ -157,7 +157,6 @@ pub(crate) fn run_streaming(
     let (mut child, registration) = spawn(command, cancel)?;
     let group = &registration.group;
     let deadline = Instant::now() + timeout;
-
     if let (Some(mut stdin), Some(write_fn)) = (child.stdin.take(), stdin_writer) {
         thread::spawn(move || {
             write_fn(&mut stdin);
@@ -205,6 +204,25 @@ fn run_local(
     watch: [Option<Watch>; 2],
     limits: [Option<usize>; 2],
 ) -> (Result<ExitStatus, RunError>, [Vec<u8>; 2]) {
+    run_local_until(
+        command,
+        feed,
+        || Instant::now() + timeout,
+        cancel,
+        watch,
+        limits,
+    )
+}
+
+/// 普通命令从启动后计时，已有截止时刻的请求沿用原时限。
+fn run_local_until(
+    command: &mut Command,
+    feed: Feed,
+    deadline: impl FnOnce() -> Instant,
+    cancel: &Cancel,
+    watch: [Option<Watch>; 2],
+    limits: [Option<usize>; 2],
+) -> (Result<ExitStatus, RunError>, [Vec<u8>; 2]) {
     let failed = |error| (Err(error), Default::default());
     let (input, held) = match feed {
         Feed::Once(input) => (input, false),
@@ -223,7 +241,7 @@ fn run_local(
         Err(error) => return failed(error),
     };
     let group = &registration.group;
-    let deadline = Instant::now() + timeout;
+    let deadline = deadline();
 
     // 保持标准输入打开的线程等它断开：这次运行返回时随之断开，线程关闭标准输入后结束。
     let (_hold, release) = held.then(mpsc::channel::<()>).unzip();
@@ -377,7 +395,9 @@ fn exit_status(code: Option<i32>) -> ExitStatus {
     }
 }
 
+mod head;
 mod stream;
+pub use head::{Head, HeadOutput, capture_head};
 pub(crate) use stream::{Stream, StreamError};
 
 #[cfg(all(test, unix))]

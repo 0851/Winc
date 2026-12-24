@@ -246,8 +246,10 @@ fn renaming_a_repository_invalidates_stale_menu_caches_and_log_follow() {
         log_root: None,
         target: MenuTarget::BranchOps(0),
         entries: Vec::new(),
+        providers: None,
         branches: Vec::new(),
         stashes: Vec::new(),
+        tags: Vec::new(),
         recent: Vec::new(),
         popup: None,
     });

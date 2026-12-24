@@ -9,6 +9,9 @@ use winc_lsp::{InteractiveResponse, PositionEncoding, Request, RequestError, Req
 
 use super::*;
 
+mod plugin;
+pub(in crate::app) use plugin::Attached;
+
 /// 交互请求的时限（秒，2）。
 ///
 /// 给正在索引的服务器留出应答时间，同时限制等待回退操作的时长。
@@ -20,7 +23,7 @@ pub(super) const REQUEST_TIMEOUT: Duration = Duration::from_secs(2);
 /// 全工程的符号索引，耗时随项目规模增长，大型
 /// 项目常需数秒。重命名等待期间文档只读，用户可按 `Esc` 随时取消，因此取较长的上限，只防止
 /// 服务器无应答时一直等待。
-pub(super) const WORKSPACE_REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+pub(in crate::app) const WORKSPACE_REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// 待处理请求的键。同一类别的新查询替换旧查询。
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -123,6 +126,15 @@ pub(super) enum Feature {
     },
     /// 切换 C/C++/Objective-C 头文件与源文件（`textDocument/switchSourceHeader`），无结果时回退到本地查找。
     SwitchSourceHeader,
+    /// 代码插件经 `winc/lspRequest` 发出的请求，应答交还给该插件。
+    Plugin {
+        /// 插件标识。
+        name: String,
+        /// 发出请求时插件进程的启动序号。
+        generation: u64,
+        /// 请求在该进程中的序号。
+        token: u64,
+    },
 }
 
 impl Feature {
@@ -134,7 +146,9 @@ impl Feature {
             Self::Hover => Lane::Hover,
             Self::Signature => Lane::Signature,
             Self::Completion => Lane::Completion,
-            Self::ResolveCompletion(_) | Self::PullDiagnostics => return None,
+            Self::ResolveCompletion(_) | Self::PullDiagnostics | Self::Plugin { .. } => {
+                return None;
+            }
             Self::ResolveSnippet(_) => Lane::ResolveSnippet,
             Self::CompletionDoc { .. } => Lane::CompletionDoc,
             Self::Actions => Lane::Actions,
@@ -303,6 +317,7 @@ impl App {
         let completion_active = completion
             || self.snippet_completion_available()
             || self.manifest_active()
+            || self.completion_plugin_declared()
             || self.lsp.completion.active();
         let a = (hover || self.config.preview_images_on_hover == Some(true))
             .then(|| self.lsp_hover_tick(now, hover))
@@ -314,6 +329,7 @@ impl App {
         let g = completion_active
             .then(|| self.lsp_completion_doc_tick(now))
             .flatten();
+        let j = self.lsp_completion_plugin_tick(now);
         let d = (actions || self.lsp_enabled() && self.active_config_fix().is_some())
             .then(|| self.lsp_action_tick(now))
             .flatten();
@@ -330,6 +346,7 @@ impl App {
             .chain(e)
             .chain(f)
             .chain(g)
+            .chain(j)
             .chain(h)
             .chain(i)
             .chain(manifest)
@@ -616,9 +633,12 @@ impl App {
             self.lsp_card_actions_result(key, code_actions(parts));
             return;
         }
+        let completion =
+            matches!(pending.feature, Feature::Completion) && self.lsp.completion.has_lsp_pending();
         if !self.editor.active().is_some_and(|doc| {
-            (doc.id, doc.revision, doc.selection)
-                == (pending.doc, pending.revision, pending.selection)
+            doc.id == pending.doc
+                && (completion
+                    || (doc.revision, doc.selection) == (pending.revision, pending.selection))
         }) {
             return;
         }
@@ -661,6 +681,14 @@ impl App {
             }
             Feature::PullDiagnostics => {
                 self.lsp_pulled(&key, wake, &pending, result);
+                return;
+            }
+            Feature::Plugin {
+                name,
+                generation,
+                token,
+            } => {
+                self.code_language_answer(&name, (generation, token), result);
                 return;
             }
             Feature::Symbols => {
@@ -757,10 +785,12 @@ impl App {
         // 差异的光标在右侧文件中时，请求来自该文件的文档（见 `App::in_diff_navigation`）。
         let in_diff = self.diff_navigation_doc();
         let from_diff = in_diff.is_some();
+        let completion =
+            matches!(pending.feature, Feature::Completion) && self.lsp.completion.has_lsp_pending();
         if !in_diff.or_else(|| self.editor.active()).is_some_and(|doc| {
             doc.id == pending.doc
-                && doc.revision == pending.revision
-                && doc.selection == pending.selection
+                && (completion
+                    || (doc.revision == pending.revision && doc.selection == pending.selection))
         }) {
             return;
         }
@@ -787,6 +817,7 @@ impl App {
             | Feature::InlayHints(_)
             | Feature::ResolveInlay(_)
             | Feature::PullDiagnostics
+            | Feature::Plugin { .. }
             | Feature::Rename => unreachable!(),
             Feature::PrepareRename => {
                 let target = match result {

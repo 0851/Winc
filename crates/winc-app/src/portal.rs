@@ -93,6 +93,19 @@ pub fn choose(
     done: impl FnOnce(Result<Option<PathBuf>, Option<String>>) + Send + 'static,
 ) {
     let request = Request::from(choose, title, parent_window);
+    std::thread::spawn(move || done(request.run().map(|paths| paths.into_iter().next())));
+}
+
+/// 同 [`choose`]，`multiple` 为真时可以选多个文件，结果是全部选中的路径，取消时为空。
+pub fn choose_many(
+    choose: Choose<'_>,
+    multiple: bool,
+    title: &str,
+    parent_window: String,
+    done: impl FnOnce(Result<Vec<PathBuf>, Option<String>>) + Send + 'static,
+) {
+    let mut request = Request::from(choose, title, parent_window);
+    request.multiple = multiple;
     std::thread::spawn(move || done(request.run()));
 }
 
@@ -101,8 +114,8 @@ const DIRECTORY_VERSION: u32 = 3;
 
 /// 门户对一次请求的回答。
 enum Answer {
-    /// 用户选完：选中的路径，取消时为 `None`。
-    Chosen(Option<PathBuf>),
+    /// 用户选完：选中的路径，取消时为空。
+    Chosen(Vec<PathBuf>),
     /// 门户不支持这次请求（要选目录而接口的版本太低，或没有文件选择接口），没有弹出面板。
     Unsupported,
 }
@@ -152,6 +165,8 @@ struct Request {
     parent_window: String,
     directory: bool,
     name: Option<String>,
+    /// 是否可以选多个文件。
+    multiple: bool,
     dir: Option<Vec<u8>>,
     /// 门户的 `filters` 选项：名称和各通配符，类型 `0` 表示通配符。
     filter: Option<(String, Vec<(u32, String)>)>,
@@ -170,6 +185,7 @@ impl Request {
                 parent_window,
                 directory,
                 name: None,
+                multiple: false,
                 dir: dir.map(folder_bytes),
                 filter: types.map(|(name, types)| {
                     let globs = types.iter().map(|t| (0, format!("*.{t}"))).collect();
@@ -182,6 +198,7 @@ impl Request {
                 parent_window,
                 directory: false,
                 name: Some(name.to_owned()),
+                multiple: false,
                 dir: dir.map(folder_bytes),
                 filter: types.map(|(name, types)| {
                     let globs = types.iter().map(|t| (0, format!("*.{t}"))).collect();
@@ -192,7 +209,7 @@ impl Request {
     }
 
     /// 连接会话总线，发起调用，等待用户选择；错误的含义同 [`choose`]。
-    fn run(self) -> Result<Option<PathBuf>, Option<String>> {
+    fn run(self) -> Result<Vec<PathBuf>, Option<String>> {
         // 连不上会话总线：没有桌面会话，也就没有门户。
         let connection = Connection::session().map_err(|_| None)?;
         match self.ask(&connection) {
@@ -245,6 +262,9 @@ impl Request {
         if self.directory {
             options.insert("directory", Value::from(true));
         }
+        if self.multiple {
+            options.insert("multiple", Value::from(true));
+        }
         if let Some(name) = &self.name {
             options.insert("current_name", Value::from(name.as_str()));
         }
@@ -261,19 +281,21 @@ impl Request {
         )?;
 
         let Some(message) = responses.next() else {
-            return Ok(Answer::Chosen(None));
+            return Ok(Answer::Chosen(Vec::new()));
         };
         let (response, results): (u32, HashMap<String, OwnedValue>) =
             message.body().deserialize()?;
         // 0 表示用户确认，1 表示用户取消，2 表示因其他原因结束。
         if response != 0 {
-            return Ok(Answer::Chosen(None));
+            return Ok(Answer::Chosen(Vec::new()));
         }
         let uris = results
             .get("uris")
             .and_then(|v| Vec::<String>::try_from(v.try_clone().ok()?).ok())
             .unwrap_or_default();
-        Ok(Answer::Chosen(uris.first().and_then(|uri| file_path(uri))))
+        Ok(Answer::Chosen(
+            uris.iter().filter_map(|uri| file_path(uri)).collect(),
+        ))
     }
 }
 

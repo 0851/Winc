@@ -11,11 +11,12 @@ use crate::app::StartAction;
 pub(super) fn draw_placeholder(
     app: &mut App,
     frame: &mut Frame<'_>,
-    message: String,
+    message: impl AsRef<str>,
     actions: &[(PlaceholderAction, &str)],
 ) {
     let area = app.layout.editor;
-    draw_page(app, frame, area, (&message, &message), actions, None);
+    let message = message.as_ref();
+    draw_page(app, frame, area, (message, message), actions, None);
 }
 
 /// 在 `area` 里绘制等待中的说明页：图标和一句 `message`，没有按钮。

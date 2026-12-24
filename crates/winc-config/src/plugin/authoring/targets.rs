@@ -14,7 +14,8 @@ pub(super) type Check<'a> = &'a dyn Fn(&str) -> bool;
 /// 以本插件标识和点号开头的目标须是本插件中有效的命令或对话框。不含点号的命令目标须是本插件的
 /// 命令或内置命令。其他带点号的命令可能来自别的插件，不报告。片段目标所在的片段文件不在清单中，
 /// 不检查。不含点号的命令目标同时是内置命令和本插件的命令时运行本插件的命令，报告为警告。
-/// 指向 `invalid` 中因无效而去掉的命令或对话框的目标已在解析时报告，这里不再报告。
+/// 指向 `invalid` 中因无效而去掉的命令或对话框的目标已在解析时报告，这里不再报告。页面和
+/// 主进程动作目标在解析时已全部检查，这里不检查。
 pub(super) fn unknown(
     root: &Json,
     plugin: &Plugin,
@@ -41,7 +42,10 @@ pub(super) fn unknown(
             None
         } else if let Some(id) = target.strip_prefix("dialog:") {
             (!dialog(id)).then(|| (Reason::UnknownDialog(target.to_owned()), true))
-        } else if target.starts_with("snippet:") {
+        } else if ["snippet:", "page:", "main:"]
+            .iter()
+            .any(|prefix| target.starts_with(prefix))
+        {
             None
         } else if known && builtin(target) && local(target) {
             Some((Reason::ShadowsBuiltin(target.to_owned()), false))

@@ -194,7 +194,7 @@ impl<'a> Archive<'a> {
     pub fn is_executable(&self, index: usize) -> bool {
         self.entries
             .get(index)
-            .is_some_and(|entry| entry.executable)
+            .is_some_and(|entry| entry.regular && entry.executable)
     }
 
     /// 测试用：把累计解压量的上限改为 `budget` 字节。

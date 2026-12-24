@@ -157,6 +157,9 @@ impl App {
             return;
         }
 
+        if !visible {
+            self.blur_sidebar_page();
+        }
         let from = self.sidebar_shown();
         self.panels.sidebar.visible = visible;
         self.panels.sidebar.motion = self
@@ -185,7 +188,7 @@ impl App {
         self.panels.outline.restore(outline_open, outline_height);
     }
 
-    /// 焦点是否在侧栏里（文件树、搜索面板或提交视图）。
+    /// 焦点是否在侧栏里（文件树、搜索面板、提交视图或插件的侧栏页面）。
     pub(in crate::app) fn focus_in_sidebar(&self) -> bool {
         matches!(
             self.focus,
@@ -197,7 +200,11 @@ impl App {
                 | Focus::Results
                 | Focus::CommitMessage
                 | Focus::CommitList
-        )
+                | Focus::SidebarPage
+        ) || (self.focus == Focus::PageField
+            && self
+                .keyboard_page()
+                .is_some_and(|doc| self.page_home_focus(doc) == Focus::SidebarPage))
     }
 
     /// 展开或收起文件树里第 `index` 行的目录，带动画。
@@ -411,6 +418,7 @@ impl App {
             (true, SidebarView::Files) => Focus::Tree,
             (true, SidebarView::Search) => Focus::GlobalQuery,
             (true, SidebarView::Commit) => self.commit_view_focus(),
+            (true, SidebarView::Plugin(_)) => Focus::SidebarPage,
             (false, _) => Focus::Editor,
         };
         self.set_focus(focus);
@@ -754,7 +762,7 @@ impl App {
 
     /// 当前标签在文件树中对应的路径：打开时选用的写法（[`Document::opened_path`]）仍在打开的
     /// 目录中且指向该文档时使用该写法，否则使用文档路径；差异标签使用对应的磁盘文件
-    /// （[`DiffView::disk_path`]）。都没有时返回 `None`。
+    /// （[`DiffView::disk_path`]），文件页面使用所示的文件。都没有时返回 `None`。
     ///
     /// [`Document::opened_path`]: winc_editor::Document::opened_path
     /// [`DiffView::disk_path`]: winc_editor::diff_view::DiffView::disk_path
@@ -768,7 +776,12 @@ impl App {
             return Some(path.to_path_buf());
         }
         let disk = || doc.diff.as_deref().and_then(|view| view.disk_path());
-        doc.path.as_deref().or_else(disk).map(Path::to_path_buf)
+        let page = || self.plugin_page_file(doc.id);
+        doc.path
+            .as_deref()
+            .or_else(disk)
+            .or_else(page)
+            .map(Path::to_path_buf)
     }
 
     /// 在文件树里展开并选中当前文件。

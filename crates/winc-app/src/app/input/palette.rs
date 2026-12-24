@@ -7,6 +7,8 @@
 use winc_i18n::t;
 
 use super::*;
+use crate::app::plugins::PluginTarget;
+use crate::app::plugins::code::{CodeProcessAction, CodeSource, CodeTarget};
 use winc_keymap::Action;
 
 /// 命令面板列出的命令列表。
@@ -25,14 +27,15 @@ pub fn palette() -> &'static [Action] {
 
 /// 按 `query` 搜索命令，返回 [`palette()`] 中的下标，匹配度高的在前。
 ///
-/// 在标题或英文名中连续出现的匹配优于分散出现的匹配，位置越靠前越好。匹配不区分大小写，
-/// 忽略空白字符。`query` 为空时按原顺序返回全部命令。
+/// 在标题或英文名中连续出现的匹配优于分散出现的匹配，位置越靠前越好；拼音的匹配见
+/// [`rate_pinyin`]。匹配不区分大小写，忽略空白字符。`query` 为空时按原顺序返回全部命令。
 pub fn search_palette(query: &str) -> Vec<usize> {
     let needle = needle(query);
     if needle.is_empty() {
         return (0..palette().len()).collect();
     }
 
+    let typed: String = needle.iter().collect();
     let mut scored: Vec<(u32, usize)> = palette()
         .iter()
         .enumerate()
@@ -40,6 +43,7 @@ pub fn search_palette(query: &str) -> Vec<usize> {
             let best = [action.title(), action.english()]
                 .into_iter()
                 .filter_map(|text| rate(&needle, text))
+                .chain(rate_pinyin(&typed, action.pinyin()))
                 .min()?;
             Some((best, i))
         })
@@ -82,6 +86,28 @@ pub(in crate::app) fn rate(needle: &[char], text: &str) -> Option<u32> {
         first.get_or_insert(at);
     }
     Some(1000 + first.unwrap_or(0) as u32)
+}
+
+/// 返回 `typed` 与 `pinyin` 中以空格分隔的全拼、首字母的匹配得分，不匹配时返回 `None`。
+///
+/// 只认连续出现的匹配，非 ASCII 查询直接跳过。从词首开始的排在 [`rate`] 的连续匹配之后、
+/// 分散匹配之前，且精确匹配和更短的词排在前面（避免 `dakai` / `shanchu` 被列表靠前的更长词
+/// 挤到后面）；从词中开始的排在最后，避免输入英文缩写 `gb` 时 `guangbiao` 压过 `Go Back`。
+fn rate_pinyin(typed: &str, pinyin: &str) -> Option<u32> {
+    if !typed.is_ascii() {
+        return None;
+    }
+    pinyin
+        .split(' ')
+        .filter_map(|word| {
+            let at = word.find(typed)?;
+            Some(if at == 0 {
+                500 + (word.len() - typed.len()).min(499) as u32
+            } else {
+                2000 + at as u32
+            })
+        })
+        .min()
 }
 
 fn palette_score(query: &[char], names: &[&str]) -> Option<u32> {
@@ -127,7 +153,7 @@ impl App {
     /// 命令面板里查询（去掉开头的 `>`）在命令名 `text` 里命中的字符下标：画的时候标出来。
     pub(crate) fn palette_matched(&self, text: &str) -> Vec<usize> {
         let input = self.overlays.picker.input.text();
-        let input = if self.overlays.picker.snippets {
+        let input = if self.overlays.picker.snippets() {
             input
         } else {
             input.trim_start_matches('>')
@@ -140,20 +166,9 @@ impl App {
     /// 命令面板即预填 `>` 的快速打开；删除 `>` 后回到文件列表。
     pub(in crate::app) fn open_palette(&mut self) {
         self.finish_name_input();
-        self.overlays.picker.places = None;
         self.overlays.picker.log_choices = None;
-        self.overlays.picker.branch_rows = None;
-        self.overlays.picker.location_rows = None;
-        self.overlays.picker.folders = false;
-        self.overlays.picker.recent_files = false;
-        self.overlays.picker.languages = false;
-        self.overlays.picker.wsl_distros = false;
         self.overlays.picker.tab_windows = None;
-        self.overlays.picker.snippets = false;
-        self.overlays.picker.python = None;
-        self.overlays.picker.notices = false;
-        self.overlays.picker.vim_list = None;
-        self.overlays.picker.remote = None;
+        self.overlays.picker.mode = crate::app::workspace::picker::PickerMode::Text;
         self.overlays.picker.open = true;
         self.overlays.picker.doc = self.editor.active().map(|d| d.id);
         self.overlays.picker.input.set_text(">");
@@ -211,7 +226,17 @@ impl App {
         let dialogs = self.plugin_dialogs();
         let groups = self.plugin_input_groups();
         let installed = self.settings.listed.plugins;
-        if !commands.is_empty() || !dialogs.is_empty() || !groups.is_empty() || installed != 0 {
+        let pages = self
+            .contributions()
+            .map_or(0, |all| all.code_pages().count());
+        let processes = self.code_process_count();
+        if !commands.is_empty()
+            || !dialogs.is_empty()
+            || pages != 0
+            || processes != 0
+            || !groups.is_empty()
+            || installed != 0
+        {
             let query = needle(&query);
             let context = self.plugin_command_context();
             let mut added: Vec<_> = commands
@@ -254,7 +279,47 @@ impl App {
                     added.push((score, dialogs_base + index));
                 }
             }
-            let base = dialogs_base + dialogs.len();
+            let pages_base = dialogs_base + dialogs.len();
+            for index in 0..pages {
+                let Some((plugin, code, page)) = self.plugin_code_page(index) else {
+                    continue;
+                };
+                if page.preview.is_some() && !self.matches_preview(plugin, &page.id) {
+                    continue;
+                }
+                let title = t!(
+                    "settings-plugin-page-palette",
+                    name = code.name.as_ref(),
+                    title = page.title.as_str()
+                );
+                let english = format!("{}: Open {}", code.name, page.title);
+                if let Some(score) = palette_score(
+                    &query,
+                    &[
+                        title.as_str(),
+                        english.as_str(),
+                        page.title.as_str(),
+                        code.name.as_ref(),
+                        page.id.as_str(),
+                    ],
+                ) {
+                    added.push((score, pages_base + index));
+                }
+            }
+            let processes_base = pages_base + pages;
+            for index in 0..processes {
+                let Some((_, code, action)) = self.code_process_entry(index) else {
+                    continue;
+                };
+                let (title, english) = process_titles(code.name.as_ref(), action);
+                if let Some(score) = palette_score(
+                    &query,
+                    &[title.as_str(), english.as_str(), code.name.as_ref()],
+                ) {
+                    added.push((score, processes_base + index));
+                }
+            }
+            let base = processes_base + processes;
             for (index, group) in groups.iter().enumerate() {
                 let title = t!(
                     "settings-plugin-remembered-palette",
@@ -310,6 +375,23 @@ impl App {
             return Some((std::borrow::Cow::Owned(title), ""));
         }
         let offset = offset.checked_sub(dialogs.len())?;
+        if let Some((_, code, page)) = self.plugin_code_page(offset) {
+            let title = t!(
+                "settings-plugin-page-palette",
+                name = code.name.as_ref(),
+                title = page.title.as_str()
+            );
+            return Some((std::borrow::Cow::Owned(title), ""));
+        }
+        let pages = self
+            .contributions()
+            .map_or(0, |all| all.code_pages().count());
+        let offset = offset.checked_sub(pages)?;
+        if let Some((_, code, action)) = self.code_process_entry(offset) {
+            let (title, _) = process_titles(code.name.as_ref(), action);
+            return Some((std::borrow::Cow::Owned(title), ""));
+        }
+        let offset = offset.checked_sub(self.code_process_count())?;
         let groups = self.plugin_input_groups();
         let title = if let Some(group) = groups.get(offset) {
             t!(
@@ -354,6 +436,32 @@ impl App {
                 return;
             }
             let offset = offset - dialogs_len;
+            let target = self
+                .plugin_code_page(offset)
+                .map(|(plugin, _, page)| CodeTarget::Page {
+                    plugin: plugin.to_owned(),
+                    page: page.id.clone(),
+                });
+            if let Some(target) = target {
+                self.close_picker();
+                self.run_code_target(&target, CodeSource::Palette, PluginTarget::Active);
+                self.request_redraw();
+                return;
+            }
+            let pages = self
+                .contributions()
+                .map_or(0, |all| all.code_pages().count());
+            let offset = offset - pages;
+            let processes = self
+                .code_process_entry(offset)
+                .map(|(id, _, action)| (id.to_owned(), action));
+            if let Some((plugin, action)) = processes {
+                self.close_picker();
+                self.run_code_process_action(&plugin, action);
+                self.request_redraw();
+                return;
+            }
+            let offset = offset - self.code_process_count();
             let groups = self.plugin_input_groups();
             if let Some(plugin_id) = groups.get(offset).map(|group| group.plugin_id.clone()) {
                 self.close_picker();
@@ -410,5 +518,42 @@ impl App {
         self.history.commands.truncate(5);
         self.run_action(action);
         self.request_redraw();
+    }
+}
+
+/// 插件进程条目在命令面板中的标题和英文标题。
+fn process_titles(name: &str, action: CodeProcessAction) -> (String, String) {
+    match action {
+        CodeProcessAction::Restart => (
+            t!("settings-plugin-restart-palette", name = name),
+            format!("{name}: Restart Process"),
+        ),
+        CodeProcessAction::ShowLog => (
+            t!("settings-plugin-log-palette", name = name),
+            format!("{name}: Show Output"),
+        ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 全拼和首字母都能搜到命令；从词中开始的拼音匹配不排到英文缩写前面。
+    #[test]
+    fn pinyin_finds_commands_without_burying_english_abbreviations() {
+        let rank = |query: &str, action: Action| {
+            search_palette(query)
+                .into_iter()
+                .position(|i| palette()[i] == action)
+                .unwrap_or_else(|| panic!("{query} does not find {}", action.english()))
+        };
+        assert_eq!(rank("dakailianjie", Action::OpenLink), 0);
+        assert_eq!(rank("dklj", Action::OpenLink), 0);
+        // 精确全拼/首字母优先于更长的前缀词，不受 `ACTIONS` 声明顺序影响。
+        assert!(rank("dakai", Action::OpenFile) < rank("dakai", Action::OpenLink));
+        assert!(rank("dk", Action::OpenFile) < rank("dk", Action::OpenLink));
+        // `tianjiaguangbiao` 的中间含有 `gb`。
+        assert!(rank("gb", Action::GoBack) < rank("gb", Action::AddCursorAbove));
     }
 }

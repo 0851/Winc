@@ -5,6 +5,7 @@
 
 pub(crate) mod about;
 mod adopt;
+pub(in crate::app) mod ai_key;
 mod card;
 mod choices;
 pub(in crate::app) mod diagnostics;
@@ -37,6 +38,7 @@ use winc_syntax::Language;
 use super::editor::format::{host_command, task_commands, task_commands_mut};
 use super::input::context_menu::{MenuTarget, menu_below, tool_setting as tool_setting_of};
 use super::*;
+use crate::credentials::AppSecret;
 use winc_keymap::{Os, Stroke};
 use winc_layout::{KeyRows, KeysLayout, Listed, SettingsText, SettingsView, theme_tile};
 
@@ -308,6 +310,15 @@ impl App {
             Request::PluginDoc(folder, kind) => self.open_plugin_doc(&folder, kind),
             Request::Output(title, text) => self.show_output_tab(&title, &text),
             Request::PluginLog(plugin, text) => self.show_plugin_log_text(&plugin, &text),
+            Request::ShowPluginLog(plugin, fallback) => {
+                if let Some(text) = self.plugin_runtime.command_runs.logs.text(&plugin) {
+                    self.show_plugin_log_text(&plugin, &text);
+                } else if let Some(text) = fallback {
+                    self.show_plugin_log_text(&plugin, &text);
+                } else {
+                    self.show_plugin_log(&plugin);
+                }
+            }
             Request::ReleaseNotes => self.open_release_notes(crate::release_notes::Scope::All),
             Request::CommunityReadme(doc) => self.open_community_readme_of(doc),
             Request::Changelog(title, text) => self.show_changelog_tab(&title, text),
@@ -618,7 +629,9 @@ impl App {
             {
                 None
             }
-            SettingsPart::Field(setting @ (Setting::PluginValue(..) | Setting::GithubToken))
+            SettingsPart::Field(
+                setting @ (Setting::PluginValue(..) | Setting::GithubToken | Setting::AiApiKey),
+            )
             | SettingsPart::Action(setting @ Setting::PluginValue(..))
             | SettingsPart::Switch(setting @ Setting::PluginValue(..))
             | SettingsPart::Browse(setting @ Setting::PluginValue(..))
@@ -810,6 +823,7 @@ impl App {
                 self.settings.selected = first;
                 self.settings.before_search = Some((before, first));
             }
+            self.look_up_found_secrets();
         } else if let Some((before, first)) = self.settings.before_search.take()
             && self.settings.selected == first
         {
@@ -828,6 +842,17 @@ impl App {
             }
         }
         self.request_redraw();
+    }
+
+    /// 搜索结果中有系统凭据存储中的密钥时，查找它们是否已保存：结果不属于当前页时，打开页面时
+    /// 的查找没有覆盖到。
+    fn look_up_found_secrets(&mut self) {
+        let items = self.settings_items();
+        for secret in AppSecret::ALL {
+            if items.contains(&secret.setting()) {
+                self.look_up_app_secret(secret);
+            }
+        }
     }
 
     /// 从搜索框进入结果列表：键盘焦点回到浮层，选中第一条结果；没有结果时不处理。搜索框为空时
@@ -893,7 +918,10 @@ impl App {
             self.settings.listed.refresh_plugin_filter();
             self.community_page_opened();
             self.plugin_updates_page_opened();
-            self.look_up_github_token();
+            self.look_up_app_secret(AppSecret::GithubToken);
+        }
+        if page == SettingsPage::Git && self.settings.listed.ai_commit_enabled {
+            self.look_up_app_secret(AppSecret::AiApiKey);
         }
     }
 

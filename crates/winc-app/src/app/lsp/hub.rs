@@ -737,15 +737,17 @@ impl Hub {
         let server = self.servers.get_mut(key).filter(|s| !s.stopping)?;
         let edits = matches!(
             &request,
-            Request::Interactive(
-                InteractiveRequest::Execute(_)
-                    | InteractiveRequest::Actions { .. }
-                    | InteractiveRequest::ResolveAction(_)
-                    | InteractiveRequest::Rename { .. }
-            )
+            Request::Raw { .. }
+                | Request::Interactive(
+                    InteractiveRequest::Execute(_)
+                        | InteractiveRequest::Actions { .. }
+                        | InteractiveRequest::ResolveAction(_)
+                        | InteractiveRequest::Rename { .. }
+                )
         );
         let timeout = match &request {
-            Request::Interactive(
+            Request::Raw { .. }
+            | Request::Interactive(
                 InteractiveRequest::Execute(_)
                 | InteractiveRequest::Rename { .. }
                 | InteractiveRequest::Diagnostics(_)

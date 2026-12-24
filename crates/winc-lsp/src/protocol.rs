@@ -298,6 +298,14 @@ pub struct CompletionItem {
 }
 
 impl CompletionItem {
+    /// 创建名称为 `label`、其余字段为空的候选，不带服务器的原文。
+    pub fn new(label: String) -> Self {
+        Self {
+            label,
+            ..Self::default()
+        }
+    }
+
     /// 是否保留了候选原文，可以向声明支持的服务器获取详情。
     pub fn resolvable(&self) -> bool {
         self.original.is_some()

@@ -492,6 +492,7 @@ impl App {
         if version != self.git.diffs_seen {
             self.git.diffs_seen = version;
             self.refresh_diff_tabs(true);
+            self.refresh_git_blame();
         }
     }
 

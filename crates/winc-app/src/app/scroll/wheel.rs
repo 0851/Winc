@@ -228,7 +228,21 @@ impl App {
             return;
         }
         self.dismiss_hover_card();
-        self.scroll_by_wheel(delta, false);
+        if let Some(pane) = self.background_pane_at(x, y) {
+            self.with_pane(pane, |app| app.scroll_by_wheel(delta, false));
+            self.request_redraw();
+        } else if let Some(group) = self.terminal_group_at(x, y) {
+            self.with_terminal_group(group, |app| {
+                if let Some(at) = app.terminal_pane_at(x, y) {
+                    app.with_terminal_pane(at, |app| app.scroll_by_wheel(delta, false));
+                } else {
+                    app.scroll_by_wheel(delta, false);
+                }
+            });
+            self.request_redraw();
+        } else {
+            self.scroll_by_wheel(delta, false);
+        }
     }
 
     /// 处理滚轮事件 `delta`：滚动鼠标所在区域对应的内容。
@@ -278,6 +292,9 @@ impl App {
 
         let origin = self.pointer.mouse;
         let target = self.scroll_target_at(origin.0, origin.1);
+        if gesture && let ScrollTarget::Page(doc) = target {
+            self.page_interaction(Some(doc));
+        }
         let shift = self.wheel_shift(dx, !continuous);
         // 分栏共享竖直位置；横向滚动不打断阅读位置的过渡。
         if self.markdown_split_peer(target).is_some() {
@@ -288,6 +305,7 @@ impl App {
                 self.settle_markdown_scroll_pair();
             }
         } else {
+            // 滚轮和触控板由用户直接控制：该区域的跳转过渡停在屏幕上显示的位置，从该位置继续。
             self.settle_glide_of(target);
         }
         self.scroll.fling = None;

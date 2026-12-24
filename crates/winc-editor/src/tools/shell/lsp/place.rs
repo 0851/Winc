@@ -573,6 +573,8 @@ struct RemoteOutput {
     exited: Arc<Exited>,
 }
 
+impl winc_lsp::OutputReader for RemoteOutput {}
+
 impl Read for RemoteOutput {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         let result = self.running.read(buf);

@@ -124,12 +124,15 @@ pub enum SidebarView {
     ///
     /// 只在 Git 模块开着、目录在仓库里时有。
     Commit,
+    /// 插件的侧栏页面，值为窗口内登记页面时分配的序号，不随插件的增减改变。
+    Plugin(u32),
 }
 
 impl SidebarView {
-    /// 返回悬停提示文字（含快捷键）。
+    /// 返回悬停提示文字（含快捷键）。插件页面的提示是页面标题，由调用方给出，这里为空串。
     pub fn label(self) -> String {
         match self {
+            SidebarView::Plugin(_) => String::new(),
             SidebarView::Files => with_key(t!("workspace-sidebar-files"), Some(Action::ShowFiles)),
             SidebarView::Search => {
                 with_key(t!("workspace-sidebar-search"), Some(Action::FindInFiles))
@@ -161,13 +164,17 @@ pub(crate) fn first_button_x(icon_width: f32, left_end: f32) -> f32 {
     }
 }
 
-/// 本窗口侧栏的最小宽度，`left_end` 同 `first_button_x`。
+/// 分段控件在计算侧栏最小宽度时最多计入的视图数量，超出后保持固定下限。
+const MAX_MIN_WIDTH_VIEWS: usize = 6;
+
+/// 本窗口侧栏的最小宽度，`left_end` 同 `first_button_x`，`views` 是视图切换的段数。
 ///
-/// 保证放下顶栏左端的窗口按钮（含 macOS 红绿灯）、侧栏开关和三段视图切换（见 [`view_tabs`]）
-/// 并留出余量，同时不低于 [`MIN_PANEL_WIDTH`]。
-pub fn min_panel_width(left_end: f32) -> f32 {
+/// 保证放下顶栏左端的窗口按钮（含 macOS 红绿灯）、侧栏开关和至少三段视图切换（见
+/// [`view_tabs`]）并留出余量，同时不低于 [`MIN_PANEL_WIDTH`]。
+pub fn min_panel_width(left_end: f32, views: usize) -> f32 {
     let toggle = first_button_x(SIDEBAR_WIDTH, left_end) + BUTTON;
-    let track = 3.0 * SEGMENT_W + 2.0 * SEGMENT_SPACING + 4.0;
+    let views = views.clamp(3, MAX_MIN_WIDTH_VIEWS) as f32;
+    let track = views * SEGMENT_W + (views - 1.0) * SEGMENT_SPACING + 4.0;
     let needed = toggle + SEGMENT_GAP + track + 8.0 + ISLAND_GAP / 2.0 + 3.0;
     needed.ceil().max(MIN_PANEL_WIDTH)
 }
@@ -191,26 +198,22 @@ pub const SEGMENT_GAP: f32 = 6.0;
 pub fn view_tabs(
     toggle: Rect,
     sidebar: Rect,
-    views: &[(SidebarView, f32)],
-) -> Vec<(Rect, SidebarView)> {
+    views: impl Iterator<Item = (SidebarView, f32)> + Clone,
+) -> impl Iterator<Item = (Rect, SidebarView)> + Clone {
     // 每段前面的缝；第一段前面没有。
     let gap = |i: usize| if i == 0 { 0.0 } else { SEGMENT_SPACING };
     let widths = views
-        .iter()
+        .clone()
         .enumerate()
         .map(|(i, v)| (SEGMENT_W + gap(i)) * v.1);
     let track_w = widths.sum::<f32>() + 4.0;
     let left = (sidebar.right() - 8.0 - track_w).max(toggle.right() + SEGMENT_GAP) + 2.0;
     let y = toggle.y + (toggle.h - SEGMENT_H) / 2.0;
     let mut x = left;
-    views
-        .iter()
-        .enumerate()
-        .map(|(i, &(view, share))| {
-            x += gap(i) * share;
-            let rect = Rect::new(x, y, SEGMENT_W * share, SEGMENT_H);
-            x += rect.w;
-            (rect, view)
-        })
-        .collect()
+    views.enumerate().map(move |(i, (view, share))| {
+        x += gap(i) * share;
+        let rect = Rect::new(x, y, SEGMENT_W * share, SEGMENT_H);
+        x += rect.w;
+        (rect, view)
+    })
 }

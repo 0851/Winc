@@ -33,6 +33,7 @@ impl Action {
             | KeyboardShortcuts
             | RecordKeys
             | NewPlugin
+            | NewCodePlugin
             | EditSnippets
             | EditProjectSnippets
             | InstallShellCommand
@@ -262,6 +263,9 @@ impl Action {
             | ShowPreviewSource
             | ShowPreviewSplit
             | ShowPreviewOnly
+            | PreviewWith
+            | RevealInPreview
+            | GoToSource
             | ToggleReadOnly
             | ToggleReadOnlyAll
             | LspStart
@@ -504,6 +508,7 @@ impl Action {
             }
             Action::InsertSnippet
             | Action::NewPlugin
+            | Action::NewCodePlugin
             | Action::EditSnippets
             | Action::EditProjectSnippets => Some(Module::Plugins),
             Action::GoToImplementation

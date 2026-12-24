@@ -69,9 +69,15 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>) {
         let mut h = content.min(window.h - 2.0 * MARGIN).max(0.0);
         let (x, y) = if l == 0 {
             let mut y = popup.at.1;
-            // 附在一行上：放在这一行下方，放不下时放在上方；两边都放不下时放在空间较大的一边，
-            // 高度限在这一边内，其余的滚动。从状态栏弹出的菜单因此不遮挡状态栏。
-            if let Some((top, bottom)) = popup.line {
+            // 指定了下沿且上方放得下：菜单的下沿落在这条线上。
+            let lifted = popup
+                .above
+                .filter(|edge| content <= edge - window.y - MARGIN);
+            if let Some(edge) = lifted {
+                y = edge - h;
+            } else if let Some((top, bottom)) = popup.line {
+                // 附在一行上：放在这一行下方，放不下时放在上方；两边都放不下时放在空间较大的一边，
+                // 高度限在这一边内，其余的滚动。从状态栏弹出的菜单因此不遮挡状态栏。
                 let below = (window.bottom() - MARGIN - edge_below(bottom)).max(0.0);
                 let above = (edge_above(top) - window.y - MARGIN).max(0.0);
                 if content <= below || content > above && below >= above {

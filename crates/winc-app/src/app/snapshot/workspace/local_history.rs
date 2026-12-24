@@ -293,7 +293,10 @@ fn directory_history_tracks_fs_ops_labels_local_diff_and_batch_rollback() {
 
     let utils_rs = root.join("src/utils.rs");
     std::fs::rename(&helper_rs, &utils_rs).unwrap();
-    app.renamed_on_disk(&helper_rs, &utils_rs);
+    app.renamed_on_disk(
+        &helper_rs,
+        &winc_backend::fs::Destination::unchanged(utils_rs.clone()),
+    );
 
     // 打开 src 目录的本地历史，给当前最新修订打标签 "stable-point"。
     let src_dir = root.join("src");

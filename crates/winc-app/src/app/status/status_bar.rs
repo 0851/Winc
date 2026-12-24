@@ -33,12 +33,16 @@ pub enum StatusItem {
     Worktree,
     /// Git 的当前分支：点击弹出系统菜单切换。
     Branch,
+    /// 插件面板页面的开关，值为页面在面板页面中的序号（每个面板页面一个，在终端开关左边）。
+    PluginPanel(u16),
     /// 调试会话活跃或构建中时的状态入口：点击重新呼出调试面板。
     Debug,
     /// 后台检查找到了新版本：点击打开更新窗口。
     Update,
     /// 只读开关：菜单中可把当前文件或全部文件设为只读，或恢复为可以编辑。
     ReadOnly,
+    /// 代码插件显示的文字项，值为窗口内唯一的序号：点击告知插件。
+    Plugin(u64),
 }
 
 /// 返回状态栏上显示的缩进文案，例如「空格: 4」「制表符长度: 4」。
@@ -57,8 +61,14 @@ impl App {
     /// 分支名弹出的是提交视图里同一个分支选择器（往上展开），不另做一套菜单：切换、新建、同步都
     /// 在一处。
     pub(in crate::app) fn open_status_menu(&mut self, item: StatusItem) {
+        if let StatusItem::PluginPanel(at) = item {
+            return self.toggle_plugin_panel_button(at);
+        }
         if item == StatusItem::Debug {
             return self.show_debug_tab();
+        }
+        if let StatusItem::Plugin(serial) = item {
+            return self.code_status_clicked(serial);
         }
         // 面板开着时点在面板外先关掉它（`click_picker`），再点击一次才展开：点分支名就是开和关。
         if item == StatusItem::Branch {
@@ -99,7 +109,12 @@ impl App {
             (StatusItem::Lsp, Some(id)) => MenuTarget::Lsp(id),
             (StatusItem::ReadOnly, Some(id)) => MenuTarget::ReadOnly(id),
             (
-                StatusItem::Position | StatusItem::Branch | StatusItem::Debug | StatusItem::Update,
+                StatusItem::Position
+                | StatusItem::Branch
+                | StatusItem::PluginPanel(_)
+                | StatusItem::Debug
+                | StatusItem::Update
+                | StatusItem::Plugin(_),
                 _,
             ) => return,
         };
