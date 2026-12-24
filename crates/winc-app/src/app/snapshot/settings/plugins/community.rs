@@ -411,3 +411,39 @@ fn stale_index_and_restart_cannot_reactivate_a_revoked_commit() {
     assert!(!restarted.plugin_on(0));
     delete_for_test(&dir).unwrap();
 }
+
+#[test]
+fn tall_in_app_alert_scrolls_within_window_and_tracks_keyboard_focus() {
+    use crate::app::AlertButton;
+
+    let mut app = blank_app(false);
+    let detail = (0..60)
+        .map(|i| format!("Permission detail line {i}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    app.show_in_app_alert(
+        "Enable plugin?",
+        &detail,
+        vec![AlertButton::new("Enable"), AlertButton::cancel("Cancel")],
+        Some(("I understand", false)),
+        true,
+        |_, _| None,
+    );
+    paint(&mut app);
+    let alert = app.overlays.alert.as_ref().unwrap();
+    assert!(!alert.keyboard);
+    assert!(alert.parts.max_scroll > 0.0);
+    assert!(alert.parts.buttons[0].bottom() <= app.layout.window.bottom());
+    assert_eq!(
+        app.scroll_target_at(320.0, 160.0),
+        crate::app::ScrollTarget::Dialog
+    );
+
+    app.alert_wheel(-120.0);
+    assert!(app.overlays.alert.as_ref().unwrap().scroll > 0.0);
+
+    assert!(app.alert_key(&Key::Named(NamedKey::Tab), false));
+    assert!(app.overlays.alert.as_ref().unwrap().keyboard);
+    assert!(app.alert_mouse_down());
+    assert!(!app.overlays.alert.as_ref().unwrap().keyboard);
+}
