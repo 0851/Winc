@@ -93,3 +93,52 @@ fn a_language_extends_a_built_in_language() {
     let unknown = messages(r#"{"id":"p","name":"P","extends":"nonesuch"}"#);
     assert!(unknown.len() == 1 && unknown[0].contains("nonesuch"));
 }
+
+#[test]
+fn plugin_categories_are_known_sorted_and_unique() {
+    let text = format!(
+        r#"{{"id":"acme.lua","name":"Lua","version":"1.0.0","winc":">=0.2.0",
+        "permissions":["process"],"categories":["themes","tools","themes","nonesuch",5],
+        "contributes":{{}}}}"#
+    );
+    let plugin = Plugin::parse(&text, "0.2.500").unwrap();
+    assert_eq!(plugin.categories, [Category::Themes, Category::Tools]);
+    assert_eq!(plugin.problems.len(), 3, "{:?}", plugin.problems);
+    assert!(plugin.problems.iter().all(|problem| !problem.is_empty()));
+
+    let bad = r#"{"id":"acme.lua","name":"Lua","version":"1.0.0","winc":">=0.2.0",
+        "categories":"themes","contributes":{}}"#;
+    let empty = Plugin::parse(bad, "0.2.500").unwrap();
+    assert!(empty.categories.is_empty());
+    assert_eq!(empty.problems.len(), 1);
+}
+
+#[test]
+fn file_icons_lowercase_extensions_and_reject_invalid_or_duplicate_entries() {
+    let text = manifest(
+        r#"{
+  "fileIcons": [
+    {"icon":"icons/rust.svg","extensions":["RS","rs2"],"fileNames":["Cargo.toml"]},
+    {"icon":"icons/vue.svg","extensions":["vue"]},
+    {"icon":"../out.svg","extensions":["bad"]},
+    {"icon":"icons/dup.svg","extensions":["rs"]},
+    {"icon":"icons/none.svg"}
+  ]
+}"#,
+    );
+    let plugin = Plugin::parse(&text, "0.2.500").unwrap();
+    assert_eq!(plugin.file_icons.len(), 2, "{:?}", plugin.problems);
+    assert_eq!(
+        plugin.file_icons[0].icon,
+        std::path::PathBuf::from("icons/rust.svg")
+    );
+    assert_eq!(plugin.file_icons[0].extensions, ["rs", "rs2"]);
+    assert_eq!(plugin.file_icons[0].file_names, ["Cargo.toml"]);
+    assert_eq!(
+        plugin.file_icons[1].icon,
+        std::path::PathBuf::from("icons/vue.svg")
+    );
+    assert_eq!(plugin.file_icons[1].extensions, ["vue"]);
+    assert_eq!(plugin.problems.len(), 3, "{:?}", plugin.problems);
+    assert!(plugin.problems.iter().all(|problem| !problem.is_empty()));
+}

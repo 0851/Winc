@@ -83,7 +83,8 @@ impl App {
 
     /// 按已知的项目配置为 `root` 登记规则，返回规则是否与之前不同。
     fn apply_exclude(&mut self, root: &Path) -> bool {
-        let (project_cfg, project, color, project_ignored_repos) = if winc_backend::is_remote(root) {
+        let (project_cfg, project, color, project_ignored_repos) = if winc_backend::is_remote(root)
+        {
             let config = self.remote_project(root).cloned();
             (
                 config.clone(),

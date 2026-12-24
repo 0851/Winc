@@ -502,3 +502,43 @@ impl App {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn share_room_reserves_the_minimum_and_fills_in_order() {
+        let room = OUTLINE_MIN * 2.0 + 5.0;
+        let given = share_room(&[OUTLINE_MIN + 40.0, OUTLINE_MIN + 40.0], room);
+        assert_eq!(given, [OUTLINE_MIN + 5.0, OUTLINE_MIN]);
+
+        // 放不下最小时平分剩余空间。
+        let given = share_room(&[OUTLINE_HEIGHT, OUTLINE_HEIGHT], OUTLINE_MIN);
+        assert_eq!(given, [OUTLINE_MIN / 2.0, OUTLINE_MIN / 2.0]);
+
+        // 想要高度低于最小高度时也只拿最小高度，余下的空间不用。
+        let given = share_room(&[0.0, 0.0], OUTLINE_HEIGHT);
+        assert_eq!(given, [OUTLINE_MIN, OUTLINE_MIN]);
+    }
+
+    #[test]
+    fn session_keeps_only_expanded_sections() {
+        let mut sections = Sections::default();
+        let saved = [
+            SessionSection {
+                plugin: "acme.one".into(),
+                page: "first".into(),
+            },
+            SessionSection {
+                plugin: "acme.two".into(),
+                page: "second".into(),
+            },
+        ];
+        sections.restore(&saved);
+        assert_eq!(sections.session(), saved);
+        // 新声明但未展开的收缩栏不写入现场。
+        sections.state_mut("acme.three", "third");
+        assert_eq!(sections.session(), saved);
+    }
+}

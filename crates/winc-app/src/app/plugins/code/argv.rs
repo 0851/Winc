@@ -37,3 +37,75 @@ pub(super) fn permitted(grants: &[Permission], argv: &[String], windows: bool) -
         permits_direct(std::slice::from_ref(grant), &argv[0], &argv[1..], windows)
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse(text: &str) -> Json {
+        Json::parse(text).unwrap()
+    }
+
+    #[test]
+    fn argv_requests_need_a_nonempty_program_of_strings() {
+        assert_eq!(
+            read(&parse(r#"{"argv":["zig","fmt"]}"#), "winc/run").unwrap(),
+            ["zig", "fmt"]
+        );
+        for bad in [
+            r#"{"argv":[]}"#,
+            r#"{"argv":[""]}"#,
+            r#"{"argv":["zig",5]}"#,
+            r#"{"argv":"zig"}"#,
+            r#"{"argv":["zig","",1]}"#,
+        ] {
+            assert!(read(&parse(bad), "winc/run").is_err(), "{bad}");
+        }
+        let many = format!(
+            r#"{{"argv":[{}]}}"#,
+            (0..=MAX_ARGS)
+                .map(|_| "\"a\"")
+                .collect::<Vec<_>>()
+                .join(",")
+        );
+        assert!(read(&parse(&many), "winc/run").is_err());
+    }
+
+    #[test]
+    fn direct_invocations_match_argv_and_ignore_plugin_dir_grants() {
+        let words = |items: &[&str]| {
+            items
+                .iter()
+                .map(|word| (*word).to_owned())
+                .collect::<Vec<_>>()
+        };
+        let grants = [Permission::Invocation {
+            command: "zig".into(),
+            args: vec!["fmt".into()],
+        }];
+        assert!(permitted(&grants, &words(&["zig", "fmt", "a.zig"]), false));
+        assert!(!permitted(&grants, &words(&["zig", "build"]), false));
+        assert!(!permitted(&grants, &words(&["cargo", "fmt"]), false));
+
+        // 带 ${plugin:dir} 的启动方式不能当作直接启动授权。
+        let plugin_dir = [Permission::Invocation {
+            command: "${plugin:dir}/tool".into(),
+            args: Vec::new(),
+        }];
+        assert!(!permitted(
+            &plugin_dir,
+            &words(&["${plugin:dir}/tool"]),
+            false
+        ));
+
+        // 只有指定程序的权限按程序名覆盖直接启动；其他权限不授权。
+        let program = [Permission::Program("zig".into())];
+        assert!(permitted(&program, &words(&["zig", "fmt"]), false));
+        assert!(!permitted(&program, &words(&["cargo", "fmt"]), false));
+        assert!(!permitted(
+            &[Permission::Edit],
+            &words(&["zig", "fmt"]),
+            false
+        ));
+    }
+}

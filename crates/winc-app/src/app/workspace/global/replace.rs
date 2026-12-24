@@ -1,8 +1,8 @@
 //! 全局搜索中的跨文件替换、单项替换与结果统计。
 
 use winc_editor::{
-    ReplaceTarget, outdated_paths, replace_in_document, replace_in_file, replace_in_file_with_capture,
-    replace_targets,
+    ReplaceTarget, outdated_paths, replace_in_document, replace_in_file,
+    replace_in_file_with_capture, replace_targets,
 };
 
 use super::*;

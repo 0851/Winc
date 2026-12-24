@@ -158,3 +158,59 @@ impl Document {
         Some(kept)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn range(start_line: usize, end_line: usize) -> FoldingRange {
+        FoldingRange {
+            start_line,
+            end_line,
+        }
+    }
+
+    #[test]
+    fn folding_ranges_are_clamped_ordered_and_nested() {
+        let converted = convert(
+            12,
+            &[
+                range(1, 1),
+                range(2, 12),
+                range(3, 5),
+                range(3, 9),
+                range(4, 6),
+                range(6, 8),
+                range(10, 11),
+            ],
+        );
+        assert_eq!(
+            converted,
+            [
+                FoldRange {
+                    start: 3,
+                    end: 9,
+                    level: 1,
+                },
+                FoldRange {
+                    start: 4,
+                    end: 6,
+                    level: 2,
+                },
+                FoldRange {
+                    start: 6,
+                    end: 8,
+                    level: 2,
+                },
+                FoldRange {
+                    start: 10,
+                    end: 11,
+                    level: 1,
+                },
+            ]
+        );
+        // 超出一行或文档行数的范围舍去；文档为空时没有可用的范围。
+        assert!(convert(1, &[range(0, 1)]).is_empty());
+        assert!(convert(0, &[range(0, 1)]).is_empty());
+    }
+}

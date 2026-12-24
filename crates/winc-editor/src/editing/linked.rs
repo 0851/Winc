@@ -176,3 +176,44 @@ impl Document {
         true
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn doc(text: &str) -> Document {
+        Document::from_text(crate::DocumentId(1), text)
+    }
+
+    #[test]
+    fn linked_ranges_require_matching_non_adjacent_text_and_a_caret_inside() {
+        let mut doc = doc("a.b x a.b");
+        doc.selection = Selection::new(1, 1);
+        assert!(doc.set_linked(vec![0..3, 6..9], None));
+        assert_eq!(doc.linked_ranges(), [0..3, 6..9]);
+
+        // 范围乱序传入时先排序再判断，服务器给出的表达式用于核对文字。
+        doc.selection = Selection::new(7, 7);
+        assert!(doc.set_linked(vec![6..9, 0..3], Some(r"[a-z.]+")));
+        assert_eq!(doc.linked_ranges(), [0..3, 6..9]);
+
+        // 光标不在范围内、文字不同、范围相邻或只有一处时清除已有范围。
+        doc.selection = Selection::new(4, 4);
+        assert!(!doc.set_linked(vec![0..3, 6..9], None));
+        assert!(doc.linked_ranges().is_empty());
+        doc.selection = Selection::new(1, 1);
+        assert!(!doc.set_linked(vec![0..3, 6..9], Some(r"[a-z]+")));
+        assert!(!doc.set_linked(vec![0..3, 4..7], None));
+        assert!(!doc.set_linked(vec![0..3, 3..6], None));
+        assert!(!doc.set_linked(vec![0..3], None));
+
+        // 多个光标时不生效。
+        doc.set_selections(vec![Selection::new(1, 1), Selection::new(7, 7)], 0);
+        assert!(!doc.set_linked(vec![0..3, 6..9], None));
+
+        doc.set_selections(vec![Selection::new(1, 1)], 0);
+        assert!(doc.set_linked(vec![0..3, 6..9], None));
+        doc.clear_linked();
+        assert!(doc.linked_ranges().is_empty());
+    }
+}
