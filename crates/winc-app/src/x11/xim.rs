@@ -27,13 +27,15 @@ use zed_xim::{
 };
 
 use winit::event::{ElementState, Ime, KeyEvent};
+use winit::keyboard::ModifiersState;
 
 /// Event produced by the XIM server for a window, in protocol arrival order.
 pub(crate) enum XimEvent {
     /// Composition or committed text from the input method.
     Ime(Ime),
-    /// A forwarded key press the input method did not consume.
-    Key(KeyEvent),
+    /// A forwarded key press the input method did not consume, with the modifiers held when it was
+    /// pressed.
+    Key(KeyEvent, ModifiersState),
 }
 
 type XimClient = X11rbClient<RustConnection>;
@@ -141,10 +143,11 @@ pub(crate) fn focus(window: &WinitWindow, focused: bool) {
     }
 }
 
-/// Forwards a key event of an X11 window asynchronously to the input method; returns whether the
-/// key press was handed off to XIM (in which case the caller must wait for either `XimEvent::Ime`
-/// or a replayed `XimEvent::Key` when the server returns an unconsumed key).
-pub(crate) fn key(window: &WinitWindow, event: &KeyEvent) -> bool {
+/// Forwards a key event of an X11 window, pressed with `modifiers` held, asynchronously to the
+/// input method; returns whether the key press was handed off to XIM (in which case the caller must
+/// wait for either `XimEvent::Ime` or a replayed `XimEvent::Key` when the server returns an
+/// unconsumed key).
+pub(crate) fn key(window: &WinitWindow, event: &KeyEvent, modifiers: ModifiersState) -> bool {
     let Some(id) = super::x11_id(window) else {
         return false;
     };
@@ -152,7 +155,7 @@ pub(crate) fn key(window: &WinitWindow, event: &KeyEvent) -> bool {
     let Some(xim) = state.xim.as_mut() else {
         return false;
     };
-    match xim.key(id, event) {
+    match xim.key(id, event, modifiers) {
         Ok(forwarded) => forwarded,
         Err(()) => {
             state.fail();
@@ -463,7 +466,12 @@ impl Xim {
         Ok(())
     }
 
-    fn key(&mut self, window: Window, event: &KeyEvent) -> Result<bool, ()> {
+    fn key(
+        &mut self,
+        window: Window,
+        event: &KeyEvent,
+        modifiers: ModifiersState,
+    ) -> Result<bool, ()> {
         if self.active != Some(window) {
             return Ok(false);
         }
@@ -499,6 +507,7 @@ impl Xim {
                 time: raw.time,
                 sent_at: now,
                 event: event.clone(),
+                modifiers,
             });
         Ok(true)
     }
@@ -783,6 +792,8 @@ struct PendingKey {
     time: u32,
     sent_at: Instant,
     event: KeyEvent,
+    /// 按下时按住的修饰键。
+    modifiers: ModifiersState,
 }
 
 #[derive(Default)]
@@ -860,7 +871,7 @@ impl Handler {
         });
     }
 
-    fn take_pending_key(&mut self, ic: u16, detail: u8, time: u32) -> Option<KeyEvent> {
+    fn take_pending_key(&mut self, ic: u16, detail: u8, time: u32) -> Option<PendingKey> {
         let keys = self.pending_keys.get_mut(&ic)?;
         let index = keys
             .iter()
@@ -870,7 +881,7 @@ impl Handler {
         if keys.is_empty() {
             self.pending_keys.remove(&ic);
         }
-        Some(pending.event)
+        Some(pending)
     }
 
     fn clear_preedit(&mut self, ic: u16) {
@@ -966,9 +977,9 @@ impl ClientHandler<XimClient> for Handler {
         xev: KeyPressEvent,
     ) -> Result<(), ClientError> {
         if xev.response_type & 0x7f == KEY_PRESS_EVENT
-            && let Some(event) = self.take_pending_key(input_context_id, xev.detail, xev.time)
+            && let Some(key) = self.take_pending_key(input_context_id, xev.detail, xev.time)
         {
-            self.push_event(input_context_id, XimEvent::Key(event));
+            self.push_event(input_context_id, XimEvent::Key(key.event, key.modifiers));
         }
         Ok(())
     }
