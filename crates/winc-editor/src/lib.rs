@@ -61,7 +61,7 @@ pub use workspace::picker::{FileIndex, IndexedFile, MAX_RESULTS as PICKER_MAX_RE
 pub use workspace::project_search::{
     FileResult, LineMatch, MAX_RESULTS, MAX_THREADS as MAX_SEARCH_THREADS, ProjectSearch, Query,
     ReplacePreview, ReplaceTarget, ReplacedFiles, Untitled, outdated_paths, replace_in_document,
-    replace_in_file, replace_targets, untitled_id, untitled_key,
+    replace_in_files, replace_targets, untitled_id, untitled_key,
 };
 pub use workspace::prompt::{
     MAX_PROMPT_BYTES, MAX_PROMPT_FILES, Prompt, PromptFile, prompt, prompt_folder_paths,

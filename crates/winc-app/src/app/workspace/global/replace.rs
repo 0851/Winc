@@ -1,7 +1,7 @@
 //! 全局搜索中的跨文件替换、单项替换与结果统计。
 
 use winc_editor::{
-    ReplaceTarget, outdated_paths, replace_in_document, replace_in_file, replace_targets,
+    ReplaceTarget, outdated_paths, replace_in_document, replace_in_files, replace_targets,
 };
 
 use super::*;
@@ -177,11 +177,10 @@ impl App {
         self.spawn_then(UserEvent::Replaced, move || {
             let (targets, stale) = replace_targets(closed, &written, &earlier);
             tally.expected += stale;
-            for target in targets {
-                let path = &target.paths[0];
-                let result = replace_in_file(path, &query, &replacement, &target.matches);
+            let results = replace_in_files(&targets, &query, &replacement);
+            for (target, result) in targets.iter().zip(results) {
                 tally.expected += target.matches.len();
-                tally.add(path, result, false);
+                tally.add(&target.paths[0], result, false);
             }
             let _ = sender.send(tally);
         });
@@ -379,15 +378,11 @@ impl App {
             g.row_replacing.push((Arc::clone(&replaced), receiver));
             let job = move || {
                 let (targets, stale) = replace_targets(files, &open, &earlier);
-                let mut written = Vec::new();
-                let mut results = Vec::new();
-                for ReplaceTarget { paths, matches } in &targets {
-                    let result = replace_in_file(&paths[0], &query, &replacement, matches);
-                    if result != Ok(0) {
-                        written.push(paths[0].as_path());
-                    }
-                    results.push(result);
-                }
+                let mut results = replace_in_files(&targets, &query, &replacement);
+                let written: Vec<&Path> = (targets.iter().zip(&results))
+                    .filter(|(_, result)| **result != Ok(0))
+                    .map(|(target, _)| target.paths[0].as_path())
+                    .collect();
                 replaced.finish(&written);
                 if stale > 0 {
                     results.push(Ok(0));

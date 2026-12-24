@@ -98,33 +98,7 @@ pub(super) fn read_together<T: Send>(
     dirs: &[PathBuf],
     read: &(impl Fn(&Path) -> T + Sync),
 ) -> Vec<T> {
-    let next = std::sync::atomic::AtomicUsize::new(0);
-    let take = || {
-        let mut done = Vec::new();
-        loop {
-            let index = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            let Some(dir) = dirs.get(index) else {
-                return done;
-            };
-            done.push((index, read(dir)));
-        }
-    };
-    let mut done: Vec<(usize, T)> = std::thread::scope(|scope| {
-        let helpers: Vec<_> = (1..TOGETHER.min(dirs.len()))
-            .map(|_| scope.spawn(take))
-            .collect();
-        let mut done = take();
-        for helper in helpers {
-            done.extend(
-                helper
-                    .join()
-                    .unwrap_or_else(|e| std::panic::resume_unwind(e)),
-            );
-        }
-        done
-    });
-    done.sort_by_key(|(index, _)| *index);
-    done.into_iter().map(|(_, read)| read).collect()
+    crate::background::together(dirs.len(), TOGETHER, |index| read(&dirs[index]))
 }
 
 impl DirListing {
