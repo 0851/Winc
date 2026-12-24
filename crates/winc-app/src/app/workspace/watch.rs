@@ -154,21 +154,25 @@ impl App {
         self.index_folder();
     }
 
-    /// 发行版内的监视程序监视过后退出了、发行版已恢复时重新启动监视；开始监视后程序要求重新扫描。
+    /// 发行版内的监视程序监视过后退出了、发行版已恢复时重新启动监视，附加的目录也一样。开始监视后
+    /// 程序要求重新扫描。
     pub(in crate::app) fn restart_exited_watcher(&mut self) {
-        let root = (self.disk.watcher.as_ref())
-            .filter(|watcher| watcher.exited())
-            .map(|watcher| watcher.root().to_path_buf());
-        let Some(root) = root.filter(|_| self.link.proxy.is_some()) else {
+        if self.link.proxy.is_none() {
             return;
-        };
+        }
         // 远端的监视随连接中断而结束：连接恢复后重新启动。
-        let reachable = match winc_backend::locate(&root) {
-            Some(at) => winc_backend::remote::is_connected(&at.target),
-            None => true,
+        let restarts = |watcher: &Watcher| {
+            watcher.exited()
+                && winc_backend::locate(watcher.root())
+                    .is_none_or(|at| winc_backend::remote::is_connected(&at.target))
         };
-        if reachable {
-            self.disk.watcher = None;
+        let main = self.disk.watcher.take_if(|watcher| restarts(watcher));
+        let extra = self.disk.extra_watchers.extract_if(.., |w| restarts(w));
+        // 先移除再启动：同一目录已有监视时，新启动的会被丢弃。
+        let roots: Vec<PathBuf> = (main.into_iter().chain(extra))
+            .map(|watcher| watcher.root().to_path_buf())
+            .collect();
+        for root in roots {
             self.start_watcher(root);
         }
     }
