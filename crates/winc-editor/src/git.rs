@@ -552,17 +552,31 @@ impl Operation {
             ("CHERRY_PICK_HEAD", false, Operation::CherryPick),
             ("REVERT_HEAD", false, Operation::Revert),
         ];
-        let paths = markers.map(|(name, _, _)| git_dir.join(name));
+        // 拣选、还原多个提交时，停着的提交由 `git commit` 完成后只剩记录其余提交的待办列表。
+        let names = markers.iter().map(|(name, _, _)| *name);
+        let paths: Vec<_> = (names.chain(["sequencer/todo"]))
+            .map(|name| git_dir.join(name))
+            .collect();
         let found = winc_backend::fs::metadata_many(&paths);
-        (markers.into_iter().zip(found)).find_map(|((_, dir, operation), metadata)| {
-            let metadata = metadata.ok()?;
-            let present = if dir {
-                metadata.is_dir()
-            } else {
-                metadata.is_file()
-            };
-            present.then_some(operation)
-        })
+        let marked =
+            (markers.into_iter().zip(&found)).find_map(|((_, dir, operation), metadata)| {
+                let metadata = metadata.as_ref().ok()?;
+                let present = if dir {
+                    metadata.is_dir()
+                } else {
+                    metadata.is_file()
+                };
+                present.then_some(operation)
+            });
+        if marked.is_some() || found.last()?.is_err() {
+            return marked;
+        }
+        let todo = winc_backend::fs::read(paths.last()?).ok()?;
+        match todo.split(|&b| b == b' ').next()? {
+            b"pick" => Some(Operation::CherryPick),
+            b"revert" => Some(Operation::Revert),
+            _ => None,
+        }
     }
 }
 

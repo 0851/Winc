@@ -1085,6 +1085,8 @@ impl App {
                                 self.git.commit.message.set_text("");
                             }
                             self.git.commit.template_used();
+                            // 拣选、还原的其余提交再次中断时，重新填入那次中断的提交信息。
+                            self.git.commit.prefilled = false;
                             let subject = message.lines().next().unwrap_or_default();
                             // 「提交并推送」「提交并同步」已经确认过，推送、同步不再询问。没有上游
                             // 时同步无从谈起，与推送一样发布到远程。
