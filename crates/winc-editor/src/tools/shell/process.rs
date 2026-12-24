@@ -432,7 +432,8 @@ pub enum Kept {
 
 /// 后台插件命令保留的标准输出与失败原因。
 pub struct BackgroundOutput {
-    /// 按 [`Kept`] 保留的标准输出，无法解码的字节替换为 Unicode 替换字符。
+    /// 按 [`Kept`] 保留的标准输出，不是 UTF-8 的行按 Windows 的代码页解码，无法解码的字节替换为
+    /// Unicode 替换字符。
     pub stdout: String,
     /// 只保留末尾时，之前是否还有输出。
     pub cut: bool,
@@ -555,8 +556,9 @@ pub fn capture_background(
         stdout.drain(..lead);
     }
     BackgroundOutput {
-        stdout: String::from_utf8(stdout)
-            .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned()),
+        stdout: String::from_utf8(stdout).unwrap_or_else(|e| {
+            winc_backend::local::decode_console_output(e.as_bytes()).into_owned()
+        }),
         cut: end.cut,
         failure,
         exit,
