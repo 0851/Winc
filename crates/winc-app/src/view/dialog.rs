@@ -114,7 +114,7 @@ fn draw_card(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
         dialog.track,
     );
     let remote_base = app.branch_remote_base(dialog).map(str::to_owned);
-    let (running, focus) = (dialog.running.is_some(), dialog.focus);
+    let (running, focus, keyboard) = (dialog.running.is_some(), dialog.focus, dialog.keyboard);
     let empty = dialog.name.text().trim().is_empty();
     let transfer = matches!(dialog.kind, FormKind::Transfer(_));
     let pull = matches!(&dialog.kind, FormKind::Transfer(f) if f.direction == Direction::Pull);
@@ -341,7 +341,7 @@ fn draw_card(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
             .find(|(p, _)| *p == part)
             .map(|&(_, row)| Rect::new(row.x - 1.0, row.y + row.h / 2.0 - 7.0, 14.0, 14.0)),
     };
-    if let Some(rect) = ring {
+    if keyboard && let Some(rect) = ring {
         focus_outline(
             frame,
             rect.inset(-2.0, -2.0),
@@ -364,9 +364,10 @@ fn draw_multi_push(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) 
         return;
     };
     let plan = app.form_plan(dialog);
-    let (hover, focus, running, copy, track) = (
+    let (hover, focus, keyboard, running, copy, track) = (
         dialog.hover,
         dialog.focus,
+        dialog.keyboard,
         dialog.running.is_some(),
         dialog.copy,
         dialog.track,
@@ -545,7 +546,7 @@ fn draw_multi_push(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) 
             .find(|(p, _)| *p == part)
             .map(|&(_, row)| Rect::new(row.x - 1.0, row.y + row.h / 2.0 - 7.0, 14.0, 14.0)),
     };
-    if let Some(rect) = ring {
+    if keyboard && let Some(rect) = ring {
         focus_outline(
             frame,
             rect.inset(-2.0, -2.0),
@@ -566,7 +567,12 @@ fn draw_question(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
     let Some(view) = dialog.kind.view() else {
         return;
     };
-    let (hover, focus, plan) = (dialog.hover, dialog.focus, app.form_plan(dialog));
+    let (hover, focus, keyboard, plan) = (
+        dialog.hover,
+        dialog.focus,
+        dialog.keyboard,
+        app.form_plan(dialog),
+    );
     let running = dialog.running.is_some();
     let remember = dialog.checkout;
     let card = layout.card;
@@ -673,7 +679,7 @@ fn draw_question(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
             .map(|&(_, row)| Rect::new(row.x - 1.0, row.y + row.h / 2.0 - 7.0, 14.0, 14.0)),
         _ => None,
     };
-    if let Some(rect) = ring {
+    if keyboard && let Some(rect) = ring {
         focus_outline(
             frame,
             rect.inset(-2.0, -2.0),
@@ -716,7 +722,12 @@ fn draw_reword(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
         ),
     };
     let pushed = form.pushed > 0;
-    let (hover, focus, plan) = (dialog.hover, dialog.focus, app.form_plan(dialog));
+    let (hover, focus, keyboard, plan) = (
+        dialog.hover,
+        dialog.focus,
+        dialog.keyboard,
+        app.form_plan(dialog),
+    );
     let card = layout.card;
     frame.rounded(card, RADIUS_CARD, p.editor_bg);
     let header = layout.header;
@@ -810,7 +821,7 @@ fn draw_reword(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
         DialogPart::Confirm => Some(layout.confirm),
         _ => None,
     };
-    if let Some(rect) = ring {
+    if keyboard && let Some(rect) = ring {
         focus_outline(
             frame,
             rect.inset(-2.0, -2.0),
@@ -831,7 +842,12 @@ fn draw_rebase(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
         return;
     };
     let form = form.clone();
-    let (hover, focus, plan) = (dialog.hover, dialog.focus, app.form_plan(dialog));
+    let (hover, focus, keyboard, plan) = (
+        dialog.hover,
+        dialog.focus,
+        dialog.keyboard,
+        app.form_plan(dialog),
+    );
     let card = layout.card;
     frame.rounded(card, RADIUS_CARD, p.editor_bg);
     let header = layout.header;
@@ -1023,7 +1039,7 @@ fn draw_rebase(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
         DialogPart::Confirm => Some(layout.confirm),
         _ => None,
     };
-    if let Some(rect) = ring {
+    if keyboard && let Some(rect) = ring {
         focus_outline(
             frame,
             rect.inset(-2.0, -2.0),
@@ -1041,7 +1057,12 @@ fn draw_clone(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
     let Some(dialog) = &app.overlays.form_dialog else {
         return;
     };
-    let (hover, focus, plan) = (dialog.hover, dialog.focus, app.form_plan(dialog));
+    let (hover, focus, keyboard, plan) = (
+        dialog.hover,
+        dialog.focus,
+        dialog.keyboard,
+        app.form_plan(dialog),
+    );
     let running = dialog.running.is_some();
     let (title, placeholder, first) = match &dialog.kind {
         FormKind::PluginGit(form) if form.is_registry() => (
@@ -1217,10 +1238,10 @@ fn draw_clone(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
     let ring = match focus {
         DialogPart::Change => layout.location.map(|(_, change)| change),
         DialogPart::Cancel => Some(layout.cancel),
-        DialogPart::Confirm => Some(layout.confirm),
+        DialogPart::Confirm if !running => Some(layout.confirm),
         _ => None,
     };
-    if let Some(rect) = ring {
+    if keyboard && let Some(rect) = ring {
         focus_outline(
             frame,
             rect.inset(-2.0, -2.0),

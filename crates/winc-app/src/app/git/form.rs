@@ -208,6 +208,8 @@ pub(crate) struct FormDialog {
     /// `Tab` 在名称、基于、选择目录、各个选项和两个按钮之间循环，空格、回车激活该部件；
     /// 焦点在名称（[`DialogPart::Branch`]）上时，键入的文字进入输入框。
     pub focus: DialogPart,
+    /// 当前是否由键盘导航触发焦点；仅在键盘导航时绘制按钮与控件外的焦点环。
+    pub keyboard: bool,
     /// 按下「创建」后仍在执行的 git 操作的编号（`BranchState::started`）。
     ///
     /// 操作完成后才关闭对话框；失败时保留对话框，并将原因写入 `error`。
@@ -465,6 +467,7 @@ impl App {
             track: true,
             hover: None,
             focus,
+            keyboard: false,
             running: None,
             error: None,
             confirm_width: None,
@@ -1128,6 +1131,7 @@ impl App {
             None => 0,
         };
         dialog.focus = order[next];
+        dialog.keyboard = true;
         self.ime.field_preedit.clear();
         self.request_redraw();
     }
@@ -1230,6 +1234,9 @@ impl App {
                 self.close_form_dialog();
             }
             return;
+        }
+        if let Some(dialog) = &mut self.overlays.form_dialog {
+            dialog.keyboard = false;
         }
         match self.dialog_part_at(x, y) {
             Some(part @ (DialogPart::Branch | DialogPart::Second | DialogPart::Third)) => {
