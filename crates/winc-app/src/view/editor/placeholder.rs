@@ -207,18 +207,33 @@ pub(super) fn draw_welcome(app: &mut App, frame: &mut Frame<'_>) {
             Action::Settings,
         ),
     ]);
-    // 一行的高度与整列的宽度（逻辑像素）。
+    // 一行的高度与整列的最小宽度（逻辑像素）。英文标签搭配较长快捷键（如 Ctrl+Shift+F12）
+    // 可能超过默认宽度，按实际文字和键帽宽度自适应，避免重叠。
     const ROW: f32 = 36.0;
-    const WIDTH: f32 = 280.0;
+    const MIN_WIDTH: f32 = 280.0;
+    const LABEL_LEFT: f32 = 32.0;
+    const KEYCAP_GAP: f32 = 24.0;
 
     let p = &*app.palette;
     let editor = app.layout.editor;
-    let left = (editor.x + (editor.w - WIDTH) / 2.0).round();
-    let top = (editor.y + (editor.h - items.len() as f32 * ROW) / 2.0).round();
+    let rows: Vec<_> = items
+        .into_iter()
+        .map(|(icon, action, key)| (icon, action, key, winc_keymap::shortcut(key)))
+        .collect();
+    let content_width = rows.iter().fold(MIN_WIDTH, |widest, (_, action, _, key)| {
+        let label_w = frame.measure(Font::ui(app.fonts.ui), action);
+        let key_w = key
+            .as_deref()
+            .map_or(0.0, |k| KEYCAP_GAP + keycap_width(app, frame, k));
+        widest.max((LABEL_LEFT + label_w + key_w).ceil())
+    });
+    let width = content_width.min((editor.w - 32.0).max(200.0));
+    let left = (editor.x + (editor.w - width) / 2.0).round();
+    let top = (editor.y + (editor.h - rows.len() as f32 * ROW) / 2.0).round();
 
-    let mut hits = Vec::with_capacity(items.len());
-    for (i, (icon, action, key)) in items.into_iter().enumerate() {
-        let row = Rect::new(left, top + i as f32 * ROW, WIDTH, ROW);
+    let mut hits = Vec::with_capacity(rows.len());
+    for (i, (icon, action, key, shortcut)) in rows.into_iter().enumerate() {
+        let row = Rect::new(left, top + i as f32 * ROW, width, ROW);
         let (cx, cy) = (row.x + 10.0, icon_center_y(app, row, app.fonts.ui));
         let color = p.text_muted;
         // 悬停底色左右各多出 8，使图标与底色边缘留出间距；上下各收进 4，相邻两行的底色之间
@@ -240,8 +255,16 @@ pub(super) fn draw_welcome(app: &mut App, frame: &mut Frame<'_>) {
             Icon::Settings => icons::gear(frame, (cx, cy), color, editor),
         }
 
-        ui_text(frame, app, row.x + 32.0, row, action, p.text_muted, editor);
-        if let Some(key) = winc_keymap::shortcut(key) {
+        ui_text(
+            frame,
+            app,
+            row.x + LABEL_LEFT,
+            row,
+            action,
+            p.text_muted,
+            editor,
+        );
+        if let Some(key) = shortcut {
             draw_keycap(app, frame, row, &key, editor);
         }
     }
