@@ -31,6 +31,25 @@ fn standalone_ssh_links_resolve_on_the_terminal_host() {
     }
 }
 
+/// 当前终端忙或没有显示时，预览中的命令不发送到其他主机上的空闲终端。
+#[test]
+fn preview_commands_stay_on_the_host_of_the_folder() {
+    let mut app = blank_app(false);
+    show_terminal(&mut app, "$ ");
+    super::add_tab(&mut app, "zsh", "$ ");
+    let host = winc_backend::Target::new("other-host").unwrap();
+    app.terminal.tabs[1].set_remote_target(Some(host));
+    app.terminal.tabs[0].process = "node".into();
+    app.terminal.active = 0;
+    app.run_shell_in_terminal("ls");
+    assert_eq!(app.terminal.active, 0);
+    assert_eq!(app.terminal.want.len(), 1);
+    app.terminal.active = 1;
+    app.terminal.primary.open = false;
+    app.run_shell_in_terminal("ls");
+    assert_eq!(app.terminal.want.len(), 2);
+}
+
 #[test]
 fn exited_shells_and_a_crashed_helper_restart() {
     let dir = sample_folder("terminal-restart");

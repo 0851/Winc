@@ -10,6 +10,7 @@ use std::ops::Range;
 
 use cpui_render::{Color, ColorStop, Font, Frame, GradientShape, Rect, Stroke};
 use unicode_segmentation::UnicodeSegmentation;
+use winc_core::movement::is_attached;
 use winc_editor::EntryKind;
 use winc_i18n::t;
 
@@ -211,7 +212,9 @@ fn draw_linux_window_border(app: &App, frame: &mut Frame<'_>) {
 }
 
 fn draw_contents(app: &mut App, frame: &mut Frame<'_>) {
-    app.overlays.swatch_hits.borrow_mut().clear();
+    if !app.frame.incremental.partial {
+        app.overlays.swatch_hits.borrow_mut().clear();
+    }
     app.track_card(Card::Plugin, app.overlays.plugin_input.is_some());
     // 设置浮层出现、消失的动画期间，下方的窗口和卡片内容不变，用动画开始时保存的快照绘制。
     if settings::draw_cached(app, frame) {
@@ -1394,9 +1397,11 @@ fn line_occurrences<'a>(
                 continue;
             }
             if whole_word {
-                let before = start.checked_sub(1).map(|i| chars[i]);
+                let before = (chars[..start].iter().rev()).find(|&&c| !is_attached(c));
                 let after = chars.get(start + n).copied();
-                if before.is_some_and(is_word_char) || after.is_some_and(is_word_char) {
+                if before.is_some_and(|&c| is_word_char(c))
+                    || after.is_some_and(|c| is_word_char(c) || is_attached(c))
+                {
                     continue;
                 }
             }

@@ -293,6 +293,7 @@ editor-paste-copy-name = { $stem } 副本{ $ext }
 editor-paste-copy-name-numbered = { $stem } 副本 { $number }{ $ext }
 
 editor-show-hex = 以十六进制打开
+editor-search-marketplace = 在插件市场中搜索
 editor-encoding-hex = 十六进制
 hex-offset = 偏移
 hex-status-offset = 偏移 { $offset }

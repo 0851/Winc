@@ -464,6 +464,7 @@ pub fn run() {
     app.editor.diff_collapse = app.config.diff_collapse_unchanged != Some(false);
     app.editor.diff_indent_heuristic = app.config.diff_indent_heuristic != Some(false);
     app.state = state;
+    app.load_changelists_from_state();
     app.vim_restore_history();
     if restored_folder {
         app.restore_launch_group();
@@ -527,8 +528,10 @@ pub fn run() {
     if let Some(e) = run_error {
         eprintln!("winc: {e}");
     }
-    // 提前释放应用状态，确保会话、备份、单实例锁和后台线程都在结束进程前完成收尾。
+    // 提前释放应用状态，确保会话、备份和单实例锁都在结束进程前完成收尾。PDF 的渲染线程可能
+    // 还在运行，它们的临时文件在这里删除。
     drop(winc);
+    winc_preview::pdf::remove_temporary_files();
     if failed {
         exit_after_cleanup(1);
     }

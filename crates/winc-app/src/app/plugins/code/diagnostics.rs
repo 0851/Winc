@@ -140,6 +140,7 @@ fn problem(item: &Json) -> Option<Diagnostic> {
             unnecessary: tag("unnecessary"),
             deprecated: tag("deprecated"),
         },
+        data: None,
     })
 }
 
@@ -265,7 +266,7 @@ impl App {
                     doc.set_plugin_diagnostics(key, items);
                 }
             }
-            self.plugin_diagnostics_changed();
+            self.plugin_diagnostics_reported();
         }
         if unreachable > 0 {
             let text = t!("plugin-log-code-problems-unreachable", count = unreachable);

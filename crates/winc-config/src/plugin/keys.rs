@@ -13,12 +13,28 @@ pub const ROOT_FIELDS: &[&str] = &[
     "version",
     "winc",
     "description",
+    "categories",
     "permissions",
     "platforms",
     "requires",
     "problemPatterns",
     "main",
     "contributes",
+];
+
+/// `categories` 中的分类名称，顺序与 [`Category::ALL`](super::Category::ALL) 相同。
+pub const CATEGORY_NAMES: &[&str] = &[
+    "languages",
+    "localizations",
+    "themes",
+    "snippets",
+    "formatters",
+    "debuggers",
+    "source-control",
+    "viewers",
+    "databases",
+    "ai",
+    "tools",
 ];
 
 /// 需要的程序对象（`requires` 的一项）的键，出现其他键时该项无效。

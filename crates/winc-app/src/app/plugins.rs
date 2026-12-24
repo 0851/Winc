@@ -941,6 +941,7 @@ impl App {
             | Setting::PluginEditInputs(index)
             | Setting::PluginForgetInputs(index) => !self.settings.listed.plugin_has_inputs(index),
             Setting::PluginUpdateAll => self.settings.listed.plugin_update_count() == 0,
+            Setting::PluginCategory => !self.settings.listed.has_plugin_categories(),
             Setting::PluginRun(index, run) => self.settings.listed.plugin_run(index, run).is_none(),
             setting if setting.page() == SettingsPage::Plugins => !self.plugins_enabled(),
             _ => false,
@@ -1054,13 +1055,6 @@ impl App {
         self.plugins.as_ref()?.catalog.as_ref()?.plugins.get(index)
     }
 
-    pub(super) fn plugin_on(&self, index: usize) -> bool {
-        self.plugins
-            .as_ref()
-            .and_then(|plugins| plugins.on.get(index))
-            == Some(&PluginStatus::On)
-    }
-
     fn plugin_details(&self, index: usize) -> Option<(String, String, winc_layout::PluginPageRow)> {
         let plugin = self.plugin_at(index)?;
         let current = *self.plugins.as_ref()?.on.get(index)?;
@@ -1095,6 +1089,7 @@ impl App {
                 summary.extend([version.clone(), manifest.id.clone()]);
                 page.version = Some(version);
                 page.id = Some(manifest.id.clone());
+                page.categories.clone_from(&manifest.categories);
                 if !plugin.development
                     && let Some(notice) = self
                         .state

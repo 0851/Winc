@@ -244,7 +244,7 @@ impl App {
                 MenuCommand::ToggleOutline => self.toggle_outline_setting(),
                 _ => {}
             },
-            MenuTarget::TerminalTab(id) => {
+            MenuTarget::TerminalTab(id, pane) => {
                 let Some(index) = self.activate_terminal_menu_target(id) else {
                     return;
                 };
@@ -263,6 +263,7 @@ impl App {
                         self.move_terminal_to_other_dock();
                     }
                     MenuCommand::MoveTerminalToEditor => self.move_terminal_to_editor(),
+                    MenuCommand::CloseTerminal if pane => self.close_terminal_pane(),
                     MenuCommand::CloseTerminal => self.close_terminal_tab_shown(index),
                     MenuCommand::CloseOtherTerminals => self.close_other_terminal_tabs(id),
                     _ => {}
@@ -782,6 +783,7 @@ impl App {
                 _ => {}
             },
             MenuTarget::InstallPlugin
+            | MenuTarget::PluginCategory
             | MenuTarget::Plugin(_)
             | MenuTarget::CommunityPlugin(_)
             | MenuTarget::PluginChoice(_)

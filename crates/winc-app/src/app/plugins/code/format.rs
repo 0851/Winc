@@ -90,6 +90,18 @@ fn parse_reply(body: &str, text: &Rope, ending: &str) -> Result<Vec<Change>, Str
     Ok(changes.collect())
 }
 
+/// 只有一处修改时它可能覆盖全文，按行拆开后未改动的行保留折叠、书签和断点。
+fn split_lines(changes: Vec<Change>) -> Vec<Change> {
+    let [whole] = &changes[..] else {
+        return changes;
+    };
+    let mut split = winc_core::diff::line_changes(&whole.removed, &whole.inserted);
+    for change in &mut split {
+        change.start += whole.start;
+    }
+    split
+}
+
 impl App {
     /// 格式化语言为 `language` 的文档的代码插件：声明格式化这种语言的插件中，安装列表里的
     /// 第一个。
@@ -197,20 +209,25 @@ impl App {
             Some(body) => parse_reply(body, &text, ending),
             None => Err(t!("plugin-log-code-format-bad-reply", count = MAX_EDITS)),
         };
-        let result = match outcome {
-            Ok(changes) => Ok(Formatted {
-                lines: (changes.iter())
-                    .map(|c| c.removed.lines().count().max(c.inserted.lines().count()))
-                    .sum(),
-                changes,
-                tool: self.plugin_display_name(plugin),
-            }),
+        match outcome {
+            Ok(changes) => {
+                let tool = self.plugin_display_name(plugin);
+                self.format_answered(document, move || {
+                    let changes = split_lines(changes);
+                    Ok(Formatted {
+                        lines: (changes.iter())
+                            .map(|c| c.removed.lines().count().max(c.inserted.lines().count()))
+                            .sum(),
+                        changes,
+                        tool,
+                    })
+                });
+            }
             Err(reason) => {
                 self.code_format_log(plugin, &reason);
-                Err(FormatError::Failed(reason))
+                self.format_answered(document, || Err(FormatError::Failed(reason)));
             }
-        };
-        self.format_answered(document, result);
+        }
         true
     }
 

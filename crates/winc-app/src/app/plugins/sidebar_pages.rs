@@ -273,12 +273,17 @@ impl App {
         self.request_redraw();
     }
 
+    /// 侧栏中的页面是否显示：侧栏开着、正在展开或还没有完全收起。
+    pub(super) fn sidebar_shows_pages(&self) -> bool {
+        self.sidebar_open() || self.layout.sidebar.right() > 0.0
+    }
+
     /// 侧栏正在显示的插件页面的标识，侧栏收起或显示的不是插件页面时为 `None`。
     pub(crate) fn shown_sidebar_page(&self) -> Option<DocumentId> {
         let SidebarView::Plugin(id) = self.panels.sidebar.view else {
             return None;
         };
-        if self.layout.sidebar.right() <= 0.0 {
+        if !self.sidebar_shows_pages() {
             return None;
         }
         let pages = &self.plugins.as_ref()?.pages;

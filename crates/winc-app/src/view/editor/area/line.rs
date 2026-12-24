@@ -902,6 +902,9 @@ impl Screen<'_> {
             let inner = Rect::new(rect.x + 1.0, rect.y + 1.0, side - 2.0, side - 2.0);
             frame.rect_clipped(inner, 1.5, p.editor_bg, clip);
             frame.rect_clipped(inner, 1.5, color, clip);
+            if self.app.frame.incremental.partial {
+                continue;
+            }
             self.app.overlays.swatch_hits.borrow_mut().push(
                 crate::app::editor::color_picker::SwatchHit {
                     doc: self.doc.id,

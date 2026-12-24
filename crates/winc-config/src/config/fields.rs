@@ -1019,6 +1019,8 @@ use commands::{DEBUG, commands_json, read_commands, read_server_commands, server
 use editor::EDITOR;
 pub(super) mod hosts;
 use hosts::{hosts_json, read_env, read_hosts, read_trimmed};
+mod keyboard;
+use keyboard::KEYBOARD;
 mod network;
 use network::NETWORK;
 mod terminal;
@@ -1188,68 +1190,6 @@ fn remote_folder_key(key: &str) -> Option<String> {
     }
     Some(format!("{}:/{}", target.as_str(), segments.join("/")))
 }
-
-/// `keyboard` 一节：键位方案和改过的快捷键；命令名和按键写法由应用检查。
-const KEYBOARD: &[Field] = &[
-    Field {
-        key: "keymap",
-        hint: Hint::String,
-        read: |config, value, name, problems| {
-            config.keymap = match value.as_str() {
-                Some(key @ ("idea" | "vscode" | "eclipse")) => Some(key.to_owned()),
-                _ => {
-                    problems.push(t!("config-keymap-invalid", name = name));
-                    None
-                }
-            }
-        },
-        write: |config| config.keymap.clone().map(Json::String),
-    },
-    Field {
-        key: "shortcuts",
-        hint: Hint::Object,
-        read: |config, value, name, problems| {
-            let Some(object) = value.as_object() else {
-                problems.push(t!("config-shortcuts-invalid", name = name));
-                return;
-            };
-            let mut entries = BTreeMap::new();
-            let mut valid = true;
-            for (command, keys) in object {
-                let problems = &mut problems.key(command);
-                let Some(keys) = keys.as_array() else {
-                    problems.push(t!("config-not-array", name = command.as_str()));
-                    valid = false;
-                    continue;
-                };
-                let mut list = Vec::new();
-                for (index, key) in keys.iter().enumerate() {
-                    if let Some(key) = key.as_str() {
-                        list.push(key.to_owned());
-                    } else {
-                        problems
-                            .index(index)
-                            .push(t!("config-not-string", name = command.as_str()));
-                        valid = false;
-                    }
-                }
-                entries.insert(command.clone(), list);
-            }
-            if valid {
-                config.shortcuts = entries;
-            }
-        },
-        write: |config| {
-            (!config.shortcuts.is_empty()).then(|| {
-                let keys = |keys: &Vec<String>| {
-                    Json::Array(keys.iter().cloned().map(Json::String).collect())
-                };
-                let object = config.shortcuts.iter().map(|(k, v)| (k.clone(), keys(v)));
-                Json::Object(object.collect())
-            })
-        },
-    },
-];
 
 /// `files` 一节，用户配置和项目配置共用。
 pub(super) const FILES: &[Field] = &[

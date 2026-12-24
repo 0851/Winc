@@ -1,7 +1,7 @@
 use super::*;
 
 fn expand(source: &str) -> Expansion {
-    Snippet::parse(source).expand("", "    ", |_| Variable::Unknown)
+    Snippet::parse(source).expand("", "    ", "\n", |_| Variable::Unknown)
 }
 
 #[test]
@@ -25,7 +25,8 @@ fn snippet_expansion_stops_growing_at_its_limits() {
     }
     let big_indent = " ".repeat(4096);
     let many_lines = format!("a{}", "\nb".repeat(1000));
-    let indented = Snippet::parse(&many_lines).expand(&big_indent, "    ", |_| Variable::Unknown);
+    let indented =
+        Snippet::parse(&many_lines).expand(&big_indent, "    ", "\n", |_| Variable::Unknown);
     assert!(indented.text.len() <= 1 << 20, "{}", indented.text.len());
     let many_choices: String = (1..=20)
         .map(|n| format!("${{{n}|{}|}}", "opt".repeat(2000)))

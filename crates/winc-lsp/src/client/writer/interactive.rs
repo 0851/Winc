@@ -180,6 +180,10 @@ pub(super) fn encode(out: &mut String, id: RequestId, uri: &str, request: &Inter
                     }
                     out.push(']');
                 }
+                if let Some(data) = &item.data {
+                    out.push_str(r#","data":"#);
+                    out.push_str(data);
+                }
                 out.push('}');
             }
             out.push_str("]}");

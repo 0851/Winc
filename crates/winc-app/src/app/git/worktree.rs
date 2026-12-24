@@ -383,7 +383,7 @@ impl App {
         let local = local_name(branch).to_owned();
         let exists =
             !branch.remote || (self.git.branches.iter()).any(|b| !b.remote && b.name == local);
-        let remote = branch.name.clone();
+        let remote = format!("remotes/{}", branch.name);
         let target = self.git_path_arg(&dir);
         self.add_worktree(
             t!("git-op-checkout-new-worktree", name = local.as_str()),

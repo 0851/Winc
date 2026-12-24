@@ -14,6 +14,7 @@ use variables::plugin_files;
 
 mod arguments;
 pub mod authoring;
+mod categories;
 mod command;
 mod constraints;
 mod dialogs;
@@ -39,6 +40,7 @@ mod variables;
 mod when;
 
 pub use arguments::{Flag, MAX_FLAG_ITEMS};
+pub use categories::Category;
 pub use command::{Command, CommandOutput, CommandSave, CommandStdin, MAX_CONFIRM_CHARS};
 pub use constraints::{Constraints, TextPattern, Violation, check_global_path};
 pub use dialogs::{
@@ -66,8 +68,8 @@ pub use main::{
     MAX_DOCUMENT_LANGUAGES, MAX_PAGE_OPENS, MAX_PAGES, MainEntry, MainProcess, Page, Preview,
 };
 pub use permissions::{
-    Permission, changes_program_lookup, permits, permits_direct, permits_tool, plain_program,
-    windows_program,
+    Permission, changes_program_lookup, changes_tool_setup, permits, permits_direct, permits_tool,
+    plain_program, windows_program,
 };
 pub use platforms::{Platform, Platforms};
 pub use problem_pattern::{ProblemMatch, ProblemPattern};
@@ -99,6 +101,8 @@ pub struct Plugin {
     pub winc: String,
     /// 插件说明。
     pub description: String,
+    /// 作者声明的分类，按界面显示的顺序排列且不重复，未声明时为空。
+    pub categories: Vec<Category>,
     /// 声明的权限。
     pub permissions: Vec<Permission>,
     /// 当前 Winc 版本是否满足要求。
@@ -319,6 +323,7 @@ impl Plugin {
                 version,
                 winc,
                 description,
+                categories: Vec::new(),
                 permissions: Vec::new(),
                 compatible: false,
                 platforms: Platforms::ALL,
@@ -391,6 +396,7 @@ impl Plugin {
             version,
             winc,
             description,
+            categories: categories::read(root, report),
             permissions,
             compatible,
             platforms,

@@ -24,8 +24,9 @@ pub use plugins::{
     CommunityAction, CommunityPluginRow, CommunityView, DETAIL_PAD_X, DETAIL_PAD_Y,
     PLUGIN_SETTING_INDENT, PROVIDES_GAP, PluginFilePageLine, PluginInputsListed, PluginKeyLine,
     PluginKeysListed, PluginPageRow, PluginRunsListed, PluginShownLine, PluginValueRow,
-    ProvidesLine, ProvidesValue, plugin_check_rect, plugin_detail_lines, plugin_header_menu_rect,
-    plugin_row_menu_rect, plugin_search_rect, provides_layout, shown_lines,
+    ProvidesLine, ProvidesValue, plugin_category_label, plugin_check_rect, plugin_detail_lines,
+    plugin_header_menu_rect, plugin_row_menu_rect, plugin_search_rect, provides_layout,
+    shown_lines,
 };
 pub use plugins::{InstalledDetailTab, MarketDetailTab, PluginSplit, PluginTab};
 
@@ -479,6 +480,8 @@ pub enum Setting {
     InstallPlugin,
     /// 插件列表的筛选框，供键盘导航定位。
     PluginSearch,
+    /// 插件列表顶部的分类筛选按钮。
+    PluginCategory,
     /// 插件列表顶部的可用更新数与「全部更新」按钮。
     PluginUpdateAll,
     /// 定期检查从 Git 安装的插件有无更新（`plugins.checkUpdates`）。

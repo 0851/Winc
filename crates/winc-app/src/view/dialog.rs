@@ -397,6 +397,10 @@ fn draw_multi_push(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) 
             let Some(repo) = form.repos.get(i) else {
                 continue;
             };
+            let block = layout.values.get(i).map_or(row.h, |sub| row.h + sub.h);
+            if row.y - 3.0 >= list.bottom() || row.y + block <= list.y {
+                continue;
+            }
             if i > 0 {
                 let div = Rect::new(list.x + 10.0, row.y - 3.0, (list.w - 20.0).max(0.0), 1.0);
                 frame.rect_clipped(div, 0.0, p.border.alpha(0.45), list);
@@ -405,7 +409,16 @@ fn draw_multi_push(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) 
                 frame.rect_clipped(row.inset(-4.0, 0.0), RADIUS_ROW, p.hover, list);
             }
             // 复选框紧接仓库色圆点、仓库名、分支去向和右侧提交数状态。
-            let check_end = draw_check_option(app, frame, row, "", repo.checked);
+            icons::checkbox(
+                frame,
+                (row.x + 6.0, row.y + row.h / 2.0),
+                repo.checked.then_some(true),
+                p.accent,
+                p.text_dim,
+                p.text_on_accent,
+                row.intersect(list),
+            );
+            let check_end = row.x + 20.0;
             let dot_size = 6.0;
             let dot = Rect::new(
                 check_end,
@@ -538,7 +551,11 @@ fn draw_multi_push(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) 
             .find(|(p, _)| *p == part)
             .map(|&(_, row)| Rect::new(row.x - 1.0, row.y + row.h / 2.0 - 7.0, 14.0, 14.0)),
     };
-    draw_focus_ring(frame, keyboard, ring, p.accent, card);
+    let clip = match focus {
+        DialogPart::PushRepo(_) => list,
+        _ => card,
+    };
+    draw_focus_ring(frame, keyboard, ring, p.accent, clip);
 }
 
 /// 绘制 `git`、`ssh` 的输入请求：标题行、说明文字、只读信息、输入框和底部按钮。

@@ -95,6 +95,7 @@ impl App {
             || old.plugins_check_updates != new.plugins_check_updates;
         let inlays = old.lsp_inlay_hints != new.lsp_inlay_hints;
         let lsp_servers = old.lsp_servers != new.lsp_servers;
+        let lsp_auto_start = old.lsp_auto_start != Some(true) && new.lsp_auto_start == Some(true);
         let extension_languages = old.extension_languages != new.extension_languages;
         let terminal_position = old.terminal_right != new.terminal_right;
         let terminal_theme = old.terminal_theme != new.terminal_theme;
@@ -264,8 +265,22 @@ impl App {
             self.lsp_inlays_changed();
         }
         self.sync_problems_tab();
+        if !lsp_module {
+            let host = self.workspace_host();
+            let host = host.as_ref().map(winc_backend::Target::as_str);
+            let languages: Vec<_> = (self.editor.documents.iter())
+                .map(|doc| doc.highlighter.language().id)
+                .filter(|id| old.lsp_command(id, host) != self.config.lsp_command(id, host))
+                .collect();
+            if !languages.is_empty() {
+                self.plugin_lsp_changed(&languages);
+            }
+        }
         if lsp_servers {
             self.lsp_servers_changed();
+        }
+        if lsp_auto_start {
+            self.auto_start_lsp();
         }
         if terminal_position {
             self.terminal_position_changed();

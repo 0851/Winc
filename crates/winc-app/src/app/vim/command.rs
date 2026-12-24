@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use winc_config::{RenderWhitespace, VimMapMode};
 use winc_core::{Lines, Selection};
-use winc_editor::DocumentId;
+use winc_editor::{DocumentId, editorconfig};
 use winc_i18n::t;
 use winc_vim::ex::{Completing, complete};
 use winc_vim::{AppCommand, HostOption, Listing, Mapped, Mapping, Mode, Prompt, Vim, notation};
@@ -451,11 +451,15 @@ impl App {
                 let dirty = self.editor.active().is_some_and(|doc| doc.is_dirty());
                 match (force, active, self.editor.active) {
                     (_, Some(id), _) if write && dirty => self.vim_save_then_close(id),
-                    (true, Some(id), _) => {
-                        self.discard_tab(id);
-                        self.relayout();
+                    // 只供该差异使用的文件文档一并关闭，其中未保存的修改同样丢弃，正在保存的除外。
+                    (true, Some(id), _) if !write => {
+                        let mut ids = vec![id];
+                        let mut sources = self.unused_diff_documents(&ids);
+                        sources.retain(|&id| !self.is_formatting(id) && !self.saving(id));
+                        ids.extend(sources);
+                        self.remove_tabs(&ids);
                     }
-                    (false, _, Some(index)) => self.close_tab(index),
+                    (_, _, Some(index)) => self.close_tab(index),
                     _ => {}
                 }
             }
@@ -551,8 +555,38 @@ impl App {
         if !unknown && self.may_exist(&to) && !force {
             return self.flash(t!("editor-vim-file-exists"));
         }
+        // 界面线程不发出远端的请求：写到远端的在后台进行。
+        let remote = winc_backend::is_remote(&to);
         if doc.path.is_none() {
-            self.save_document(id, Some(to));
+            if remote {
+                let at = to.clone();
+                let find = move || {
+                    (
+                        winc_backend::fs::metadata(&at).ok(),
+                        editorconfig::lookup(&at),
+                    )
+                };
+                self.file_work(&to.clone(), find, move |app, (found, config)| {
+                    app.save_to_remote(id, to, found.as_ref(), config);
+                });
+            } else {
+                self.save_document(id, Some(to));
+            }
+            return;
+        }
+        if remote {
+            let write = match doc.copy_job() {
+                Ok(write) => write,
+                Err(error) => return self.vim_copy_written(to, Err(error)),
+            };
+            let at = to.clone();
+            self.file_work(
+                &to.clone(),
+                move || write(&at),
+                move |app, written| {
+                    app.vim_copy_written(to, written);
+                },
+            );
             return;
         }
         let private = self.is_user_config(&to);
@@ -562,8 +596,14 @@ impl App {
         let Some(doc) = self.vim_document() else {
             return;
         };
+        let written = doc.write_copy(&to, private);
+        self.vim_copy_written(to, written);
+    }
+
+    /// 文档的内容已写到 `to`，结果为 `written`：成功时更新文件树和文件表，并提示结果。
+    fn vim_copy_written(&mut self, to: std::path::PathBuf, written: std::io::Result<()>) {
         let name = winc_editor::display_name(&to).into_owned();
-        match doc.write_copy(&to, private) {
+        match written {
             Ok(()) => {
                 if let Some(workspace) = &mut self.editor.workspace {
                     workspace.refresh_paths(std::slice::from_ref(&to));
@@ -758,7 +798,7 @@ impl App {
                 })
                 .collect(),
             Listing::Marks => {
-                let Some(doc) = self.editor.active() else {
+                let Some(doc) = self.vim_document().or(self.editor.active()) else {
                     return;
                 };
                 let text = doc.text();
@@ -842,7 +882,7 @@ impl App {
             }
         };
         for c in keys.into_iter().filter(|c| *c != ' ') {
-            self.vim_press(winc_vim::Key::char(c));
+            self.vim_press_as(winc_vim::Key::char(c), false);
         }
     }
 
@@ -950,15 +990,23 @@ impl App {
         if now < deadline {
             return Some(flash.map_or(deadline, |flash| flash.min(deadline)));
         }
+        // 焦点离开编辑区之后保存的按键在同步时丢弃。
+        self.vim_sync();
         let mut state = self.vim.take()?;
         state.map_deadline = None;
-        let lines = (self.editor.active()).map_or(0, |doc| doc.text().line_count());
-        let result = self.vim_with(&mut state, |vim, shared, host| vim.timeout(shared, host));
-        self.vim = Some(state);
-        if let Some(((), messages, deferred)) = result {
-            self.vim_after(lines, messages, deferred);
+        if state.vim.awaits_mapping() {
+            let lines = (self.editor.active()).map_or(0, |doc| doc.text().line_count());
+            let result = self.vim_with(&mut state, |vim, shared, host| {
+                vim.timeout(shared, host);
+                true
+            });
+            self.vim_finish(state, lines, result);
+        } else {
+            self.vim = Some(state);
         }
-        None
+        let state = self.vim.as_ref()?;
+        let flash = state.yanked.map(|(_, _, until)| until);
+        flash.into_iter().chain(state.map_deadline).min()
     }
 }
 

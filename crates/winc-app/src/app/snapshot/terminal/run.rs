@@ -33,30 +33,6 @@ fn spawned(sent: &[ToHelper]) -> usize {
     spawns.count()
 }
 
-/// 插件以 `show: false` 打开终端：面板保持收起、焦点不变，标签仍然建出来。
-#[test]
-fn hidden_plugin_terminal_is_created_without_opening_the_panel() {
-    let (mut app, dir) = app_with_configs("run-plugin-hidden");
-    let log = app.attach_recording_helper(&dir);
-    app.focus = Focus::Editor;
-    assert!(!app.terminal.primary.open);
-    let shell = app.format.formatter.shell().clone();
-    let spec = crate::app::terminal::run::PluginTerminal {
-        argv: vec!["true".into()],
-        cwd: dir.clone(),
-        env: Vec::new(),
-        title: "hidden".into(),
-        show: false,
-    };
-    let id = app.open_plugin_terminal(spec, &shell).unwrap();
-    app.relayout();
-    assert!(!app.terminal.primary.open);
-    assert_eq!(app.focus, Focus::Editor);
-    assert!(app.plugin_terminal_spawned(id));
-    assert_eq!(spawned(&app.sent_to_helper(&log)), 1);
-    delete_for_test(&dir).unwrap();
-}
-
 /// 运行：焦点留在编辑区，命令由 shell 执行，标签以配置命名；退出后标签保留，可用「运行」替换。
 #[test]
 fn running_opens_a_tab_and_replaces_it_after_exit() {

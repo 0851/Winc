@@ -92,6 +92,7 @@ impl App {
         }
         if let Some(popover) = &self.git.log.refs_popover
             && popover.rect.contains(x, y)
+            && !self.covered_by_overlay(x, y)
         {
             let on_hit = popover.hits.iter().any(|(r, _)| r.contains(x, y));
             self.set_cursor_icon(if on_hit {
@@ -107,9 +108,7 @@ impl App {
         }
         // 位于全屏查看的图片上时，工具栏按钮处显示手形指针，其余位置显示表示可拖动的抓手指针。
         if let Some(view) = &self.preview.markdown.diagram
-            && (view.area.contains(x, y) || view.grab.is_some())
-            && !self.settings.open
-            && !self.overlays.has_dialog()
+            && (self.diagram_takes_pointer(x, y) || view.grab.is_some())
         {
             let icon = if view.grab.is_some() {
                 CursorIcon::Grabbing

@@ -58,6 +58,16 @@ impl App {
     ) -> Result<(), FormatError> {
         let doc = self.editor.document(id).ok_or(FormatError::Cancelled)?;
         let sent = doc.format_source().map_err(FormatError::Unavailable)?;
+        if let Some(target) = self.code_git_document(id) {
+            let text = t!("plugin-log-code-in-git-folder", target = target);
+            return Err(FormatError::Unavailable(text));
+        }
+        // 代码插件只跟踪以文本显示的文档，预览中的文档得不到应答。
+        if !doc.shows_text() {
+            return Err(FormatError::Unavailable(
+                t!("editor-readonly-previewing").to_owned(),
+            ));
+        }
         if sent.len_bytes() > winc_editor::shell::PLUGIN_TEXT_LIMIT {
             return Err(FormatError::Unavailable(
                 t!("format-file-too-large").to_owned(),
@@ -126,6 +136,14 @@ impl App {
             .document(id)
             .filter(|doc| doc.revision == revision && doc.highlighter.language().id == language)
         else {
+            // 保存时的格式化不提示，由保存继续进行。
+            if !self.format.running[at].save && self.editor.document(id).is_some() {
+                let task = Task::Format.key();
+                self.flash(match self.background_name(id) {
+                    None => t!("format-modified-during", task = task),
+                    Some(name) => t!("format-modified-during-named", name = name, task = task),
+                });
+            }
             return self.formatting_done(id, Err(FormatError::Cancelled));
         };
         let ask = FormatAsk {
@@ -192,21 +210,16 @@ impl App {
         }
     }
 
-    /// 交回插件对文档 `id` 的格式化结果 `result`，由 [`App::poll_formatting`] 处理。
+    /// 在后台由 `result` 算出插件对文档 `id` 的格式化结果，由 [`App::poll_formatting`] 处理。
     pub(in crate::app) fn format_answered(
         &mut self,
         id: DocumentId,
-        result: Result<Formatted, FormatError>,
+        result: impl FnOnce() -> Result<Formatted, FormatError> + Send + 'static,
     ) {
-        if self
-            .format
-            .sender
-            .send((id, result.map(FormatOutput::Rope)))
-            .is_ok()
-            && let Some(proxy) = &self.link.proxy
-        {
-            let _ = proxy.send_event(UserEvent::Formatted);
-        }
+        let sender = self.format.sender.clone();
+        self.spawn_then(UserEvent::Formatted, move || {
+            let _ = sender.send((id, result().map(FormatOutput::Rope)));
+        });
     }
 
     /// 通知插件取消已发出、仍在等待应答的请求 `call`。

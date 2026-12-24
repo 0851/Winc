@@ -408,7 +408,7 @@ impl App {
 
     /// 正在显示的收缩栏页面和各自占据的区域，从上到下排列。
     fn shown_sections(&self) -> impl Iterator<Item = (DocumentId, Rect)> + '_ {
-        let shown = self.layout.sidebar.right() > 0.0;
+        let shown = self.sidebar_shows_pages();
         let pages = (self.plugins.as_ref()).filter(|_| shown).map(|p| &p.pages);
         (pages.into_iter()).flat_map(|pages| {
             (self.panels.sections.placed.iter())
@@ -438,7 +438,7 @@ impl App {
         let index = (0..placed.len()).find(|&index| self.section_page(index) == Some(doc))?;
         let mut area = placed[index].body();
         area.h = placed[index].settled;
-        (self.layout.sidebar.right() > 0.0 && area.h > 0.0).then_some(area)
+        (self.sidebar_shows_pages() && area.h > 0.0).then_some(area)
     }
 
     /// 窗口坐标 (`x`, `y`) 落在收缩栏正在显示的页面内时返回页面的标识。
@@ -500,28 +500,5 @@ impl App {
             self.relayout();
             self.request_redraw();
         }
-    }
-}
-
-#[cfg(test)]
-impl App {
-    /// 测试用：让插件 `plugin` 只声明收缩栏 `pages`，各为页面标识和标题。
-    pub(in crate::app) fn code_fake_sections(&mut self, plugin: &str, pages: &[(&str, &str)]) {
-        self.code_fake_file_page(plugin, "", &[]);
-        let plugins = self.plugins.as_mut();
-        if let Some(code) = plugins.and_then(|p| p.active.code.get_mut(plugin)) {
-            let Some(mut base) = code.pages.pop() else {
-                return;
-            };
-            base.section = true;
-            code.pages = (pages.iter())
-                .map(|&(id, title)| code::CodePage {
-                    id: id.to_owned(),
-                    title: title.to_owned(),
-                    ..base.clone()
-                })
-                .collect();
-        }
-        self.sections_changed();
     }
 }

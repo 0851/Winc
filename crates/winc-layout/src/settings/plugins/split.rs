@@ -1,5 +1,6 @@
 //! 插件市场 / 已安装页的「顶部分段标签 + 左列表 + 右详情」分栏布局。
 
+use winc_config::plugin::Category;
 use winc_i18n::t;
 
 use super::super::*;
@@ -249,6 +250,11 @@ impl PluginTab {
     }
 }
 
+/// 返回分类筛选按钮和菜单中 `category` 的文字，`None` 表示不按分类筛选。
+pub fn plugin_category_label(category: Option<Category>) -> &'static str {
+    category.map_or(t!("settings-plugin-category-all"), Category::label)
+}
+
 /// 计算插件列表页的顶部标签栏与左右分栏几何。
 pub fn compute_plugin_split(
     body: Rect,
@@ -304,6 +310,19 @@ pub fn compute_plugin_split(
         });
     }
 
+    if listed.has_plugin_categories() {
+        let right = rows.last().map_or(bar_right, |row| row.control.x - 8.0);
+        let label = plugin_category_label(listed.plugin_category);
+        let w = (measure(label, SettingsText::Description).ceil() + 34.0)
+            .min((right - tab_track.right() - 8.0).max(0.0));
+        let rect = Rect::new(right - w, btn_y, w, SETTINGS_CONTROL_H);
+        rows.push(SettingRow {
+            setting: Setting::PluginCategory,
+            row: rect,
+            control: rect,
+        });
+    }
+
     let content = Rect::new(
         body.x,
         tab_bar.bottom(),
@@ -351,7 +370,7 @@ fn layout_marketplace(
 ) -> SplitResult {
     let visible: Vec<usize> = match &listed.community {
         CommunityView::Loaded(items) => {
-            if listed.plugin_filter.is_empty() {
+            if !listed.plugins_filtered() {
                 (0..items.len()).collect()
             } else {
                 listed.community_matches.clone()
@@ -451,7 +470,7 @@ fn layout_empty(
     let cy = area.y + area.h / 2.0;
     let installed = split.tab == PluginTab::Installed;
     let button = if installed {
-        listed.plugin_filter.is_empty().then_some((
+        (!listed.plugins_filtered()).then_some((
             Setting::PluginStarter,
             t!("settings-plugin-tab-marketplace"),
             30.0,
@@ -511,7 +530,7 @@ fn layout_installed(
     mut rows: Vec<SettingRow>,
     measure: &mut dyn FnMut(&str, SettingsText) -> f32,
 ) -> SplitResult {
-    let visible = if listed.plugin_filter.is_empty() {
+    let visible = if !listed.plugins_filtered() {
         &listed.installed_order
     } else {
         &listed.installed_matches

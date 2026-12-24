@@ -292,7 +292,10 @@ fn conflicts_can_take_the_disk_version_or_keep_mine() {
     assert!(!doc.in_conflict());
     assert!(doc.check_overwrite());
     assert!(doc.in_conflict());
-    assert_eq!(doc.disk_text().unwrap(), "one\ntwo\nthree\nfour\n");
+    assert_eq!(
+        crate::saved_text(&path, doc.encoding).unwrap(),
+        "one\ntwo\nthree\nfour\n"
+    );
 
     // 后台读取期间文档又被编辑：读取结果与文档不再对应，不替换内容，冲突仍然保留。
     let take = doc.begin_take_disk_version().unwrap();
@@ -694,6 +697,14 @@ fn a_large_remote_file_reads_from_a_local_copy() {
     // 副本分块并行取回，写回的内容逐字节与原文相同。
     let saved = fs::read_to_string(&local).unwrap();
     assert!(saved == format!("yx{}尾部\n", line.repeat(count)));
+
+    // 远端的文件被其他程序修改后，后台保存不覆盖它，文档标记为冲突。
+    doc.execute(Command::Insert("z".into()), 10, 4);
+    fs::write(&local, "theirs\n").unwrap();
+    let job = doc.begin_save().unwrap().unwrap();
+    assert!(doc.finish_save(job.run()).is_err());
+    assert!(doc.is_dirty() && doc.in_conflict());
+    assert_eq!(fs::read_to_string(&local).unwrap(), "theirs\n");
 
     winc_backend::remote::disconnect(&target);
     winc_backend::remote::forbid_blocking();

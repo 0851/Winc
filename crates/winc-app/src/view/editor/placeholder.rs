@@ -5,6 +5,9 @@ use winc_i18n::t;
 use super::*;
 use crate::app::StartAction;
 
+/// 一个按钮的操作、文字和宽度。
+type Button<'a> = (PlaceholderAction, &'a str, f32);
+
 /// 绘制编辑区不显示文本时的说明页：正中是描边的文档图标、一句原因和可用的操作按钮。
 ///
 /// 第一个按钮是主要操作，可以没有按钮；编辑区高度不足 200 逻辑像素时不绘制图标。
@@ -59,8 +62,16 @@ fn draw_page(
             PlaceholderAction::OpenWithDefaultApp | PlaceholderAction::Reveal
         )
     };
+    // 插件模块关闭或文件没有扩展名时不能在插件市场中搜索。单个字符的扩展名几乎匹配全部插件，
+    // 也不提供。
+    let searchable = app.plugins_enabled()
+        && (app.editor.active())
+            .and_then(|doc| doc.path.as_deref())
+            .and_then(std::path::Path::extension)
+            .is_some_and(|extension| extension.len() > 1);
     let kept: Vec<(PlaceholderAction, &str)> = (actions.iter().copied())
         .filter(|&(action, _)| !(remote && local_only(action)))
+        .filter(|&(action, _)| action != PlaceholderAction::SearchMarketplace || searchable)
         .collect();
     let actions = kept.as_slice();
 
@@ -77,8 +88,21 @@ fn draw_page(
     } else {
         0.0
     };
-    let buttons_h = match (actions.is_empty(), bar) {
-        (false, _) => 18.0 + BUTTON_H,
+    let max = editor.w - 48.0;
+    // 一行放不下的按钮排到下一行，每行单独居中。
+    let mut rows: Vec<(f32, Vec<Button<'_>>)> = Vec::new();
+    for &(action, label) in actions {
+        let w = (frame.measure(Font::ui(app.fonts.ui_small), label) + 24.0).round();
+        match rows.last_mut() {
+            Some((row_w, row)) if *row_w + GAP + w <= max => {
+                *row_w += GAP + w;
+                row.push((action, label, w));
+            }
+            _ => rows.push((w, vec![(action, label, w)])),
+        }
+    }
+    let buttons_h = match (rows.is_empty(), bar) {
+        (false, _) => 18.0 + (BUTTON_H + GAP) * rows.len() as f32 - GAP,
         (true, Some(_)) => 18.0 + BAR.1,
         (true, None) => 0.0,
     };
@@ -92,7 +116,6 @@ fn draw_page(
         y += icon_h;
     }
 
-    let max = editor.w - 48.0;
     let message = ellipsize(frame, message, app.fonts.ui, max);
     let anchor = ellipsize(frame, anchor, app.fonts.ui, max);
     let w = frame.measure(Font::ui(app.fonts.ui), &anchor);
@@ -124,30 +147,27 @@ fn draw_page(
         }
     }
 
-    let widths: Vec<f32> = actions
-        .iter()
-        .map(|(_, label)| frame.measure(Font::ui(app.fonts.ui_small), label) + 24.0)
-        .collect();
-    let row_w = widths.iter().sum::<f32>() + GAP * widths.len().saturating_sub(1) as f32;
-    let mut x = (cx - row_w / 2.0).round();
     let mut hits = Vec::with_capacity(actions.len());
+    for (row_w, row) in rows {
+        let mut x = (cx - row_w / 2.0).round();
+        for (action, label, w) in row {
+            let rect = Rect::new(x, y, w, BUTTON_H);
+            let (background, color) = if hits.is_empty() {
+                (p.accent_fill, p.text_on_accent)
+            } else {
+                (p.selected_inactive, p.text)
+            };
+            frame.rect_clipped(rect, RADIUS_ROW, background, editor);
 
-    for (i, (&(action, label), w)) in actions.iter().zip(widths).enumerate() {
-        let rect = Rect::new(x, y, w.round(), BUTTON_H);
-        let (background, color) = if i == 0 {
-            (p.accent_fill, p.text_on_accent)
-        } else {
-            (p.selected_inactive, p.text)
-        };
-        frame.rect_clipped(rect, RADIUS_ROW, background, editor);
+            if app.pointer.hover == Hover::Placeholder(action) {
+                frame.rect_clipped(rect, RADIUS_ROW, p.hover, editor);
+            }
 
-        if app.pointer.hover == Hover::Placeholder(action) {
-            frame.rect_clipped(rect, RADIUS_ROW, p.hover, editor);
+            ui_text_small(frame, app, rect.x + 12.0, rect, label, color, editor);
+            hits.push((rect, action));
+            x = rect.right() + GAP;
         }
-
-        ui_text_small(frame, app, rect.x + 12.0, rect, label, color, editor);
-        hits.push((rect, action));
-        x = rect.right() + GAP;
+        y += BUTTON_H + GAP;
     }
 
     app.hits.placeholder = hits;

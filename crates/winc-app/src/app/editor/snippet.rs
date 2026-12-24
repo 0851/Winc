@@ -104,7 +104,8 @@ impl App {
                 .chars()
                 .take_while(|ch| matches!(ch, ' ' | '\t'))
                 .collect();
-            let mut expansion = snippet.expand(&indent, doc.indent().unit(), |name| {
+            let line_ending = doc.line_ending.as_str();
+            let mut expansion = snippet.expand(&indent, doc.indent().unit(), line_ending, |name| {
                 if allow_clipboard {
                     shared.resolve(doc, selection, root, &mut self.clipboard, name)
                 } else {
@@ -227,14 +228,16 @@ impl App {
             .filter(|doc| doc.text().rope().is_some())
         else {
             return snippet
-                .expand("", "    ", |_| winc_editor::snippet::Variable::Unavailable)
+                .expand("", "    ", "\n", |_| {
+                    winc_editor::snippet::Variable::Unavailable
+                })
                 .text;
         };
         let mut shared = variables::Shared::default();
         let root = self.editor.root();
         let selection = doc.selection;
         snippet
-            .expand("", doc.indent().unit(), |name| {
+            .expand("", doc.indent().unit(), "\n", |name| {
                 shared.resolve_preview(doc, selection, root, name)
             })
             .text
@@ -405,6 +408,7 @@ impl App {
             return;
         };
         doc.set_selections(selections, primary);
+        let text = winc_editor::normalize_newlines(&text, doc.line_ending.as_str()).into_owned();
         let (selections, primary) = doc.selections();
         let mut after = Vec::new();
         let mut delta = 0;

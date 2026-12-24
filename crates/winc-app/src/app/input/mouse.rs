@@ -205,6 +205,10 @@ impl App {
             self.page_interaction(None);
         }
         let (continuous, fresh) = self.note_wheel_gesture(delta, phase);
+        // 按住修饰键转动滚轮不算单按修饰键。触控板的惯性事件在手指离开后仍会到达，不计入。
+        if !continuous {
+            self.input.taps = Default::default();
+        }
         let (x, y) = self.pointer.mouse;
         // 可以滚动的语言提示卡片在鼠标下：滚动卡片，卡片保持显示。触控板的手势只在开始于卡片上时
         // 滚动卡片：开始于别处的手势（含惯性滚动）途中，卡片可能出现在指针下。
@@ -277,6 +281,7 @@ impl App {
             self.with_pane(pane, wheel);
             self.refresh_pointer_hover();
             self.request_redraw();
+            self.pace_wheel_frame();
         } else if let Some(group) = self.terminal_group_at(x, y) {
             self.with_terminal_group(group, |app| {
                 if let Some(at) = app.terminal_pane_at(x, y) {
@@ -286,6 +291,7 @@ impl App {
                 }
             });
             self.request_redraw();
+            self.pace_wheel_frame();
         } else {
             wheel(self);
         }
@@ -448,6 +454,7 @@ impl App {
             page.controls.drag = None;
         }
         self.pointer.drag = Drag::None;
+        self.apply_due_panel_sizes();
     }
 }
 

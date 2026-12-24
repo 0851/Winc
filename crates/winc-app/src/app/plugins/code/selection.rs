@@ -84,16 +84,26 @@ impl App {
             .as_ref()
             .and_then(|caret| self.editor.document(caret.document))
             .map(winc_editor::Document::text);
+        // 没有权限读取当前文档的插件得到与没有文本文档时相同的通知。
+        let unreadable: Vec<String> = caret.as_ref().map_or_else(Vec::new, |caret| {
+            (self.plugins.iter())
+                .flat_map(|plugins| &plugins.code.running)
+                .filter(|(_, process)| watched(process))
+                .filter(|(name, _)| !self.code_format_reaches(name, caret.document))
+                .map(|(name, _)| name.clone())
+                .collect()
+        });
         let mut wake: Option<Instant> = None;
-        let mut body = None;
-        for process in self.plugins.as_mut()?.code.running.values_mut() {
+        let mut bodies = [None, None];
+        for (name, process) in &mut self.plugins.as_mut()?.code.running {
             if !process.running() {
                 continue;
             }
             let Some(watch) = &mut process.selection else {
                 continue;
             };
-            if watch.sent.as_ref() == Some(&caret) {
+            let caret = caret.as_ref().filter(|_| !unreadable.contains(name));
+            if watch.sent.as_ref().map(Option::as_ref) == Some(caret) {
                 continue;
             }
             if let Some(next) = watch.at.map(|at| at + GAP).filter(|&next| now < next) {
@@ -101,11 +111,11 @@ impl App {
                 continue;
             }
             *watch = Watch {
-                sent: Some(caret.clone()),
+                sent: Some(caret.cloned()),
                 at: Some(now),
             };
-            let body = body.get_or_insert_with(|| {
-                let params = match caret.as_ref().zip(content) {
+            let body = bodies[usize::from(caret.is_some())].get_or_insert_with(|| {
+                let params = match caret.zip(content) {
                     None => vec![("document", Json::Null)],
                     Some((caret, content)) => {
                         let selections = caret.selections.iter().copied();

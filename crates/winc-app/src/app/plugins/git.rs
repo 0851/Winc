@@ -571,6 +571,8 @@ impl App {
         let plugins = self.plugins.get_or_insert_with(Box::default);
         let git = &mut plugins.git;
         let (id, cancel) = PluginJob::start(&mut git.started, &mut git.running);
+        // 新的任务取代了进行中的市场下载：该插件的按钮恢复为安装。
+        let replaced = git.pending_registry.take().is_some();
         let slot = Arc::clone(&git.progress);
         slot.store(NO_PROGRESS, Ordering::Relaxed);
         if let Some(dialog) = &mut self.overlays.form_dialog {
@@ -584,6 +586,9 @@ impl App {
                 let _ = proxy.send_event(UserEvent::GitProgress);
             }
         };
+        if replaced {
+            self.refresh_community_view();
+        }
         self.request_redraw();
         (id, cancel, report)
     }

@@ -27,7 +27,7 @@ pub(crate) use options::option_names;
 pub use options::{Options, option_list};
 pub use search::Prompt;
 
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 
 use winc_core::{Change, Lines, Selection, movement};
 
@@ -115,6 +115,8 @@ pub struct Shared {
     history: Vec<String>,
     /// 多个光标逐个执行命令期间，各光标写入寄存器的内容暂存于此，结束时合成一份。
     capture: Option<Vec<(Content, Source)>>,
+    /// 最近一次执行的命令按整行作用时的首末行，多个光标逐个执行时据此使同一行只执行一次。
+    by_line: Option<(usize, usize)>,
     /// 多个光标逐个粘贴期间，当前光标读到的寄存器内容。
     piece: Option<Content>,
     /// 最近一次由多个光标写入寄存器的各段文本；寄存器的内容仍是这些文本时，同样个数的光标
@@ -130,6 +132,9 @@ pub struct Shared {
     substitute: Option<substitute::Substitution>,
     /// 上一次回放的寄存器名。
     last_macro: Option<char>,
+    /// 含有不经过映射的按键的宏，以寄存器名为键：存入时寄存器中的文本，以及各按键是否经过用户的
+    /// 映射。寄存器的文本不再相同时不使用。
+    unmapped: BTreeMap<char, (String, Vec<(Key, bool)>)>,
     /// 用户的映射。
     mappings: Vec<Mapping>,
     /// 最近一次按键中是否有命令失败；回放按键时据此中止。
@@ -197,6 +202,8 @@ pub struct Vim {
     in_global: bool,
     /// 是否正在代插件回放按键：禁用宏回放与 Ex 命令行。
     sandboxed: bool,
+    /// 沙盒模式期间搁置的宏记录，退出时恢复。
+    held: Option<macros::Recording>,
     /// 命令行中正在执行的是否为以 `|` 分隔的最后一条命令。
     ex_last: bool,
     /// 等待映射的后续按键期间保存的按键，以及各按键是否已显示在文本里。
@@ -235,6 +242,7 @@ impl Default for Vim {
             confirm: None,
             in_global: false,
             sandboxed: false,
+            held: None,
             ex_last: true,
             mapped: Vec::new(),
         }
@@ -262,6 +270,11 @@ impl Vim {
     /// 是否已输入操作符、正在等待动作。
     pub fn is_operator_pending(&self) -> bool {
         self.parser.is_operator_pending()
+    }
+
+    /// 下一个按键是否为写入文本或在行内查找的字符，而不是命令。
+    pub fn awaits_text(&self) -> bool {
+        self.parser.awaits_text()
     }
 
     /// 是否正在插入模式中执行一条普通模式的命令：命令结束后回到插入模式，期间光标可以停在
@@ -294,8 +307,26 @@ impl Vim {
     /// 用户的映射；命令引发的回放在返回之前执行完毕。
     pub fn key(&mut self, shared: &mut Shared, host: &mut impl Host, key: Key) -> bool {
         self.begin_key(shared);
-        self.record(key);
+        self.record(key, true);
         let handled = self.key_mapped(shared, host, key);
+        self.finish_key(shared, host);
+        handled
+    }
+
+    /// 依次处理按键 `keys`，不经过用户的映射。插入模式下没有定义的按键作为文字输入，查找的模式
+    /// 直接取自其后的按键。某个按键失败时其余的按键不再处理。
+    pub fn feed(&mut self, shared: &mut Shared, host: &mut impl Host, keys: &[Key]) {
+        self.begin_key(shared);
+        self.play_now(shared, host, keys, false);
+        self.finish_key(shared, host);
+    }
+
+    /// 处理由宿主的命令换成的按键 `key`：同 [`Vim::key`]，但不经过用户的映射。
+    pub fn key_unmapped(&mut self, shared: &mut Shared, host: &mut impl Host, key: Key) -> bool {
+        self.begin_key(shared);
+        self.map_timeout(shared, host);
+        self.record(key, false);
+        let handled = self.key_raw(shared, host, key);
         self.finish_key(shared, host);
         handled
     }
@@ -383,14 +414,20 @@ impl Vim {
         self.mapped.clear();
     }
 
-    /// 中止当前正在录制的宏并丢弃已录按键。
-    pub fn abort_recording(&mut self) {
-        self.recording = None;
-    }
-
     /// 打开或关闭沙盒模式：插件经 `winc/sendKeys` 送入按键时启用，禁用宏回放与 Ex 命令行。
+    ///
+    /// 用户正在进行的宏记录在此期间搁置：送入的按键不进入记录，也不能结束它。期间开始的记录
+    /// 在退出时丢弃。
     pub fn set_sandboxed(&mut self, on: bool) {
+        if on == self.sandboxed {
+            return;
+        }
         self.sandboxed = on;
+        if on {
+            self.held = self.recording.take();
+        } else {
+            self.recording = self.held.take();
+        }
     }
 
     /// 回到普通模式并结束未完成的撤销分组；切换文档之前对原文档调用。

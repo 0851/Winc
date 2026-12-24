@@ -4,6 +4,8 @@
 use std::path::PathBuf;
 
 use cpui_render::Rect;
+#[cfg(windows)]
+use winc_config::plugin::windows_program;
 use winc_editor::shell::Shell;
 use winc_pty::protocol::{Size, ToHelper};
 
@@ -44,6 +46,17 @@ fn set_env(env: &mut Env, key: Vec<u8>, value: Vec<u8>) {
     env.push((key, value));
 }
 
+/// Windows 的程序 `name` 是否为带目录的相对路径。
+#[cfg(windows)]
+fn relative_program(name: &str) -> bool {
+    use std::path::{Component, Path};
+    name.contains(['\\', '/', ':'])
+        && !matches!(
+            Path::new(name).components().next(),
+            Some(Component::Prefix(_) | Component::RootDir)
+        )
+}
+
 impl App {
     /// 排入启动 `spec` 的请求，返回为新标签保留的编号。
     ///
@@ -69,13 +82,17 @@ impl App {
         let mut words = spec.argv.into_iter();
         let program = words.next().unwrap_or_default();
         #[cfg(windows)]
-        let program = winc_config::plugin::windows_program(&program).into_owned();
+        let program = match windows_program(&program) {
+            // 相对路径按终端的工作目录解析。
+            name if relative_program(&name) => spec.cwd.join(&*name).to_string_lossy().into_owned(),
+            name => name.into_owned(),
+        };
         let config = RunConfig {
             name: spec.title,
             command: program,
             args: words.collect(),
             cwd: None,
-            env: Vec::new(),
+            env: spec.env.clone(),
             depends_on: Vec::new(),
             depends_order: Default::default(),
         };
@@ -102,6 +119,7 @@ impl App {
             install: None,
             plugin: None,
             debug: false,
+            code: true,
         };
         let start = RunStart {
             entry,
@@ -131,7 +149,7 @@ impl App {
             }
         }
         match spec.show {
-            true => self.reveal_run_panel(),
+            true => self.reveal_run_panel(None, true),
             false => self.start_hidden_terminal(),
         }
         if let Some(error) = self.terminal.error.clone() {
@@ -327,7 +345,7 @@ impl App {
             }
         }
         if found {
-            self.reveal_run_panel();
+            self.reveal_run_panel(None, true);
             self.focus_terminal_dock(Dock::Primary);
         }
         found

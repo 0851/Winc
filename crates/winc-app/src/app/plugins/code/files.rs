@@ -66,8 +66,14 @@ impl App {
     }
 
     /// 把打开的目录和附加目录中变化的 `paths` 告知开启了通知的进程，`rescan` 为真时 `paths`
-    /// 不完整。工作区权限只包括打开的目录。
-    pub(in crate::app) fn code_files_changed(&mut self, rescan: bool, paths: &[PathBuf]) {
+    /// 不完整。`origin` 是另外监视的目录：附加目录，或文件树中展开的链接。工作区权限只包括打开的
+    /// 目录，不包括链接指向的目录。
+    pub(in crate::app) fn code_files_changed(
+        &mut self,
+        rescan: bool,
+        paths: &[PathBuf],
+        origin: Option<&Path>,
+    ) {
         let watching: Vec<String> = match &self.plugins {
             Some(plugins) => (plugins.code.running.iter())
                 .filter(|(_, process)| process.watching.is_some() && process.running())
@@ -84,6 +90,9 @@ impl App {
             let Ok(scope) = self.code_file_root(&plugin) else {
                 continue;
             };
+            if scope.is_some() && origin.is_some_and(|dir| Some(dir) != root.as_deref()) {
+                continue;
+            }
             let extra = extra.as_slice();
             let extra = if scope.is_some() { &[] } else { extra };
             let folders: Vec<&Path> = (root.iter().chain(extra)).map(PathBuf::as_path).collect();

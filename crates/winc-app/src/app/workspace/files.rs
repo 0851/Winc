@@ -6,6 +6,7 @@
 use std::time::{Duration, Instant};
 
 use winc_config::AutoSave;
+use winc_editor::editorconfig;
 use winc_i18n::t;
 
 use super::*;
@@ -49,6 +50,8 @@ pub enum PlaceholderAction {
     OpenWithDefaultApp,
     /// 在系统文件管理器中显示。
     Reveal,
+    /// 在插件市场中搜索文件的扩展名。
+    SearchMarketplace,
     /// SVG 预览无法绘制时切回源代码。
     ShowSource,
     /// 阅读标签的内容未能取回时，在浏览器中查看。
@@ -509,6 +512,7 @@ impl App {
     ) {
         self.editor.moved_to(from, destination);
         let to = destination.path.as_path();
+        self.reload_remote_configs(to);
         self.page_files_moved(from, to);
         self.debug_paths_moved(from, to);
         self.lsp_documents_changed();
@@ -538,6 +542,35 @@ impl App {
         }
         self.picker_touched(vec![from.to_path_buf(), to.to_path_buf()]);
         self.files_changed_under_results();
+    }
+
+    /// 在后台重新读取 `under` 之下已打开的远端文档适用的 `.editorconfig`，读完之前不写出文档。
+    fn reload_remote_configs(&mut self, under: &Path) {
+        if !winc_backend::is_remote(under) {
+            return;
+        }
+        let under = self.editor.document_path(under);
+        let moved: Vec<_> = (self.editor.documents.iter())
+            .filter_map(|doc| Some((doc.id, doc.path.clone()?)))
+            .filter(|(_, path)| path.starts_with(&under))
+            .collect();
+        if moved.is_empty() {
+            return;
+        }
+        let read = move || {
+            let config = |(id, path): (_, PathBuf)| (id, editorconfig::lookup(&path), path);
+            moved.into_iter().map(config).collect::<Vec<_>>()
+        };
+        self.file_work(&under, read, |app, configs| {
+            for (id, config, path) in configs {
+                if let Some(doc) = app.editor.document_mut(id)
+                    && doc.path.as_ref() == Some(&path)
+                {
+                    doc.editorconfig = config;
+                }
+            }
+            app.request_redraw();
+        });
     }
 
     /// 别的窗口把 `from` 移到了 `to`（在那里粘贴了本窗口中剪切的文件）：更新打开的文件、
@@ -669,6 +702,12 @@ impl App {
             }
             PlaceholderAction::OpenWithDefaultApp => self.open_with_default_app(&path),
             PlaceholderAction::Reveal => self.reveal_in_file_manager(&path),
+            PlaceholderAction::SearchMarketplace => {
+                if let Some(extension) = path.extension() {
+                    let query = extension.to_string_lossy().to_lowercase();
+                    self.open_settings_target(crate::winc::SettingsTarget::Marketplace(query));
+                }
+            }
             PlaceholderAction::OpenInBrowser
             | PlaceholderAction::RestartPlugin
             | PlaceholderAction::ShowPluginLog => {}
@@ -1278,11 +1317,11 @@ impl App {
     pub(in crate::app) fn check_disk(&mut self) {
         self.check_remote();
         self.sync_documents(|_| true);
-        self.git_rediscover();
+        let reading = self.git_rediscover();
         self.restart_exited_watcher();
         self.check_user_snippets();
         // `.git` 在可靠监视范围内时，获焦期间的变化已由监视实时报告，只补查未被监视的仓库。
-        self.git_recheck_unwatched();
+        self.git_recheck_unwatched(reading);
         let live = self
             .disk
             .watcher

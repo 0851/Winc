@@ -290,6 +290,7 @@ impl Wrapping {
         while !text.is_char_boundary(limit) {
             limit += 1;
         }
+        let first = self.at;
         for _ in 0..32 {
             let base = self.at;
             if base > limit || base == limit && limit < text.len() {
@@ -309,6 +310,11 @@ impl Wrapping {
                 |r| width_of(base + r.start, base + r.end),
                 |r| base + r.start..base + r.end,
             );
+            // 只占一行的末段从行首留到下一段。
+            if more && wrapped.len() == 1 && base > first {
+                self.at = base;
+                break;
+            }
             if more
                 && wrapped.len() > 1
                 && let Some(tail) = wrapped.pop()

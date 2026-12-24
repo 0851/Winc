@@ -23,18 +23,9 @@ const LOOKUP_ENV: &[&str] = &[
     "ComSpec",
     "PSModulePath",
     "HOME",
-    "USERPROFILE",
-    "APPDATA",
-    "LOCALAPPDATA",
     "ZDOTDIR",
     "ENV",
     "BASH_ENV",
-    "SHELL",
-    "EDITOR",
-    "VISUAL",
-    "PAGER",
-    "BROWSER",
-    "SSH_ASKPASS",
     "SHELLOPTS",
     "BASHOPTS",
     "PS4",
@@ -42,24 +33,15 @@ const LOOKUP_ENV: &[&str] = &[
     "XDG_CONFIG_DIRS",
     "XDG_DATA_DIRS",
     "GCONV_PATH",
-    "MAKEFLAGS",
-    "GNUMAKEFLAGS",
-    "GOENV",
-    "CC",
-    "CXX",
-    "RUSTC",
-    "RUSTC_WRAPPER",
     "NODE_OPTIONS",
     "NODE_PATH",
     "VSCODE_INSPECTOR_OPTIONS",
     "PYTHONPATH",
     "PYTHONHOME",
     "PYTHONSTARTUP",
-    "PYTHONUSERBASE",
     "PERL5OPT",
     "PERL5LIB",
     "PERLLIB",
-    "PERL5DB",
     "RUBYOPT",
     "RUBYLIB",
     "LUA_INIT",
@@ -68,12 +50,35 @@ const LOOKUP_ENV: &[&str] = &[
     "_JAVA_OPTIONS",
 ];
 
-/// 以这些前缀开头的环境变量同样只能在有 `process` 权限时设置：动态链接器的变量、语言工具链的
-/// 配置变量，以及 bash 从环境中导入的函数。
-const LOOKUP_ENV_PREFIXES: &[&str] = &[
-    "LD_",
-    "DYLD_",
-    "BASH_FUNC_",
+/// 以这些前缀开头的环境变量同样只能在有 `process` 权限时设置：动态链接器的变量，以及 bash 从
+/// 环境中导入的函数。
+const LOOKUP_ENV_PREFIXES: &[&str] = &["LD_", "DYLD_", "BASH_FUNC_"];
+
+/// 改变用户目录、默认程序或语言工具链配置的环境变量。清单中的命令可以设置，代码插件在运行时
+/// 为终端设置须有 `process` 权限。
+const TOOL_ENV: &[&str] = &[
+    "USERPROFILE",
+    "APPDATA",
+    "LOCALAPPDATA",
+    "SHELL",
+    "EDITOR",
+    "VISUAL",
+    "PAGER",
+    "BROWSER",
+    "SSH_ASKPASS",
+    "MAKEFLAGS",
+    "GNUMAKEFLAGS",
+    "GOENV",
+    "CC",
+    "CXX",
+    "RUSTC",
+    "RUSTC_WRAPPER",
+    "PYTHONUSERBASE",
+    "PERL5DB",
+];
+
+/// 与 [`TOOL_ENV`] 作用相同的环境变量的前缀。
+const TOOL_ENV_PREFIXES: &[&str] = &[
     "GIT_",
     "CARGO_",
     "RUSTC_",
@@ -87,8 +92,19 @@ const LOOKUP_ENV_PREFIXES: &[&str] = &[
 
 /// 环境变量 `name` 是否会改变启动的程序或程序加载的代码，设置它须有 `process` 权限。
 pub fn changes_program_lookup(name: &str) -> bool {
-    LOOKUP_ENV.iter().any(|key| key.eq_ignore_ascii_case(name))
-        || LOOKUP_ENV_PREFIXES.iter().any(|prefix| {
+    listed_env(name, LOOKUP_ENV, LOOKUP_ENV_PREFIXES)
+}
+
+/// 环境变量 `name` 是否会改变启动的程序、加载的代码或工具的配置，代码插件在运行时设置它须有
+/// `process` 权限。
+pub fn changes_tool_setup(name: &str) -> bool {
+    changes_program_lookup(name) || listed_env(name, TOOL_ENV, TOOL_ENV_PREFIXES)
+}
+
+/// 环境变量 `name` 是否在 `names` 中或以 `prefixes` 之一开头，不区分大小写。
+fn listed_env(name: &str, names: &[&str], prefixes: &[&str]) -> bool {
+    names.iter().any(|key| key.eq_ignore_ascii_case(name))
+        || prefixes.iter().any(|prefix| {
             name.get(..prefix.len())
                 .is_some_and(|head| head.eq_ignore_ascii_case(prefix))
         })

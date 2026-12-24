@@ -614,10 +614,46 @@ fn run_command_needs_the_grant_and_refuses_listed_commands() {
         app.editor.active().unwrap().text().substring(0, 200),
         before
     );
+    // 用户未完成的按键不与插件的按键拼成命令，失败的按键之后不再执行，用户的宏记录不受影响。
+    app.vim_feed("jd");
+    app.code_message("acme.a", &send_keys("gg"));
+    app.code_message("acme.a", &send_keys(":%d<CR>"));
+    app.vim_feed("qa");
+    app.code_message("acme.a", &send_keys("jq"));
+    app.vim_feed("q@a");
+    assert_eq!(
+        app.editor.active().unwrap().text().substring(0, 200),
+        before
+    );
     // Focus stays on a plugin page when `winc/sendKeys` runs from it.
     app.focus = crate::app::Focus::PanelPage;
     app.code_message("acme.a", &send_keys("j"));
     assert_eq!(app.focus, crate::app::Focus::PanelPage);
+    delete_for_test(&dir).unwrap();
+}
+
+/// 当前文档在 `.git` 目录内时，插件的命令不能修改它。
+#[test]
+fn commands_leave_documents_in_the_git_folder_alone() {
+    use winc_config::plugin::Permission;
+    let dir = sample_folder("settings-plugin-command-git");
+    let (mut app, ..) = editor_with_plugin(&dir);
+    app.code_fake_grants("acme.a", &[Permission::AllFiles, Permission::Commands]);
+    let file = dir.join(".git/COMMIT_EDITMSG");
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(&file, "one\ntwo\n").unwrap();
+    app.open_path(&file);
+    app.focus = crate::app::Focus::Editor;
+    let params = Json::object([("command", text("deleteLine"))]);
+    app.code_message(
+        "acme.a",
+        &request(Json::Number(1.0), "winc/runCommand", params),
+    );
+    let ran = last_reply(&mut app)
+        .get("result")
+        .and_then(|r| r.get("ran").cloned());
+    assert_eq!(ran, Some(Json::Bool(false)));
+    assert_eq!(whole_text(&app), "one\ntwo\n");
     delete_for_test(&dir).unwrap();
 }
 
@@ -648,34 +684,6 @@ fn open_folder_needs_unlimited_files_and_an_interaction() {
     assert!(winc_editor::same_folder(&root(&app), &other));
     delete_for_test(&dir).unwrap();
     delete_for_test(&other).unwrap();
-}
-
-/// 收起收缩栏后键盘离开其中的页面，关闭大纲不影响收缩栏。
-#[test]
-fn collapsing_a_section_takes_the_keyboard_off_its_page() {
-    let dir = sample_folder("settings-plugin-sections");
-    let (mut app, ..) = editor_with_plugin(&dir);
-    app.code_fake_sections("acme.a", &[("calls", "Calls"), ("notes", "Notes")]);
-    app.toggle_outline_setting();
-    paint(&mut app);
-    let header = |app: &App| {
-        let header = app.panels.sections.placed[1].header();
-        (header.x + 60.0, header.y + header.h / 2.0)
-    };
-    let at = header(&app);
-    click(&mut app, at);
-    app.code_message("acme.a", &render("notes", vec![node("divider", &[])]));
-    paint(&mut app);
-    let doc = app.section_page(1).unwrap();
-    let area = app.page_area(doc);
-    assert!(area.h > 0.0 && app.layout.tree.bottom() <= area.y);
-    click(&mut app, (area.x + 40.0, area.bottom() - 10.0));
-    assert_eq!(app.keyboard_page(), Some(doc));
-    let at = header(&app);
-    click(&mut app, at);
-    assert_eq!(app.focus, crate::app::Focus::Tree);
-    assert!(!app.page_visible(doc));
-    delete_for_test(&dir).unwrap();
 }
 
 /// `winc/applyEdit` 在 CRLF 文档中统一插入 CRLF；无近期用户操作时 `winc/showPick` 和

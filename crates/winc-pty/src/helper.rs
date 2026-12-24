@@ -942,8 +942,13 @@ fn record(tab: &Tab) {
     }
     let partial = path.with_extension("partial");
     let parent = path.parent().map_or(Ok(()), std::fs::create_dir_all);
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    // 输出中可能有凭据，不让其他用户读到。
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
     let result = parent
-        .and_then(|()| std::fs::write(&partial, &bytes))
+        .and_then(|()| options.open(&partial)?.write_all(&bytes))
         .and_then(|()| std::fs::rename(&partial, path));
     if let Err(error) = result {
         eprintln!("winc-pty: {}: {error}", path.display());
@@ -1300,7 +1305,8 @@ fn lookup<'a>(env: &'a [(Vec<u8>, Vec<u8>)], key: &[u8]) -> Option<&'a [u8]> {
     env.iter().find(|(k, _)| k == key).map(|(_, v)| &v[..])
 }
 
-/// 返回程序在 Unix 上的路径：带 `/` 的原样用，否则取 `PATH` 中第一个可执行的文件。
+/// 返回程序在 Unix 上的路径：带 `/` 的原样用，否则取 `PATH` 中第一个可执行的文件。`PATH` 中的
+/// 相对目录不参与查找，它们相对的不是程序的工作目录。
 ///
 /// 没有 `PATH` 时按 `/usr/bin:/bin:/usr/sbin:/sbin` 查找。
 #[cfg(unix)]
@@ -1313,7 +1319,7 @@ fn resolve(program: &[u8], env: &[(Vec<u8>, Vec<u8>)]) -> Option<Vec<u8>> {
     }
     let path = lookup(env, b"PATH").unwrap_or(b"/usr/bin:/bin:/usr/sbin:/sbin");
     path.split(|&b| b == b':')
-        .filter(|dir| !dir.is_empty())
+        .filter(|dir| dir.starts_with(b"/"))
         .map(|dir| [dir, b"/", program].concat())
         .find(|candidate| {
             std::fs::metadata(std::ffi::OsStr::from_bytes(candidate))
@@ -1323,7 +1329,8 @@ fn resolve(program: &[u8], env: &[(Vec<u8>, Vec<u8>)]) -> Option<Vec<u8>> {
 
 /// 返回程序在 Windows 上的路径：带目录（`\\` 或 `/`）的原样用，否则在 `PATH` 中查找。
 ///
-/// `PATH` 以 `;` 分隔；程序没写扩展名时按 `PATHEXT` 逐个补上，取第一个存在的文件。
+/// `PATH` 以 `;` 分隔，其中的相对目录不参与查找。程序没写扩展名时按 `PATHEXT` 逐个补上，
+/// 取第一个存在的文件。
 #[cfg(windows)]
 fn resolve(program: &[u8], env: &[(Vec<u8>, Vec<u8>)]) -> Option<Vec<u8>> {
     let program = String::from_utf8_lossy(program).into_owned();
@@ -1347,7 +1354,7 @@ fn resolve(program: &[u8], env: &[(Vec<u8>, Vec<u8>)]) -> Option<Vec<u8>> {
     };
     let path = var("PATH").unwrap_or_default();
     (path.split(';'))
-        .filter(|dir| !dir.is_empty())
+        .filter(|dir| std::path::Path::new(dir).is_absolute())
         .flat_map(|dir| {
             names
                 .iter()
