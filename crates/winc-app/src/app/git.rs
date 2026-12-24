@@ -744,6 +744,7 @@ impl App {
             ref paths,
             rescan,
             git,
+            ref git_dirs,
             git_index_only,
             repository,
             git_config,
@@ -770,8 +771,36 @@ impl App {
         let refresh = if rescan || git {
             self.git.summaries_stale = true;
             if let Some(dir) = origin {
+                let own =
+                    |dir: &Path, repo: &Path| dir.ends_with(".git") && dir.parent() == Some(repo);
+                // 变化都在列出的仓库自己的 `.git` 中时，只重读这些仓库和包含它们的仓库。当前仓库的
+                // 其他工作树与它共用 `.git`，同样重读。其余情况无法对应到仓库，全部重读。
+                let known = !rescan
+                    && !git_dirs.is_empty()
+                    && (git_dirs.iter())
+                        .all(|dir| self.git.repositories.iter().any(|repo| own(dir, repo)));
+                let shared = git_dirs.iter().any(|dir| own(dir, root));
+                // 变化的仓库中的子模块和工作树也重读：它们的 Git 目录在别处，其中的变化不单独报告。
+                let summaries = (self.git.summaries.lock()).unwrap_or_else(PoisonError::into_inner);
+                let inside = |repo: &Path| {
+                    (git_dirs.iter().filter_map(|dir| dir.parent()))
+                        .any(|dir| repo.starts_with(dir))
+                };
+                let linked = |repo: &Path| {
+                    let git_dir = summaries.get(repo).and_then(|s| s.git_dir.as_deref());
+                    git_dir != Some(repo.join(".git").as_path())
+                };
+                let touched = |repo: &Path| {
+                    git_dirs.iter().any(|dir| dir.starts_with(repo))
+                        || (inside(repo) && linked(repo))
+                        || (shared && self.git.worktrees.iter().any(|w| w.path == repo))
+                };
                 for repo in &self.git.repositories {
-                    if repo != root && overlaps(repo, dir) && !others.contains(repo) {
+                    if repo != root
+                        && overlaps(repo, dir)
+                        && (!known || touched(repo))
+                        && !others.contains(repo)
+                    {
                         others.push(repo.clone());
                     }
                 }
@@ -844,12 +873,13 @@ impl App {
         }
     }
 
-    /// 刷新仓库状态以及分支、储藏列表（含低频仓库配置）。
+    /// 刷新仓库状态以及分支、储藏列表（含低频仓库配置），提交视图列着其他仓库时一并重读它们。
     ///
     /// 不在仓库中时不做任何操作；正在刷新时，完成后再补做一次。
     pub(super) fn git_refresh(&mut self) {
         self.git.refs_wanted = true;
         self.git.config_wanted = true;
+        self.git.others_wanted = true;
         self.git_refresh_status();
     }
 
@@ -1103,14 +1133,18 @@ impl App {
                             self.update_window_title();
                             listed = true;
                         }
-                        // 只有工作树列表变动、提交视图正在展示其他仓库、或位置选择器打开时才扫描
-                        // 其他位置；避免单仓库视图下每次 `.git` 变动都串行扫描所有工作树。
+                        // 只有工作树列表变动、位置选择器打开、或提交视图展示的其他仓库可能有变化时
+                        // 才扫描其他位置，避免每次 `.git` 变动都串行扫描所有仓库和工作树。
+                        let others = self.commit_shows_others() && self.commit_shown();
                         if listed
-                            || (self.commit_shows_others() && self.commit_shown())
+                            || (others && self.git.others_wanted)
                             || self.picker_lists_locations()
                         {
                             self.git.others_wanted = false;
                             self.git_read_summaries();
+                        } else if others && self.git_has_worktrees() {
+                            // 当前仓库的其他工作树与它共用分支。
+                            self.git_reread_summaries(vec![outcome.root.clone()]);
                         }
                     }
                     self.git.problem = None;
