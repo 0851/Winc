@@ -136,8 +136,19 @@ impl App {
                 if broke || !touched {
                     continue;
                 }
-                match winc_backend::fs::write(&path, rope.to_string()) {
-                    Ok(()) => changed.push((path, repo)),
+                // 整理期间文件又保存过：保留新的内容，照原样提交。
+                if !winc_backend::fs::read(&path).is_ok_and(|now| now == text.as_bytes()) {
+                    failed += 1;
+                    continue;
+                }
+                // 尽量经临时文件替换，写入中途失败时通常不影响原文件。
+                let options = winc_backend::fs::SaveOptions {
+                    in_memory: true,
+                    ..Default::default()
+                };
+                let write = |out: &mut dyn std::io::Write| rope.write_to(out);
+                match winc_backend::fs::save(&path, &options, write) {
+                    Ok(_) => changed.push((path, repo)),
                     Err(_) => failed += 1,
                 }
             }
