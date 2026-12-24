@@ -168,6 +168,8 @@ impl App {
                 self.run_plugins_after_save(id);
                 self.request_redraw();
             }
+            // 自动保存发现远端的文件已被删除：没有写入，按已删除的文件提示。
+            Err(_) if quiet && doc.is_deleted_on_disk() => self.auto_save(&[id]),
             Err(e) => self.save_failed(id, &name, &e),
         }
         // 后台保存期间没有同步磁盘：现在补一次，期间其他程序确实修改过就报冲突。

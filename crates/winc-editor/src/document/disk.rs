@@ -485,7 +485,11 @@ impl Document {
             return false;
         };
         self.disk_mtime.is_some()
-            && winc_backend::fs::metadata(path).is_err_and(|e| winc_backend::fs::is_absent(&e))
+            && winc_backend::fs::metadata(path).is_err_and(|e| match e.kind() {
+                // 界面线程上不能查询远端的文件，以磁盘同步的记录为准。
+                io::ErrorKind::WouldBlock => self.deleted_on_disk,
+                _ => winc_backend::fs::is_absent(&e),
+            })
     }
 
     /// 磁盘文件是否与最近一次读写时不同：修改时间或大小变了。

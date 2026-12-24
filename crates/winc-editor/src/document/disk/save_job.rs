@@ -29,6 +29,8 @@ pub struct SaveJob {
     /// 发起时的文档版本号（`revision`）。
     revision: u64,
     private: bool,
+    /// 远端的文件已被删除时不重新创建。
+    keep_deleted: bool,
 }
 
 /// 发起保存时的内容。
@@ -50,6 +52,8 @@ pub struct Saved {
     result: io::Result<Written>,
     /// 文件已被其他程序修改而没有写入时，文件当前的修改时间和大小。
     changed: Option<(Option<Stamp>, u64)>,
+    /// 文件已被删除而没有写入。
+    deleted: bool,
 }
 
 impl Saved {
@@ -91,6 +95,7 @@ impl HandedSave {
             revision: self.revision,
             result,
             changed: None,
+            deleted: false,
         }
     }
 }
@@ -109,15 +114,24 @@ impl SaveJob {
         self.private = true;
     }
 
+    /// 远端的文件自上次读写后已被删除时不写入，用于自动保存。
+    pub fn keep_deleted(&mut self) {
+        self.keep_deleted = true;
+    }
+
     /// 写出并改名替换原文件（在后台线程上调用）。大文件随后打开写好的文件并建好行索引，耗时
     /// 和文件大小成正比。
     pub fn run(self) -> Saved {
-        let changed = winc_backend::is_remote(&self.target)
-            .then(|| winc_backend::fs::metadata(&self.target).ok())
-            .flatten()
+        let found =
+            winc_backend::is_remote(&self.target).then(|| winc_backend::fs::metadata(&self.target));
+        let deleted = self.keep_deleted
+            && self.known.0.is_some()
+            && matches!(&found, Some(Err(e)) if winc_backend::fs::is_absent(e));
+        let changed = (found.and_then(Result::ok))
             .map(|metadata| (metadata.modified, metadata.len))
             .filter(|found| *found != self.known);
         let result = match &self.text {
+            _ if deleted => Err(io::ErrorKind::NotFound.into()),
             _ if changed.is_some() => Err(io::Error::other(t!("editor-original-changed"))),
             // 片段引用原文件的字节范围，不用原地写入（会先截断原文件）。
             Snapshot::Large { text, encoding } => write_atomic(
@@ -157,6 +171,7 @@ impl SaveJob {
             revision: self.revision,
             result,
             changed,
+            deleted,
         }
     }
 }
@@ -203,6 +218,7 @@ impl Document {
             version: self.history.seal(),
             revision: self.revision,
             private: false,
+            keep_deleted: false,
         }))
     }
 
@@ -247,6 +263,9 @@ impl Document {
         {
             (self.disk_mtime, self.disk_len) = found;
             self.conflict = true;
+        }
+        if saved.deleted && self.path.as_deref() == Some(saved.path.as_path()) {
+            self.deleted_on_disk = true;
         }
         let written = saved.result?;
         if self.path.as_deref() != Some(saved.path.as_path()) {

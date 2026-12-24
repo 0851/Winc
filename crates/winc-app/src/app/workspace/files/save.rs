@@ -219,6 +219,9 @@ impl App {
                     if user_config {
                         job.require_private_permissions();
                     }
+                    if background && quiet {
+                        job.keep_deleted();
+                    }
                     self.save_in_background(id, job, quiet);
                     if background {
                         return true;
