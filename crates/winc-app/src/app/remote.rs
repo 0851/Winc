@@ -309,9 +309,11 @@ const INCLUDE_DEPTH: usize = 16;
     reason = "只访问本机：用户主目录中的 ssh 配置"
 )]
 fn hosts_in(path: &Path, depth: usize, hosts: &mut Vec<String>) {
-    let Ok(text) = std::fs::read_to_string(path) else {
+    let Ok(bytes) = std::fs::read(path) else {
         return;
     };
+    // 注释可能以系统的代码页保存，不是 UTF-8 的字节不影响其余各行。
+    let text = String::from_utf8_lossy(&bytes);
     for host in config_hosts(&text) {
         if !hosts.contains(&host) {
             hosts.push(host);
