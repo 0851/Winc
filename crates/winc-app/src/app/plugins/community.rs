@@ -302,6 +302,9 @@ impl App {
 
     /// 同 ID 的本地或手动 Git 插件只能显式替换，不能借用市场的更新按钮。
     fn community_action(&self, item: &Entry) -> CommunityAction {
+        if self.downloading_registry_plugin() == Some(item.id.as_str()) {
+            return CommunityAction::Downloading;
+        }
         let Some(catalog) = self.plugins.as_ref().and_then(|p| p.catalog.as_ref()) else {
             return CommunityAction::Install;
         };
@@ -381,6 +384,10 @@ impl App {
             return;
         }
         let plugin = match self.community_action(item) {
+            CommunityAction::Downloading => {
+                self.cancel_plugin_git();
+                return;
+            }
             CommunityAction::Install | CommunityAction::Replace => {
                 return self.install_community_plugin(index);
             }

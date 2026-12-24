@@ -345,6 +345,7 @@ impl App {
             .get_or_insert_with(Box::default)
             .git
             .pending_registry = Some((id, form));
+        self.refresh_community_view();
         self.fetch_registry_for_job(id);
     }
 
@@ -596,6 +597,7 @@ impl App {
             return;
         }
         plugins.git.running = None;
+        let mut inline_ended = false;
         if plugins
             .git
             .pending_registry
@@ -603,6 +605,10 @@ impl App {
             .is_some_and(|(job_id, _)| *job_id == id)
         {
             plugins.git.pending_registry = None;
+            inline_ended = true;
+        }
+        if inline_ended {
+            self.refresh_community_view();
         }
         self.request_redraw();
         if !self.plugins_enabled() {
@@ -671,9 +677,12 @@ impl App {
 
     /// 取消正在进行的插件 Git 克隆或内联市场下载。「全部更新」中取消克隆时停止全部更新，不再开始其余的仓库。
     pub(in crate::app) fn cancel_plugin_git(&mut self) {
-        if let Some(plugins) = &mut self.plugins {
+        let had_inline = self.plugins.as_mut().is_some_and(|plugins| {
             plugins.git.running = None;
-            plugins.git.pending_registry = None;
+            plugins.git.pending_registry.take().is_some()
+        });
+        if had_inline {
+            self.refresh_community_view();
         }
         if self.plugin_update_cloning() {
             self.stop_plugin_update_all();

@@ -249,7 +249,9 @@ fn draw_community_list(
         // 第 3 行：来源仓库，右侧状态（已安装 / 更新）。
         let line3 = Rect::new(left, row.row.y + 44.0, inner_w, 14.0);
         let status = match item.action {
-            CommunityAction::Update(_) => Some((item.action.label(), p.accent)),
+            CommunityAction::Downloading | CommunityAction::Update(_) => {
+                Some((item.action.label(), p.accent))
+            }
             CommunityAction::Open(_) => Some((t!("settings-plugin-installed"), p.text_dim)),
             CommunityAction::Replace => Some((t!("settings-plugin-source-conflict"), p.text_muted)),
             CommunityAction::Install => None,
@@ -343,7 +345,7 @@ fn draw_community_detail(app: &mut App, frame: &mut Frame<'_>, split: &PluginSpl
         let hovered = app.settings.hover == Some(part);
         match part {
             SettingsPart::Action(Setting::CommunityPlugin(_)) => {
-                let downloading = app.downloading_registry_plugin() == Some(item.id.as_str());
+                let downloading = item.action == CommunityAction::Downloading;
                 let busy = app.downloading_registry_plugin().is_some();
                 if downloading && hovered {
                     draw_action_button(
@@ -358,7 +360,7 @@ fn draw_community_detail(app: &mut App, frame: &mut Frame<'_>, split: &PluginSpl
                 } else if downloading {
                     let text = ellipsize(
                         frame,
-                        t!("settings-plugin-registry-downloading"),
+                        item.action.label(),
                         app.fonts.ui,
                         (rect.w - 28.0).max(0.0),
                     );
@@ -376,9 +378,9 @@ fn draw_community_detail(app: &mut App, frame: &mut Frame<'_>, split: &PluginSpl
                 } else {
                     let role = match item.action {
                         CommunityAction::Open(_) | CommunityAction::Replace => ButtonRole::Normal,
-                        CommunityAction::Install | CommunityAction::Update(_) => {
-                            ButtonRole::Primary
-                        }
+                        CommunityAction::Install
+                        | CommunityAction::Downloading
+                        | CommunityAction::Update(_) => ButtonRole::Primary,
                     };
                     draw_action_button(
                         app,
