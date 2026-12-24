@@ -809,6 +809,13 @@ impl App {
                     self.run_stash_op(op, stash);
                 }
             }
+            MenuTarget::OtherStashRow(root, _) => {
+                if let MenuCommand::GitStashOp(op, i) = command
+                    && let Some(stash) = menu.stashes.get(i).cloned()
+                {
+                    self.run_stash_op_in(root.clone(), op, stash);
+                }
+            }
             MenuTarget::CommitButton => self.run_commit_button_command(command),
             MenuTarget::LastCommit => self.run_last_commit_command(command),
             MenuTarget::TabList => {

@@ -616,6 +616,8 @@ impl App {
             // 删除储藏、分支的确认在分支菜单中进行，不经过这里。
             LogConfirmed::DropStash(_)
             | LogConfirmed::DropStashes(_)
+            | LogConfirmed::DropStashIn(_)
+            | LogConfirmed::DropStashesIn(_)
             | LogConfirmed::DeleteBranch(..)
             | LogConfirmed::DeleteRemoteBranch(..) => {
                 return self.run_log_confirmed(op);
@@ -679,13 +681,13 @@ impl App {
                     },
                 );
             }
-            LogConfirmed::DropStash(stash) => {
+            LogConfirmed::DropStash(stash) | LogConfirmed::DropStashIn(stash) => {
                 self.git_operate(
                     t!("git-op-stash-drop", name = stash.name.as_str()),
                     move |git, root| git.stash(root, "drop", &stash.oid),
                 );
             }
-            LogConfirmed::DropStashes(oids) => {
+            LogConfirmed::DropStashes(oids) | LogConfirmed::DropStashesIn(oids) => {
                 self.git_operate(t!("git-op-stash-drop-all").into(), move |git, root| {
                     git.drop_stashes(root, &oids)
                 });
@@ -699,6 +701,37 @@ impl App {
             LogConfirmed::DeleteTag(name, target) => self.delete_tag(name, target),
             LogConfirmed::RemoveRemote(name) => self.remove_remote(name),
             LogConfirmed::DropCommit(plan, oids) => self.drop_commit(*plan, oids),
+        }
+    }
+
+    /// 在 `root` 仓库中执行确认后的操作；用于可能在非当前仓库中的储藏删除。
+    pub(in crate::app) fn run_log_confirmed_in(
+        &mut self,
+        root: std::path::PathBuf,
+        op: LogConfirmed,
+    ) {
+        match op {
+            LogConfirmed::DropStashIn(stash) => {
+                self.git_operate_in(
+                    root,
+                    t!("git-op-stash-drop", name = stash.name.as_str()),
+                    move |git, root| {
+                        git.stash(root, "drop", &stash.oid)
+                            .map(|summary| (summary, super::super::branch::Then::Nothing))
+                    },
+                );
+            }
+            LogConfirmed::DropStashesIn(oids) => {
+                self.git_operate_in(
+                    root,
+                    t!("git-op-stash-drop-all").into(),
+                    move |git, root| {
+                        git.drop_stashes(root, &oids)
+                            .map(|summary| (summary, super::super::branch::Then::Nothing))
+                    },
+                );
+            }
+            other => self.run_log_confirmed(other),
         }
     }
 }

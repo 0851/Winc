@@ -267,6 +267,10 @@ pub enum LogConfirmed {
     DropStash(Box<winc_editor::git::Stash>),
     /// 删除指定仓库中已确认的储藏提交。
     DropStashes(Vec<String>),
+    /// 删除不是当前仓库中的一条储藏；在确认事件携带的仓库中删除。
+    DropStashIn(Box<winc_editor::git::Stash>),
+    /// 删除不是当前仓库中的多条储藏；在确认事件携带的仓库中删除。
+    DropStashesIn(Vec<String>),
     /// 删除一个本地分支；第二项为真时连同未合并的提交一并删除；第三项为真时一并删除该分支
     /// 自己的上游远程分支（[`App::run_delete_branch`]）。
     DeleteBranch(String, bool, bool),

@@ -1182,7 +1182,9 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
             };
             Some((rect, text.to_owned()))
         }
-        Hover::Commit(target @ CommitTarget::StashDropAll) => {
+        Hover::Commit(
+            target @ (CommitTarget::StashDropAll | CommitTarget::OtherStashDropAll(_)),
+        ) => {
             let rect = app.hits.commit.iter().find(|(_, t)| *t == target)?.0;
             Some((rect, t!("git-stash-drop-all").to_owned()))
         }

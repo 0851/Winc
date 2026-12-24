@@ -88,12 +88,14 @@ pub(super) fn draw_stashes(
         clip,
     );
     let flat = app.stash_files_flat();
-    let count = app.git.stashes.len().to_string();
+    let multi = app.stash_shows_repos();
+    let total = app.stash_total_count();
+    let count = total.to_string();
     let slot = end_slot(head);
     let tail = count_tail(app, frame, &count);
     let layout_right = slot.x.min(head.right() - END_PAD - tail) - 2.0;
     let layout = Rect::new(layout_right - ACTION, slot.y, ACTION, ACTION);
-    if on_title && !app.git.stashes.is_empty() {
+    if on_title && !multi && !app.git.stashes.is_empty() {
         let drop = slot;
         let enabled = app.git.branch.running.is_none();
         let on = enabled && app.pointer.hover == Hover::Commit(CommitTarget::StashDropAll);
@@ -109,8 +111,8 @@ pub(super) fn draw_stashes(
         draw_stash_layout_button(app, frame, layout, flat, false, clip, hits);
     } else {
         draw_count_pill(app, frame, head, &count, clip);
-        if app.git.commit.stashes.open && !app.git.stashes.is_empty() {
-            draw_stash_layout_button(app, frame, layout, flat, true, clip, hits);
+        if (app.git.commit.stashes.open || on_title) && total > 0 {
+            draw_stash_layout_button(app, frame, layout, flat, !on_title, clip, hits);
         }
     }
     hits.push((head, CommitTarget::Stashes));
@@ -130,7 +132,6 @@ pub(super) fn draw_stashes(
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs() as i64);
-    let viewing = app.viewed_peek();
     let listed = app.listed_peek();
     let scroll = app.git.commit.stashes.scroll;
     for (n, line) in app.stash_lines().into_iter().enumerate() {
@@ -139,8 +140,11 @@ pub(super) fn draw_stashes(
             continue;
         }
         let hit_row = row.intersect(rows_clip);
-        let i = match line {
-            StashLine::Stash(i) => i,
+        let (stash, root, row_target, apply_target, menu_target) = match line {
+            StashLine::Repo { repo, open, count } => {
+                draw_stash_repo_row(app, frame, (row, repo, open, count), rows_clip, hits);
+                continue;
+            }
             StashLine::Dir {
                 label, depth, open, ..
             } => {
@@ -157,19 +161,41 @@ pub(super) fn draw_stashes(
                 }
                 continue;
             }
+            StashLine::Stash(i) => {
+                let Some(stash) = app.git.stashes.get(i) else {
+                    continue;
+                };
+                (
+                    stash,
+                    app.stash_repo_root(None),
+                    CommitTarget::Stash(i),
+                    CommitTarget::StashApply(i),
+                    CommitTarget::StashMenu(i),
+                )
+            }
+            StashLine::OtherStash { repo, index } => {
+                let Some(stash) = app.other_stash(repo, index) else {
+                    continue;
+                };
+                (
+                    stash,
+                    app.stash_repo_root(Some(repo)),
+                    CommitTarget::OtherStash(repo, index),
+                    CommitTarget::OtherStashApply(repo, index),
+                    CommitTarget::OtherStashMenu(repo, index),
+                )
+            }
         };
-        let stash = &app.git.stashes[i];
         let hovered = matches!(
             app.pointer.hover,
-            Hover::Commit(
-                CommitTarget::Stash(h) | CommitTarget::StashApply(h) | CommitTarget::StashMenu(h)
-            ) if h == i
+            Hover::Commit(t) if t == row_target || t == apply_target || t == menu_target
         );
-        let selected = viewing == Some(stash.oid.as_str());
+        let selected = app.viewing_peek_in(root, &stash.oid);
         if let Some(color) = row_color(p, selected, false, hovered) {
             frame.rect_clipped(shade(row), RADIUS_ROW, color, rows_clip);
         }
-        let expanded = listed.is_some_and(|view| view.oid == stash.oid);
+        let expanded =
+            listed.is_some_and(|view| view.oid == stash.oid && app.stash_peek_root(view) == root);
         let turned = f32::from(u8::from(expanded)) * FRAC_PI_2;
         icons::chevron_turned(
             frame,
@@ -183,15 +209,15 @@ pub(super) fn draw_stashes(
         let mut right = row.right() - END_PAD;
         if hovered {
             let more = end_slot(row);
-            let on = app.pointer.hover == Hover::Commit(CommitTarget::StashMenu(i));
+            let on = app.pointer.hover == Hover::Commit(menu_target);
             draw_button(frame, p, more, rows_clip, on, false);
             let color = if on { p.text } else { p.text_muted };
             icons::more(frame, center(more), color, rows_clip);
-            hits.push((more.intersect(rows_clip), CommitTarget::StashMenu(i)));
+            hits.push((more.intersect(rows_clip), menu_target));
             let text = t!("git-stash-apply");
             let w = frame.measure(Font::ui(size), text) + 2.0 * STASH_APPLY_PAD;
             let apply = Rect::new(more.x - BUTTON_GAP - w, more.y, w, more.h);
-            let on = app.pointer.hover == Hover::Commit(CommitTarget::StashApply(i));
+            let on = app.pointer.hover == Hover::Commit(apply_target);
             draw_button(frame, p, apply, rows_clip, on, false);
             ui_text_small(
                 frame,
@@ -202,7 +228,7 @@ pub(super) fn draw_stashes(
                 p.accent,
                 rows_clip,
             );
-            hits.push((apply.intersect(rows_clip), CommitTarget::StashApply(i)));
+            hits.push((apply.intersect(rows_clip), apply_target));
             right = apply.x - 6.0;
         } else {
             let time = display_local(&stash.local, stash.time, now);
@@ -221,9 +247,77 @@ pub(super) fn draw_stashes(
         let name = fit(frame, &name, app.fonts.ui, (right - x).max(0.0), false);
         let room = rows_clip.intersect(Rect::new(row.x, row.y, (right - row.x).max(0.0), row.h));
         label(frame, app, app.fonts.ui, (x, row), &name, p.text, room);
-        hits.push((hit_row, CommitTarget::Stash(i)));
+        hits.push((hit_row, row_target));
     }
     draw_stash_fades(app, frame, rows_clip);
+}
+
+/// 绘制多仓库储藏面板中一个仓库的标题行：折叠箭头、仓库图标与名称、该仓库的储藏数；悬停时
+/// 右端换成删除这一仓库全部储藏的按钮。点击整行折叠或展开这一节。
+fn draw_stash_repo_row(
+    app: &App,
+    frame: &mut Frame<'_>,
+    (row, repo, open, count): (Rect, Option<usize>, bool, usize),
+    clip: Rect,
+    hits: &mut Vec<(Rect, CommitTarget)>,
+) {
+    let p = &*app.palette;
+    let header = CommitTarget::StashRepo(repo);
+    let drop = match repo {
+        None => CommitTarget::StashDropAll,
+        Some(i) => CommitTarget::OtherStashDropAll(i),
+    };
+    let can_drop = count > 0 && app.git.branch.running.is_none();
+    let hovered = matches!(
+        app.pointer.hover,
+        Hover::Commit(t) if t == header || (can_drop && t == drop)
+    );
+    if hovered {
+        let shade = Rect::new(row.x, row.y + 1.0, row.w, row.h - 2.0);
+        frame.rect_clipped(shade, RADIUS_ROW, p.hover, clip);
+    }
+    let Some(root) = app.stash_repo_root(repo) else {
+        return;
+    };
+    let cy = row.y + row.h / 2.0;
+    let turned = f32::from(u8::from(open)) * FRAC_PI_2;
+    icons::chevron_turned(frame, (row.x + ARROW, cy), 6.0, turned, p.text_dim, clip);
+    let icon_x = row.x + ARROW + ICON;
+    let ink = if repo.is_none() {
+        p.accent
+    } else {
+        p.text_muted
+    };
+    if app.is_linked_worktree(root) {
+        icons::worktree_small(frame, (icon_x + 6.0, cy), ink, clip);
+    } else {
+        icons::folder_small(frame, (icon_x + 6.0, cy), ink, clip);
+    }
+    let name_x = icon_x + 6.0 + ICON;
+    let name = match repo {
+        Some(i) => app.git_repository_name(i),
+        None => app.git_current_repository_name(),
+    };
+    let right = if hovered && can_drop {
+        end_slot(row).x - 4.0
+    } else {
+        row.right() - END_PAD
+    };
+    let room = (right - name_x).max(0.0);
+    let name = fit(frame, &name, app.fonts.ui, room, false);
+    let area = clip.intersect(Rect::new(name_x, row.y, room, row.h));
+    label(frame, app, app.fonts.ui, (name_x, row), &name, p.text, area);
+    if hovered && can_drop {
+        let slot = end_slot(row);
+        let on = app.pointer.hover == Hover::Commit(drop);
+        draw_button(frame, p, slot, clip, on, false);
+        let color = if on { p.text } else { p.text_muted };
+        icons::trash(frame, center(slot), color, clip);
+        hits.push((slot.intersect(clip), drop));
+    } else {
+        draw_count_pill(app, frame, row, &count.to_string(), clip);
+    }
+    hits.push((row.intersect(clip), header));
 }
 
 /// 绘制储藏标题行右端的树形/列表显示切换按钮。

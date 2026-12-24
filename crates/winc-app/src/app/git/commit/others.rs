@@ -635,6 +635,7 @@ impl App {
         if on {
             self.git_read_summaries();
         }
+        self.refresh_other_stashes();
         self.git.commit.scroll = self.git.commit.scroll.min(self.commit_max_scroll());
         self.request_redraw();
     }

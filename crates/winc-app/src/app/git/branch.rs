@@ -647,6 +647,48 @@ impl App {
         }
     }
 
+    /// 对仓库 `root`（可以不是当前仓库）中的储藏 `stash` 执行 `op`。
+    pub(in crate::app) fn run_stash_op_in(&mut self, root: PathBuf, op: StashOp, stash: Stash) {
+        let (name, oid) = (stash.name.clone(), stash.oid.clone());
+        match op {
+            StashOp::Apply => self.git_operate_in(
+                root,
+                t!("git-op-stash-apply", name = name.as_str()),
+                move |git, dir| {
+                    git.stash(dir, "apply", &oid)
+                        .map(|summary| (summary, Then::Nothing))
+                },
+            ),
+            StashOp::Pop => self.git_operate_in(
+                root,
+                t!("git-op-stash-pop", name = name.as_str()),
+                move |git, dir| {
+                    git.stash(dir, "pop", &oid)
+                        .map(|summary| (summary, Then::Nothing))
+                },
+            ),
+            StashOp::Drop => self.confirm_drop_stash_in(root, stash),
+        }
+    }
+
+    /// 删除仓库 `root`（可能不是当前仓库）中的一条储藏：先确认（删掉就找不回来了）；
+    /// 没有窗口时（测试中）直接删。
+    fn confirm_drop_stash_in(&mut self, root: PathBuf, stash: Stash) {
+        let message = t!("git-stash-drop-confirm", name = stash_title(&stash));
+        if self.window.handle.is_some() {
+            let detail = t!("git-stash-drop-confirm-detail");
+            let button = t!("git-stash-drop-confirm-button");
+            let target = root.clone();
+            self.show_confirm(&message, detail, button, move |ok| {
+                let op = super::log::LogConfirmed::DropStashIn(Box::new(stash.clone()));
+                ok.then_some(UserEvent::GitLogConfirmed(target.clone(), op))
+            });
+            return;
+        }
+        // 没有窗口（测试中）时直接删除。
+        self.run_log_confirmed_in(root, super::log::LogConfirmed::DropStashIn(Box::new(stash)));
+    }
+
     /// 把分支 `name` 合并到当前分支。
     pub(in crate::app) fn git_merge_branch(&mut self, name: String) {
         self.git_operate(
@@ -1397,6 +1439,7 @@ impl App {
             self.check_disk();
             if ok && !read && self.git.repositories.len() >= 2 {
                 self.git_read_summaries();
+                self.refresh_other_stashes();
             }
         }
         self.request_redraw();

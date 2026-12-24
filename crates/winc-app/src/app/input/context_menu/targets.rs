@@ -71,14 +71,20 @@ impl App {
         Some(index)
     }
 
-    /// 右键点在提交视图里的一条储藏上：返回它是第几条储藏。
-    pub(super) fn stash_context_target(&self, x: f32, y: f32) -> Option<usize> {
+    /// 右键点在提交视图里的一条储藏上：返回对应的菜单目标（当前仓库或其他仓库）。
+    pub(super) fn stash_context_target(&self, x: f32, y: f32) -> Option<MenuTarget> {
         if !self.commit_shown() || self.git.commit.hits_generation != self.git.generation {
             return None;
         }
         match hit(&self.hits.commit, x, y)? {
             CommitTarget::Stash(i) | CommitTarget::StashApply(i) | CommitTarget::StashMenu(i) => {
-                Some(i)
+                Some(MenuTarget::StashRow(i))
+            }
+            CommitTarget::OtherStash(repo, index)
+            | CommitTarget::OtherStashApply(repo, index)
+            | CommitTarget::OtherStashMenu(repo, index) => {
+                let root = self.git.repositories.get(repo)?.clone();
+                Some(MenuTarget::OtherStashRow(root, index))
             }
             _ => None,
         }
