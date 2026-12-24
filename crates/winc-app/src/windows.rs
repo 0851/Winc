@@ -164,7 +164,7 @@ pub fn wheel_scroll_amounts() -> (Option<u32>, u32) {
     )
 }
 
-/// 系统设置中的「动画效果」是否开启；读取失败时视为开启。
+/// 系统设置中的「动画效果」是否开启，读取失败时视为开启。
 #[allow(unsafe_code)] // SystemParametersInfoW
 pub fn client_area_animation() -> bool {
     let mut value: i32 = 1;

@@ -812,7 +812,7 @@ impl<R: BufRead> BufRead for Kept<'_, R> {
     }
 }
 
-/// 返回 `output` 中不属于引导脚本的各行；不支持 `WSL_UTF8` 的 `wsl.exe` 以 UTF-16 输出，含有
+/// 返回 `output` 中不属于引导脚本的各行。不支持 `WSL_UTF8` 的 `wsl.exe` 以 UTF-16 输出，含有
 /// NUL 时按 UTF-16LE 解码。
 fn unmarked(output: &[u8]) -> String {
     let text: Vec<u8> = output

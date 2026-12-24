@@ -445,7 +445,7 @@ impl ProjectSearch {
         }
     }
 
-    /// 文件或目录 `paths` 是否涉及结果中的文件；整体搜索进行中时尚不能确定，返回 `true`。
+    /// 文件或目录 `paths` 是否涉及结果中的文件。整体搜索进行中时尚不能确定，返回 `true`。
     pub fn lists_under(&self, paths: &[PathBuf]) -> bool {
         let paths: HashSet<&Path> = paths.iter().map(PathBuf::as_path).collect();
         self.job.as_ref().is_some_and(|job| job.refresh.is_none())

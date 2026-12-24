@@ -823,7 +823,7 @@ impl Default for Blink {
     }
 }
 
-/// 系统是否开启了「减弱动态效果」，在 Windows 上为关闭了「动画效果」；没有读取该设置的平台上
+/// 系统是否开启了「减弱动态效果」，在 Windows 上为关闭了「动画效果」。没有读取该设置的平台上
 /// 为否。
 fn system_reduces_motion() -> bool {
     #[cfg(target_os = "macos")]

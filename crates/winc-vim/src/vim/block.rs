@@ -212,7 +212,7 @@ fn content_of<H: Host>(host: &H, block: Block, rows: &[Row]) -> (Content, usize)
     (content, width)
 }
 
-/// 返回按块的内容粘贴到 `cursor` 处时的显示列；`before` 为真时在该处的字符之前。
+/// 返回按块的内容粘贴到 `cursor` 处时的显示列。`before` 为真时在该处的字符之前。
 pub(super) fn paste_column<H: Host>(host: &H, cursor: usize, before: bool) -> usize {
     let text = host.text();
     let (start, end) = cells(host, cursor);
@@ -625,7 +625,7 @@ impl Vim {
     /// 把按块的寄存器内容 `content` 粘贴到 `at` 给出的行与显示列：各行依次插入到该列。
     ///
     /// `cursor` 是修改之前的光标。返回粘贴内容第一个字符的位置，以及最后一行上粘贴内容之后的
-    /// 位置；修改没有应用时返回 `None`。
+    /// 位置。修改没有应用时返回 `None`。
     pub(super) fn paste_block(
         &mut self,
         host: &mut impl Host,

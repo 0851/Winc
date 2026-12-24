@@ -151,7 +151,7 @@ pub(crate) fn focus(window: &WinitWindow, focused: bool) {
 }
 
 /// Forwards a key event of an X11 window, pressed with `modifiers` held, asynchronously to the
-/// input method; returns whether the key press was handed off to XIM (in which case the caller must
+/// input method. Returns whether the key press was handed off to XIM (in which case the caller must
 /// wait for either `XimEvent::Ime` or a replayed `XimEvent::Key` when the server returns an
 /// unconsumed key).
 pub(crate) fn key(window: &WinitWindow, event: &KeyEvent, modifiers: ModifiersState) -> bool {

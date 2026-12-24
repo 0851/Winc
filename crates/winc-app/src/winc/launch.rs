@@ -4,7 +4,7 @@ use super::*;
 
 impl Shared {
     /// WSL 发行版中的文件 `path`（`\\wsl.localhost\…`）位于经连接打开的目录中时，返回它在该连接上的
-    /// 路径，使它与从文件树打开的是同一个文档；`window` 有值时只看该窗口的目录。
+    /// 路径，使它与从文件树打开的是同一个文档。`window` 有值时只看该窗口的目录。
     ///
     /// 没有连接、文件不在打开的目录中，以及 `path` 是目录或项目文件时返回 `None`。
     pub(crate) fn wsl_project_file(
