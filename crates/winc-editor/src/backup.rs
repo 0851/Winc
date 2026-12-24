@@ -509,7 +509,11 @@ fn restore_format(
     associations: Option<&winc_syntax::FileAssociations>,
 ) {
     if let Some(encoding) = backup.encoding {
+        // 只看预览期间文档暂时只读，设置编码时临时解除。
+        let editable = doc.text_editable();
+        let readonly = std::mem::replace(&mut doc.readonly, !editable);
         doc.set_save_encoding(encoding);
+        doc.readonly = readonly;
     }
     if let Some(line_ending) = backup.line_ending {
         doc.line_ending = line_ending;
