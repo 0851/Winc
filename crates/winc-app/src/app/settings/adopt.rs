@@ -94,6 +94,7 @@ impl App {
             || old.plugins_check_updates != new.plugins_check_updates;
         let inlays = old.lsp_inlay_hints != new.lsp_inlay_hints;
         let lsp_servers = old.lsp_servers != new.lsp_servers;
+        let lsp_auto_start = old.lsp_auto_start != Some(true) && new.lsp_auto_start == Some(true);
         let extension_languages = old.extension_languages != new.extension_languages;
         let terminal_position = old.terminal_right != new.terminal_right;
         let terminal_theme = old.terminal_theme != new.terminal_theme;
@@ -265,6 +266,9 @@ impl App {
         self.sync_problems_tab();
         if lsp_servers {
             self.lsp_servers_changed();
+        }
+        if lsp_auto_start {
+            self.auto_start_lsp();
         }
         if terminal_position {
             self.terminal_position_changed();
