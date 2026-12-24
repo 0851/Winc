@@ -112,9 +112,17 @@ impl App {
 
     /// 从窗口中移除附加的目录 `path`。
     pub(in crate::app) fn remove_folder(&mut self, path: &Path) {
+        if self.detach_folder(path) {
+            self.folders_changed();
+        }
+    }
+
+    /// 从工作区中移除附加的目录 `path` 和其中的仓库，返回是否移除了。其余状态由调用方更新
+    /// （[`Self::folders_changed`]）。
+    fn detach_folder(&mut self, path: &Path) -> bool {
         let removed = (self.editor.workspace.as_mut()).is_some_and(|ws| ws.remove_folder(path));
         if !removed {
-            return;
+            return false;
         }
         // 其中的仓库不再属于这个窗口；正在看的是其中之一时换到剩下的第一个。
         self.git.repositories.retain(|repo| !repo.starts_with(path));
@@ -122,7 +130,7 @@ impl App {
             let next = self.git.repositories.first().cloned();
             self.git_set_root(next);
         }
-        self.folders_changed();
+        true
     }
 
     /// 调整附加目录的显示顺序，写回项目文件并保存工作区与会话状态，不触发磁盘移动或全量重建索引。
@@ -316,12 +324,18 @@ impl App {
             self.open_path(&folder);
             return;
         }
-        // 这一组正开在这个窗口里：移除其他目录，这一组仍记在会话里。
+        // 这个窗口中打开的正是该目录：记下现场并离开所属的项目文件，再一次移除其他目录，项目文件
+        // 和会话中的这一组都保持原样。
         if Some(folder.as_path()) == self.editor.root() {
+            self.remember_session();
+            if let Some(workspace) = &mut self.editor.workspace {
+                workspace.set_project(None);
+            }
             self.disk.solo = true;
             for extra in self.extra_folders() {
-                self.remove_folder(&extra);
+                self.detach_folder(&extra);
             }
+            self.folders_changed();
             return;
         }
         self.disk.open_alone = Some(folder);
