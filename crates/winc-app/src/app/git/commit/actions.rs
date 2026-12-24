@@ -1179,7 +1179,8 @@ impl App {
                             // 「提交并推送」「提交并同步」已经确认过，推送、同步不再询问。没有上游
                             // 时同步无从谈起，与推送一样发布到远程。
                             let sync = std::mem::take(&mut self.git.commit.sync_after);
-                            if std::mem::take(&mut self.git.commit.push_after) {
+                            let push_after = std::mem::take(&mut self.git.commit.push_after);
+                            if push_after {
                                 match self.push_intent() {
                                     Some(PushIntent::Push) if sync => {
                                         self.run_git_sync_with(others, false)
@@ -1236,6 +1237,11 @@ impl App {
                             }
                             if blocked && pushes {
                                 self.notify(NoticeKind::Warning, t!("git-commit-not-pushed"));
+                            } else if pushes && !push_after {
+                                // 提交期间换过仓库又换回来，推送的打算已随状态清掉。
+                                let name = winc_editor::display_name(&root);
+                                let text = t!("git-commit-not-pushed-in", name = name);
+                                self.notify(NoticeKind::Warning, text);
                             } else if blocked && folds {
                                 self.notify(NoticeKind::Warning, t!("git-commit-not-folded"));
                             }
