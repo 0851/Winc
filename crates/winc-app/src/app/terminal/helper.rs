@@ -821,21 +821,28 @@ impl App {
         self.fetch_terminal_history();
     }
 
-    /// 往上翻着、缺历史行时向辅助进程要。
+    /// 往上翻着、缺历史行时向辅助进程要，正在看的标签里拆分出的终端也一样。
     pub(super) fn fetch_terminal_history(&mut self) {
         let t = &mut self.terminal;
         let Some(tab) = t.tabs.get_mut(t.active) else {
             return;
         };
-        let Some(range) = tab.missing() else {
-            return;
+        let mut wanted = Vec::new();
+        let mut want = |pane: &mut TermTab| {
+            if let Some(range) = pane.missing()
+                && pane.requested != Some(range)
+            {
+                pane.requested = Some(range);
+                wanted.push((pane.id, range));
+            }
         };
-        if tab.requested == Some(range) {
-            return;
+        want(tab);
+        if let Some(split) = &mut tab.split {
+            split.others.iter_mut().for_each(want);
         }
-        tab.requested = Some(range);
-        let id = tab.id;
-        t.request(id, range, Request::View);
+        for (id, range) in wanted {
+            t.request(id, range, Request::View);
+        }
     }
 
     /// 读线程叫醒了事件循环：把收到的消息取完。
