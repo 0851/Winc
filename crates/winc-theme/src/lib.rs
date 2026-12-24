@@ -412,9 +412,9 @@ const DELETED_LIGHT: Color = palettes::hex(0x70737D);
 
 const fn shade(mark: Color, card: Color, dark: bool) -> DiffShade {
     let t = if dark {
-        [0.21, 0.36, 0.36, 0.46, 0.75]
+        [0.16, 0.31, 0.30, 0.38, 0.72]
     } else {
-        [0.16, 0.40, 0.30, 0.48, 0.62]
+        [0.13, 0.29, 0.25, 0.34, 0.62]
     };
     DiffShade {
         line: mix(mark, card, t[0]),
