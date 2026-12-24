@@ -4,7 +4,7 @@ use super::*;
 use crate::app::workspace::panes::{DIVIDER, GRIP};
 use winc_editor::panes::Axis;
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub(super) enum PaneLayout {
     Pane(u16),
     Split {

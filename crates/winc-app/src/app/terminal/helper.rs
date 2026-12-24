@@ -361,7 +361,10 @@ impl App {
         }
         let (cwd, name, old, shell) =
             (tab.cwd.clone(), tab.name.clone(), tab.id, tab.shell.clone());
-        if t.editor_document().is_some() {
+        // 拆分过的标签里新终端排在旧终端旁边，不另起一个标签。
+        let layout = tab.split.as_ref().map(|split| split.layout.clone());
+        let split = layout.is_some();
+        if split || t.editor_document().is_some() {
             t.split_into = Some((old, None));
         }
         // 先建新的再关旧的：关掉最后一个标签时辅助进程跟着退出（见 `close_terminal_tab_now`），
@@ -371,7 +374,17 @@ impl App {
         let t = &mut self.terminal;
         // 新标签排在最后，挪回原来的位置，名字不变（辅助进程还没准备好、标签还没建出来时名字
         // 跟着等着建的标签走，位置不挪）。
-        if t.tabs.len() == count {
+        if split && t.want.is_empty() {
+            if let Some(tab) = t.tabs.get_mut(index) {
+                tab.name = name;
+                // 新终端接替旧终端的位置，各终端的份额不变。
+                if let (Some(split), Some(mut layout)) = (&mut tab.split, layout) {
+                    layout.replace(old, tab.id);
+                    split.layout = layout;
+                }
+            }
+            self.relayout();
+        } else if !split && t.tabs.len() == count {
             let mut tab = t.tabs.pop().expect("刚建的");
             tab.name = name;
             t.tabs.insert(index, tab);
@@ -379,6 +392,10 @@ impl App {
         } else if let Some(at) = t.want.len().checked_sub(1) {
             t.want_names.resize(at, String::new());
             t.want_names.push(name);
+            // 旧终端已关闭，等着建的终端改为排在同一标签的前台终端旁边。
+            if split {
+                t.want_into[at] = t.tabs.get(index).map(|tab| (tab.id, None));
+            }
         }
     }
 
