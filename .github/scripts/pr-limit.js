@@ -13,13 +13,13 @@
 // Repository owners, maintainers, and GitHub bots are exempt. Run by the pr-limit job of
 // pull-requests.yml.
 
+const { createPrivilegeChecker } = require("./maintainers.js");
+
 module.exports = async ({ github, context, core }) => {
   const MAX_OPEN_PRS = 2;
   const MAX_DAILY_PRS = 3;
   const WINDOW_MS = 24 * 60 * 60 * 1000;
   const MARKER = "<!-- pr-limit -->";
-  // Keep in sync with ALLOWED in cla.js and MAINTAINERS in drafts.js.
-  const MAINTAINERS = new Set(["chenyme"]);
 
   const pr = context.payload.pull_request;
   if (!pr || pr.state !== "open") return;
@@ -30,22 +30,7 @@ module.exports = async ({ github, context, core }) => {
   const { owner, repo } = context.repo;
   const login = author.login;
   const lower = login.toLowerCase();
-
-  const isPrivileged = async (username, association) => {
-    if (MAINTAINERS.has(username.toLowerCase())) return true;
-    if (association === "OWNER" || association === "MEMBER") return true;
-    try {
-      const { data } = await github.rest.repos.getCollaboratorPermissionLevel({
-        owner,
-        repo,
-        username,
-      });
-      return data.permission === "admin" || data.permission === "maintain";
-    } catch (error) {
-      core.info(`Could not check collaborator permission for ${username}: ${error.message}`);
-      return false;
-    }
-  };
+  const isPrivileged = createPrivilegeChecker(github, { owner, repo }, core);
 
   if (await isPrivileged(login, pr.author_association)) return;
 
@@ -55,7 +40,7 @@ module.exports = async ({ github, context, core }) => {
     context.payload.action === "reopened" &&
     sender &&
     sender.login.toLowerCase() !== lower &&
-    (await isPrivileged(sender.login, null))
+    (await isPrivileged(sender.login))
   ) {
     return;
   }
