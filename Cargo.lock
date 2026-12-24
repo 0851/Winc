@@ -3401,6 +3401,7 @@ dependencies = [
  "winc-preview",
  "winc-search",
  "winc-syntax",
+ "winc-watch",
 ]
 
 [[package]]
@@ -3452,6 +3453,7 @@ dependencies = [
  "libc",
  "notify",
  "ropey",
+ "winc-watch",
  "windows-sys 0.59.0",
 ]
 

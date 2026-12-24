@@ -186,10 +186,6 @@ impl Watcher {
         let home =
             std::env::home_dir().and_then(|home| winc_config::files::canonicalize(home).ok());
         let wide = (real.as_deref()).is_some_and(|real| is_wide(root, real, home.as_deref()));
-        let mode = match wide {
-            true => RecursiveMode::NonRecursive,
-            false => RecursiveMode::Recursive,
-        };
 
         // 不跟随符号链接：文件树不展开链接到的目录，监视它们只会多占监视名额；链接指向上级
         // 目录时还会把整个上级目录树都监视上。
@@ -220,7 +216,10 @@ impl Watcher {
             },
             config,
         )?;
-        inner.watch(&watched, mode)?;
+        match wide {
+            true => inner.watch(&watched, RecursiveMode::NonRecursive)?,
+            false => winc_watch::watch_tree(&mut inner, &watched)?,
+        }
         Ok(Watcher {
             root: root.to_path_buf(),
             pending,
@@ -291,7 +290,7 @@ impl Watcher {
                     let _ = inner.unwatch(&old);
                 }
                 if let Some(dir) = dir
-                    && inner.watch(dir, RecursiveMode::Recursive).is_err()
+                    && winc_watch::watch_tree(inner, dir).is_err()
                 {
                     let mut pending = self.pending.lock().unwrap_or_else(PoisonError::into_inner);
                     pending.git_dir = None;

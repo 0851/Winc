@@ -9,6 +9,8 @@ repository.workspace = true
 homepage.workspace = true
 
 [dependencies]
+# 递归监视目录时跳过无法监视的子目录（`watch_tree`）。
+winc-watch.workspace = true
 globset.workspace = true
 notify.workspace = true
 ropey.workspace = true

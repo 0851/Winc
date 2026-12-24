@@ -72,7 +72,7 @@ pub fn run(root: &Path, commands: bool) -> notify::Result<()> {
         }
     };
     let mut watcher = notify::RecommendedWatcher::new(handler, config)?;
-    if let Err(error) = watcher.watch(root, RecursiveMode::Recursive) {
+    if let Err(error) = watch_tree(&mut watcher, root) {
         if matches!(error.kind, ErrorKind::MaxFilesWatch) {
             send(b"E\0");
         }
@@ -103,11 +103,48 @@ pub fn run(root: &Path, commands: bool) -> notify::Result<()> {
         };
         // 附加目录是可选的：监视失败时打开的目录仍然有效。
         let _ = match kind {
-            b'W' => watcher.watch(&path, RecursiveMode::Recursive),
+            b'W' => watch_tree(&mut watcher, &path),
             b'U' => watcher.unwatch(&path),
             _ => Ok(()),
         };
     }
+}
+
+/// 用 `watcher` 监视目录 `dir` 及其所有子目录，跳过其中无法监视的子目录。
+///
+/// inotify 逐个登记子目录，有一个登记失败（没有读取权限、登记期间被删除）时 `notify` 不再登记
+/// 其余的子目录，此时改为分别监视 `dir` 中的各个子目录。
+///
+/// # Errors
+///
+/// 无法监视 `dir` 本身，或超出系统允许的监视数量时返回 `notify::Error`。后一种情况下撤销已经
+/// 登记的监视，不占用其他程序的名额。
+pub fn watch_tree(watcher: &mut impl notify::Watcher, dir: &Path) -> notify::Result<()> {
+    let Err(error) = watcher.watch(dir, RecursiveMode::Recursive) else {
+        return Ok(());
+    };
+    let limited = |error: &notify::Error| matches!(error.kind, ErrorKind::MaxFilesWatch);
+    if limited(&error) {
+        let _ = watcher.unwatch(dir);
+        return Err(error);
+    }
+    // 出错的是 `dir` 本身时没有可以分别监视的子目录。
+    if !cfg!(target_os = "linux") || error.paths.first().is_some_and(|path| path == dir) {
+        return Err(error);
+    }
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Err(error);
+    };
+    for entry in entries.flatten() {
+        if entry.file_type().is_ok_and(|kind| kind.is_dir())
+            && let Err(error) = watch_tree(watcher, &entry.path())
+            && limited(&error)
+        {
+            let _ = watcher.unwatch(dir);
+            return Err(error);
+        }
+    }
+    Ok(())
 }
 
 /// 判断一次通知要做的事；打开、读取文件不算变化，没有消息要发送。
