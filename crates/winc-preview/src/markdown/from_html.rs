@@ -873,12 +873,14 @@ fn has_class(attrs: &str, wanted: &str) -> bool {
     attr(attrs, "class").is_some_and(|classes| classes.split_whitespace().any(|c| c == wanted))
 }
 
-/// 段首像标题、引用或列表记号时在前面加反斜杠。
+/// 段首像标题、引用或列表记号时加反斜杠：序号加在数字之后的标点前，其余加在最前面。
 fn escape_start(text: &str) -> String {
     let digits = text.chars().take_while(char::is_ascii_digit).count();
-    let listy = (digits > 0 && text[digits..].starts_with(". "))
-        || ["- ", "+ ", "> ", "#"].iter().any(|p| text.starts_with(p));
-    match listy {
+    let (number, rest) = text.split_at(digits);
+    if digits > 0 && (rest.starts_with(". ") || rest.starts_with(") ")) {
+        return format!("{number}\\{rest}");
+    }
+    match ["- ", "+ ", "> ", "#"].iter().any(|p| text.starts_with(p)) {
         true => format!("\\{text}"),
         false => text.to_owned(),
     }
