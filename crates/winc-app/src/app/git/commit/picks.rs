@@ -334,7 +334,7 @@ fn write_picked(
     let mut partial = Vec::with_capacity(plan.partial.len());
     for file in &plan.partial {
         partial.push((
-            &file.path,
+            file.path.as_path(),
             partial_content(git, root, file, indent_heuristic)?,
         ));
     }
@@ -344,8 +344,8 @@ fn write_picked(
     if !plan.whole.is_empty() {
         git.stage(root, &plan.whole)?;
     }
-    for (path, content) in partial {
-        git.stage_content(root, path, content)?;
+    if !partial.is_empty() {
+        git.stage_contents(root, partial)?;
     }
     let result = git.commit_with(root, message, options);
     if result.is_err() && !plan.added.is_empty() {

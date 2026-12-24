@@ -1275,17 +1275,19 @@ impl Git {
 
     /// 返回文件在 `git` 中的模式：可执行文件为 `100755`，其余为 `100644`。
     ///
-    /// 文件系统没有可执行位或 `core.fileMode` 为假时沿用暂存区中记录的模式。
+    /// 文件系统没有可执行位或 `core.fileMode` 为假时沿用暂存区中记录的模式。`tracked` 记下
+    /// 这项设置，供同一仓库的下一个文件使用。
     fn file_mode(
         &self,
         root: &Path,
         path: &Path,
         relative: &OsStr,
+        tracked: &std::cell::OnceCell<bool>,
         cancel: &Cancel,
     ) -> Result<&'static str, String> {
         if let Ok(meta) = winc_backend::fs::metadata(path)
             && let Some(unix) = meta.unix
-            && self.tracks_mode(root, cancel)
+            && *tracked.get_or_init(|| self.tracks_mode(root, cancel))
         {
             return Ok(if unix.mode & 0o111 != 0 {
                 "100755"
