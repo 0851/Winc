@@ -2,7 +2,7 @@
 //! 变化时发出 `winc/pageResized`。
 
 use super::*;
-use crate::plugin_page::page_column;
+use crate::plugin_page::{page_column, page_pad};
 
 /// 尺寸持续变化时两次 `winc/pageResized` 之间的最短间隔（100 毫秒）。
 const RESIZE_GAP: Duration = Duration::from_millis(100);
@@ -39,8 +39,8 @@ impl App {
             return None;
         }
         let wide = matches!(&page.state, PageState::Ready(tree) if tree.wide);
-        let (_, width, pad) = page_column(area, wide);
-        Some([width, (area.h - pad * 2.0).max(0.0)])
+        let (_, width) = page_column(area, wide);
+        Some([width, (area.h - page_pad(page) * 2.0).max(0.0)])
     }
 
     /// 记下页面 `doc` 现在的尺寸，随后发出的 `winc/pageOpened` 或 `winc/pageMoved` 带上它。

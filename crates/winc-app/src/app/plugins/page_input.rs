@@ -18,7 +18,7 @@ use winit::keyboard::{Key, NamedKey};
 
 use super::pages::{PageAction, PageEvent, PageState, Reveal};
 use super::*;
-use crate::plugin_page::page_column;
+use crate::plugin_page::page_pad;
 
 /// 页面上命中范围的种类。
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -556,7 +556,8 @@ impl App {
             && layout.key.view == page.view.revision
             && matches!(&page.state, PageState::Ready(tree) if tree.revision == layout.key.revision)
         {
-            layout.reveal(page, key, None, (area.h, page_column(area, false).2));
+            let pad = page_pad(page);
+            layout.reveal(page, key, None, (area.h, pad));
         } else {
             page.view.reveal = Some(Reveal::Node(key.to_owned()));
         }

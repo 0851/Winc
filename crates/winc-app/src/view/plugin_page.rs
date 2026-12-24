@@ -29,7 +29,7 @@ use crate::app::plugins::pages::{LinkTarget, PageField, PageState, Reveal, Tone}
 use crate::plugin_page::{
     BUTTON_H, CodeLines, LIST_GAP, LIST_MARKER_GAP, LayoutKey, ListItem, PROGRESS_H, PageBars,
     PageLayout, PageMeasure, PageRow, RowKind, TypesetJob, code_line, code_size, heading_line,
-    heading_size, page_column, text_line,
+    heading_size, page_column, page_pad, text_line,
 };
 
 /// 多行输入框显示的最少和最多行数，文字折行后的行数在这个范围内时框随之长高。
@@ -142,7 +142,8 @@ fn draw_failed(
     message: Arc<str>,
     area: Rect,
 ) {
-    let (left, width, pad) = page_column(area, false);
+    let (left, width) = page_column(area, false);
+    let pad = app.plugin_page(doc).map_or(0.0, page_pad);
     let message = failure_label(app, frame, doc, message, width);
     let row = Rect::new(left, area.y + pad, width, 20.0);
     ui_text(
@@ -462,7 +463,8 @@ fn draw_ready(app: &mut App, frame: &mut Frame<'_>, doc: DocumentId, area: Rect)
         return;
     };
     let (tree, sidebar) = (Arc::clone(tree), page.sidebar || page.section);
-    let (left, width, pad) = page_column(area, tree.wide);
+    let (left, width) = page_column(area, tree.wide);
+    let pad = page_pad(page);
     let mut bars = cached
         .as_mut()
         .map(|old| std::mem::take(&mut old.bars))
