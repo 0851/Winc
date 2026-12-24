@@ -1066,6 +1066,25 @@ impl DiffView {
         (from < to).then(|| text.slice(from..to).to_string())
     }
 
+    /// 返回左侧第 `line` 行在右侧对应的行。
+    ///
+    /// 改动中的行按在该段中的位置对应，超出右侧该段时取其最后一行。右侧删除了该段时取删除处
+    /// 的行。右侧不存在该文件时行号不变。
+    pub fn new_line_of(&self, line: usize) -> usize {
+        if self.new.missing {
+            return line;
+        }
+        let at = self.hunks.partition_point(|h| h.old.end <= line);
+        if let Some(h) = self.hunks.get(at).filter(|h| h.old.contains(&line)) {
+            let last = h.new.end.saturating_sub(1).max(h.new.start);
+            return (h.new.start + line - h.old.start).min(last);
+        }
+        match at.checked_sub(1).map(|i| &self.hunks[i]) {
+            Some(h) => h.new.end + line - h.old.end,
+            None => line,
+        }
+    }
+
     /// 返回第 `hunk` 段改动左侧的文本（含换行符），用于把右侧的该段还原。
     pub fn old_lines(&self, hunk: usize) -> String {
         let Some(h) = self.hunks.get(hunk) else {
