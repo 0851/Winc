@@ -707,9 +707,7 @@ impl App {
         // 变基停下来时：解决了的文件标记为已解决，继续变基（git 用原来的提交信息）。
         if rebasing {
             self.git_operate(t!("git-op-continue-rebase").to_owned(), move |git, root| {
-                if !conflicted.is_empty() {
-                    git.stage(root, &conflicted)?;
-                }
+                super::picks::stage_resolved(git, root, &conflicted)?;
                 git.continue_operation(root, Operation::Rebase)
             });
             return;
@@ -731,9 +729,7 @@ impl App {
             let result = git.and_then(|git| {
                 let mut done = CommittedIn::default();
                 if own {
-                    if !conflicted.is_empty() {
-                        git.stage(root, &conflicted)?;
-                    }
+                    super::picks::stage_resolved(git, root, &conflicted)?;
                     done.add(root, git.commit_with(root, &message, options)?);
                 }
                 for (other, sign_off) in &others {
