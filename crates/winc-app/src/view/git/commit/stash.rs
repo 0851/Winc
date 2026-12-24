@@ -88,8 +88,13 @@ pub(super) fn draw_stashes(
         clip,
     );
     let flat = app.stash_files_flat();
+    let count = app.git.stashes.len().to_string();
+    let slot = end_slot(head);
+    let tail = count_tail(app, frame, &count);
+    let layout_right = slot.x.min(head.right() - END_PAD - tail) - 2.0;
+    let layout = Rect::new(layout_right - ACTION, slot.y, ACTION, ACTION);
     if on_title && !app.git.stashes.is_empty() {
-        let drop = end_slot(head);
+        let drop = slot;
         let enabled = app.git.branch.running.is_none();
         let on = enabled && app.pointer.hover == Hover::Commit(CommitTarget::StashDropAll);
         draw_button(frame, p, drop, clip, on, false);
@@ -101,16 +106,10 @@ pub(super) fn draw_stashes(
         icons::trash(frame, center(drop), color, clip);
         hits.push((drop.intersect(clip), CommitTarget::StashDropAll));
 
-        let layout = Rect::new(drop.x - ACTION - 2.0, drop.y, ACTION, ACTION);
         draw_stash_layout_button(app, frame, layout, flat, false, clip, hits);
     } else {
-        let count = app.git.stashes.len().to_string();
         draw_count_pill(app, frame, head, &count, clip);
         if app.git.commit.stashes.open && !app.git.stashes.is_empty() {
-            let slot = end_slot(head);
-            let tail = count_tail(app, frame, &count);
-            let right = slot.x.min(head.right() - END_PAD - tail) - 2.0;
-            let layout = Rect::new(right - ACTION, slot.y, ACTION, ACTION);
             draw_stash_layout_button(app, frame, layout, flat, true, clip, hits);
         }
     }
@@ -124,7 +123,7 @@ pub(super) fn draw_stashes(
     let mut still = Vec::new();
     let hits = if moving { &mut still } else { hits };
 
-    let Some(rows) = app.stash_rows_area() else {
+    let Some(rows) = crate::app::drawer_rows_area(area) else {
         return;
     };
     let rows_clip = clip.intersect(rows);

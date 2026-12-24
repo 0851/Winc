@@ -290,4 +290,88 @@ fn stash_lists_all_stashes_and_scrolls_when_many() {
         app.stash_max_scroll() > 0.0,
         "储藏条数超过自动高度上限时应在组内滚动"
     );
+
+    // 储藏数量较多（两位数）时，标题行树形/列表切换按钮在非悬停态与悬停态的横坐标应一致。
+    let (layout_idle, _) = app
+        .hits
+        .commit
+        .iter()
+        .find(|(_, target)| *target == CommitTarget::StashLayout)
+        .copied()
+        .unwrap();
+    app.on_mouse_move(head.x + 12.0, head.y + head.h / 2.0);
+    paint(&mut app);
+    let (layout_hover, _) = app
+        .hits
+        .commit
+        .iter()
+        .find(|(_, target)| *target == CommitTarget::StashLayout)
+        .copied()
+        .unwrap();
+    assert!(
+        (layout_idle.x - layout_hover.x).abs() < 0.5,
+        "悬停标题行时树形/列表切换按钮不应水平跳动"
+    );
+
+    // 首次点击位于可视区域底部的储藏（第 7 条，索引 7）：此前无预览标签，diff 返回后应自动滚出首个文件。
+    app.git.commit.stashes.scroll = 0.0;
+    paint(&mut app);
+    let (bottom_stash, _) = app
+        .hits
+        .commit
+        .iter()
+        .find(|(_, target)| *target == CommitTarget::Stash(7))
+        .copied()
+        .unwrap();
+    click(
+        &mut app,
+        (bottom_stash.x + 12.0, bottom_stash.y + bottom_stash.h / 2.0),
+    );
+    history_wait(&mut app, |app| {
+        app.listed_peek()
+            .is_some_and(|view| view.oid == app.git.stashes[7].oid)
+    });
+    assert!(
+        app.git.commit.stashes.scroll > 0.0,
+        "首次展开底部储藏后应自动滚动使首个文件可见"
+    );
+    app.git.commit.stashes.motion = None;
+    paint(&mut app);
+    assert!(
+        app.hits
+            .commit
+            .iter()
+            .any(|(_, target)| *target == CommitTarget::StashFile(0)),
+        "首次展开后首个文件应处于可见区域内并可命中"
+    );
+
+    // 面板收起动画期间不应暴露行交互区域或命中滚动条拖拽。
+    let rows = app.stash_rows_area().unwrap();
+    let from = app.stash_section_height();
+    app.git.commit.stashes.open = false;
+    app.git.commit.stashes.motion = Some((
+        from,
+        crate::app::animation::Clock::frozen(
+            std::time::Duration::from_millis(50),
+            std::time::Duration::from_millis(200),
+        ),
+    ));
+    paint(&mut app);
+    assert!(
+        app.stash_rows_area().is_none(),
+        "收起动画期间 stash_rows_area 应返回 None"
+    );
+    app.on_mouse_move(rows.right() - 2.0, rows.y + 8.0);
+    app.on_mouse_down(MouseButton::Left);
+    assert!(
+        !matches!(
+            app.pointer.drag,
+            crate::app::Drag::Scrollbar {
+                bar: crate::app::Scrollbar::CommitStashes,
+                ..
+            }
+        ),
+        "收起动画期间不应命中储藏滚动条拖拽"
+    );
+    app.on_mouse_up(MouseButton::Left);
 }

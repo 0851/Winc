@@ -192,6 +192,9 @@ impl App {
                         .show_diff_in(self.git.commit.peek_preview, &title, *view, None);
                 self.git.commit.peek_preview = Some(self.editor.documents[index].id);
                 self.relayout();
+                if let Some(at) = self.git.commit.peek.as_ref().map(|view| view.at) {
+                    self.reveal_stash_file(at);
+                }
                 self.show_first_hunk(index);
                 self.land_diff_file();
             }

@@ -26,7 +26,7 @@ pub(crate) use list::CommitOverflow;
 mod peek;
 pub(crate) use peek::PeekView;
 mod stash;
-use stash::STASH_GAP;
+use stash::{STASH_GAP, StashPeekCache};
 pub(crate) use stash::StashLine;
 pub(crate) use strip::ActionStrip;
 mod drawer;
@@ -937,6 +937,8 @@ pub(crate) struct CommitState {
     pub(crate) stashes: Drawer,
     /// 储藏文件树里收起的目录（按储藏提交号隔离）。
     pub(crate) stash_folds: crate::app::git::log::FileFolds,
+    /// 正在查看的储藏中排好的文件/目录各行缓存（树形或平铺），避免单帧重复构树。
+    stash_peek_rows: RefCell<StashPeekCache>,
     /// 工作树一组的展开状态和高度的过渡，默认展开。
     pub(crate) worktrees: Drawer,
     /// 提交历史面板：提交历史、文件历史、行历史各自独立。
@@ -1099,6 +1101,7 @@ impl Default for CommitState {
             labels: CommitLabels::default(),
             stashes: Drawer::new(false),
             stash_folds: Default::default(),
+            stash_peek_rows: RefCell::new(None),
             worktrees: Drawer::new(true),
             histories: Default::default(),
             sections_known: false,

@@ -80,7 +80,6 @@ git-file-history-disabled = 文件历史已在设置中关闭
 git-line-history-disabled = 行历史已在设置中关闭
 git-stash-group = 储藏
 git-peek-more-files = 还有 { $count } 个文件
-git-stash-more = 另有 { $count } 个储藏…
 git-stash-too-many = Windows 上一次储藏的文件过多。请选中整个文件夹，或分几次储藏。
 git-peek-no-files = 无可显示的更改
 git-stash-apply = 应用

@@ -456,3 +456,21 @@ fn pane_session_rejects_fractional_indices() {
     );
     assert_eq!(parse("1.5").session_for(folder).unwrap().panes, None);
 }
+
+#[test]
+fn stash_files_tree_roundtrips_in_state_json() {
+    let mut state = State::parse("{}");
+    assert_eq!(state.stash_files_tree, None);
+    assert!(!state.to_json().contains("stashFilesTree"));
+
+    state.stash_files_tree = Some(true);
+    let parsed = State::parse(&state.to_json());
+    assert_eq!(parsed.stash_files_tree, Some(true));
+
+    state.stash_files_tree = Some(false);
+    let parsed = State::parse(&state.to_json());
+    assert_eq!(parsed.stash_files_tree, Some(false));
+
+    let invalid = State::parse(r#"{"stashFilesTree":"yes"}"#);
+    assert_eq!(invalid.stash_files_tree, None);
+}

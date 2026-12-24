@@ -9,6 +9,7 @@
 //! 在组内竖直滚动。
 
 use std::collections::HashSet;
+use std::rc::Rc;
 
 use winc_editor::git::Stash;
 
@@ -18,6 +19,20 @@ use peek::PeekFiles;
 
 /// 储藏一组展开时自动高度下最多露出的行数（行），更多的行在组内滚动。
 pub(crate) const STASH_ROWS: usize = 8;
+
+/// 正在查看的储藏中排好的文件/目录各行缓存。
+pub(super) type StashPeekCache = Option<(StashPeekKey, Rc<[StashLine]>)>;
+
+/// 决定储藏文件行排布结果的键，任一项变化即重新排布。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct StashPeekKey {
+    root: Option<PathBuf>,
+    oid: String,
+    len: usize,
+    flat: bool,
+    compact: bool,
+    folds: u64,
+}
 
 /// 储藏一组展开时标题下面的一行。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -99,40 +114,57 @@ impl App {
         );
     }
 
-    /// 把正在查看的储藏 `view` 中的全部文件排成各行（树形或平铺）。
-    fn stash_peek_lines(&self, view: &PeekView) -> Vec<StashLine> {
-        if self.stash_files_flat() {
-            return (0..view.files.len())
-                .map(|index| StashLine::File { index, depth: 0 })
-                .collect();
-        }
-        let root = self.stash_peek_root(view);
-        let items = view
-            .files
-            .iter()
-            .enumerate()
-            .map(|(index, (file, ..))| (index, stash_relative_path(root, &file.path)))
-            .collect();
+    /// 把正在查看的储藏 `view` 中的全部文件排成各行（树形或平铺），命中缓存时直接复用。
+    fn stash_peek_lines(&self, view: &PeekView) -> Rc<[StashLine]> {
+        let flat = self.stash_files_flat();
         let compact = self.config.compact_folders != Some(false);
-        let empty = HashSet::new();
-        let folded = self.git.commit.stash_folds.of(&view.oid).unwrap_or(&empty);
-        path_tree_rows(items, compact, folded)
-            .into_iter()
-            .map(|row| match row {
-                LogFileRow::Dir {
-                    dir,
-                    label,
-                    depth,
-                    open,
-                } => StashLine::Dir {
-                    dir,
-                    label,
-                    depth,
-                    open,
-                },
-                LogFileRow::File { index, depth } => StashLine::File { index, depth },
-            })
-            .collect()
+        let root = self.stash_peek_root(view);
+        let key = StashPeekKey {
+            root: root.map(Path::to_path_buf),
+            oid: view.oid.clone(),
+            len: view.files.len(),
+            flat,
+            compact,
+            folds: self.git.commit.stash_folds.version(),
+        };
+        if let Some((cached_key, cached)) = self.git.commit.stash_peek_rows.borrow().as_ref()
+            && *cached_key == key
+        {
+            return Rc::clone(cached);
+        }
+        let rows: Rc<[StashLine]> = if flat {
+            (0..view.files.len())
+                .map(|index| StashLine::File { index, depth: 0 })
+                .collect()
+        } else {
+            let items = view
+                .files
+                .iter()
+                .enumerate()
+                .map(|(index, (file, ..))| (index, stash_relative_path(root, &file.path)))
+                .collect();
+            let empty = HashSet::new();
+            let folded = self.git.commit.stash_folds.of(&view.oid).unwrap_or(&empty);
+            path_tree_rows(items, compact, folded)
+                .into_iter()
+                .map(|row| match row {
+                    LogFileRow::Dir {
+                        dir,
+                        label,
+                        depth,
+                        open,
+                    } => StashLine::Dir {
+                        dir,
+                        label,
+                        depth,
+                        open,
+                    },
+                    LogFileRow::File { index, depth } => StashLine::File { index, depth },
+                })
+                .collect()
+        };
+        *self.git.commit.stash_peek_rows.borrow_mut() = Some((key, Rc::clone(&rows)));
+        rows
     }
 
     /// 储藏一组展开时标题下面的各行：全部储藏，正在看的那条下面完整列出它的文件（树形或平铺）。
@@ -144,14 +176,18 @@ impl App {
             let Some(view) = open.filter(|view| view.oid == stash.oid) else {
                 continue;
             };
-            lines.extend(self.stash_peek_lines(view));
+            lines.extend(self.stash_peek_lines(view).iter().cloned());
         }
         lines
     }
 
     /// 储藏一组展开时，标题下面的总行数（[`App::stash_lines`]）。
     pub(crate) fn stash_open_rows(&self) -> usize {
-        self.stash_lines().len()
+        let extra = self
+            .listed_peek()
+            .filter(|view| self.git.stashes.iter().any(|stash| stash.oid == view.oid))
+            .map_or(0, |view| self.stash_peek_lines(view).len());
+        self.git.stashes.len() + extra
     }
 
     /// 储藏一组展开时自动高度下露出的行数，不多于 [`STASH_ROWS`]。
@@ -201,23 +237,36 @@ impl App {
         }
     }
 
-    /// 返回储藏一组标题下方可用于绘制和滚动的行区域；收起或未显示时为 `None`。
+    /// 返回储藏一组展开且不在过渡中时标题下方可用于交互和滚动的行区域；收起、过渡中或未显示时为 `None`。
     pub(crate) fn stash_rows_area(&self) -> Option<Rect> {
+        let drawer = &self.git.commit.stashes;
+        if !drawer.open || drawer.motion.is_some() {
+            return None;
+        }
         drawer_rows_area(self.commit_parts().stashes?)
+    }
+
+    /// 返回储藏一组在稳定态下的可视行高（逻辑像素）；高度尚未同步或过渡中时按目标展开高度计算。
+    fn stash_viewport_height(&self) -> f32 {
+        let settled = self.stash_settled_height();
+        let drawer = &self.git.commit.stashes;
+        let steady =
+            drawer.open && drawer.motion.is_none() && (drawer.settled - settled).abs() < 0.5;
+        if steady {
+            self.stash_rows_area()
+                .map_or_else(|| self.stash_span(), |rows| rows.h)
+        } else {
+            self.stash_span()
+        }
     }
 
     /// 返回储藏一组的最大竖直滚动距离（逻辑像素）。
     ///
-    /// 展开且不在过渡中时按实际绘制的行区域计算；收起和过渡中按展开时的高度计算，避免过渡期间
-    /// 滚动位置跳回顶部。
+    /// 展开、稳定且高度已同步时按实际绘制的行区域计算；收起、过渡中或高度变化尚未同步时按目标
+    /// 展开高度计算，避免过渡期间滚动位置跳回顶部或定位计算失真。
     pub(crate) fn stash_max_scroll(&self) -> f32 {
         let lines = self.stash_open_rows() as f32 * COMMIT_ROW;
-        let drawer = &self.git.commit.stashes;
-        let shown = if drawer.open && drawer.motion.is_none() {
-            self.stash_rows_area().map_or(0.0, |rows| rows.h)
-        } else {
-            self.stash_span()
-        };
+        let shown = self.stash_viewport_height();
         (lines - shown.min(lines)).max(0.0)
     }
 
@@ -313,13 +362,7 @@ impl App {
         else {
             return;
         };
-        let drawer = &self.git.commit.stashes;
-        let shown = if drawer.motion.is_none() {
-            self.stash_rows_area()
-                .map_or_else(|| self.stash_span(), |rows| rows.h)
-        } else {
-            self.stash_span()
-        };
+        let shown = self.stash_viewport_height();
         if shown <= 0.0 {
             return;
         }
