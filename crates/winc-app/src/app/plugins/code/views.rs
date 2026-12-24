@@ -74,6 +74,7 @@ pub(super) fn capability() -> Json {
             Json::Array(vec![
                 string("tab"),
                 string("sidebar"),
+                string("section"),
                 string("panel"),
                 string("dock"),
                 string("preview"),

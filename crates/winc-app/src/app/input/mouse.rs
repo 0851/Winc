@@ -448,6 +448,7 @@ impl App {
             page.controls.drag = None;
         }
         self.pointer.drag = Drag::None;
+        self.apply_due_panel_sizes();
     }
 }
 

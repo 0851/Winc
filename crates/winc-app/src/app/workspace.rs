@@ -151,4 +151,6 @@ pub(crate) struct Panels {
     pub open_editors: open_editors::OpenEditorsState,
     /// 大纲下面的插件收缩栏。
     pub(crate) sections: crate::app::plugins::section_pages::Sections,
+    /// 状态文件中的大小已经改变，等拖动结束后采用。
+    pub(in crate::app) sizes_due: bool,
 }

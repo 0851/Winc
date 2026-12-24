@@ -329,8 +329,12 @@ impl App {
     ///
     /// 与焦点位置无关，收起时焦点在面板外的留在原处。
     pub(in crate::app) fn click_terminal_button(&mut self) {
+        let last = self.aux_tabs_in(Dock::Primary).last().copied();
         if self.terminal.primary.open {
             self.set_terminal_open(false);
+        } else if let Some(tab) = last.filter(|_| !self.terminal.dock_has_tabs(Dock::Primary)) {
+            // 只放着辅助标签：显示最后一个辅助标签。
+            self.show_aux_tab(tab);
         } else {
             self.open_terminal_panel();
         }
@@ -535,7 +539,6 @@ impl App {
         self.save_config();
         self.terminal_position_changed();
         self.keep_one_aux_tab();
-        self.collapse_empty_docks(true);
         self.relayout();
         self.remember_session();
         self.request_redraw();
@@ -554,5 +557,6 @@ impl App {
                     clock,
                 });
         }
+        self.collapse_empty_docks(true);
     }
 }

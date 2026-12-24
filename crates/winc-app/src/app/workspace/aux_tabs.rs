@@ -146,16 +146,10 @@ impl App {
         self.aux_tab_group(group) && self.shown_aux_tab_in(dock).is_some()
     }
 
-    /// 面板 `dock` 改为显示终端：其中的辅助标签不再显示。
+    /// 面板 `dock` 改为显示终端：其中的辅助标签不再显示。面板收着时同样换下，否则面板打开后
+    /// 仍显示原来的标签，按键却交给终端。
     pub(in crate::app) fn hide_aux_tab(&mut self, dock: Dock) {
-        match self.shown_aux_tab_in(dock) {
-            Some(AuxTab::Outline) => self.panels.outline.in_panel = false,
-            Some(AuxTab::Debug) => self.debug.panel.in_panel = false,
-            Some(AuxTab::Problems) => self.lsp.panel.in_panel = false,
-            Some(AuxTab::Result(_)) => self.search_dialog.in_panel = false,
-            Some(AuxTab::Page(_)) => self.hide_dock_page(),
-            None => {}
-        }
+        self.clear_aux_panel(dock);
     }
 
     /// 打开面板 `dock`，换到放辅助标签的第一栏（没有栏时建一个空栏），其中选中的停靠页面换下。
@@ -265,7 +259,7 @@ impl App {
             for tab in self.aux_tabs_in(dock).into_iter().rev() {
                 match tab {
                     AuxTab::Page(doc) => {
-                        if self.shown_dock_page() == Some(doc) {
+                        if self.selected_dock_page() == Some(doc) {
                             if kept {
                                 self.hide_dock_page();
                             } else {

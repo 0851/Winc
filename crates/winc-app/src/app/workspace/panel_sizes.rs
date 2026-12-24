@@ -23,14 +23,23 @@ impl App {
         self.terminal.list_width = sizes.terminal_list;
     }
 
-    /// 状态换成 `state`，其中的大小改变时采用新的大小。正在拖动时不改，松开后记下拖动的结果。
+    /// 状态换成 `state`，其中的大小改变时采用新的大小。正在拖动时不改，松开后先记下拖动的结果，
+    /// 再采用其余的大小。
     pub(super) fn adopt_state(&mut self, state: State) {
         let resized = self.state.panel_width != state.panel_width
             || self.state.panel_sizes != state.panel_sizes
             || self.state.section_heights != state.section_heights
             || self.state.plugin_panel_width != state.plugin_panel_width;
         self.state = state;
-        if resized && matches!(self.pointer.drag, Drag::None) {
+        self.panels.sizes_due |= resized;
+        if matches!(self.pointer.drag, Drag::None) {
+            self.apply_due_panel_sizes();
+        }
+    }
+
+    /// 采用状态文件中改变了而尚未采用的大小。
+    pub(in crate::app) fn apply_due_panel_sizes(&mut self) {
+        if std::mem::take(&mut self.panels.sizes_due) {
             self.restore_panel_sizes();
             self.forget_dragged_plugin_panel();
             self.relayout();
