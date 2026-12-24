@@ -442,8 +442,10 @@ impl App {
         let head = doc.selection.head;
         let mut chars = rope.chars_at(head);
         let mut start = head;
+        // Shell 变量名前的 `$` 不属于名称，候选也不含它。
+        let name = |ch| identifier_char(ch) && (ch != '$' || language != "shell");
         for _ in 0..PREFIX_CHARS {
-            if !chars.prev().is_some_and(identifier_char) {
+            if !chars.prev().is_some_and(name) {
                 break;
             }
             start -= 1;
