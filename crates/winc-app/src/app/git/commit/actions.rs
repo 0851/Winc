@@ -362,18 +362,17 @@ impl App {
             (_, false) => t!("git-op-push").into(),
         };
         self.git_operate_then(what, move |git, root| {
-            let then = match sync {
-                true => keep_changes(git, root, t!("git-op-pull"), |git| git.pull(root, rebase))?.1,
-                false => Then::Nothing,
+            let to = (source.rev(), &remote, &target);
+            let push = |git: &Git| {
+                git.push_to(root, (&to.0, to.1, to.2), tags, track, expected.as_deref())
             };
-            let summary = git.push_to(
-                root,
-                (&source.rev(), &remote, &target),
-                tags,
-                track,
-                expected.as_deref(),
-            )?;
-            Ok((summary, then))
+            if !sync {
+                return push(git).map(|summary| (summary, Then::Nothing));
+            }
+            keep_changes(git, root, t!("git-op-pull"), |git| {
+                git.pull(root, rebase)?;
+                push(git)
+            })
         });
     }
 

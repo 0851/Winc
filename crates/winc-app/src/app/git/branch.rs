@@ -1359,8 +1359,8 @@ fn run_switch(
 }
 
 /// 执行包含拉取的操作 `pull`（拉取、同步），完成后检查未提交的更改是否已恢复（见
-/// [`Git::carried`]），返回操作的结果和后续动作：未能完整恢复时提示更改所在的位置。`what` 是
-/// 操作的名称。
+/// [`Git::carried`]），返回操作的结果和后续动作：未能完整恢复时提示更改所在的位置，拉取之后的
+/// 推送失败时在原因里写明。`what` 是操作的名称。
 pub(super) fn keep_changes<T>(
     git: &Git,
     root: &Path,
@@ -1368,7 +1368,10 @@ pub(super) fn keep_changes<T>(
     pull: impl FnOnce(&Git) -> Result<T, String>,
 ) -> Result<(T, Then), String> {
     let before = git.stash_tip(root);
-    let summary = pull(git)?;
+    let summary = pull(git).map_err(|error| match git.stash_tip(root) == before {
+        true => error,
+        false => t!("git-switch-failed-stashed", error = error),
+    })?;
     let then = match git.carried(root, before.as_deref()) {
         Carried::Restored => Then::Nothing,
         Carried::Conflicted => Then::Warn(t!("git-carry-conflict", what = what)),
