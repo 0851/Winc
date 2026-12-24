@@ -42,7 +42,7 @@ fn program() -> std::io::Result<PathBuf> {
     if let Some(appimage) = crate::shell_command::current_appimage() {
         return Ok(appimage);
     }
-    std::env::current_exe()
+    crate::shell_command::current_program()
 }
 
 /// 启动等待本进程结束后运行 [`program`] 的子进程；参数经命令行或环境变量传递，不拼接进脚本。

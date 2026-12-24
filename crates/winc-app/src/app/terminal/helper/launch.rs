@@ -597,7 +597,7 @@ pub(super) fn apply_agent(env: &mut Vec<(Vec<u8>, Vec<u8>)>) {
 
 /// 返回让 `git` 在本应用中编辑文件的命令；取不到本程序的路径时返回 `None`。
 fn editor_command() -> Option<String> {
-    let program = std::env::current_exe().ok()?;
+    let program = crate::shell_command::current_program().ok()?;
     // `git` 经 shell 运行编辑器：Windows 上改用正斜杠，再按 shell 的写法引用。
     let program = match cfg!(windows) {
         true => PathBuf::from(program.to_str()?.replace('\\', "/")),
