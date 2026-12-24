@@ -783,6 +783,17 @@ impl App {
                 vim.key_unmapped(shared, host, key)
             }
         });
+        self.vim_finish(state, lines, result)
+    }
+
+    /// Vim 层处理按键之后放回状态 `state` 并应用其结果 `result`：执行期间的提示与动作，打开等待
+    /// 输入的输入条，记下映射超时的时刻。`lines` 是处理之前的行数，返回按键是否已处理。
+    fn vim_finish(
+        &mut self,
+        mut state: Box<VimState>,
+        lines: usize,
+        result: Option<(bool, Vec<Message>, Vec<Deferred>)>,
+    ) -> bool {
         let replay = (result.as_ref())
             .and_then(|(_, messages, _)| self.vim_side_refused(&mut state, messages));
         let prompt = state.vim.prompt();

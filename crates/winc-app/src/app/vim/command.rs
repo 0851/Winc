@@ -942,15 +942,23 @@ impl App {
         if now < deadline {
             return Some(flash.map_or(deadline, |flash| flash.min(deadline)));
         }
+        // 焦点离开编辑区之后保存的按键在同步时丢弃。
+        self.vim_sync();
         let mut state = self.vim.take()?;
         state.map_deadline = None;
-        let lines = (self.editor.active()).map_or(0, |doc| doc.text().line_count());
-        let result = self.vim_with(&mut state, |vim, shared, host| vim.timeout(shared, host));
-        self.vim = Some(state);
-        if let Some(((), messages, deferred)) = result {
-            self.vim_after(lines, messages, deferred);
+        if state.vim.awaits_mapping() {
+            let lines = (self.editor.active()).map_or(0, |doc| doc.text().line_count());
+            let result = self.vim_with(&mut state, |vim, shared, host| {
+                vim.timeout(shared, host);
+                true
+            });
+            self.vim_finish(state, lines, result);
+        } else {
+            self.vim = Some(state);
         }
-        None
+        let state = self.vim.as_ref()?;
+        let flash = state.yanked.map(|(_, _, until)| until);
+        flash.into_iter().chain(state.map_deadline).min()
     }
 }
 
