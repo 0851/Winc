@@ -125,6 +125,8 @@ pub(super) struct Port {
     pub y: f64,
     pub max: f32,
     pub zoom: f64,
+    /// 查找条遮挡时在首页上方增加的留白，使首页顶部能滚动到查找条之下。
+    pub head: f64,
     pub settle: Option<Instant>,
     pub down: bool,
     pub jump: Option<(usize, f32, f32)>,
@@ -151,6 +153,7 @@ impl Default for Port {
             y: 0.,
             max: 0.,
             zoom: 1.,
+            head: 0.,
             settle: None,
             down: true,
             jump: None,
@@ -171,13 +174,14 @@ impl Port {
             y: self.y,
             max: self.max,
             zoom: self.zoom,
+            head: self.head,
             ..Self::default()
         }
     }
 
     /// 页顶相对于整个视图内容的纵坐标。
     pub(super) fn top(&self, book: &Book, i: usize) -> f64 {
-        PAD + book.pages[i].before * self.scale + i as f64 * f64::from(GAP)
+        PAD + self.head + book.pages[i].before * self.scale + i as f64 * f64::from(GAP)
     }
 
     /// 二分查找与窗口纵坐标相交的首个页面。
@@ -242,8 +246,8 @@ impl Port {
         self.y = self.y.clamp(0., f64::from(self.max));
     }
 
-    /// 应用外层容器保存的偏移和待处理的跳转。
-    pub fn sync(&mut self, book: &Book, area: Rect, scroll: f32) {
+    /// 应用外层容器保存的偏移和待处理的跳转，`covered` 为视口上沿被查找条遮挡的高度。
+    pub fn sync(&mut self, book: &Book, area: Rect, scroll: f32, covered: f32) {
         if self.y as f32 != scroll {
             self.down = f64::from(scroll) > self.y;
             self.y = f64::from(scroll);
@@ -252,9 +256,18 @@ impl Port {
             self.resize(book, area, None);
         }
         self.area = area;
+        let covered = f64::from(covered);
+        let head = (covered - PAD).max(0.);
+        if head != self.head {
+            // 留白变化时已显示的内容保持在原位。
+            self.y += head - self.head;
+            self.head = head;
+            self.resize(book, area, None);
+        }
         if let Some((i, x, y)) = self.jump.take() {
             let p = book.pages[i];
-            self.y = (self.top(book, i) + f64::from(y) * self.scale - 32.)
+            let margin = (covered + f64::from(GAP)).max(PAD);
+            self.y = (self.top(book, i) + f64::from(y) * self.scale - margin)
                 .clamp(0., f64::from(self.max));
             self.x = (self.content_width(book) - p.width * self.scale) / 2.
                 + f64::from(x) * self.scale

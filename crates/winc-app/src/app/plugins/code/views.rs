@@ -708,7 +708,15 @@ impl App {
         } else {
             m.port.max
         };
-        m.port.sync(book, area, page.view.offset(id, max, false));
+        let bar = self.layout.search;
+        let over = bar.intersect(area);
+        let covered = if over.w > 0. && over.h > 0. {
+            bar.bottom() - area.y
+        } else {
+            0.
+        };
+        m.port
+            .sync(book, area, page.view.offset(id, max, false), covered);
         let scroll = m.port.y as f32;
         let max = m.port.max;
         page.view.sync_offset(id, scroll, max, false);
