@@ -502,26 +502,3 @@ impl App {
         }
     }
 }
-
-#[cfg(test)]
-impl App {
-    /// 测试用：让插件 `plugin` 只声明收缩栏 `pages`，各为页面标识和标题。
-    pub(in crate::app) fn code_fake_sections(&mut self, plugin: &str, pages: &[(&str, &str)]) {
-        self.code_fake_file_page(plugin, "", &[]);
-        let plugins = self.plugins.as_mut();
-        if let Some(code) = plugins.and_then(|p| p.active.code.get_mut(plugin)) {
-            let Some(mut base) = code.pages.pop() else {
-                return;
-            };
-            base.section = true;
-            code.pages = (pages.iter())
-                .map(|&(id, title)| code::CodePage {
-                    id: id.to_owned(),
-                    title: title.to_owned(),
-                    ..base.clone()
-                })
-                .collect();
-        }
-        self.sections_changed();
-    }
-}
