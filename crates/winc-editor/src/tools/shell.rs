@@ -137,6 +137,20 @@ impl Shell {
         }
     }
 
+    /// Windows 上系统记录的 `PATH` 有变化时同 [`Shell::refresh`]，返回是否重新取过环境。没有变化时
+    /// 不列出各目录。
+    ///
+    /// 要读取系统记录的环境，应在后台线程调用。
+    pub fn refresh_path(&self) -> bool {
+        let now = winc_backend::local::environment();
+        let changed =
+            self.0.fixed.is_none() && path_value(&now, cfg!(windows)) != self.path_now().as_deref();
+        if changed {
+            self.refresh();
+        }
+        changed
+    }
+
     fn listing(&self) -> std::sync::MutexGuard<'_, Option<Arc<Listing>>> {
         self.0
             .listing

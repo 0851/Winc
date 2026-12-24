@@ -1025,7 +1025,13 @@ impl App {
             UserEvent::GitTrust(root, fingerprint, trusted) => {
                 self.answer_git_trust(&root, fingerprint, trusted);
             }
-            UserEvent::FormatterReady => self.formatter_ready(),
+            UserEvent::FormatterReady => {
+                // Windows 上打开设置时环境连同 `PATH` 一起重新读取，按旧的 `PATH` 所做的检查作废。
+                if cfg!(windows) && self.settings.open {
+                    self.reset_lsp_settings();
+                }
+                self.formatter_ready();
+            }
             UserEvent::ToolsProbed => self.tools_probed(),
             UserEvent::StdinRead => self.poll_stdin(),
             UserEvent::ReopenEncoding(id, encoding) => self.reopen_with_encoding(id, encoding),

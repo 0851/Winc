@@ -96,7 +96,13 @@ impl SharedGit {
         if let Some(git) = self.get() {
             return Ok(git);
         }
-        let found = Git::find_with(shell, program)?;
+        let found = match Git::find_with(shell, program) {
+            // Windows 上安装 `git` 会改动系统记录的 `PATH`，有变化时再找一次。
+            Err(Unavailable::NotInstalled) if cfg!(windows) && shell.refresh_path() => {
+                Git::find_with(shell, program)?
+            }
+            found => found?,
+        };
         let mut slot = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         Ok(slot.get_or_insert(found).clone())
     }
