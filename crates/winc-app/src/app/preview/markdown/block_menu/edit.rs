@@ -407,7 +407,7 @@ pub(super) fn paste_item<S: super::Source + ?Sized>(
             if line.trim().is_empty() {
                 text.push_str(eol);
             } else {
-                text.push_str(&" ".repeat(head.len()));
+                text.push_str(&" ".repeat(head.len() - task.len()));
                 text.push_str(line);
                 text.push_str(eol);
             }
