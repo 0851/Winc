@@ -346,6 +346,31 @@ impl App {
             }
         }
 
+        // 对话框、设置和浮动面板遮住的内容不响应中键。
+        if button == MouseButton::Middle && (on_panel || self.overlay_covers(x, y)) {
+            return;
+        }
+
+        // 中键点 Git 面板的标签：关闭它，与编辑区、终端面板的标签相同。
+        if button == MouseButton::Middle
+            && self.git_panel_shown()
+            && let Some(&(_, hit)) =
+                (self.hits.git_panel.iter()).find(|(rect, _)| rect.contains(x, y))
+        {
+            match hit {
+                PanelHit::Tab(i) | PanelHit::Close(i) => {
+                    self.close_panel_log(i);
+                    return;
+                }
+                _ => {}
+            }
+        }
+
+        // 最大化的 Git 面板遮住的编辑区和终端不响应中键。
+        if button == MouseButton::Middle && under_panel {
+            return;
+        }
+
         // 终端网格上的中键、右键：程序要了鼠标时上报给它（左键在下面按部件分发时处理）。网格被
         // 辅助栏的「搜索」标签、在文件中查找的对话框等部件遮挡时不上报。
         if matches!(button, MouseButton::Middle | MouseButton::Right)
@@ -387,21 +412,6 @@ impl App {
         {
             self.start_diff_columns(x, y);
             return;
-        }
-
-        // 中键点 Git 面板的标签：关闭它，与编辑区、终端面板的标签相同。
-        if button == MouseButton::Middle
-            && self.git_panel_shown()
-            && let Some(&(_, hit)) =
-                (self.hits.git_panel.iter()).find(|(rect, _)| rect.contains(x, y))
-        {
-            match hit {
-                PanelHit::Tab(i) | PanelHit::Close(i) => {
-                    self.close_panel_log(i);
-                    return;
-                }
-                _ => {}
-            }
         }
 
         // 中键点终端的标签：关闭它，与编辑区的标签相同。
