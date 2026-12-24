@@ -149,7 +149,9 @@ impl SaveJob {
             .map(|(written, remote)| Written {
                 remote,
                 fresh: winc_backend::fs::open(&self.target, 0)
-                    .and_then(|opened| read_large(&self.target, opened, Some(*encoding), None))
+                    .and_then(|opened| {
+                        read_large(&self.target, opened, Some(*encoding), false, None)
+                    })
                     .inspect_err(|e| {
                         eprintln!(
                             "winc: 无法为保存后的文件 {} 重建索引（{e}）",
