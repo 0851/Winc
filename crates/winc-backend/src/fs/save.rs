@@ -3,6 +3,9 @@
 //! 先写同目录下的临时文件，落盘后恢复原文件的权限和属组，再改名替换目标文件；断电或进程中止后
 //! 磁盘上是完整的旧文件或新文件。改名替换不可行、会改变文件属性或会移动桌面图标时退回原地写入，
 //! 见 [`save`]。
+//!
+//! 系统拒绝改名或目录所在的文件系统只读时，用已落盘的临时文件覆盖目标的内容。覆盖中途失败时
+//! 临时文件留在磁盘上，其中有完整的新内容。
 
 #[cfg(test)]
 mod tests;
@@ -90,6 +93,9 @@ impl From<io::Error> for SaveError {
 /// 文件所在的目录不存在时先创建。已有文件的权限和属组保留（macOS 和 Linux 上还有扩展属性和 ACL）；
 /// 新文件使用默认权限。写入失败时删除临时文件，目标文件不变。Windows 桌面上的已有文件在内容
 /// 全部在内存中时原地写入，图标保持原位。
+///
+/// 内容全部在内存中而系统拒绝替换已有文件时，用临时文件覆盖它的内容。此时开始覆盖后的失败会留下
+/// 临时文件，错误的说明中带有它的路径。
 ///
 /// # Errors
 ///
@@ -326,6 +332,8 @@ fn write_local(
         }
         return Err(SaveError::IdentityWouldChange);
     }
+    // 为真时不改名，用临时文件覆盖目标的内容。
+    let mut overwrite = false;
     // 临时文件名带随机后缀且只新建、不跟随符号链接（`create_new`）：目录其他用户也能写时，
     // 对方预先放一个同名的符号链接就能让保存写进链接指向的文件。
     let (tmp, file) = match create_temporary(dir, &name, private || existing.is_some()) {
@@ -335,11 +343,23 @@ fn write_local(
         Err(e) if in_place && e.kind() == io::ErrorKind::PermissionDenied => {
             return Ok(write_in_place(path, options.bom, write)?);
         }
+        // 目录只读而文件可写（容器中单独挂载的文件）：临时文件放在系统的临时目录中，那里也只读时
+        // 放在主目录中。
+        Err(e) if in_place && e.kind() == io::ErrorKind::ReadOnlyFilesystem => {
+            overwrite = true;
+            [Some(std::env::temp_dir()), std::env::home_dir()]
+                .into_iter()
+                .flatten()
+                .find_map(|dir| create_temporary(&dir, &name, true).ok())
+                .ok_or(e)?
+        }
         Err(e) => return Err(e.into()),
     };
+    // 为真时目标只有部分内容，保留临时文件。
+    let mut keep = false;
     let result = (|| {
         let file = write_content(file, options.bom, write)?;
-        if let Some(metadata) = existing.as_ref().filter(|_| !private) {
+        if let Some(metadata) = existing.as_ref().filter(|_| !private && !overwrite) {
             // 新文件的属组是当前用户的默认组（macOS 上是目录的属组），改回原文件的属组；当前用户
             // 不在该组里时系统拒绝，沿用新文件的属组。改属组会清掉 setuid、setgid 位，所以要先于
             // 恢复权限。
@@ -362,10 +382,18 @@ fn write_local(
         drop(file);
         let written = Metadata::from(&std::fs::metadata(&tmp)?);
         check_version(path, options.expected)?;
-        publish(&tmp, path)?;
-        Ok(written)
+        let refused = match overwrite {
+            true => None,
+            false => match publish(&tmp, path) {
+                Err(e) if in_place && replace_refused(&e) => Some(e),
+                result => return result.map(|()| written),
+            },
+        };
+        let result = overwrite_from(&tmp, path, &mut keep);
+        // 目标没有改动时返回改名的错误。
+        result.map_err(|e| refused.filter(|_| !keep).unwrap_or(e))
     })();
-    if result.is_err() {
+    if result.is_err() && !keep {
         let _ = std::fs::remove_file(&tmp);
     }
     result.map_err(SaveError::Io)
@@ -425,6 +453,33 @@ fn write_in_place(
     // 关闭之后再取文件信息，原因见 [`save`] 中的说明。
     drop(write_content(file, bom, write)?);
     Ok(Metadata::from(&std::fs::metadata(path)?))
+}
+
+/// 改名替换的错误 `error` 是否表示系统不允许替换目标，而直接写入目标仍可能成功：目标是单独挂载的
+/// 文件。
+fn replace_refused(error: &io::Error) -> bool {
+    cfg!(unix) && error.kind() == io::ErrorKind::ResourceBusy
+}
+
+/// 用已写好并落盘的临时文件 `tmp` 覆盖 `path` 的内容，成功后删除 `tmp`，返回写入后的文件信息。
+///
+/// 目标截断之后把 `keep` 设为真：此后出错或进程中止时目标只有部分内容，完整的内容在 `tmp` 中，
+/// 错误的说明中带有它的路径。
+fn overwrite_from(tmp: &Path, path: &Path, keep: &mut bool) -> io::Result<Metadata> {
+    let mut source = std::fs::File::open(tmp)?;
+    let target = std::fs::OpenOptions::new().write(true).open(path)?;
+    target.set_len(0)?;
+    *keep = true;
+    let written = write_content(target, false, |out| io::copy(&mut source, out).map(drop))
+        .and_then(|target| {
+            // 关闭之后再取文件信息，原因见 [`save`] 中的说明。
+            drop(target);
+            std::fs::metadata(path)
+        })
+        .map_err(|e| io::Error::new(e.kind(), format!("{e} ({})", tmp.display())))?;
+    drop(source);
+    let _ = std::fs::remove_file(tmp);
+    Ok(Metadata::from(&written))
 }
 
 /// 改名替换是否会改变已有文件 `metadata` 的身份：有多个硬链接（改名只替换一个名字，其他名字
