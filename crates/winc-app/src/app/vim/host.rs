@@ -4,7 +4,7 @@ use crate::app::scroll::set_scroll_line;
 use std::ops::Range;
 
 use winc_core::{Change, Indent, Lines, Selection};
-use winc_editor::{Command, Content, Document, FoldCommand, ModalPattern};
+use winc_editor::{Command, Content, Document, FoldCommand, ModalLine, ModalPattern};
 use winc_vim::Scroll;
 use winc_vim::{AppCommand, Fold, Host, HostOption, Indentation, Input, Message, Place, Query};
 
@@ -93,6 +93,8 @@ pub(super) struct DocHost<'a> {
     pub(super) messages: Vec<Message>,
     /// 最近一次查找的模式及其编译结果。
     pub(super) pattern: &'a mut Option<(Query, ModalPattern)>,
+    /// 本次按键中最近一次按分组匹配的行。
+    pub(super) matched: Option<ModalLine>,
     /// 处理结束后由应用执行的动作。
     pub(super) deferred: Vec<Deferred>,
     /// 在可编辑的 Markdown 预览中时为预览的排版，显示行与滚动按排版计算。
@@ -174,6 +176,10 @@ impl Host for DocHost<'_> {
             _ => self.doc.set_selections(selections, primary),
         }
         self.doc.goal_cell = None;
+    }
+
+    fn max_selections(&self) -> usize {
+        winc_editor::MAX_CURSORS
     }
 
     fn apply(&mut self, changes: Vec<Change>, before: usize, after: usize) -> bool {
@@ -448,7 +454,7 @@ impl Host for DocHost<'_> {
     fn find_groups(&mut self, query: &Query, from: usize) -> Option<Vec<Option<(usize, usize)>>> {
         self.compiled(query)?;
         let (_, pattern) = self.pattern.as_ref()?;
-        self.doc.match_modal(pattern, from)
+        self.doc.match_modal(pattern, from, &mut self.matched)
     }
 
     fn track(&mut self, positions: Vec<usize>) {

@@ -115,6 +115,8 @@ pub struct Shared {
     history: Vec<String>,
     /// 多个光标逐个执行命令期间，各光标写入寄存器的内容暂存于此，结束时合成一份。
     capture: Option<Vec<(Content, Source)>>,
+    /// 最近一次执行的命令按整行作用时的首末行，多个光标逐个执行时据此使同一行只执行一次。
+    by_line: Option<(usize, usize)>,
     /// 多个光标逐个粘贴期间，当前光标读到的寄存器内容。
     piece: Option<Content>,
     /// 最近一次由多个光标写入寄存器的各段文本；寄存器的内容仍是这些文本时，同样个数的光标
@@ -267,6 +269,11 @@ impl Vim {
         self.parser.is_operator_pending()
     }
 
+    /// 下一个按键是否为写入文本或在行内查找的字符，而不是命令。
+    pub fn awaits_text(&self) -> bool {
+        self.parser.awaits_text()
+    }
+
     /// 是否正在插入模式中执行一条普通模式的命令：命令结束后回到插入模式，期间光标可以停在
     /// 行尾之后。
     pub fn is_suspended(&self) -> bool {
@@ -309,6 +316,16 @@ impl Vim {
         self.begin_key(shared);
         self.play_now(shared, host, keys, false);
         self.finish_key(shared, host);
+    }
+
+    /// 处理由宿主的命令换成的按键 `key`：同 [`Vim::key`]，但不经过用户的映射。
+    pub fn key_unmapped(&mut self, shared: &mut Shared, host: &mut impl Host, key: Key) -> bool {
+        self.begin_key(shared);
+        self.map_timeout(shared, host);
+        self.record(key);
+        let handled = self.key_raw(shared, host, key);
+        self.finish_key(shared, host);
+        handled
     }
 
     /// 最外层的一次按键开始时清除失败与中止的状态。

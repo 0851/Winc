@@ -695,6 +695,14 @@ fn a_large_remote_file_reads_from_a_local_copy() {
     let saved = fs::read_to_string(&local).unwrap();
     assert!(saved == format!("yx{}尾部\n", line.repeat(count)));
 
+    // 远端的文件被其他程序修改后，后台保存不覆盖它，文档标记为冲突。
+    doc.execute(Command::Insert("z".into()), 10, 4);
+    fs::write(&local, "theirs\n").unwrap();
+    let job = doc.begin_save().unwrap().unwrap();
+    assert!(doc.finish_save(job.run()).is_err());
+    assert!(doc.is_dirty() && doc.in_conflict());
+    assert_eq!(fs::read_to_string(&local).unwrap(), "theirs\n");
+
     winc_backend::remote::disconnect(&target);
     winc_backend::remote::forbid_blocking();
     assert_eq!(doc.text().line_content(count - 1).slice(), line.trim_end());

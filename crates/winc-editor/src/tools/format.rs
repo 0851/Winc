@@ -735,7 +735,7 @@ pub struct Formatter(Arc<Shared>);
 struct Shared {
     /// 用户 shell 的环境：在 `PATH` 里找工具、运行工具都用它。
     shell: Shell,
-    /// 已通过 xcrun 查询过的程序及其结果，每个程序只查询一次。
+    /// 已通过 xcrun 查询过的程序及其最近一次的结果，查到路径后不再查询。
     xcrun: Mutex<Vec<(String, Option<PathBuf>)>>,
     /// 本轮在 WSL 发行版和远端主机上查找程序的结果，见 [`place`]。
     places: Mutex<place::Probes>,
@@ -884,11 +884,12 @@ impl Formatter {
     }
 
     fn xcrun(&self, name: &str) -> Option<PathBuf> {
-        if let Some(path) = self.xcrun_asked(name) {
-            return path;
+        if let Some(Some(path)) = self.xcrun_asked(name) {
+            return Some(path);
         }
         let path = tools::find_with_xcrun(name);
         let mut asked = self.0.xcrun.lock().unwrap_or_else(PoisonError::into_inner);
+        asked.retain(|(known, _)| known != name);
         asked.push((name.to_owned(), path.clone()));
         path
     }

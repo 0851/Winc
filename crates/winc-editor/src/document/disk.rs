@@ -408,7 +408,7 @@ impl Document {
 
                 // 片段引用原文件的字节范围，原地写入会在读取这些片段之前截断原文件。
                 write_atomic(target, bom, false, private, |out| {
-                    large.write_as(out, self.encoding)
+                    large.write_as(out, self.encoding, self.utf16_bom)
                 })?
                 // 继续引用被替换掉的原文件（打开着的句柄仍指向原来的内容），与新文件内容相同：
                 // 重新打开要按文件大小重建行索引，同步保存在界面线程上执行（另存为、关闭前保存），
@@ -485,7 +485,11 @@ impl Document {
             return false;
         };
         self.disk_mtime.is_some()
-            && winc_backend::fs::metadata(path).is_err_and(|e| winc_backend::fs::is_absent(&e))
+            && winc_backend::fs::metadata(path).is_err_and(|e| match e.kind() {
+                // 界面线程上不能查询远端的文件，以磁盘同步的记录为准。
+                io::ErrorKind::WouldBlock => self.deleted_on_disk,
+                _ => winc_backend::fs::is_absent(&e),
+            })
     }
 
     /// 磁盘文件是否与最近一次读写时不同：修改时间或大小变了。
@@ -1026,9 +1030,12 @@ impl Document {
     }
 
     /// 设置文档对应的路径 `path`，按新文件名重新识别语言，并从磁盘读取适用的 `.editorconfig`。
+    /// 界面线程上不能读远端的配置，沿用原有的。
     pub(super) fn set_path(&mut self, path: PathBuf) {
-        let config = editorconfig::lookup(&path);
-        self.set_path_with(path, config);
+        if let Some(config) = editorconfig::lookup_ready(&path) {
+            self.editorconfig = config;
+        }
+        self.set_file_path(path);
     }
 
     /// 和 [`Document::set_path`] 一样，但用已经读好的 `.editorconfig` 设置 `config`，不访问磁盘。

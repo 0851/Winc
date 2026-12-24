@@ -1249,7 +1249,7 @@ impl Document {
         let Content::Rope(rope) = &self.text else {
             return None;
         };
-        if self.readonly {
+        if !self.text_editable() {
             return None;
         }
 
@@ -1257,7 +1257,10 @@ impl Document {
         if old != text {
             let changes = diff::line_changes(&old, text);
             let before = self.selection;
+            // 只看预览期间文档暂时只读，替换内容时临时解除。
+            let readonly = std::mem::replace(&mut self.readonly, false);
             self.apply_unlocked(Transaction::new(changes, before, before, EditKind::Other));
+            self.readonly = readonly;
         }
         self.selection = selection.clamped(self.text.end_pos());
 

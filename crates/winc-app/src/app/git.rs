@@ -308,7 +308,18 @@ impl PushPreview {
                 },
             ),
         };
-        let outgoing = Self::outgoing(&intent, destination.as_ref());
+        // 发布到的同名分支已存在时按它的位置计算，强制推送据此检查远程分支有没有变化。
+        let published = match (&intent, &destination) {
+            (commit::PushIntent::Publish(remote), None) => git
+                .current_branch(root, &Cancel::default())
+                .filter(|branch| {
+                    let tip = git.tracking_tip(root, remote, branch);
+                    tip.is_ok_and(|tip| !tip.is_empty())
+                })
+                .map(|branch| (remote.clone(), branch)),
+            _ => None,
+        };
+        let outgoing = Self::outgoing(&intent, destination.as_ref().or(published.as_ref()));
         let commits = git.outgoing(root, outgoing, &source.rev(), commit::PUSH_PREVIEW)?;
         Ok(Self {
             intent,

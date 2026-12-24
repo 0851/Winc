@@ -451,11 +451,15 @@ impl App {
                 let dirty = self.editor.active().is_some_and(|doc| doc.is_dirty());
                 match (force, active, self.editor.active) {
                     (_, Some(id), _) if write && dirty => self.vim_save_then_close(id),
-                    (true, Some(id), _) => {
-                        self.discard_tab(id);
-                        self.relayout();
+                    // 只供该差异使用的文件文档一并关闭，其中未保存的修改同样丢弃，正在保存的除外。
+                    (true, Some(id), _) if !write => {
+                        let mut ids = vec![id];
+                        let mut sources = self.unused_diff_documents(&ids);
+                        sources.retain(|&id| !self.is_formatting(id) && !self.saving(id));
+                        ids.extend(sources);
+                        self.remove_tabs(&ids);
                     }
-                    (false, _, Some(index)) => self.close_tab(index),
+                    (_, _, Some(index)) => self.close_tab(index),
                     _ => {}
                 }
             }
@@ -758,7 +762,7 @@ impl App {
                 })
                 .collect(),
             Listing::Marks => {
-                let Some(doc) = self.editor.active() else {
+                let Some(doc) = self.vim_document().or(self.editor.active()) else {
                     return;
                 };
                 let text = doc.text();
@@ -842,7 +846,7 @@ impl App {
             }
         };
         for c in keys.into_iter().filter(|c| *c != ' ') {
-            self.vim_press(winc_vim::Key::char(c));
+            self.vim_press_as(winc_vim::Key::char(c), false);
         }
     }
 
@@ -950,15 +954,23 @@ impl App {
         if now < deadline {
             return Some(flash.map_or(deadline, |flash| flash.min(deadline)));
         }
+        // 焦点离开编辑区之后保存的按键在同步时丢弃。
+        self.vim_sync();
         let mut state = self.vim.take()?;
         state.map_deadline = None;
-        let lines = (self.editor.active()).map_or(0, |doc| doc.text().line_count());
-        let result = self.vim_with(&mut state, |vim, shared, host| vim.timeout(shared, host));
-        self.vim = Some(state);
-        if let Some(((), messages, deferred)) = result {
-            self.vim_after(lines, messages, deferred);
+        if state.vim.awaits_mapping() {
+            let lines = (self.editor.active()).map_or(0, |doc| doc.text().line_count());
+            let result = self.vim_with(&mut state, |vim, shared, host| {
+                vim.timeout(shared, host);
+                true
+            });
+            self.vim_finish(state, lines, result);
+        } else {
+            self.vim = Some(state);
         }
-        None
+        let state = self.vim.as_ref()?;
+        let flash = state.yanked.map(|(_, _, until)| until);
+        flash.into_iter().chain(state.map_deadline).min()
     }
 }
 

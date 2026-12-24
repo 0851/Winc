@@ -832,6 +832,7 @@ impl App {
             self.use_language(language);
         }
         if let Some(text) = self.markdown_paste(&content).filter(|_| rewrite) {
+            self.vim_record_paste(false);
             self.paste_in_live_gaps(text, |app, text| app.run(Command::Insert(text)));
             return;
         }
@@ -840,6 +841,7 @@ impl App {
             .active()
             .is_some_and(|d| d.selections().0.iter().all(|s| s.is_empty()));
         let whole_line = empty_selection && self.clipboard.holds_line(&content);
+        self.vim_record_paste(whole_line);
         if whole_line {
             self.run(Command::InsertLinesAbove(content));
         } else {

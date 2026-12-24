@@ -219,7 +219,7 @@ impl Document {
         self.folds.remove(|f| f.start < line && line <= f.end)
     }
 
-    /// 折叠的块里含有光标或选区的一端时，把这一端移到块开头那一行的行尾。
+    /// 折叠的块里含有光标或选区的一端时，把这一端移到块开头那一行的行尾，对每个选区都如此。
     fn keep_selection_visible(&mut self) {
         let visible = |pos: usize| {
             let line = self.text.line_of(pos);
@@ -228,8 +228,16 @@ impl Document {
                 _ => pos,
             }
         };
-        self.selection =
-            Selection::new(visible(self.selection.anchor), visible(self.selection.head));
+        let moved = |s: &Selection| Selection::new(visible(s.anchor), visible(s.head));
+        if !self.has_cursors() {
+            self.selection = moved(&self.selection);
+            return;
+        }
+        let (all, primary) = self.selections();
+        let shown: Vec<Selection> = all.iter().map(moved).collect();
+        if shown != all {
+            self.set_selections(shown, primary);
+        }
     }
 
     /// 光标移进折叠的行时修正位置：向后移动则跳到块之后一行的开头，向前移动则停在开头那一行的行尾。

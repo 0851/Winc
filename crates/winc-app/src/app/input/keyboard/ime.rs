@@ -231,6 +231,9 @@ impl App {
             return;
         }
         let focus = self.focus;
+        if focus == Focus::Editor {
+            self.vim_record(text.chars().map(winc_vim::Key::char));
+        }
         match focus {
             focus if focus.is_field() => self.insert_field_text(&text),
             Focus::Editor if self.diff_edit_text(&text) => {}
