@@ -294,6 +294,7 @@ impl App {
             self.with_pane(pane, wheel);
             self.refresh_pointer_hover();
             self.request_redraw();
+            self.pace_wheel_frame();
         } else if let Some(group) = self.terminal_group_at(x, y) {
             self.with_terminal_group(group, |app| {
                 if let Some(at) = app.terminal_pane_at(x, y) {
@@ -303,6 +304,7 @@ impl App {
                 }
             });
             self.request_redraw();
+            self.pace_wheel_frame();
         } else {
             wheel(self);
         }
