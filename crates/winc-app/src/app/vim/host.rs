@@ -173,6 +173,10 @@ impl Host for DocHost<'_> {
         self.doc.goal_cell = None;
     }
 
+    fn max_selections(&self) -> usize {
+        winc_editor::MAX_CURSORS
+    }
+
     fn apply(&mut self, changes: Vec<Change>, before: usize, after: usize) -> bool {
         self.doc.apply_changes(changes, before, after)
     }

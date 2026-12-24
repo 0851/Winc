@@ -50,7 +50,8 @@ fn per_cursor(command: Command) -> bool {
 impl Vim {
     /// 宿主有多个选区且命令逐个光标执行时返回全部选区与主选区的下标。
     ///
-    /// 按块的可视模式下，选区仍是状态机给出的块时不算：命令作用于块。
+    /// 按块的可视模式下，选区仍是状态机给出的块时不算：命令作用于块。块的行数超过宿主的上限
+    /// 时，宿主的选区是块中连续的一段。
     pub(super) fn cursors(
         &self,
         host: &impl Host,
@@ -64,7 +65,13 @@ impl Vim {
             && visual.kind == VisualKind::Block
         {
             let to_end = self.want == Want::End;
-            if super::block::selections(host, visual, to_end).0 == all {
+            let mut block = super::block::selections(host, visual, to_end).0;
+            if all.len() == host.max_selections() {
+                let kept = block.iter().position(|s| *s == all[0]).unwrap_or(0);
+                block.drain(..kept);
+                block.truncate(all.len());
+            }
+            if block == all {
                 return None;
             }
         }
