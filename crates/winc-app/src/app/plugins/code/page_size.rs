@@ -71,7 +71,12 @@ impl App {
                     .filter_map(|doc| app.page_content_size(doc).map(|size| (doc, size)))
                     .collect::<Vec<_>>()
             });
-            sizes.extend(found);
+            // 同一页面显示在几个窗格中时只取一个尺寸，焦点所在的窗格优先。
+            for (doc, size) in found {
+                if sizes.iter().all(|(other, _)| *other != doc) {
+                    sizes.push((doc, size));
+                }
+            }
         }
         let mut wake: Option<Instant> = None;
         for (doc, size) in sizes {
