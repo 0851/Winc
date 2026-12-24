@@ -1,9 +1,12 @@
 //! 以原始页高的前缀和定位视口，缩放时保留指针所指的页内位置。
 
 use super::*;
+use crate::app::preview::images::ZOOMS;
 use crate::app::preview::pdf::{GAP, MAX_PAGE_WIDTH};
 
 const PAD: f64 = 32.0;
+/// 文档页面可选的缩放倍数。
+const STEPS: [f32; 7] = [0.5, 0.67, 0.8, 1., 1.25, 1.5, 2.];
 
 #[derive(Clone, Copy)]
 pub(super) struct Page {
@@ -22,9 +25,22 @@ pub(super) struct Book {
     pub history: Option<annotations::History>,
     /// 节点和排版结果均支持源位置映射。
     pub mapped: bool,
+    /// 页面是图片：倍数为 1 时最多按原大小显示，可选的倍数与内置图片预览相同。
+    pub picture: bool,
 }
 
 impl Book {
+    /// 从小到大排列的可选缩放倍数。
+    pub(super) fn zooms(&self) -> &'static [f32] {
+        if self.picture { &ZOOMS } else { &STEPS }
+    }
+
+    /// 最小和最大的缩放倍数。
+    pub(super) fn zoom_range(&self) -> (f64, f64) {
+        let zooms = self.zooms();
+        (zooms[0].into(), zooms[zooms.len() - 1].into())
+    }
+
     /// 同一视图内按内容标记和尺寸迁移，重复的标记只允许沿用原页号。
     pub(super) fn unchanged(&self, other: &Self, i: usize) -> Option<usize> {
         let stamp = self.stamps.get(i)?.as_ref()?;
@@ -92,6 +108,7 @@ impl Book {
             text: spec.text && has("text"),
             links: spec.links && has("links"),
             mapped: spec.source_map && has("sourceMap"),
+            picture: false,
         })
     }
 }
@@ -231,7 +248,12 @@ impl Port {
         let v = (self.y + f64::from(y) - self.top(book, i)) / self.scale;
         let initial = self.area.w == 0.;
         self.area = area;
-        let fit = (f64::from(area.w) - 2. * PAD).clamp(1., f64::from(MAX_PAGE_WIDTH));
+        let most = if book.picture {
+            book.width
+        } else {
+            f64::from(MAX_PAGE_WIDTH)
+        };
+        let fit = (f64::from(area.w) - 2. * PAD).clamp(1., most);
         self.scale = (fit / book.width * self.zoom).min(1e6);
         let last = book.pages.len() - 1;
         self.max = (self.top(book, last) + book.pages[last].height * self.scale + PAD

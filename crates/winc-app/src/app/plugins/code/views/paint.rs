@@ -255,6 +255,9 @@ impl App {
             .iter_mut()
             .find(|m| m.doc == doc && &*m.id == id && !m.retired)?;
         let e = m.edit.as_mut()?;
+        if let Some(book) = &m.book {
+            e.bar.show_zoom(m.port.zoom, book.zoom_range());
+        }
         e.bar.undo = e.history.undo || !e.queue.is_empty();
         e.bar.redo = e.history.redo;
         e.bar.busy = busy;

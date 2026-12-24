@@ -667,7 +667,7 @@ impl Views {
             }
             self.ink.invalidate(m.view);
             match (answer, job.kind) {
-                (Answer::Layout(book), _) => {
+                (Answer::Layout(mut book), _) => {
                     m.retry = None;
                     m.error = None;
                     let reverting = matches!(job.kind, Kind::Revert(..));
@@ -779,6 +779,10 @@ impl Views {
                     } else {
                         m.edit = None;
                     }
+                    book.picture = app
+                        .plugin_page(m.doc)
+                        .and_then(|page| page.file.as_deref())
+                        .is_some_and(crate::app::preview::images::is_picture_file);
                     m.book = Some(book);
                 }
                 (Answer::Rejected(reason), Kind::Edit(_, seq) | Kind::Revert(_, seq)) => {

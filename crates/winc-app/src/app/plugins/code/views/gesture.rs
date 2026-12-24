@@ -580,6 +580,16 @@ impl App {
         b: Button,
         anchor: Option<Rect>,
     ) {
+        let zoom = match b {
+            Button::ZoomOut => Some(Some(false)),
+            Button::ZoomReset => Some(None),
+            Button::ZoomIn => Some(Some(true)),
+            _ => None,
+        };
+        if let Some(up) = zoom {
+            self.zoom_view(view, up, None);
+            return;
+        }
         if self.page_request_pending(doc) && matches!(b, Button::Save | Button::Revert) {
             return;
         }

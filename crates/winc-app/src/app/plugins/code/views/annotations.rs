@@ -112,6 +112,14 @@ pub(crate) enum Button {
     Redo,
     Save,
     Revert,
+    ZoomOut,
+    ZoomReset,
+    ZoomIn,
+}
+
+/// 缩放倍数的百分比数值。
+pub(super) fn percent(zoom: f64) -> String {
+    (zoom * 100.).round().to_string()
 }
 
 /// 当前窗口会话中的选项与键盘焦点。
@@ -127,6 +135,11 @@ pub(crate) struct Toolbar {
     pub(crate) busy: bool,
     pub(crate) file: bool,
     pub(crate) dirty: bool,
+    /// 当前缩放倍数及其百分比文字。
+    zoom: f64,
+    pub(crate) level: Arc<str>,
+    /// 是否还能缩小、放大。
+    pub(super) zoomable: (bool, bool),
 }
 impl Toolbar {
     pub(crate) fn buttons(&self) -> impl Iterator<Item = Button> {
@@ -135,26 +148,66 @@ impl Toolbar {
             .map(Tool)
             .chain([Colour, Smaller, Larger, Undo, Redo])
             .chain(self.file.then_some([Save, Revert]).into_iter().flatten())
+            .chain([ZoomOut, ZoomReset, ZoomIn])
     }
-    /// 按视图的宽高排列按钮，宽度不足时换行，返回列数以及单个按钮的宽和高。
-    pub(crate) fn grid(&self, area: Rect) -> (usize, f32, f32) {
+    /// 按钮数与缩放比例按钮的序号，该按钮占两格。
+    fn wide(&self) -> (usize, usize) {
         let n = self.buttons().count();
-        let cols = ((area.w / 28.) as usize).clamp(1, n);
-        let rows = n
+        (n, n - 2)
+    }
+    /// 每行 `cols` 格时占用的格数，缩放比例按钮不跨行。
+    fn cells(&self, cols: usize) -> usize {
+        let (n, wide) = self.wide();
+        n + 1 + usize::from(wide % cols == cols - 1)
+    }
+    /// 按视图的宽高排列按钮，宽度不足时换行，返回列数以及单格的宽和高。
+    fn grid(&self, area: Rect) -> (usize, f32, f32) {
+        let cols = ((area.w / 28.) as usize).clamp(2, self.cells(usize::MAX));
+        let rows = self
+            .cells(cols)
             .div_ceil(cols)
             .min(((area.h - 40.) / 27.).max(1.) as usize);
-        let cols = n.div_ceil(rows);
+        let mut cols = self.cells(usize::MAX).div_ceil(rows).max(2);
+        cols += usize::from(self.cells(cols) > cols * rows);
         let width = (area.w / cols as f32).min(32.);
         (cols, width, 28f32.min(width.max(20.)))
     }
     /// 工具栏在视图上沿占的高度。
     pub(crate) fn height(&self, area: Rect) -> f32 {
         let (cols, _, height) = self.grid(area);
-        height * self.buttons().count().div_ceil(cols) as f32 + 6.
+        height * self.cells(cols).div_ceil(cols) as f32 + 6.
+    }
+    /// 各按钮在视图 `area` 上沿的位置，与 [`Self::buttons`] 依次对应。
+    pub(crate) fn places(&self, area: Rect) -> impl Iterator<Item = Rect> + use<> {
+        let (cols, width, height) = self.grid(area);
+        let (n, wide) = self.wide();
+        let skip = usize::from(wide % cols == cols - 1);
+        let left = area.x + (area.w - width * cols as f32) * 0.5;
+        (0..n).map(move |i| {
+            let at = i + if i < wide { 0 } else { skip } + usize::from(i > wide);
+            Rect::new(
+                left + (at % cols) as f32 * width,
+                area.y + 2. + (at / cols) as f32 * height,
+                if i == wide { width * 2. } else { width },
+                height,
+            )
+        })
+    }
+    /// 记下视图的缩放倍数，只在改变时重写文字。
+    pub(super) fn show_zoom(&mut self, zoom: f64, (min, max): (f64, f64)) {
+        self.zoomable = (zoom > min, zoom < max);
+        if self.zoom != zoom {
+            self.zoom = zoom;
+            self.level = format!("{}%", percent(zoom)).into();
+        }
     }
     pub(crate) fn enabled(&self, b: Button) -> bool {
-        if self.locked {
-            return false;
+        match b {
+            Button::ZoomOut => return self.zoomable.0,
+            Button::ZoomReset => return true,
+            Button::ZoomIn => return self.zoomable.1,
+            _ if self.locked => return false,
+            _ => {}
         }
         match b {
             Button::Undo => self.undo,
@@ -314,6 +367,9 @@ impl EditorState {
                 busy: false,
                 file,
                 dirty: history.dirty,
+                zoom: 0.,
+                level: "".into(),
+                zoomable: (false, false),
             },
             seq: 0,
             queue: VecDeque::new(),
