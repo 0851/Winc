@@ -338,6 +338,7 @@ editor-paste-copy-name = { $stem } copy{ $ext }
 editor-paste-copy-name-numbered = { $stem } copy { $number }{ $ext }
 
 editor-show-hex = Open as Hex
+editor-search-marketplace = Search for Plugins
 editor-encoding-hex = Hexadecimal
 hex-offset = Offset
 hex-status-offset = Offset { $offset }

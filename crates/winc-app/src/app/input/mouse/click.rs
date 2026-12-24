@@ -838,8 +838,13 @@ impl App {
                 self.send_http_request(Some(line));
             }
             Target::PluginNote(key) => {
-                if !self.plugin_note_clicked(key) {
-                    self.click_editor(x, y);
+                if self.plugin_note_clicked(key) {
+                    return;
+                }
+                // 图标没有自己的操作时，点击与没有图标时相同。
+                match self.breakpoint_slot_at(x, y) {
+                    Some(line) => self.toggle_breakpoint(Some(line)),
+                    None => self.click_editor(x, y),
                 }
             }
             Target::LongLine(line) => {

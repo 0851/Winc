@@ -189,16 +189,20 @@ impl Document {
     }
 
     /// 折叠 `saved` 中仍与文档里可折叠的块一致的块；文件改动后对不上的不折叠。
+    ///
+    /// 语言服务器给出的块与按缩进划分的块可能相差末尾的一行，此时折叠按缩进划分的块。
     pub fn restore_folds(&mut self, saved: &[(usize, usize)], tab_width: usize) {
         if !self.can_fold() {
             return;
         }
         let ranges = self.fold_ranges(tab_width);
-        let same = |&&(start, end): &&(usize, usize)| {
-            (ranges.iter()).any(|range| (range.start, range.end) == (start, end))
+        let found = |&(start, end): &(usize, usize)| {
+            (ranges.iter())
+                .filter(|range| range.start == start && range.end.abs_diff(end) <= 1)
+                .min_by_key(|range| range.end.abs_diff(end))
         };
-        let folds: Vec<Fold> = (saved.iter().filter(same))
-            .map(|&(start, end)| Fold::new(&self.text, start, end))
+        let folds: Vec<Fold> = (saved.iter().filter_map(found))
+            .map(|range| Fold::new(&self.text, range.start, range.end))
             .collect();
         self.folds.insert(folds);
         self.keep_selection_visible();

@@ -87,7 +87,16 @@ fn parse_reply(body: &str, text: &Rope, ending: &str) -> Result<Vec<Change>, Str
             inserted,
         })
     });
-    Ok(changes.collect())
+    let changes: Vec<Change> = changes.collect();
+    // 只有一处修改时它可能覆盖全文，按行拆开后未改动的行保留折叠、书签和断点。
+    let [whole] = &changes[..] else {
+        return Ok(changes);
+    };
+    let mut split = winc_core::diff::line_changes(&whole.removed, &whole.inserted);
+    for change in &mut split {
+        change.start += whole.start;
+    }
+    Ok(split)
 }
 
 impl App {

@@ -95,7 +95,7 @@ impl WindowProxy {
 }
 
 /// 打开独立设置窗口时的目标位置。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SettingsTarget {
     /// 打开设置（如已打开则切到前台）。
     Default,
@@ -105,6 +105,8 @@ pub enum SettingsTarget {
     Setting(winc_layout::Setting),
     /// 打开并切到指定插件详情页。
     Plugin(usize),
+    /// 打开插件市场，并以给出的文字搜索。
+    Marketplace(String),
     /// 打开「快捷键」页并直接开始编辑指定命令的快捷键。
     Shortcut(winc_keymap::RowId),
 }
@@ -1280,6 +1282,7 @@ impl Winc {
         self.activate(key);
         let app = self.by_key(key)?;
         match &folder {
+            Some(folder) if app.opens_remote_project(folder) => {}
             Some(folder) => app.open_folder_now(folder),
             None => app.show_startup_view(),
         }

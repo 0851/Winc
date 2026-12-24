@@ -149,6 +149,7 @@ impl App {
             config,
             plugin: None,
             debug: false,
+            code: false,
             detected: false,
             install: None,
         })

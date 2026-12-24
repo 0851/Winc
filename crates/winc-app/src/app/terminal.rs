@@ -353,9 +353,11 @@ impl TerminalPanel {
                 .any(|tab| tab.panes().any(|pane| pane.id == id))
         };
         match message {
-            FromHelper::Hello { .. } | FromHelper::History { .. } | FromHelper::Failed { .. } => {
-                true
+            // 插件读取的输出不显示。
+            FromHelper::History { id, .. } => {
+                !(self.requests.iter()).any(|&(asked, _, by)| asked == *id && by == Request::Plugin)
             }
+            FromHelper::Hello { .. } | FromHelper::Failed { .. } => true,
             FromHelper::Frame { tab, .. } | FromHelper::Blocks { tab, .. } => shows(*tab),
             FromHelper::Event {
                 tab,
@@ -1004,7 +1006,7 @@ impl App {
         if gone {
             self.tidy_terminal_groups();
         }
-        if last {
+        if last && self.focus.in_terminal() {
             self.set_focus(Focus::Editor);
         }
         self.terminal_activated();

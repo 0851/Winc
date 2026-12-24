@@ -400,6 +400,17 @@ impl App {
         }
     }
 
+    /// 文档 `id` 的文件位于 `.git` 目录内时返回其路径，插件不能修改这样的文档。
+    pub(in crate::app) fn code_git_document(&self, id: DocumentId) -> Option<String> {
+        let doc = self.editor.document(id)?;
+        let source = doc.file_source().map(|(path, _)| path);
+        [doc.path.as_deref(), doc.opened_path.as_deref(), source]
+            .into_iter()
+            .flatten()
+            .find(|path| winc_backend::fs::touches_git(path))
+            .map(|path| path.display().to_string())
+    }
+
     /// 执行插件 `plugin` 的 `winc/applyEdit`：全部修改作为一个撤销单元应用，主光标移到按位置
     /// 最后一处修改插入的文字末尾。
     ///
@@ -423,22 +434,8 @@ impl App {
         if let Some(reason) = doc.readonly_reason() {
             return Err(Failure::ReadOnly(reason));
         }
-        if let Some(path) = doc
-            .path
-            .as_deref()
-            .filter(|p| winc_backend::fs::touches_git(p))
-            .or_else(|| {
-                doc.opened_path
-                    .as_deref()
-                    .filter(|p| winc_backend::fs::touches_git(p))
-            })
-            .or_else(|| {
-                doc.file_source()
-                    .map(|(p, _)| p)
-                    .filter(|p| winc_backend::fs::touches_git(p))
-            })
-        {
-            return Err(Failure::InGitFolder(path.display().to_string()));
+        if let Some(path) = self.code_git_document(id) {
+            return Err(Failure::InGitFolder(path));
         }
         let process = self
             .plugins
@@ -492,6 +489,10 @@ impl App {
                 return Err(Failure::Changed);
             }
             process.edit_grant = None;
+            // 片段会话只在焦点位于编辑区时保留。
+            if editor_or_page(self.focus) {
+                self.set_focus(Focus::Editor);
+            }
             self.insert_snippet_once(&snippet, span, others)
                 .ok_or(Failure::Changed)?;
             self.reset_blink();

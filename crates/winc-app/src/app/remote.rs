@@ -1059,6 +1059,13 @@ impl App {
         true
     }
 
+    /// 远端主机上的项目文件 `path` 在后台读取并打开，返回是否为这样的文件。
+    pub(crate) fn opens_remote_project(&mut self, path: &Path) -> bool {
+        winc_backend::is_remote(path)
+            && crate::app::workspace::project::opens_on_host(path)
+            && self.reopen_remote(path)
+    }
+
     /// 是否为远端主机的窗口：开着远端主机上的目录，或没有目录、正在连接远端主机。
     pub(crate) fn is_remote_window(&self) -> bool {
         match self.editor.root() {

@@ -536,7 +536,6 @@ impl App {
         self.save_config();
         self.terminal_position_changed();
         self.keep_one_aux_tab();
-        self.collapse_empty_docks(true);
         self.relayout();
         self.remember_session();
         self.request_redraw();
@@ -555,5 +554,6 @@ impl App {
                     clock,
                 });
         }
+        self.collapse_empty_docks(true);
     }
 }

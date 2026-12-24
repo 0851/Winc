@@ -20,8 +20,8 @@ const NO_VIM: i32 = -32014;
 /// 插件可以通过 `winc/runCommand` 和 `winc/sendKeys` 执行的安全命令白名单（其余默认拒绝）。
 ///
 /// 排除：退出/重启/窗口控制、配置文件与持久设置写入、运行配置、插件管理、终端与调试、程序执行
-/// （LSP 启动/格式化/修复）、Git 子进程命令、历史跳转重开文件、外部应用与系统弹窗、文件保存与只读
-/// 开关，以及所有读写系统剪贴板的命令。
+/// （LSP 启动/格式化/修复）、Git 子进程命令、历史跳转重开文件、打开后等同用户亲自打开文件的
+/// 命令、外部应用与系统弹窗、文件保存与只读开关，以及所有读写系统剪贴板的命令。
 const ALLOWED: &[Action] = &[
     Action::QuickOpen,
     Action::GoToSymbol,
@@ -32,8 +32,6 @@ const ALLOWED: &[Action] = &[
     Action::GoToSupertypes,
     Action::GoToDeclaration,
     Action::GoToTypeDefinition,
-    Action::SwitchHeaderSource,
-    Action::GoToRelatedFile,
     Action::FindReferences,
     Action::JumpHistory,
     Action::NextTab,
@@ -82,7 +80,6 @@ const ALLOWED: &[Action] = &[
     Action::MarkdownCodeBlock,
     Action::MarkdownMathBlock,
     Action::MarkdownTable,
-    Action::MarkdownTypewriterMode,
     Action::DeleteLine,
     Action::DeleteAllLeft,
     Action::DeleteAllRight,
@@ -187,7 +184,6 @@ const ALLOWED: &[Action] = &[
     Action::PreviousDifference,
     Action::NextDiffFile,
     Action::PreviousDiffFile,
-    Action::DiffOpenSource,
     Action::GitGoToRevision,
     Action::GitGoToChildCommit,
     Action::GitGoToParentCommit,
@@ -249,8 +245,15 @@ fn when_name(when: When) -> Json {
 }
 
 impl App {
+    /// 现在能否执行插件的命令和按键：焦点在编辑区或插件页面，没有模态浮层，不在就地重命名的
+    /// 名称输入中，当前文档不在 `.git` 目录内。
     fn code_command_surface_ready(&self) -> bool {
-        editor_or_page(self.focus) && !self.overlays.has_dialog() && !self.modal_open()
+        let active = self.editor.active().map(|doc| doc.id);
+        editor_or_page(self.focus)
+            && !self.overlays.has_dialog()
+            && !self.modal_open()
+            && self.lsp_rename_state() != Some(false)
+            && active.is_none_or(|id| self.code_git_document(id).is_none())
     }
 
     /// 处理插件 `plugin` 的请求 `id`（方法 `method`），当场应答。
@@ -281,7 +284,8 @@ impl App {
     }
 
     /// 把按键 `keys` 交给作用于当前文本编辑区的 Vim 层。仅在焦点位于编辑区或插件页面且无
-    /// 模态浮层时执行；之后丢弃未完成的按键、中止请求期间开启的宏录制并关闭残留提示框。
+    /// 模态浮层时执行，用户正在逐处确认替换时不执行。用户和插件未完成的按键都被丢弃，两者不会
+    /// 拼成一条命令。
     fn code_send_keys(&mut self, keys: &str) -> Result<Json, (i32, String)> {
         let refused = || (NO_VIM, t!("plugin-log-code-no-vim").to_owned());
         if self.vim.is_none() || !self.editor.active().is_some_and(text_document) {
@@ -292,29 +296,19 @@ impl App {
         }
         let focus = self.focus;
         self.set_focus(Focus::Editor);
-        if self.vim_mode().is_none() {
+        if self.vim_mode().is_none() || self.vim_confirming() {
             self.set_focus(focus);
             return Err(refused());
         }
-        let was_recording = self.vim_recording();
-        let had_vim_prompt = self.vim_prompt_active();
         self.code_sending(true);
         self.vim_set_sandboxed(true);
-        self.vim_feed(keys);
+        self.vim_drop_pending();
+        self.vim_type(keys);
         self.vim_drop_pending();
         self.vim_set_sandboxed(false);
-        if was_recording.is_none() && self.vim_recording().is_some() {
-            self.vim_abort_recording();
-        }
-        if !had_vim_prompt && self.vim_prompt_active() {
-            self.vim_cancel_prompt();
-        }
         if self.focus == Focus::Prompt {
             self.close_prompt();
             self.set_focus(Focus::Editor);
-        }
-        if self.focus == Focus::Search && self.bars.find.vim.is_some() {
-            self.close_search();
         }
         if self.focus == Focus::Editor && focus != Focus::Editor {
             self.set_focus(focus);

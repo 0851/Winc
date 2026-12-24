@@ -236,6 +236,9 @@ impl App {
                     .is_some_and(|(choice, _)| *choice == current)
             }
             MenuCommand::NamedTheme(dark, i) => self.theme_slot(dark) == i,
+            MenuCommand::PluginCategory(category) => {
+                self.settings.listed.plugin_category == category
+            }
             MenuCommand::PluginChoice(index) => match target {
                 Some(MenuTarget::PluginChoice(row)) => self
                     .plugin_setting(*row)

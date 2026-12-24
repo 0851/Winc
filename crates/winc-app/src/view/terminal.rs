@@ -1283,8 +1283,11 @@ fn draw_end_notice(app: &mut App, frame: &mut Frame<'_>, row: Rect, clip: Rect) 
     // 屏幕写满时写在最后一行上，遮住那一行。
     frame.surface_clipped(row, 0.0, p.editor_bg, clip);
     ui_text(frame, app, row.x, row, &note, color, clip);
-    // 运行配置的标签再次运行的是配置，不是打开 shell。
+    // 运行配置的标签再次运行的是配置，不是打开 shell。代码插件打开的程序没有按钮。
     let label = match app.terminal.tab() {
+        Some(tab) if tab.run.as_ref().is_some_and(|run| run.code) && !app.terminal.crashed => {
+            return;
+        }
         Some(tab) if tab.run.is_some() && !app.terminal.crashed => t!("terminal-run-again"),
         _ => t!("terminal-restart"),
     };

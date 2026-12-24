@@ -108,6 +108,8 @@ pub enum MenuButton {
     Bar(BarButtonId),
     /// 插件列表顶部的「添加插件」。
     AddPlugin,
+    /// 插件列表顶部的分类筛选按钮。
+    PluginCategory,
     /// 插件设置页标题行的「⋯」，参数为安装列表中的序号。
     PluginMenu(usize),
     /// 标签栏无法容纳全部标签时显示在最右端的「⌄」。
@@ -181,6 +183,8 @@ pub enum MenuCommand {
     PluginGrant(usize, bool),
     /// 选择一项插件设置值。
     PluginChoice(usize),
+    /// 插件列表筛选的分类，`None` 为全部分类。
+    PluginCategory(Option<winc_config::plugin::Category>),
     /// 带 `discover` 的选项菜单中的一项。
     PluginPick(usize),
     /// 「打开方式」子菜单中的一项：0 为文本编辑器，其余为打开该文件的第几个插件页面（从 1 起）。

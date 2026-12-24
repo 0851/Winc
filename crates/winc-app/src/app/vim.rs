@@ -382,25 +382,16 @@ impl App {
         self.vim_applies().then_some(&state.vim)
     }
 
-    pub(in crate::app) fn vim_recording(&self) -> Option<char> {
-        self.vim.as_ref().and_then(|s| s.vim.recording())
-    }
-
+    #[cfg(test)]
     pub(in crate::app) fn vim_prompt_active(&self) -> bool {
         self.vim.as_ref().is_some_and(|s| s.vim.prompt().is_some())
     }
 
-    pub(in crate::app) fn vim_abort_recording(&mut self) {
-        if let Some(state) = &mut self.vim {
-            state.vim.abort_recording();
-        }
-    }
-
-    pub(in crate::app) fn vim_cancel_prompt(&mut self) {
-        if let Some(state) = &mut self.vim {
-            state.vim.prompt_abandon();
-            state.previewed = None;
-        }
+    /// 是否正在等待用户逐处确认替换。
+    pub(in crate::app) fn vim_confirming(&self) -> bool {
+        self.vim
+            .as_ref()
+            .is_some_and(|s| s.vim.confirming().is_some())
     }
 
     pub(in crate::app) fn vim_set_sandboxed(&mut self, on: bool) {
@@ -844,6 +835,27 @@ impl App {
         }
         self.vim_await_mapping();
         claimed
+    }
+
+    /// 把插件给出的按键 `keys` 一次交给 Vim 层，见 [`Vim::feed`]。末尾没有提交的查找被放弃。
+    pub(in crate::app) fn vim_type(&mut self, keys: &str) {
+        self.vim_sync();
+        if !self.vim_applies() {
+            return;
+        }
+        let Some(mut state) = self.vim.take() else {
+            return;
+        };
+        let lines = self.vim_document().map_or(0, |doc| doc.text().line_count());
+        let keys = winc_vim::notation::parse(keys);
+        let result = self.vim_with(&mut state, |vim, shared, host| {
+            vim.feed(shared, host, &keys);
+            vim.prompt_cancel(host);
+        });
+        self.vim = Some(state);
+        if let Some(((), messages, deferred)) = result {
+            self.vim_after(lines, messages, deferred);
+        }
     }
 
     /// 输入条按下回车：以 `text` 为命令行或查找的模式，执行等待中的命令。

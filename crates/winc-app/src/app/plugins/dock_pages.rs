@@ -33,6 +33,11 @@ impl App {
         })
     }
 
+    /// 终端停靠栏选中的页面，停靠栏收起时仍然保留。
+    pub(in crate::app) fn selected_dock_page(&self) -> Option<DocumentId> {
+        self.plugins.as_ref()?.dock.shown
+    }
+
     /// 终端停靠栏正在显示的页面，停靠栏收起或显示的是别的标签时为 `None`。
     pub(in crate::app) fn shown_dock_page(&self) -> Option<DocumentId> {
         let plugins = self.plugins.as_ref()?;
@@ -144,8 +149,20 @@ impl App {
                     .is_none_or(|page| !self.code_page_in_dock(&page.plugin, &page.page))
             })
             .collect();
+        let focus = self.focus;
+        let typing = self
+            .plugins
+            .as_ref()
+            .and_then(|plugins| plugins.pages.typing);
+        let on_page = focus == Focus::DockPage
+            || focus == Focus::PageField && typing.is_some_and(|doc| gone.contains(&doc));
+        let closed = !gone.is_empty();
         for doc in gone {
             self.close_aux_tab(crate::app::AuxTab::Page(doc));
+        }
+        // 面板换到相邻的标签时，不在被关闭页面上的焦点留在原处。原来的终端可能已被该标签遮住。
+        if closed && !on_page && !focus.in_terminal() {
+            self.set_focus(focus);
         }
     }
 }

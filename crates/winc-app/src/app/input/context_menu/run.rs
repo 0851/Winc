@@ -782,6 +782,7 @@ impl App {
                 _ => {}
             },
             MenuTarget::InstallPlugin
+            | MenuTarget::PluginCategory
             | MenuTarget::Plugin(_)
             | MenuTarget::CommunityPlugin(_)
             | MenuTarget::PluginChoice(_)

@@ -177,6 +177,7 @@ impl App {
                 outline: OutlineState::default(),
                 open_editors: Default::default(),
                 sections: Default::default(),
+                sizes_due: false,
             },
             scroll: crate::app::scroll::ScrollState {
                 bars: Scrollbars::default(),

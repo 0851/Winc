@@ -37,6 +37,7 @@ pub struct Entry {
     revoked: BTreeSet<String>,
     names: BTreeMap<String, String>,
     descriptions: BTreeMap<String, String>,
+    pub(super) categories: Vec<plugin::Category>,
 }
 
 /// 把仓库全名 `full_name`（`owner/name`）拆成所有者和仓库名。
@@ -92,6 +93,17 @@ fn translations(item: &Json, key: &str, limit: usize) -> Option<BTreeMap<String,
         .iter()
         .map(|(tag, text)| Some((tag.clone(), sanitize_plain_text(text.as_str()?, limit))))
         .collect()
+}
+
+/// 读取作者声明的分类，忽略当前版本不认识的分类。
+fn categories(item: &Json) -> Vec<plugin::Category> {
+    let named = item.get("categories").and_then(Json::as_array);
+    let mut found: Vec<_> = (named.into_iter().flatten())
+        .filter_map(|name| plugin::Category::from_key(name.as_str()?))
+        .collect();
+    found.sort_unstable();
+    found.dedup();
+    found
 }
 
 fn localized(values: &BTreeMap<String, String>, locale: Locale) -> Option<&str> {
@@ -186,6 +198,7 @@ impl Entry {
             date,
             names,
             descriptions,
+            categories: categories(item),
         })
     }
 

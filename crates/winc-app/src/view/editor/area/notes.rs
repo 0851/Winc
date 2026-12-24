@@ -21,12 +21,12 @@ impl Screen<'_> {
         }
     }
 
-    /// 行 `row` 的行号栏中绘制的插件图标，多个时取第一个。隐藏行号时没有，书签、快速修复灯泡
-    /// 和 `.http` 请求的发送按钮占用同一位置时也没有。
+    /// 行 `row` 的行号栏中绘制的插件图标，多个时取第一个。隐藏行号时没有，书签、断点、快速
+    /// 修复灯泡和 `.http` 请求的发送按钮占用同一位置时也没有。
     pub(super) fn note_icon(&self, row: &Row<'_>) -> Option<(NoteKey, &Note, Icon)> {
         let line = row.line;
         if !self.app.line_numbers_shown()
-            || self.doc.bookmarks().contains(line)
+            || self.marked(line)
             || self.lsp_action == Some(line)
             || (self.http_requests.as_ref()).is_some_and(|lines| lines.binary_search(&line).is_ok())
         {
