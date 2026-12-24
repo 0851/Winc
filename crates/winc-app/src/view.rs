@@ -1025,6 +1025,23 @@ fn draw_card(frame: &mut Frame<'_>, p: &Palette, rect: Rect, radius: f32, backgr
     frame.rounded(rect, radius, background);
 }
 
+/// 绘制带旋转图标的进行中按钮（如「正在下载…」「正在克隆…」）。
+fn draw_busy_pill(app: &App, frame: &mut Frame<'_>, rect: Rect, label: &str) {
+    let p = &*app.palette;
+    let text = ellipsize(frame, label, app.fonts.ui, (rect.w - 28.0).max(0.0));
+    frame.rounded(rect, RADIUS_ROW, p.accent.alpha(0.12));
+    let tw = frame.measure(Font::ui(app.fonts.ui), &text);
+    let start = (center(rect).0 - (18.0 + tw) / 2.0).max(rect.x + 8.0);
+    icons::refresh_turned(
+        frame,
+        (start + 6.0, center(rect).1),
+        icons::spin_turn(),
+        p.accent,
+        rect,
+    );
+    ui_text(frame, app, start + 18.0, rect, &text, p.accent, rect);
+}
+
 /// 用 1 逻辑像素描边绘制预合成好的卡片细边框（不铺底、不与圆角底色叠加）。
 fn stroke_card_border(frame: &mut Frame<'_>, p: &Palette, rect: Rect, radius: f32, clip: Rect) {
     let border = workspace::panel::over(p.popup_bg, p.popup_border);

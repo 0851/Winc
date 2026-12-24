@@ -376,22 +376,23 @@ impl App {
         let Some(item) = self.community_plugin_at(index) else {
             return;
         };
-        if self.downloading_registry_plugin() == Some(item.id.as_str()) {
-            self.cancel_plugin_git();
-            return;
-        }
-        if self.downloading_registry_plugin().is_some() {
-            return;
-        }
         let plugin = match self.community_action(item) {
             CommunityAction::Downloading => {
                 self.cancel_plugin_git();
                 return;
             }
             CommunityAction::Install | CommunityAction::Replace => {
+                if self.downloading_registry_plugin().is_some() {
+                    return;
+                }
                 return self.install_community_plugin(index);
             }
-            CommunityAction::Update(plugin) => return self.update_plugin_at(plugin),
+            CommunityAction::Update(plugin) => {
+                if self.downloading_registry_plugin().is_some() {
+                    return;
+                }
+                return self.update_plugin_at(plugin);
+            }
             CommunityAction::Open(plugin) => plugin,
         };
         self.settings.listed.selected_installed = plugin;

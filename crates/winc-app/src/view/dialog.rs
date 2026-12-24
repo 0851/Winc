@@ -341,15 +341,7 @@ fn draw_card(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
             .find(|(p, _)| *p == part)
             .map(|&(_, row)| Rect::new(row.x - 1.0, row.y + row.h / 2.0 - 7.0, 14.0, 14.0)),
     };
-    if keyboard && let Some(rect) = ring {
-        focus_outline(
-            frame,
-            rect.inset(-2.0, -2.0),
-            RADIUS_ROW + 2.0,
-            p.accent,
-            card,
-        );
-    }
+    draw_focus_ring(frame, keyboard, ring, p.accent, card);
 }
 
 /// 绘制多仓库「推送提交」对话框：统一的仓库与提交树列表（参考 IDEA Push Commits），
@@ -546,15 +538,7 @@ fn draw_multi_push(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) 
             .find(|(p, _)| *p == part)
             .map(|&(_, row)| Rect::new(row.x - 1.0, row.y + row.h / 2.0 - 7.0, 14.0, 14.0)),
     };
-    if keyboard && let Some(rect) = ring {
-        focus_outline(
-            frame,
-            rect.inset(-2.0, -2.0),
-            RADIUS_ROW + 2.0,
-            p.accent,
-            card,
-        );
-    }
+    draw_focus_ring(frame, keyboard, ring, p.accent, card);
 }
 
 /// 绘制 `git`、`ssh` 的输入请求：标题行、说明文字、只读信息、输入框和底部按钮。
@@ -679,15 +663,7 @@ fn draw_question(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
             .map(|&(_, row)| Rect::new(row.x - 1.0, row.y + row.h / 2.0 - 7.0, 14.0, 14.0)),
         _ => None,
     };
-    if keyboard && let Some(rect) = ring {
-        focus_outline(
-            frame,
-            rect.inset(-2.0, -2.0),
-            RADIUS_ROW + 2.0,
-            p.accent,
-            card,
-        );
-    }
+    draw_focus_ring(frame, keyboard, ring, p.accent, card);
 }
 
 /// 绘制编辑提交说明的对话框：标题行，名称列右边是提交和信息框；底部按钮左边是不能保存的原因，
@@ -821,15 +797,7 @@ fn draw_reword(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
         DialogPart::Confirm => Some(layout.confirm),
         _ => None,
     };
-    if keyboard && let Some(rect) = ring {
-        focus_outline(
-            frame,
-            rect.inset(-2.0, -2.0),
-            RADIUS_ROW + 2.0,
-            p.accent,
-            card,
-        );
-    }
+    draw_focus_ring(frame, keyboard, ring, p.accent, card);
 }
 
 /// 绘制交互式变基的对话框：标题行、已推送提交的提醒、提交列表、信息框和底部按钮。
@@ -1039,15 +1007,7 @@ fn draw_rebase(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
         DialogPart::Confirm => Some(layout.confirm),
         _ => None,
     };
-    if keyboard && let Some(rect) = ring {
-        focus_outline(
-            frame,
-            rect.inset(-2.0, -2.0),
-            RADIUS_ROW + 2.0,
-            p.accent,
-            card,
-        );
-    }
+    draw_focus_ring(frame, keyboard, ring, p.accent, card);
 }
 
 /// 绘制克隆仓库的对话框：标题行、地址、位置和底部按钮。
@@ -1201,26 +1161,7 @@ fn draw_clone(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
             } else {
                 t!("git-clone-running")
             };
-            frame.rounded(layout.confirm, RADIUS_ROW, p.accent.alpha(0.12));
-            let tw = frame.measure(Font::ui(app.fonts.ui), confirm);
-            let total = 18.0 + tw;
-            let start = (center(layout.confirm).0 - total / 2.0).max(layout.confirm.x + 8.0);
-            icons::refresh_turned(
-                frame,
-                (start + 6.0, center(layout.confirm).1),
-                icons::spin_turn(),
-                p.accent,
-                layout.confirm,
-            );
-            ui_text(
-                frame,
-                app,
-                start + 18.0,
-                layout.confirm,
-                confirm,
-                p.accent,
-                layout.confirm,
-            );
+            draw_busy_pill(app, frame, layout.confirm, confirm);
         }
         None => {
             let enabled = plan.enabled && !running;
@@ -1241,14 +1182,19 @@ fn draw_clone(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
         DialogPart::Confirm if !running => Some(layout.confirm),
         _ => None,
     };
+    draw_focus_ring(frame, keyboard, ring, p.accent, card);
+}
+
+/// 仅在键盘导航时沿 `ring` 外侧绘制焦点环。
+fn draw_focus_ring(
+    frame: &mut Frame<'_>,
+    keyboard: bool,
+    ring: Option<Rect>,
+    color: Color,
+    clip: Rect,
+) {
     if keyboard && let Some(rect) = ring {
-        focus_outline(
-            frame,
-            rect.inset(-2.0, -2.0),
-            RADIUS_ROW + 2.0,
-            p.accent,
-            card,
-        );
+        focus_outline(frame, rect.inset(-2.0, -2.0), RADIUS_ROW + 2.0, color, clip);
     }
 }
 
@@ -1321,7 +1267,7 @@ fn draw_error(app: &App, frame: &mut Frame<'_>, layout: &DialogLayout) {
         p.accent,
         layout.card,
     );
-    if dialog.focus == DialogPart::ErrorDetails {
+    if dialog.keyboard && dialog.focus == DialogPart::ErrorDetails {
         focus_outline(frame, link, RADIUS_ROW, p.accent, layout.card);
     }
 }
