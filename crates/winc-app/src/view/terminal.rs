@@ -1361,10 +1361,14 @@ fn draw_find(app: &mut App, frame: &mut Frame<'_>) {
         && !app.terminal.borrowed()
         && !app.panes.drawing_background;
     // 只绘制细边框：查找条紧邻标签栏，阴影会投到标签栏上。
-    let covered = frame.covered(bar, RADIUS_TAB);
-    let edge = bar.inset(-1.0, -1.0);
-    frame.rect_except(edge, RADIUS_TAB + 1.0, p.popup_border, covered);
     frame.rounded(bar, RADIUS_TAB, p.popup_bg);
+    stroke_card_border(
+        frame,
+        p,
+        bar.inset(-0.5, -0.5),
+        RADIUS_TAB + 0.5,
+        bar.inset(-2.0, -2.0),
+    );
     let inset = (bar.h - BUTTON_SMALL) / 2.0;
     let button = |i: f32| {
         let x = bar.right() - inset - BUTTON_SMALL - i * (BUTTON_SMALL + BUTTON_GAP);
