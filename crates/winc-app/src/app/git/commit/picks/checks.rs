@@ -14,7 +14,7 @@ pub(crate) struct Checks {
     /// 勾上的未跟踪文件；其余未跟踪的文件都不勾。
     included: HashSet<PathBuf>,
     /// 勾上的文件里取消勾选的各处改动：这些文件只提交其余的改动。
-    skipped: HashMap<PathBuf, Vec<Skip>>,
+    skipped: HashMap<PathBuf, FileSkips>,
     version: u64,
 }
 
@@ -40,7 +40,12 @@ impl Checks {
 
     /// 文件 `path` 里取消勾选的各处改动。
     pub(in crate::app::git) fn skips(&self, path: &Path) -> &[Skip] {
-        self.skipped.get(path).map_or(&[], Vec::as_slice)
+        self.skipped.get(path).map_or(&[], |s| &s.changes)
+    }
+
+    /// 同 [`Checks::skips`]，连同记录时改名前的路径，没有时为 `None`。
+    pub(in crate::app::git) fn file_skips(&self, path: &Path) -> Option<&FileSkips> {
+        self.skipped.get(path).filter(|s| !s.is_empty())
     }
 
     /// 勾上或勾掉文件 `path`；之前取消勾选的各处改动随之作废。
@@ -61,7 +66,7 @@ impl Checks {
         &mut self,
         path: &Path,
         (untracked, on): (bool, bool),
-        skips: Option<Vec<Skip>>,
+        skips: Option<FileSkips>,
     ) {
         self.version += 1;
         self.included.remove(path);
@@ -77,14 +82,15 @@ impl Checks {
         }
     }
 
-    /// 记下文件 `path` 取消勾选的各处改动 `skips`。
-    pub(in crate::app::git) fn set_skips(&mut self, path: &Path, skips: Vec<Skip>) {
+    /// 记下文件 `entry` 取消勾选的各处改动 `changes`。
+    pub(in crate::app::git) fn set_skips(&mut self, entry: &Entry, changes: Vec<Skip>) {
         self.version += 1;
-        self.skipped.insert(path.to_path_buf(), skips);
+        let from = entry.from.clone();
+        (self.skipped).insert(entry.path.clone(), FileSkips { from, changes });
     }
 
     /// 取出文件 `path` 取消勾选的各处改动（换仓库时带到其他仓库的记录里）。
-    pub(in crate::app::git) fn take_skips(&mut self, path: &Path) -> Option<Vec<Skip>> {
+    pub(in crate::app::git) fn take_skips(&mut self, path: &Path) -> Option<FileSkips> {
         self.version += 1;
         self.skipped.remove(path)
     }

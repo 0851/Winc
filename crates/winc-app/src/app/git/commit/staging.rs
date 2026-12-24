@@ -21,6 +21,8 @@ pub(super) enum StageJob {
     Part {
         /// 文件的路径。
         path: PathBuf,
+        /// 改名前的路径。
+        from: Option<PathBuf>,
         /// 差异 `kind` 中的一段改动。
         hunk: LineHunk,
         /// 只操作其中这一行；整段时为 `None`。
@@ -187,9 +189,10 @@ impl App {
         self.git
             .commit
             .set_index_text(entry.path.clone(), Some(next));
-        let path = entry.path.clone();
+        let (path, from) = (entry.path.clone(), entry.from.clone());
         self.push_staging(StageJob::Part {
             path,
+            from,
             hunk,
             line,
             on,
@@ -280,10 +283,11 @@ impl App {
         self.git
             .commit
             .set_index_text(entry.path.clone(), Some(next));
-        let path = entry.path.clone();
+        let (path, from) = (entry.path.clone(), entry.from.clone());
         let indent_heuristic = self.editor.diff_indent_heuristic;
         self.push_staging(StageJob::Part {
             path,
+            from,
             hunk,
             line,
             on,
@@ -431,6 +435,7 @@ impl App {
                 StageJob::Remove(paths) => git.unstage(root, &paths),
                 StageJob::Part {
                     path,
+                    from,
                     hunk,
                     line,
                     on,
@@ -439,7 +444,7 @@ impl App {
                 } => write_part(
                     git,
                     root,
-                    &path,
+                    (&path, from.as_deref()),
                     (&hunk, line),
                     (on, kind),
                     indent_heuristic,
@@ -565,19 +570,24 @@ pub(super) fn flip_staged(entry: &mut Entry, on: bool, touched: &mut Vec<PathBuf
 /// 按磁盘上的内容暂存或取消暂存文件 `path` 的一段改动（或其中一行），写入暂存区；`kind` 是这段
 /// 改动所在的差异，决定它相对哪两份内容。
 ///
-/// 新文件的内容全部取消暂存后移出暂存区，恢复为未跟踪。
+/// 新文件的内容全部取消暂存后移出暂存区，恢复为未跟踪。改名的文件在 `HEAD` 中的版本按改名前的
+/// 路径 `from` 读取，新路径在暂存区中没有内容时，暂存区一侧同样取改名前的版本。
 fn write_part(
     git: &Git,
     root: &Path,
-    path: &Path,
+    (path, from): (&Path, Option<&Path>),
     (hunk, line): (&LineHunk, Option<StageLine>),
     (on, kind): (bool, DiffKind),
     indent_heuristic: bool,
 ) -> Result<(), String> {
     let cancel = Cancel::default();
     let name = winc_editor::display_name(path).into_owned();
-    let head = git.head_content(root, path, &cancel)?;
-    let index = git.index_content(root, path, &cancel)?;
+    let head = git.head_content(root, from.unwrap_or(path), &cancel)?;
+    let index = match (git.index_content(root, path, &cancel)?, from) {
+        (None, Some(from)) => git.index_content(root, from, &cancel)?,
+        (Some(bytes), Some(from)) if bytes.is_empty() => git.index_content(root, from, &cancel)?,
+        (index, _) => index,
+    };
     let disk = winc_backend::fs::read(path)
         .map_err(|e| t!("git-read-file-failed", name = &name, error = e.to_string()))?;
     let fresh = head.is_none();

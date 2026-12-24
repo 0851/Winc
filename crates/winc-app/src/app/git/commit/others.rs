@@ -821,7 +821,7 @@ impl App {
         let commit = &self.git.commit;
         let partial = commit.other_skipped.get(&entry.path);
         self.other_checked(&entry.path)
-            .then(|| partial.is_none_or(Vec::is_empty))
+            .then(|| partial.is_none_or(FileSkips::is_empty))
     }
 
     /// 多仓库的勾选式下换仓库之前：当前仓库各文件的勾选（连同取消勾选的各处改动）改记成其他仓库

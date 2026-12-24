@@ -49,7 +49,7 @@ mod state;
 mod view_state;
 pub(crate) use view_state::ContextRow;
 
-use picks::Skip;
+use picks::FileSkips;
 use staging::StageJob;
 use state::*;
 pub(crate) use state::{CommitScope, stages_by_hunk};
@@ -820,7 +820,7 @@ pub(crate) struct CommitState {
     other_checked: HashSet<PathBuf>,
     /// 其他仓库中勾上的文件里取消勾选的各处改动（换仓库时由当前仓库带过来）：这些文件只提交
     /// 其余的改动。
-    other_skipped: HashMap<PathBuf, Vec<Skip>>,
+    other_skipped: HashMap<PathBuf, FileSkips>,
     /// 其他仓库在换仓库那一刻的 `HEAD`：它们的 `HEAD` 变了以后，带过来的按处取消勾选的记录
     /// 作废（与当前仓库的 [`CommitState::head_is`] 相同）。
     other_heads: HashMap<PathBuf, Option<String>>,

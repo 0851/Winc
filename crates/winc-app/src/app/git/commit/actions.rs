@@ -6,7 +6,7 @@ use crate::app::git::{PushPreview, PushRepoEntry};
 use winc_editor::git::Synced;
 use winc_i18n::t;
 
-use super::picks::discarded_content;
+use super::picks::{PartialFile, discarded_content};
 use super::*;
 use crate::app::NoticeKind;
 use crate::app::git::branch::{Then, keep_changes, split_upstream};
@@ -892,9 +892,10 @@ impl App {
             if !paths.contains(&entry.path) {
                 continue;
             }
-            match self.git.commit.picks.skips(&entry.path) {
-                [] => whole.push(entry.path.clone()),
-                skipped => partial.push((entry.path.clone(), skipped.to_vec())),
+            let path = entry.path.clone();
+            match self.git.commit.picks.file_skips(&path).cloned() {
+                None => whole.push(path),
+                Some(skipped) => partial.push(PartialFile { path, skipped }),
             }
         }
         self.rollback_files(whole, partial, RollbackTo::Head);
@@ -912,13 +913,8 @@ impl App {
     /// 同 [`App::git_rollback`]，另外把 `partial` 中的文件改为放弃勾上的改动之后的内容（见
     /// [`discarded_content`]）；`partial` 与 `paths` 在同一个仓库中。这些文件留下的都是勾掉的
     /// 改动，成功后取消勾选。
-    fn rollback_files(
-        &mut self,
-        paths: Vec<PathBuf>,
-        partial: Vec<(PathBuf, Vec<Skip>)>,
-        to: RollbackTo,
-    ) {
-        let first = paths.first().or(partial.first().map(|(path, _)| path));
+    fn rollback_files(&mut self, paths: Vec<PathBuf>, partial: Vec<PartialFile>, to: RollbackTo) {
+        let first = paths.first().or(partial.first().map(|file| &file.path));
         let Some((root, _)) = first.and_then(|path| self.repo_of(path)) else {
             return;
         };
@@ -994,7 +990,7 @@ impl App {
         restore: Vec<PathBuf>,
         submodules: Vec<PathBuf>,
         added: Vec<PathBuf>,
-        partial: Vec<(PathBuf, Vec<Skip>)>,
+        partial: Vec<PartialFile>,
         count: usize,
     ) {
         let current = self.git.root.as_deref() == Some(root.as_path());
@@ -1008,7 +1004,7 @@ impl App {
         }
         let sender = self.git.commit.results.0.clone();
         let indent_heuristic = self.editor.diff_indent_heuristic;
-        let unchecked: Vec<PathBuf> = partial.iter().map(|(path, _)| path.clone()).collect();
+        let unchecked: Vec<PathBuf> = partial.iter().map(|file| file.path.clone()).collect();
         self.spawn_git(UserEvent::GitCommit, move |tool| {
             let result = tool.as_ref().map_err(unusable).and_then(|git| {
                 match to {
@@ -1016,16 +1012,16 @@ impl App {
                     RollbackTo::Index => git.discard_unstaged(&root, &restore)?,
                 }
                 git.update_submodules(&root, &submodules)?;
-                for (path, skipped) in &partial {
-                    let content = discarded_content(git, &root, path, skipped, indent_heuristic)?;
+                for file in &partial {
+                    let content = discarded_content(git, &root, file, indent_heuristic)?;
                     // 留下的改动只在这个文件里：写入中途失败时不能只剩部分内容。
                     let options = winc_backend::fs::SaveOptions {
                         in_memory: true,
                         ..Default::default()
                     };
                     let write = |out: &mut dyn std::io::Write| out.write_all(&content);
-                    winc_backend::fs::save(path, &options, write)
-                        .map_err(|e| format!("{}: {e}", winc_editor::display_name(path)))?;
+                    winc_backend::fs::save(&file.path, &options, write)
+                        .map_err(|e| format!("{}: {e}", winc_editor::display_name(&file.path)))?;
                 }
                 Ok(count)
             });
