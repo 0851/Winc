@@ -164,8 +164,16 @@ fn listed_projects_open_without_file_access() {
 
     app.code_fake_grants("acme.a", &[Permission::Projects]);
     app.code_message("acme.a", &list);
-    let reply = error(&mut app).0.compact();
-    assert!(reply.contains(other.to_str().unwrap()), "{reply}");
+    let reply = error(&mut app).0;
+    let listed = reply
+        .get("result")
+        .and_then(|r| r.get("projects")?.as_array())
+        .is_some_and(|list| {
+            list.iter()
+                .filter_map(|item| item.get("path")?.as_str())
+                .any(|path| winc_editor::same_folder(Path::new(path), &other))
+        });
+    assert!(listed, "{}", reply.compact());
 
     let open = |app: &mut App, folder: &Path| {
         let params = Json::object([("path", Json::String(folder.to_str().unwrap().into()))]);
@@ -184,7 +192,11 @@ fn listed_projects_open_without_file_access() {
     assert!(sent.contains("winc/projectsChanged"), "{sent}");
     app.code_interacted("acme.a");
     open(&mut app, &other);
-    assert_eq!(app.editor.root(), Some(other.as_path()));
+    assert!(
+        app.editor
+            .root()
+            .is_some_and(|root| winc_editor::same_folder(root, &other))
+    );
     for dir in [dir, other, hidden] {
         delete_for_test(&dir).unwrap();
     }
