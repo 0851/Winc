@@ -565,7 +565,7 @@ fn draw_detail_file_row(
     let size = app.fonts.ui_small;
     let cy = row.y + row.h / 2.0;
     let name = winc_editor::display_name(&file.path).into_owned();
-    draw_file_icon(frame, p, (x, cy), &name, clip);
+    draw_file_icon(frame, app, (x, cy), &name, clip);
 
     let mut right = row.right() - END_PAD;
     let letter = file.change.letter().to_string();

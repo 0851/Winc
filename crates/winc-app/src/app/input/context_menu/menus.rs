@@ -361,6 +361,7 @@ pub fn repository_menu(relative: bool) -> Vec<MenuEntry> {
         Item(GitAction(Action::GitShowLog), true),
         Item(CompareWithBranch, true),
         Separator,
+        Item(OpenInNewWindow, true),
         Item(Reveal, true),
         Item(OpenInTerminal, true),
         Separator,

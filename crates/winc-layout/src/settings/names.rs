@@ -175,6 +175,7 @@ impl Setting {
             S::GitTrustAllRepositories => "git.trustAllRepositories",
             S::GitTrustedRepo(_) | S::GitClearTrustedRepos => return None,
             S::GitInlineBlame => "git.inlineBlame",
+            S::GitInlineBlameHoverDelay => "git.inlineBlameHoverDelay",
             S::GitCommitHistory => "git.commitHistory",
             S::GitFileHistory => "git.fileHistory",
             S::GitLineHistory => "git.lineHistory",
@@ -243,6 +244,7 @@ impl Setting {
             | S::ExportSettings
             | S::ImportSettings
             | S::InstallPlugin
+            | S::PluginCategory
             | S::PluginSearch => {
                 return None;
             }
@@ -462,6 +464,7 @@ impl Setting {
             Setting::ProxyGit => t!("settings-proxy-git"),
             Setting::ProxyAi => t!("settings-proxy-ai"),
             Setting::GitInlineBlame => t!("settings-git-inline-blame"),
+            Setting::GitInlineBlameHoverDelay => t!("settings-git-inline-blame-hover-delay"),
             Setting::GitCommitHistory => t!("settings-git-commit-history"),
             Setting::GitFileHistory => t!("settings-git-file-history"),
             Setting::GitLineHistory => t!("settings-git-line-history"),
@@ -483,6 +486,7 @@ impl Setting {
             Setting::DebugModule => t!("settings-debug-module"),
             Setting::InstallPlugin => t!("settings-plugin-install"),
             Setting::PluginSearch => t!("settings-plugin-search"),
+            Setting::PluginCategory => t!("settings-plugin-category"),
             Setting::PluginUpdateAll => t!("settings-plugin-update-all-title"),
             Setting::PluginCheckUpdates => t!("settings-plugin-check-updates"),
             Setting::GithubToken => t!("settings-plugin-github-token"),

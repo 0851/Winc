@@ -83,7 +83,7 @@ impl App {
 
     /// 按已知的项目配置为 `root` 登记规则，返回规则是否与之前不同。
     fn apply_exclude(&mut self, root: &Path) -> bool {
-        let (project_cfg, project, color) = if winc_backend::is_remote(root) {
+        let (project_cfg, project, color, project_ignored_repos) = if winc_backend::is_remote(root) {
             let config = self.remote_project(root).cloned();
             (
                 config.clone(),
@@ -91,6 +91,9 @@ impl App {
                     .as_ref()
                     .and_then(|config| config.files_exclude.clone()),
                 config.as_ref().and_then(|config| config.window_color),
+                config
+                    .as_ref()
+                    .map_or_else(Vec::new, |config| config.git_ignored_repositories.clone()),
             )
         } else {
             let started = self.lsp_enabled().then(std::time::SystemTime::now);
@@ -125,8 +128,16 @@ impl App {
             }
             let exclude = config.as_ref().and_then(|c| c.files_exclude.clone());
             let color = config.as_ref().and_then(|c| c.window_color);
-            (config, exclude, color)
+            let ignored = config
+                .as_ref()
+                .map_or_else(Vec::new, |c| c.git_ignored_repositories.clone());
+            (config, exclude, color, ignored)
         };
+        if self.set_ignored_repositories(root, &project_ignored_repos)
+            && self.editor.root().is_some()
+        {
+            self.git_ignored_repositories_changed();
+        }
         let previous = match color {
             Some(rgb) => self.status.colors.insert(root.to_owned(), rgb),
             None => self.status.colors.remove(root),

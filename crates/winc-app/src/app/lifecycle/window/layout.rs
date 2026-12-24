@@ -134,6 +134,7 @@ impl App {
 
         self.place_open_editors();
         self.place_local_history_panel();
+        self.place_sections();
         self.place_outline();
         self.place_tree_filter();
         // 搜索和插件页面有自己的内容，不能命中工作区文件树原来的区域。

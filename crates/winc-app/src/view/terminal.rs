@@ -86,7 +86,7 @@ fn draw_aux_drop(app: &App, frame: &mut Frame<'_>) {
         let area = area.inset(6.0, 6.0);
         frame.rect_clipped(area, RADIUS_ISLAND - 4.0, p.drop_target, area);
     }
-    let (card, icon_x, cy) = super::draw_move_card(app, frame, tabs::aux_label(tab));
+    let (card, icon_x, cy) = super::draw_move_card(app, frame, tabs::aux_label(app, tab));
     icons::panel(frame, (icon_x + 6.0, cy), true, p.text_muted, card);
 }
 
@@ -223,28 +223,19 @@ fn draw_panel(app: &mut App, frame: &mut Frame<'_>) {
             Vec::new()
         };
     }
-    if app.docked_search_shown() {
-        let dock = app.aux_tab_dock(crate::app::AuxTab::Result(None));
-        frame.with_opacity(dock_fade(app, dock), |frame| {
-            workspace::search_dialog::draw_dock(app, frame);
-        });
-    }
-    if app.outline_tab_shown() {
-        let dock = app.aux_tab_dock(crate::app::AuxTab::Outline);
-        frame.with_opacity(dock_fade(app, dock), |frame| {
-            workspace::outline::draw_outline(app, frame);
-        });
-    }
-    if app.debug_tab_shown() {
-        let dock = app.aux_tab_dock(crate::app::AuxTab::Debug);
-        frame.with_opacity(dock_fade(app, dock), |frame| {
-            debug::draw(app, frame);
-        });
-    }
-    if app.problems_tab_shown() {
-        let dock = app.aux_tab_dock(crate::app::AuxTab::Problems);
-        frame.with_opacity(dock_fade(app, dock), |frame| {
-            problems::draw(app, frame);
+    for dock in Dock::ALL {
+        let Some(tab) = app.shown_aux_tab_in(dock) else {
+            continue;
+        };
+        frame.with_opacity(dock_fade(app, dock), |frame| match tab {
+            crate::app::AuxTab::Result(_) => workspace::search_dialog::draw_dock(app, frame),
+            crate::app::AuxTab::Outline => workspace::outline::draw_outline(app, frame),
+            crate::app::AuxTab::Page(doc) => {
+                let area = app.dock_page_area();
+                super::plugin_page::draw_panel(app, frame, doc, area);
+            }
+            crate::app::AuxTab::Debug => debug::draw(app, frame),
+            crate::app::AuxTab::Problems => problems::draw(app, frame),
         });
     }
     // 分栏之间的分隔线，悬停或拖动时加深。
@@ -1294,8 +1285,11 @@ fn draw_end_notice(app: &mut App, frame: &mut Frame<'_>, row: Rect, clip: Rect) 
     // 屏幕写满时写在最后一行上，遮住那一行。
     frame.surface_clipped(row, 0.0, p.editor_bg, clip);
     ui_text(frame, app, row.x, row, &note, color, clip);
-    // 运行配置的标签再次运行的是配置，不是打开 shell。
+    // 运行配置的标签再次运行的是配置，不是打开 shell。代码插件打开的程序没有按钮。
     let label = match app.terminal.tab() {
+        Some(tab) if tab.run.as_ref().is_some_and(|run| run.code) && !app.terminal.crashed => {
+            return;
+        }
         Some(tab) if tab.run.is_some() && !app.terminal.crashed => t!("terminal-run-again"),
         _ => t!("terminal-restart"),
     };
@@ -1372,10 +1366,14 @@ fn draw_find(app: &mut App, frame: &mut Frame<'_>) {
         && !app.terminal.borrowed()
         && !app.panes.drawing_background;
     // 只绘制细边框：查找条紧邻标签栏，阴影会投到标签栏上。
-    let covered = frame.covered(bar, RADIUS_TAB);
-    let edge = bar.inset(-1.0, -1.0);
-    frame.rect_except(edge, RADIUS_TAB + 1.0, p.popup_border, covered);
     frame.rounded(bar, RADIUS_TAB, p.popup_bg);
+    stroke_card_border(
+        frame,
+        p,
+        bar.inset(-0.5, -0.5),
+        RADIUS_TAB + 0.5,
+        bar.inset(-2.0, -2.0),
+    );
     let inset = (bar.h - BUTTON_SMALL) / 2.0;
     let button = |i: f32| {
         let x = bar.right() - inset - BUTTON_SMALL - i * (BUTTON_SMALL + BUTTON_GAP);
