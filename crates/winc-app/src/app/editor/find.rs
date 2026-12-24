@@ -512,6 +512,8 @@ impl App {
 
     /// 处理查找内容的变化：重新搜索，并选中光标处或其后的第一个结果。
     pub(in crate::app) fn search_changed(&mut self) {
+        // 不同的查找内容可能匹配相同数量的行，筛选不沿用之前的结果。
+        self.bars.find.filter_key = None;
         if self.document_find(None) {
             return;
         }
