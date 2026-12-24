@@ -130,11 +130,11 @@ fn resolve_symlink_windows(path: &Path) -> PathBuf {
     let Some(loc) = locate(path) else {
         return path.to_path_buf();
     };
-    if std::fs::metadata(path).is_ok() {
+    if winc_backend::fs::metadata(path).is_ok() {
         return path.to_path_buf();
     }
     let is_symlink =
-        std::fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_symlink());
+        winc_backend::fs::symlink_metadata(path).is_ok_and(|meta| meta.kind.is_symlink());
     if !is_symlink {
         return path.to_path_buf();
     }
@@ -143,15 +143,16 @@ fn resolve_symlink_windows(path: &Path) -> PathBuf {
     let mut current_unc = path.to_path_buf();
     let mut current_posix = loc.path.clone();
     for _ in 0..MAX_HOPS {
-        let Ok(target) = std::fs::read_link(&current_unc) else {
+        let Ok(target) = winc_backend::fs::read_link(&current_unc) else {
             break;
         };
         current_posix = resolve_posix_target(&current_posix, &target.to_string_lossy());
         current_unc = from_distro(&loc.distro, PathBuf::from(&current_posix));
-        if std::fs::metadata(&current_unc).is_ok() {
+        if winc_backend::fs::metadata(&current_unc).is_ok() {
             return current_unc;
         }
-        if !std::fs::symlink_metadata(&current_unc).is_ok_and(|meta| meta.file_type().is_symlink())
+        if !winc_backend::fs::symlink_metadata(&current_unc)
+            .is_ok_and(|meta| meta.kind.is_symlink())
         {
             break;
         }
@@ -169,7 +170,7 @@ fn resolve_symlink_windows(path: &Path) -> PathBuf {
         let resolved = resolved.trim();
         if resolved.starts_with('/') {
             let unc = from_distro(&loc.distro, PathBuf::from(resolved));
-            if std::fs::metadata(&unc).is_ok() {
+            if winc_backend::fs::metadata(&unc).is_ok() {
                 return unc;
             }
         }
