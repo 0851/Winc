@@ -209,7 +209,10 @@ pub fn move_all_to_recycle_bin(paths: &[std::path::PathBuf]) -> io::Result<()> {
         // SAFETY: 与上面成功的 `CoInitializeEx` 配对。
         unsafe { CoUninitialize() };
     }
-    if operation.fAnyOperationsAborted != 0 {
+    /// 用户取消时返回的错误码（`DE_OPCANCELLED` 和 `ERROR_CANCELLED`）。
+    const CANCELLED: [i32; 2] = [0x75, 1223];
+    // 不显示错误提示时系统自行中止也会设置 `fAnyOperationsAborted`，有错误码时以错误码为准。
+    if CANCELLED.contains(&code) || code == 0 && operation.fAnyOperationsAborted != 0 {
         return Err(io::Error::new(
             io::ErrorKind::Interrupted,
             winc_i18n::t!("common-trash-cancelled"),
