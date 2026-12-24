@@ -132,7 +132,7 @@ fn secrets_and_file_changes_need_their_grants() {
     let watch = message(Some(2.0), "winc/watchFiles", r#"{"patterns":["*"]}"#);
     app.code_message("acme.a", &watch);
     app.code_tick(Instant::now());
-    app.code_files_changed(false, &[dir.join("notes.rs")]);
+    app.code_files_changed(false, &[dir.join("notes.rs")], None);
     let sent = app.code_fake_sent("acme.a");
     let refused = sent.iter().filter(|body| body.contains("-32010")).count();
     assert_eq!(refused, 2, "{sent:?}");

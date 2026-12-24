@@ -390,7 +390,7 @@ impl App {
             self.load_project_plugins();
         }
         self.snippet_paths_changed(root_rescan, &changes.paths);
-        self.code_files_changed(changes.rescan, &changes.paths);
+        self.code_files_changed(changes.rescan, &changes.paths, origin);
         let icon_changed = self.editor.root().is_some_and(|root| {
             root_rescan
                 || changes
