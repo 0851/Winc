@@ -1208,7 +1208,9 @@ impl App {
                                 if self.git.commit.prune_changelist_paths(&root, &committed) {
                                     self.persist_changelists(&root);
                                 }
-                                self.git.commit.picks.committed(&committed);
+                                let partial =
+                                    std::mem::take(&mut self.git.commit.committed_partial);
+                                self.git.commit.picks.committed(&committed, &partial);
                                 self.git.commit.own_head = Some(oid.clone());
                                 self.git.commit.restore_other_checks();
                             } else {

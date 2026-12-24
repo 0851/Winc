@@ -217,6 +217,7 @@ impl App {
         self.git.commit.committed_paths = (checked.into_iter())
             .filter(|path| !partial.contains(path))
             .collect();
+        self.git.commit.committed_partial = partial.into_iter().cloned().collect();
         let state = &self.git.commit;
         let options = CommitOptions {
             amend,

@@ -813,6 +813,8 @@ pub(crate) struct CommitState {
     seen_tracked: HashMap<PathBuf, HashSet<PathBuf>>,
     /// 本次勾选式提交中整个提交的路径，提交成功后据此清理对应记录而不影响其他未勾选列表。
     committed_paths: Vec<PathBuf>,
+    /// 本次勾选式提交中只提交了一部分改动的路径。
+    committed_partial: Vec<PathBuf>,
     /// 提交视图中按下或正在拖动的文件。
     pub(crate) drag: Option<changelists::CommitDrag>,
     /// 勾选式下在其他仓库中勾上的文件：提交时连同当前仓库勾上的文件，各自提交到所在的仓库。
@@ -1046,6 +1048,7 @@ impl Default for CommitState {
             changelists: HashMap::new(),
             seen_tracked: HashMap::new(),
             committed_paths: Vec::new(),
+            committed_partial: Vec::new(),
             drag: None,
             other_checked: HashSet::new(),
             other_skipped: HashMap::new(),
