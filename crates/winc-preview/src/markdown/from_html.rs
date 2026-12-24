@@ -333,6 +333,13 @@ impl Writer {
                 let checked = attrs.to_ascii_lowercase().contains("checked");
                 self.inline.push_str(if checked { "[x] " } else { "[ ] " });
             }
+            // 代码中的链接和强调只保留文字，标记在其中会原样显示。
+            "a" | "strong" | "b" | "em" | "i" | "del" | "s" | "strike" | "span"
+                if self.in_code() =>
+            {
+                let at = self.inline.len();
+                self.spans.push((Span::Plain(name.to_owned()), at));
+            }
             "a" => {
                 let href = attr(attrs, "href").unwrap_or_default();
                 let at = self.inline.len();
