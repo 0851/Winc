@@ -11,7 +11,7 @@ use super::*;
 use crate::app::NoticeKind;
 use crate::app::git::branch::{Then, keep_changes, split_upstream};
 use crate::app::lifecycle::notice::NoticeAction;
-use winc_editor::git::{Branch, Git};
+use winc_editor::git::{Branch, Change, Git};
 
 /// 回滚的目标。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -904,8 +904,8 @@ impl App {
     /// 把 `paths` 回滚到 `to`，未跟踪的文件移到废纸篓。各项都在第一项所在的仓库中，可以不是
     /// 当前仓库。
     ///
-    /// 回滚到 `HEAD` 时，新加入版本管理的文件从暂存区移除并移到废纸篓。已打开的文档由目录监视
-    /// 重新读取。
+    /// 回滚到 `HEAD` 时，新加入版本管理的文件从暂存区移除并移到废纸篓，只登记了路径
+    /// （`git add -N`）的文件回滚到哪里都是如此。已打开的文档由目录监视重新读取。
     pub(in crate::app) fn git_rollback(&mut self, paths: Vec<PathBuf>, to: RollbackTo) {
         self.rollback_files(paths, Vec::new(), to);
     }
@@ -924,13 +924,22 @@ impl App {
             for entry in status.entries.iter().filter(|e| paths.contains(&e.path)) {
                 if entry.untracked() {
                     trash.push(entry.path.clone());
+                } else if entry.staged.is_none()
+                    && matches!(entry.unstaged, Some(Change::Added | Change::Renamed))
+                {
+                    // 只登记了路径（`git add -N`）的文件，暂存区中没有它的内容。
+                    added.push(entry.path.clone());
+                    trash.push(entry.path.clone());
+                    if entry.unstaged == Some(Change::Renamed) {
+                        restore.extend(entry.from.clone());
+                    }
                 } else if to == RollbackTo::Index {
                     if entry.is_submodule {
                         submodules.push(entry.path.clone());
                     } else {
                         restore.push(entry.path.clone());
                     }
-                } else if entry.staged == Some(winc_editor::git::Change::Added) {
+                } else if entry.staged == Some(Change::Added) {
                     added.push(entry.path.clone());
                     trash.push(entry.path.clone());
                 } else {
@@ -1009,7 +1018,10 @@ impl App {
             let result = tool.as_ref().map_err(unusable).and_then(|git| {
                 match to {
                     RollbackTo::Head => git.rollback(&root, &restore, &added)?,
-                    RollbackTo::Index => git.discard_unstaged(&root, &restore)?,
+                    RollbackTo::Index => {
+                        git.rollback(&root, &[], &added)?;
+                        git.discard_unstaged(&root, &restore)?;
+                    }
                 }
                 git.update_submodules(&root, &submodules)?;
                 for file in &partial {
