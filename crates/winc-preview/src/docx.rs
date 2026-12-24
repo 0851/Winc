@@ -909,7 +909,10 @@ impl<'a, 'i> Converter<'a, 'i> {
         let Some(note) = note.filter(|_| self.note_depth < MAX_NOTE_DEPTH) else {
             return;
         };
-        let label = (self.notes.len() + 1).to_string();
+        // 先占住编号：内容里的引用（脚注上的批注）接着往后编。
+        let index = self.notes.len();
+        let label = (index + 1).to_string();
+        self.notes.push((label.clone(), String::new()));
         let mut text = String::new();
         if let Some(prefix) = prefix {
             escape(&prefix, &mut text);
@@ -924,7 +927,7 @@ impl<'a, 'i> Converter<'a, 'i> {
         self.note_depth -= 1;
         text.push_str(&paragraphs.join("<br>"));
         out.push_str(&format!("[^{label}]"));
-        self.notes.push((label, text));
+        self.notes[index].1 = text;
     }
 
     /// 转换 `<w:drawing>`、`<w:pict>` 中的图片、图表和文本框。
