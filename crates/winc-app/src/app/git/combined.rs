@@ -565,7 +565,7 @@ impl App {
         let entries = self.combined_entries();
         let oid = self.git.status.as_ref().and_then(|s| s.oid.clone());
         let revisions: Vec<Option<u64>> = (entries.iter())
-            .map(|(path, _, _)| self.editor_revision(path))
+            .map(|(path, _, _)| self.worktree_document(path).map(|d| d.revision))
             .collect();
         // 没在编辑器里打开的文件看磁盘上的大小和修改时间：没变时不重新比较。
         let stamps: Vec<Option<FileStamp>> = (entries.iter().zip(&revisions))
@@ -656,14 +656,6 @@ impl App {
         }
         self.pump_combined();
         self.request_redraw();
-    }
-
-    /// 编辑器中打开着的 `path` 的版本号；没有打开时为 `None`。
-    fn editor_revision(&self, path: &Path) -> Option<u64> {
-        let canonical = self.editor.document_path(path);
-        (self.editor.documents.iter())
-            .find(|d| d.path.as_deref() == Some(canonical.as_path()) && d.holds_file_text())
-            .map(|d| d.revision)
     }
 
     /// 排版时（绘制之前）整理「未提交的更改」：各段跟上编辑器中的修改、按设置断行，标题跟着
