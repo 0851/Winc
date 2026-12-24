@@ -13,9 +13,9 @@ use winc_i18n::t;
 
 use super::*;
 
-/// 手动添加仓库的结果：（添加时打开的目录，输入的位置，所在仓库的根目录；不在仓库中时为
+/// 在后台查找所在仓库的结果：（查找时打开的目录，查找的位置，所在仓库的根目录，不在仓库中时为
 /// `None`）。
-pub(super) type Added = (PathBuf, PathBuf, Option<PathBuf>);
+pub(super) type FoundRoot = (PathBuf, PathBuf, Option<PathBuf>);
 
 /// 按字面消去绝对路径 `path` 中的 `.` 和 `..`，不访问文件系统：同一个仓库不因输入的写法不同而
 /// 记成两个路径。
