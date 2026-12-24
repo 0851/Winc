@@ -169,6 +169,7 @@ pub(super) const SECTIONS: &[(&str, &[Field])] = &[
 pub(super) const PROJECT_SECTIONS: &[(&str, &[Field])] = &[
     ("format", FORMAT),
     ("files", FILES),
+    ("git", PROJECT_GIT),
     ("plugins", super::plugins::PROJECT_PLUGINS),
     ("lsp", PROJECT_LSP),
     ("window", WINDOW),
@@ -800,6 +801,45 @@ const TERMINAL: &[Field] = &[
     },
 ];
 
+/// 项目配置中允许的 `git` 一节字段。
+const PROJECT_GIT: &[Field] = &[GIT_IGNORED_REPOSITORIES];
+
+/// `git.ignoredRepositories` 字段，用户配置和项目配置共用。
+const GIT_IGNORED_REPOSITORIES: Field = Field {
+    key: "ignoredRepositories",
+    hint: Hint::Array,
+    read: |config, value, name, problems| {
+        let Some(items) = value.as_array() else {
+            problems.push(t!("config-not-array", name = name));
+            return;
+        };
+        config.git_ignored_repositories = items
+            .iter()
+            .enumerate()
+            .filter_map(|(index, item)| {
+                let problems = &mut problems.index(index);
+                let text = item.as_str();
+                if text.is_none() {
+                    problems.push(t!("config-item-not-string", name = name));
+                }
+                text.map(str::to_owned)
+            })
+            .collect();
+    },
+    write: |config| {
+        (!config.git_ignored_repositories.is_empty()).then(|| {
+            Json::Array(
+                config
+                    .git_ignored_repositories
+                    .iter()
+                    .cloned()
+                    .map(Json::String)
+                    .collect(),
+            )
+        })
+    },
+};
+
 /// `git` 一节。
 const GIT: &[Field] = &[
     bool_field!("enabled", git_enabled),
@@ -875,6 +915,7 @@ const GIT: &[Field] = &[
                 .map(|depth| Json::Number(depth as f64))
         },
     },
+    GIT_IGNORED_REPOSITORIES,
     string_field!("path", git_path),
     string_field!("worktreeRoot", git_worktree_root),
     Field {

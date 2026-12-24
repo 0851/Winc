@@ -33,6 +33,24 @@ pub struct Rules {
 }
 
 impl Rules {
+    /// 按根目录 `root` 编译一组 `.gitignore` 写法的模式，返回规则与无法理解的写法。
+    pub fn compile(root: &Path, patterns: &[String]) -> (Self, Vec<String>) {
+        let mut builder = GitignoreBuilder::new(root);
+        let mut invalid = Vec::new();
+        for pattern in patterns.iter().map(|p| p.trim()).filter(|p| !p.is_empty()) {
+            if builder.add_line(None, pattern).is_err() {
+                invalid.push(pattern.to_owned());
+            }
+        }
+        // 写法逐条加入时已检查过，编译只会因为同样的原因失败：失败时排除的条目为空。
+        let matcher = builder.build().unwrap_or_else(|_| Gitignore::empty());
+        let rules = Self {
+            patterns: Some(patterns.into()),
+            matcher: Some(Arc::new(matcher)),
+        };
+        (rules, invalid)
+    }
+
     /// 是否不列出 `path`（`dir` 为真时是目录）；`path` 是绝对路径，或相对于登记的根目录。
     pub fn excludes(&self, path: &Path, dir: bool) -> bool {
         match &self.matcher {
@@ -85,19 +103,7 @@ pub fn set_exclude(root: &Path, patterns: Option<&[String]>) -> Vec<String> {
         registered.remove(root);
         return Vec::new();
     };
-    let mut builder = GitignoreBuilder::new(root);
-    let mut invalid = Vec::new();
-    for pattern in patterns.iter().map(|p| p.trim()).filter(|p| !p.is_empty()) {
-        if builder.add_line(None, pattern).is_err() {
-            invalid.push(pattern.to_owned());
-        }
-    }
-    // 写法逐条加入时已检查过，编译只会因为同样的原因失败：失败时排除的条目为空。
-    let matcher = builder.build().unwrap_or_else(|_| Gitignore::empty());
-    let rules = Rules {
-        patterns: Some(patterns.into()),
-        matcher: Some(Arc::new(matcher)),
-    };
+    let (rules, invalid) = Rules::compile(root, patterns);
     registered.insert(root.to_path_buf(), rules);
     invalid
 }

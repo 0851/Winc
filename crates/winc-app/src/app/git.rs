@@ -387,6 +387,8 @@ pub(crate) struct GitState {
     scan_running: Option<Cancel>,
     /// 查找期间收到的新仓库变化通知：`Some(true)` 表示需要完整重扫，`Some(false)` 表示仅核对已知仓库。
     scan_again: Option<bool>,
+    /// 各工作区目录生效的 `git.ignoredRepositories` 规则（用户配置与项目配置合并）。
+    pub(in crate::app) ignored_repositories: HashMap<PathBuf, repo_list::IgnoredRepositories>,
     /// 共用的 `git`（[`SharedGit`]），第一次使用时在后台查找。
     pub(super) tool: SharedGit,
     /// 最近一次成功的 `git status`。
@@ -545,6 +547,7 @@ impl Default for GitState {
             scanned: Arc::default(),
             scan_running: None,
             scan_again: None,
+            ignored_repositories: HashMap::new(),
             tool: SharedGit::default(),
             status: None,
             branches: Vec::new(),
