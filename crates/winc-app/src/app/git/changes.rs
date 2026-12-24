@@ -341,7 +341,7 @@ impl App {
         else {
             return BaseState::None;
         };
-        if let Some((root, resolved)) = self.repo_of(&path) {
+        if let Some((root, resolved)) = self.repo_of_document(&path) {
             match self.git.changes.bases.get(&path) {
                 None => {
                     if self.git.changes.pending.insert(path.clone()) {

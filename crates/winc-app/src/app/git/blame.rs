@@ -467,7 +467,7 @@ impl App {
         if !doc.shows_text() || doc.is_large() {
             return None;
         }
-        self.repo_of(doc.path.as_deref()?)
+        self.repo_of_document(doc.path.as_deref()?)
     }
 
     /// 仓库 `root` 里的文件 `path` 是否未跟踪或被忽略：`git blame` 对它总是失败。仓库的状态还
