@@ -103,7 +103,8 @@ impl Session {
                 collection.call("CreateItem", &(&properties, &secret, true))?;
             Ok(prompt)
         };
-        // 密钥环被锁住时返回提示：用户解锁后条目即已创建，取消时提示没有结果。
+        // 密钥环被锁住时 `CreateItem` 返回错误，不显示提示，因此先解锁。用户取消解锁时创建失败。
+        self.unlock(std::slice::from_ref(&collection))?;
         let prompt = create(&collection)?;
         if prompt.as_str() != NONE && self.prompt(&prompt)?.is_none() {
             return Err(zbus::Error::Failure("dismissed".to_owned()));
