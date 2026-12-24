@@ -398,10 +398,13 @@ impl Vim {
         handled
     }
 
-    /// 插入模式中执行的一条命令已经结束时回到插入模式并返回真；命令仍在等待输入或逐处确认时
-    /// 不结束。
+    /// 插入模式中执行的一条命令已经结束时回到插入模式并返回真。命令仍在等待输入、逐处确认或
+    /// 处于可视模式时不结束。
     fn resume_if_done(&mut self, host: &mut impl Host) -> bool {
-        let done = self.oneshot.is_some() && self.prompt().is_none() && self.confirm.is_none();
+        let done = self.oneshot.is_some()
+            && self.prompt().is_none()
+            && self.confirm.is_none()
+            && self.visual.is_none();
         if done {
             self.resume_insert(host);
         }
