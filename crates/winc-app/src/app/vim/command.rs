@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use winc_config::{RenderWhitespace, VimMapMode};
 use winc_core::{Lines, Selection};
-use winc_editor::DocumentId;
+use winc_editor::{DocumentId, editorconfig};
 use winc_i18n::t;
 use winc_vim::ex::{Completing, complete};
 use winc_vim::{AppCommand, HostOption, Listing, Mapped, Mapping, Mode, Prompt, Vim, notation};
@@ -560,9 +560,14 @@ impl App {
         if doc.path.is_none() {
             if remote {
                 let at = to.clone();
-                let find = move || winc_backend::fs::metadata(&at).ok();
-                self.file_work(&to.clone(), find, move |app, found| {
-                    app.save_to_remote(id, to, found.as_ref());
+                let find = move || {
+                    (
+                        winc_backend::fs::metadata(&at).ok(),
+                        editorconfig::lookup(&at),
+                    )
+                };
+                self.file_work(&to.clone(), find, move |app, (found, config)| {
+                    app.save_to_remote(id, to, found.as_ref(), config);
                 });
             } else {
                 self.save_document(id, Some(to));

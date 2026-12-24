@@ -1,5 +1,7 @@
 //! 保存当前文档：`⌘S` 和「保存但不格式化」。
 
+use winc_editor::editorconfig::FileConfig;
+
 use super::*;
 
 impl App {
@@ -282,13 +284,14 @@ impl App {
 
     /// 把未命名的文档 `id` 保存为远端主机上的文件 `path`，在后台写出，返回是否已经开始写。
     ///
-    /// `found` 是在后台取得的该文件的信息，文件不存在时为 `None`。写入失败时文档仍对应该文件，
-    /// 内容仍未保存，可以再次保存。
+    /// `found` 是在后台取得的该文件的信息，文件不存在时为 `None`，`config` 是同时读取的
+    /// `.editorconfig` 设置。写入失败时文档仍对应该文件，内容仍未保存，可以再次保存。
     pub(in crate::app) fn save_to_remote(
         &mut self,
         id: DocumentId,
         path: PathBuf,
         found: Option<&winc_backend::fs::Metadata>,
+        config: FileConfig,
     ) -> bool {
         // 同一个文件已在其他标签中打开时，规则与另存为相同。
         let other = (self.editor.documents.iter())
@@ -307,7 +310,7 @@ impl App {
         let Some(doc) = self.editor.document_mut(id).filter(|d| d.path.is_none()) else {
             return false;
         };
-        doc.assign_path(path, found);
+        doc.assign_path(path, found, config);
         if found.is_none() {
             self.disk.saves.creating.insert(id);
         }

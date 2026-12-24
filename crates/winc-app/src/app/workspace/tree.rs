@@ -3,6 +3,7 @@
 //! 拖动项目见 `tree_drag.rs`，工具栏按钮的收起动画见 `tool_fold.rs`；滚动时固定在顶部的各级目录
 //! 由 [`StickyRow`] 描述。
 
+use winc_editor::editorconfig::{self, FileConfig};
 use winc_editor::{EXPAND_DIRS, Workspace};
 use winc_i18n::t;
 
@@ -1086,11 +1087,15 @@ impl App {
         let create = move || {
             let contents = contents.as_deref().unwrap_or(&[]);
             let path = winc_editor::create_at(&root, &dir, &name, kind, contents)?;
-            // 远端的文件由后台的保存写入文档的内容，保存之前要核对文件的信息。
-            let found = (saves && winc_backend::is_remote(&path))
-                .then(|| winc_backend::fs::metadata(&path).ok())
-                .flatten();
-            Ok((path, found))
+            // 远端的文件由后台的保存写入文档的内容，保存之前要核对文件的信息并取得适用的设置。
+            let (found, config) = match saves && winc_backend::is_remote(&path) {
+                true => (
+                    winc_backend::fs::metadata(&path).ok(),
+                    editorconfig::lookup(&path),
+                ),
+                false => Default::default(),
+            };
+            Ok((path, found, config))
         };
         let at = entry.dir.clone();
         self.file_work(&at, create, move |app, created| {
@@ -1103,10 +1108,10 @@ impl App {
         &mut self,
         mut entry: NameInput,
         input: &str,
-        created: std::io::Result<(PathBuf, Option<winc_backend::fs::Metadata>)>,
+        created: std::io::Result<(PathBuf, Option<winc_backend::fs::Metadata>, FileConfig)>,
     ) {
         match created {
-            Ok((path, found)) => {
+            Ok((path, found, config)) => {
                 if let Some(ws) = &mut self.editor.workspace {
                     ws.created(&path);
                     if let Some(index) = ws.selected {
@@ -1127,7 +1132,7 @@ impl App {
                 if let Some(id) = entry.save {
                     // 新建的空文件由文档的内容写入：新建时已确认名字没有被占用。
                     let saved = match winc_backend::is_remote(&path) {
-                        true => self.save_to_remote(id, path.clone(), found.as_ref()),
+                        true => self.save_to_remote(id, path.clone(), found.as_ref(), config),
                         false => self.save_document(id, Some(path.clone())),
                     };
                     if saved && let Some(index) = self.editor.index_of(id) {

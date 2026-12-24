@@ -492,9 +492,10 @@ impl Document {
     }
 
     /// 使未命名的文档对应磁盘上已有的文件 `path`，`found` 是该文件此刻的信息，文件不存在时为
-    /// `None`。文档的内容仍算未保存，由随后的保存写入，写入前按 `found` 检查文件有没有变化。
-    pub fn assign_path(&mut self, path: PathBuf, found: Option<&Metadata>) {
-        self.set_path(path);
+    /// `None`，`config` 是适用于它的 `.editorconfig` 设置，自身不访问磁盘。文档的内容仍算
+    /// 未保存，由随后的保存写入，写入前按 `found` 检查文件有没有变化。
+    pub fn assign_path(&mut self, path: PathBuf, found: Option<&Metadata>, config: FileConfig) {
+        self.set_path_with(path, config);
         self.opened_path = None;
         (self.disk_mtime, self.disk_len) = found.map_or((None, 0), |m| (m.modified, m.len));
     }
