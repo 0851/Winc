@@ -138,6 +138,7 @@ impl App {
                     | Scrollbar::Outline
                     | Scrollbar::LocalHistoryPanel
                     | Scrollbar::CommitHistory(_)
+                    | Scrollbar::CommitStashes
                     | Scrollbar::GitPanel
                     | Scrollbar::LogBranches,
                 _
@@ -600,6 +601,7 @@ impl App {
                 | Scrollbar::Outline
                 | Scrollbar::LocalHistoryPanel
                 | Scrollbar::CommitHistory(_)
+                | Scrollbar::CommitStashes
                 | Scrollbar::GitPanel
                 | Scrollbar::LogBranches
                 | Scrollbar::Debug(_)

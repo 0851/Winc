@@ -19,6 +19,7 @@ impl App {
                 | CommitTarget::DirRevert(_)
                 | CommitTarget::StashDropAll
                 | CommitTarget::Stash(_)
+                | CommitTarget::StashDir(_)
                 | CommitTarget::StashFile(_)
                 | CommitTarget::StashApply(_)
                 | CommitTarget::StashMenu(_)
@@ -47,12 +48,13 @@ impl App {
         match target {
             CommitTarget::History(slot, target) => self.press_history(slot, target),
             CommitTarget::Stashes
+            | CommitTarget::StashLayout
             | CommitTarget::StashDropAll
             | CommitTarget::Stash(_)
+            | CommitTarget::StashDir(_)
             | CommitTarget::StashFile(_)
             | CommitTarget::StashApply(_)
-            | CommitTarget::StashMenu(_)
-            | CommitTarget::StashMore => self.press_commit_stash(target),
+            | CommitTarget::StashMenu(_) => self.press_commit_stash(target),
             CommitTarget::Worktrees
             | CommitTarget::WorktreeNew
             | CommitTarget::WorktreeRow(_)
@@ -337,12 +339,16 @@ impl App {
         self.request_redraw();
     }
 
-    /// 处理贮藏列表中的目标：展开、查看、应用、批量删除和菜单。
+    /// 处理贮藏列表中的目标：展开、切换树形/列表、目录折叠、查看、应用、批量删除和菜单。
     fn press_commit_stash(&mut self, target: CommitTarget) {
         match target {
             CommitTarget::Stashes => self.toggle_stashes(),
+            CommitTarget::StashLayout => self.toggle_stash_files_layout(),
             CommitTarget::StashDropAll => self.confirm_drop_all_stashes(),
             CommitTarget::Stash(i) => self.show_stash(i),
+            CommitTarget::StashDir(row) => {
+                self.toggle_stash_dir(row, self.pointer.modifiers.alt_key());
+            }
             CommitTarget::StashFile(at) => self.open_peek_file(at),
             CommitTarget::StashApply(i) => {
                 if let Some(stash) = self.git.stashes.get(i).cloned() {
@@ -356,14 +362,6 @@ impl App {
                     return;
                 };
                 self.open_context_menu(MenuTarget::StashRow(i), menu_below(rect));
-            }
-            CommitTarget::StashMore => {
-                let Some(&(rect, _)) =
-                    (self.hits.commit.iter()).find(|(_, t)| *t == CommitTarget::StashMore)
-                else {
-                    return;
-                };
-                self.open_context_menu(MenuTarget::StashList, (rect.x + 8.0, rect.bottom()));
             }
             // 其余目标由 [`Self::press_commit`] 交给别的函数。
             _ => {}

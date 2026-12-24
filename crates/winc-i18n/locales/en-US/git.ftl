@@ -86,10 +86,6 @@ git-peek-more-files = { $count ->
     [one] { $count } more file
    *[other] { $count } more files
 }
-git-stash-more = { $count ->
-    [one] 1 more stash…
-   *[other] { $count } more stashes…
-}
 git-stash-too-many = Too many files are selected to stash at once on Windows. Select whole folders, or stash in several parts.
 git-peek-no-files = No changes to show
 git-stash-apply = Apply

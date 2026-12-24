@@ -58,6 +58,7 @@ pub(crate) use git::commit::{
     CommitOverflow, CommitParts, CommitRow, CommitRows, CommitScope, CommitSort, CommitTarget,
     DRAWER_TOP, HistoryLine, HistoryMode, HistorySlot, HistoryTarget, MESSAGE_LINE, MESSAGE_PAD,
     OtherGroup, OtherRow, OtherRows, PeekView, StashLine, SyncState, WorktreeLine,
+    drawer_rows_area,
 };
 pub use hover::Hover;
 #[cfg(test)]

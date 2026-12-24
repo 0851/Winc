@@ -26,8 +26,8 @@ pub(crate) use list::CommitOverflow;
 mod peek;
 pub(crate) use peek::PeekView;
 mod stash;
-use stash::STASH_GAP;
 pub(crate) use stash::StashLine;
+use stash::{STASH_GAP, StashPeekCache};
 pub(crate) use strip::ActionStrip;
 mod drawer;
 pub(crate) use drawer::*;
@@ -537,18 +537,20 @@ pub enum CommitTarget {
     History(HistorySlot, HistoryTarget),
     /// 储藏一组的标题：收起或展开。
     Stashes,
+    /// 储藏一组标题上的树形/列表显示切换按钮。
+    StashLayout,
     /// 删除储藏组中的全部条目。
     StashDropAll,
     /// 第几条储藏（`GitState::stashes` 的下标）那一行：在预览标签里看它的改动。
     Stash(usize),
+    /// 正在查看的储藏下面按树形列出的一个目录（`App::stash_lines` 的下标）：收起或展开。
+    StashDir(usize),
     /// 正在查看的储藏下面列出的一个文件（`PeekView::files` 的下标）：在预览标签里看它。
     StashFile(usize),
     /// 悬停储藏那一行时右端的「应用」。
     StashApply(usize),
     /// 悬停储藏那一行时右端的「⋯」：应用、应用并删除、删除。
     StashMenu(usize),
-    /// 储藏太多时最后一行的「还有 N 条」：弹出全部储藏的菜单。
-    StashMore,
     /// 工作树一组的标题：收起或展开。
     Worktrees,
     /// 悬停工作树一组的标题时右端的「新建工作树」。
@@ -933,6 +935,10 @@ pub(crate) struct CommitState {
     pub(crate) labels: CommitLabels,
     /// 储藏一组的展开状态和高度的过渡，默认收起。
     pub(crate) stashes: Drawer,
+    /// 储藏文件树里收起的目录（按储藏提交号隔离）。
+    pub(crate) stash_folds: crate::app::git::log::FileFolds,
+    /// 正在查看的储藏中排好的文件/目录各行缓存（树形或平铺），避免单帧重复构树。
+    stash_peek_rows: RefCell<StashPeekCache>,
     /// 工作树一组的展开状态和高度的过渡，默认展开。
     pub(crate) worktrees: Drawer,
     /// 提交历史面板：提交历史、文件历史、行历史各自独立。
@@ -1094,6 +1100,8 @@ impl Default for CommitState {
             refreshed: None,
             labels: CommitLabels::default(),
             stashes: Drawer::new(false),
+            stash_folds: Default::default(),
+            stash_peek_rows: RefCell::new(None),
             worktrees: Drawer::new(true),
             histories: Default::default(),
             sections_known: false,

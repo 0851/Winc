@@ -50,6 +50,8 @@ pub(crate) enum ScrollArea {
     Commit,
     /// 提交视图中历史面板的各行（哪个面板）。
     CommitHistory(HistorySlot),
+    /// 提交视图中储藏一组的各行。
+    CommitStashes,
     /// Git 面板中日志的提交列表。
     GitPanel,
     /// 文件视图底部大纲的符号列表。
@@ -112,7 +114,7 @@ impl ScrollArea {
 
 impl ScrollArea {
     /// 全部区域，遍历时用。浮在其他区域之上的选择面板和查找对话框排在前面，悬停时先匹配。
-    const ALL: [ScrollArea; 37] = [
+    const ALL: [ScrollArea; 38] = [
         ScrollArea::PluginInput,
         ScrollArea::Picker,
         ScrollArea::SearchResults,
@@ -127,6 +129,7 @@ impl ScrollArea {
         ScrollArea::CommitHistory(HistorySlot::Branch),
         ScrollArea::CommitHistory(HistorySlot::File),
         ScrollArea::CommitHistory(HistorySlot::Lines),
+        ScrollArea::CommitStashes,
         ScrollArea::GitPanel,
         ScrollArea::Outline,
         ScrollArea::LocalHistoryPanel,
@@ -167,6 +170,7 @@ impl ScrollArea {
             ScrollArea::SearchPreview => Some(Scrollbar::SearchPreview),
             ScrollArea::Commit => Some(Scrollbar::Commit),
             ScrollArea::CommitHistory(slot) => Some(Scrollbar::CommitHistory(slot)),
+            ScrollArea::CommitStashes => Some(Scrollbar::CommitStashes),
             ScrollArea::GitPanel => Some(Scrollbar::GitPanel),
             ScrollArea::Outline => Some(Scrollbar::Outline),
             ScrollArea::LocalHistoryPanel => Some(Scrollbar::LocalHistoryPanel),

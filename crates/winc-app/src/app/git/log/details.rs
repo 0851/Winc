@@ -86,17 +86,17 @@ pub(crate) struct FileFolds {
 
 impl FileFolds {
     /// 收起、展开过几次。
-    pub(super) fn version(&self) -> u64 {
+    pub(crate) fn version(&self) -> u64 {
         self.version
     }
 
     /// 文件组 `id` 里收起的目录。
-    pub(super) fn of(&self, id: &str) -> Option<&HashSet<String>> {
+    pub(crate) fn of(&self, id: &str) -> Option<&HashSet<String>> {
         (self.id == id).then_some(&self.dirs)
     }
 
     /// 收起或展开文件组 `id` 里的目录 `dir`。
-    pub(super) fn toggle(&mut self, id: &str, dir: &str) {
+    pub(crate) fn toggle(&mut self, id: &str, dir: &str) {
         if self.id != id {
             self.id = id.to_owned();
             self.dirs.clear();
@@ -108,7 +108,7 @@ impl FileFolds {
     }
 
     /// 展开文件组 `id` 里装着 `path`（相对仓库根目录）的各级目录。
-    pub(super) fn reveal(&mut self, id: &str, path: &Path) {
+    pub(crate) fn reveal(&mut self, id: &str, path: &Path) {
         if self.id != id {
             return;
         }
@@ -120,7 +120,7 @@ impl FileFolds {
     }
 
     /// 把文件组 `id` 里收起的目录换成 `dirs`（全部收起、全部展开）；`dirs` 为空时全部展开。
-    pub(super) fn set_all(&mut self, id: &str, dirs: HashSet<String>) {
+    pub(crate) fn set_all(&mut self, id: &str, dirs: HashSet<String>) {
         if self.id == id && self.dirs == dirs {
             return;
         }

@@ -609,6 +609,7 @@ impl App {
                 Scrollbar::Panel
                     | Scrollbar::Commit
                     | Scrollbar::CommitHistory(_)
+                    | Scrollbar::CommitStashes
                     | Scrollbar::GitPanel
                     | Scrollbar::Outline
                     | Scrollbar::LocalHistoryPanel
@@ -1065,6 +1066,14 @@ impl App {
                     )?;
                     return Some((Scrollbar::CommitHistory(slot), grab(y, thumb.y, thumb.h)));
                 }
+            }
+            if let Some(rows) = self.stash_rows_area()
+                && rows.contains(x, y)
+                && x >= rows.right() - SCROLLBAR_HIT
+            {
+                let content = self.stash_max_scroll() + rows.h;
+                let thumb = scrollbar_thumb(rows, self.git.commit.stashes.scroll, content)?;
+                return Some((Scrollbar::CommitStashes, grab(y, thumb.y, thumb.h)));
             }
         }
         // Git 侧栏里正在显示的改动列表。

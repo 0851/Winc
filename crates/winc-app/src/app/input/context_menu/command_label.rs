@@ -332,7 +332,6 @@ pub(super) fn command_label(command: MenuCommand) -> &'static str {
             _ => "",
         },
         MenuCommand::GitStashOp(op, _) => op.label(),
-        MenuCommand::GitDropAllStashes => t!("git-stash-drop-all"),
         MenuCommand::LogSince(0) => t!("menu-log-all-dates"),
         MenuCommand::LogColumn(column) => column.label(),
         MenuCommand::LogFirstParent => t!("git-log-first-parent"),
