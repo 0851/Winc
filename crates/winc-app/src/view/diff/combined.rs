@@ -503,12 +503,24 @@ fn draw_gap(frame: &mut Frame<'_>, p: &Palette, gap: Rect, clip: Rect) {
     let (top, bottom) = (snap(gap.y), snap(gap.bottom()));
     let rise = bottom - top;
     let color = p.separator.alpha(p.separator.a * 0.8);
+    // 蒙版不超过渲染器的缓存上限（64 × 64 物理像素）时两条一起描，贴的次数减半。9 是线宽、
+    // 抗锯齿和取整占去的余量。
+    let paired = ((rise + HATCH) * scale + 9.0) * (rise * scale + 9.0) <= 64.0 * 64.0;
+    let mut held = None;
     let mut x = snap(gap.x - rise);
     while x < clip.right() {
         if x + rise > clip.x {
-            frame.stroke(&[Stroke::Line(x, bottom, x + rise, top)], 1.0, color, clip);
+            let line = Stroke::Line(x, bottom, x + rise, top);
+            match held.take() {
+                Some(previous) => frame.stroke(&[previous, line], 1.0, color, clip),
+                None if paired => held = Some(line),
+                None => frame.stroke(&[line], 1.0, color, clip),
+            }
         }
         x += HATCH;
+    }
+    if let Some(line) = held {
+        frame.stroke(&[line], 1.0, color, clip);
     }
     for y in [gap.y, gap.bottom() - 1.0] {
         frame.rect_clipped(Rect::new(gap.x, y, gap.w, 1.0), 0.0, p.separator, clip);
