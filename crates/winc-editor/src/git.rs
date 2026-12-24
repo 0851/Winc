@@ -1286,7 +1286,7 @@ impl Git {
         command
     }
 
-    /// 返回文件在 `git` 中的模式：可执行文件为 `100755`，其余为 `100644`。
+    /// 返回普通文件在 `git` 中的模式：可执行文件为 `100755`，其余为 `100644`。
     ///
     /// 文件系统没有可执行位或 `core.fileMode` 为假时沿用暂存区中记录的模式。`tracked` 记下
     /// 这项设置，供同一仓库的下一个文件使用。
@@ -1300,7 +1300,7 @@ impl Git {
     ) -> Result<&'static str, String> {
         if let Ok(meta) = winc_backend::fs::metadata(path)
             && let Some(unix) = meta.unix
-            && *tracked.get_or_init(|| self.tracks_mode(root, cancel))
+            && *tracked.get_or_init(|| self.enabled(root, "core.fileMode", cancel))
         {
             return Ok(if unix.mode & 0o111 != 0 {
                 "100755"
@@ -1313,17 +1313,20 @@ impl Git {
             .args(["--literal-pathspecs", "ls-files", "--stage", "--"])
             .arg(relative);
         let entry = self.run(&mut command, SHOW_TIMEOUT, cancel)?;
-        Ok(if entry.starts_with(b"100755 ") {
-            "100755"
-        } else {
-            "100644"
+        // 磁盘上不建立符号链接（`core.symlinks` 为假）时，链接是一个内容为目标的普通文件。其他
+        // 情况下磁盘上的普通文件已经取代了链接。
+        Ok(match entry.get(..7) {
+            Some(b"100755 ") => "100755",
+            Some(b"120000 ") if !self.enabled(root, "core.symlinks", cancel) => "120000",
+            _ => "100644",
         })
     }
 
-    /// `git` 是否比较仓库 `root` 中文件的可执行位（`core.fileMode`），没有设置、读取失败时为真。
-    fn tracks_mode(&self, root: &Path, cancel: &Cancel) -> bool {
+    /// 仓库 `root` 是否开启配置 `key`（`core.fileMode`、`core.symlinks`），没有设置、读取失败时
+    /// 为真。
+    fn enabled(&self, root: &Path, key: &str, cancel: &Cancel) -> bool {
         let mut command = self.command(root);
-        command.args(["config", "--type=bool", "--get", "core.fileMode"]);
+        command.args(["config", "--type=bool", "--get", key]);
         self.run(&mut command, SHOW_TIMEOUT, cancel)
             .map_or(true, |value| value.trim_ascii() != b"false")
     }

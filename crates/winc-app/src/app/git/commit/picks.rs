@@ -477,6 +477,15 @@ pub(super) fn discarded_content(
     )
 }
 
+/// 文件 `path`（显示为 `name`）是符号链接时返回说明：读写它得到的是所指文件的内容，只取一部分
+/// 改动会把链接换成普通文件。
+pub(super) fn refuse_link(path: &Path, name: &str) -> Result<(), String> {
+    match winc_backend::fs::is_symlink(path) {
+        true => Err(t!("git-partial-link", name = name)),
+        false => Ok(()),
+    }
+}
+
 /// 读出 `file` 在 `HEAD` 中的版本和磁盘上的内容，交给 `build` 按各段改动的提交方式（由勾掉的
 /// 记录得出）组成新内容，不是 UTF-8 文本时返回 `not_utf8` 按文件名给出的原因。
 fn rebuild_picked(
@@ -490,6 +499,7 @@ fn rebuild_picked(
     use winc_core::diff::{hunk_key, line_hunks_with, lines};
     let path = &file.path;
     let name = winc_editor::display_name(path).into_owned();
+    refuse_link(path, &name)?;
     let old_path = file.skipped.from.as_ref().unwrap_or(path);
     let head = git.head_content(root, old_path, &Cancel::default())?;
     let disk = winc_backend::fs::read(path)

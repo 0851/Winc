@@ -456,6 +456,7 @@ git-undo-commit-done = 已撤销提交 { $oid }，更改保留在暂存区
 git-undo-commit-done-in = 已在「{ $name }」中撤销提交 { $oid }
 git-undo-commit-failed = 无法撤销提交：{ $error }
 git-commit-partial-not-utf8 = 「{ $name }」不是 UTF-8 文本，无法仅提交部分更改
+git-partial-link = 「{ $name }」是符号链接，只能整个暂存、提交或放弃更改
 git-discard-partial-not-utf8 = 「{ $name }」不是 UTF-8 文本，无法仅放弃部分更改
 git-rollback-nothing-unstaged = 没有可回滚的未暂存更改
 git-stage-partial-not-utf8 = 「{ $name }」不是 UTF-8 文本，无法仅暂存部分更改

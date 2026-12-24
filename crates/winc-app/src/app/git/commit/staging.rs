@@ -608,6 +608,7 @@ fn write_part(
 ) -> Result<(), String> {
     let cancel = Cancel::default();
     let name = winc_editor::display_name(path).into_owned();
+    super::picks::refuse_link(path, &name)?;
     let head = git.head_content(root, from.unwrap_or(path), &cancel)?;
     let index = match (git.index_content(root, path, &cancel)?, from) {
         (None, Some(from)) => git.index_content(root, from, &cancel)?,
