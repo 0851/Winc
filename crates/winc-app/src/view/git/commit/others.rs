@@ -54,11 +54,11 @@ pub(super) fn draw_other_rows(
                     draw_other_group(app, frame, (list, band), (repo, group), hits);
                 }
                 OtherRow::Staged(repo, entry) => {
-                    draw_other_file(app, frame, (list, band), (repo, entry, Some(true), 0), hits);
+                    draw_other_file(app, frame, (list, band), (repo, entry, Some(true), 1), hits);
                 }
                 OtherRow::File(repo, entry) => {
                     let side = app.git.commit.staging().then_some(false);
-                    draw_other_file(app, frame, (list, band), (repo, entry, side, 0), hits);
+                    draw_other_file(app, frame, (list, band), (repo, entry, side, 1), hits);
                 }
                 OtherRow::Dir(repo, group, ref dir, ref label, depth) => {
                     let target = CommitTarget::OtherDir(i);
@@ -71,7 +71,9 @@ pub(super) fn draw_other_rows(
                         frame.rect_clipped(shade, RADIUS_ROW, app.palette.hover, list);
                     }
                     let cy = band.y + COMMIT_ROW / 2.0;
-                    let arrow = band.x + ARROW + (depth + 1) as f32 * INDENT;
+                    // 树形的目录比组标题再深一层：仓库标题在最外层，组标题缩进一层，目录和
+                    // 文件按层级继续缩进，与当前仓库的树（见 `row.rs` 的 `arrow_x`）同列。
+                    let arrow = band.x + ARROW + (depth + 2) as f32 * INDENT;
                     let open = !app.other_dir_folded(repo, group, dir);
                     icons::chevron_turned(
                         frame,
@@ -106,7 +108,14 @@ pub(super) fn draw_other_rows(
                         .commit
                         .staging()
                         .then_some(group == OtherGroup::Staged);
-                    draw_other_file(app, frame, (list, band), (repo, entry, side, depth), hits);
+                    // 组标题是第 1 层，`depth` 层目录再往里一层：与 `OtherRow::Dir` 同列。
+                    draw_other_file(
+                        app,
+                        frame,
+                        (list, band),
+                        (repo, entry, side, depth + 2),
+                        hits,
+                    );
                 }
             }
         });
@@ -581,13 +590,16 @@ fn draw_other_group(
 /// 画另一个仓库中的一个文件：图标、名字，平铺时加淡色的所在目录，右端是状态字母；悬停时状态
 /// 字母左边是按钮（见 [`other_file_actions`]），选中时铺选中的底色。
 ///
+/// `level` 是这一行勾选框所在的层级（0 为仓库标题那一层），平铺的文件与组标题同列，树形的
+/// 文件与同级目录同列。
+///
 /// `side` 是暂存区视图中这一行所在的部分：`Some(true)` 为已暂存，`Some(false)` 为未暂存；勾选式
 /// 下为 `None`。
 fn draw_other_file(
     app: &App,
     frame: &mut Frame<'_>,
     (list, band): (Rect, Rect),
-    (repo, entry, side, depth): (usize, usize, Option<bool>, usize),
+    (repo, entry, side, level): (usize, usize, Option<bool>, usize),
     hits: &mut Vec<(Rect, CommitTarget)>,
 ) {
     let p = &*app.palette;
@@ -642,8 +654,7 @@ fn draw_other_file(
         draw_row_actions(app, frame, (strip, actions), list, hits);
     }
     let cy = band.y + COMMIT_ROW / 2.0;
-    // 缩进一层，与当前仓库平铺时的文件行同列：勾选式下前面是勾选框，暂存区视图中那一列没有。
-    let check = band.x + ARROW + (depth + 1) as f32 * INDENT + check_gap(app);
+    let check = band.x + ARROW + level as f32 * INDENT + check_gap(app);
     if check_gap(app) > 0.0 {
         let state = app.other_status(repo, |_, status| {
             (status.entries.get(entry)).and_then(|e| app.other_pick_state(e))
