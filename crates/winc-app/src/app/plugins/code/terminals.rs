@@ -6,7 +6,7 @@
 //! 使用，别的进程给出的标识一律按不存在处理。进程停止时仍在运行的程序被结束，标签留给用户
 //! 查看输出。
 
-use winc_config::plugin::{Permission, changes_program_lookup};
+use winc_config::plugin::{Permission, changes_tool_setup};
 use winc_pty::protocol::Line;
 
 use super::messages::{self, MAX_INTEGER, MAX_TITLE, Reason, Request};
@@ -419,11 +419,8 @@ impl App {
                 return Err(host::denied());
             }
         }
-        // 改变程序查找或加载的环境变量只在可以启动任意程序时才能设置。
-        let lookup = open
-            .env
-            .iter()
-            .any(|(name, _)| changes_program_lookup(name));
+        // 改变程序查找、加载或工具配置的环境变量只在可以启动任意程序时才能设置。
+        let lookup = open.env.iter().any(|(name, _)| changes_tool_setup(name));
         if lookup && !grants.contains(&Permission::Process) {
             return Err(host::denied());
         }

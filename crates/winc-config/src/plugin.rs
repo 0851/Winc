@@ -66,8 +66,8 @@ pub use main::{
     MAX_DOCUMENT_LANGUAGES, MAX_PAGE_OPENS, MAX_PAGES, MainEntry, MainProcess, Page, Preview,
 };
 pub use permissions::{
-    Permission, changes_program_lookup, permits, permits_direct, permits_tool, plain_program,
-    windows_program,
+    Permission, changes_program_lookup, changes_tool_setup, permits, permits_direct, permits_tool,
+    plain_program, windows_program,
 };
 pub use platforms::{Platform, Platforms};
 pub use problem_pattern::{ProblemMatch, ProblemPattern};
