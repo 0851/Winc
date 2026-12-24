@@ -489,10 +489,11 @@ pub(super) fn attribute(tag: &str, key: &str) -> Option<String> {
         let value = value.trim_start();
         let value = match value.chars().next() {
             Some(quote @ ('"' | '\'')) => value[1..].split(quote).next().unwrap_or_default(),
-            _ => value
-                .split(|c: char| c.is_whitespace() || c == '/')
-                .next()
-                .unwrap_or_default(),
+            // 不加引号的值到空白为止，紧接在标签末尾的 `/` 是自闭合的记号。
+            _ => match value.split_once(char::is_whitespace) {
+                Some((value, _)) => value,
+                None => value.strip_suffix('/').unwrap_or(value),
+            },
         };
         return Some(decode_entities(value));
     }
