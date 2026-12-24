@@ -130,6 +130,13 @@ impl Vim {
         }
     }
 
+    /// 记录宿主在插入模式中自行执行的输入：`keys` 是产生同样文字的按键。
+    pub fn record_keys(&mut self, keys: impl IntoIterator<Item = Key>) {
+        if let Some(recording) = &mut self.recording {
+            recording.keys.extend(keys);
+        }
+    }
+
     /// 记录在宿主的输入框中输入的一行：`text` 之后是回车，放弃输入时是 `Esc`。
     pub(super) fn record_line(&mut self, text: Option<&str>) {
         let Some(recording) = &mut self.recording else {

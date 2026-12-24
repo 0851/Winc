@@ -1152,6 +1152,22 @@ impl App {
         }
     }
 
+    /// 插入模式中的输入不经按键到达（输入法、粘贴）时，把对应的按键 `keys` 加入进行中的宏记录。
+    pub(in crate::app) fn vim_record(&mut self, keys: impl IntoIterator<Item = winc_vim::Key>) {
+        if self.vim_mode() == Some(Mode::Insert)
+            && let Some(state) = &mut self.vim
+        {
+            state.vim.record_keys(keys);
+        }
+    }
+
+    /// 把插入模式中的粘贴加入进行中的宏记录：回放时原样粘贴当时的剪贴板内容，与普通模式的粘贴
+    /// 相同。`whole_line` 为真时粘贴在当前行上方，光标回到原来的字符处继续插入。
+    pub(in crate::app) fn vim_record_paste(&mut self, whole_line: bool) {
+        let keys = if whole_line { "<Esc>\"+Pgi" } else { "<C-r>+" };
+        self.vim_record(winc_vim::notation::parse(keys));
+    }
+
     /// Vim 模式下应用的复制、剪切、粘贴、撤销、重做改由 Vim 层执行时返回对应的按键，并取消
     /// 未完成的按键；插入模式与不适用时返回 `None`，由应用按原样执行。
     pub(in crate::app) fn vim_equivalent(
