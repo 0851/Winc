@@ -902,7 +902,10 @@ fn draw_language_tip(
     }
     let view_h = layout.height.min(max_h);
     let width = (layout.width + 2.0 * PAD_X).min(max_width).ceil();
-    let rect = language_rect(app, anchor, above, (width, 2.0 * pad_y + view_h));
+    let mut rect = language_rect(app, anchor, above, (width, 2.0 * pad_y + view_h));
+    if signature {
+        rect = clear_of_suggest(app, anchor, rect)?;
+    }
     let view = Rect::new(rect.x, rect.y + pad_y, rect.w, view_h);
     let hit = TipHit {
         card,
@@ -1050,6 +1053,36 @@ pub(in crate::view) fn language_rect(
     let right = (app.layout.window.right() - w - 4.0).max(4.0);
     let x = (anchor.x - PAD_X).clamp(4.0, right).round();
     Rect::new(x, y.round(), w, h)
+}
+
+/// 签名帮助的卡片 `rect` 与候选列表或候选说明重叠时，依次改放到所在行 `anchor` 的上方、下方和
+/// 列表的上方、下方，不遮挡所在行。文字区域内都放不下时返回 `None`。
+fn clear_of_suggest(app: &App, anchor: Rect, rect: Rect) -> Option<Rect> {
+    let Some(list) = app.hits.suggest_card else {
+        return Some(rect);
+    };
+    let line = Rect::new(rect.x, anchor.y, rect.w, anchor.h);
+    let taken = [Some(line), Some(list), app.hits.suggest_doc];
+    let clear = |rect: &Rect| {
+        (taken.into_iter().flatten())
+            .map(|card| rect.intersect(card))
+            .all(|shared| shared.w == 0.0 || shared.h == 0.0)
+    };
+    if clear(&rect) {
+        return Some(rect);
+    }
+    let bounds = app.layout.text;
+    [
+        edge_above(anchor.y) - rect.h,
+        edge_below(anchor.bottom()),
+        edge_above(list.y) - rect.h,
+        edge_below(list.bottom()),
+    ]
+    .into_iter()
+    .map(|y| Rect::new(rect.x, y.round(), rect.w, rect.h))
+    .find(|rect| {
+        clear(rect) && rect.y - EDGE >= bounds.y && rect.bottom() + EDGE <= bounds.bottom()
+    })
 }
 
 /// 返回说明中一行使用的字体：代码行为等宽字体，其余为界面字体；`size` 为字号（逻辑像素）。
