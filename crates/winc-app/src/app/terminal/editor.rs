@@ -163,7 +163,7 @@ impl App {
     /// `python` 为真时按 Python 交互式解释器的规则输入（见 [`statement::python_bytes`]）。
     ///
     /// 多行的在 shell 开着括号粘贴时整段粘进去再回车，不会一行一行地执行到一半。还没有终端时
-    /// 新建一个。焦点留在原处。
+    /// 新建一个，正在看的是已退出的运行标签时改用空闲的 shell 或新建一个。焦点留在原处。
     pub(in crate::app) fn run_in_terminal(&mut self, text: &str, python: bool) {
         self.send_code_to_terminal(text, python, false);
     }
@@ -208,11 +208,13 @@ impl App {
         // 命令属于打开的目录，不切换到其他主机上的终端。
         let host = self.open_folder_host();
         let shown = self.terminal.group_shown(self.terminal.group_at);
-        let unusable = need_idle_shell
-            && self.terminal.tab().is_some_and(|tab| {
-                let busy = !self.terminal.crashed && tab.ended.is_none() && !tab_is_idle_shell(tab);
-                busy || !shown && tab.remote_target != host
-            });
+        let crashed = self.terminal.crashed;
+        let unusable = self.terminal.tab().is_some_and(|tab| {
+            // 已退出的运行标签重新启动的是它的程序，不是 shell。
+            let finished = !crashed && tab.ended.is_some() && tab.run.is_some();
+            let busy = !crashed && tab.ended.is_none() && !tab_is_idle_shell(tab);
+            finished || need_idle_shell && (busy || !shown && tab.remote_target != host)
+        });
         if unusable {
             let idle = (self.terminal.tabs.iter())
                 .position(|tab| tab.remote_target == host && tab_is_idle_shell(tab));
