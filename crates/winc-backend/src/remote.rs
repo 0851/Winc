@@ -547,7 +547,8 @@ impl Connection {
     /// 在远端运行 `exec` 描述的命令并等待它结束，返回退出码和全部输出。
     ///
     /// 等待期间每隔 [`CANCEL_POLL`] 调用 `cancel`：返回真时通知对端强制结束命令（连同它启动的
-    /// 子进程），命令结束后返回 [`io::ErrorKind::Interrupted`]。
+    /// 子进程），命令结束后返回 [`io::ErrorKind::Interrupted`]。对端在 [`CANCEL_WAIT`] 之内没有
+    /// 应答时不再等待，同样返回该错误。
     fn exec(
         &self,
         exec: &Exec,
@@ -556,7 +557,7 @@ impl Connection {
     ) -> io::Result<Output> {
         let (id, replies) = self.link.send(kind::EXEC, &exec.encode())?;
         let mut output = Output::default();
-        let mut asked = false;
+        let mut cancelled: Option<Instant> = None;
         loop {
             let frame = match replies.recv_timeout(CANCEL_POLL) {
                 Ok(frame) => frame,
@@ -564,9 +565,16 @@ impl Connection {
                     return Err(unavailable(Unavailable::Lost));
                 }
                 Err(mpsc::RecvTimeoutError::Timeout) => {
-                    if !asked && cancel() {
-                        asked = true;
-                        self.link.write(kind::CANCEL, id, &[])?;
+                    match cancelled {
+                        Some(at) if at.elapsed() >= CANCEL_WAIT => {
+                            self.link.forget(id);
+                            return Err(io::ErrorKind::Interrupted.into());
+                        }
+                        None if cancel() => {
+                            cancelled = Some(Instant::now());
+                            self.link.cancel(id);
+                        }
+                        _ => {}
                     }
                     continue;
                 }
@@ -869,6 +877,10 @@ fn check(heard: Instant, probed: &mut Option<Instant>, now: Instant) -> (bool, b
 /// 等待命令结束时检查是否被取消的间隔（毫秒）。取消由用户的操作或超时触发，50 ms 以内的
 /// 延迟不可察觉；间隔内没有新的输出时线程才被唤醒一次。
 const CANCEL_POLL: Duration = Duration::from_millis(50);
+
+/// 通知对端取消之后等待命令结束的最长时间（秒）。对端强制结束命令后随即应答，正常情况下用时
+/// 不到半秒，超过后判定网络已经停滞。
+const CANCEL_WAIT: Duration = Duration::from_secs(2);
 
 /// 要在远端运行的命令。
 ///
