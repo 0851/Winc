@@ -661,10 +661,10 @@ impl App {
 
     /// 把分支 `name` 合并到当前分支。
     pub(in crate::app) fn git_merge_branch(&mut self, name: String) {
-        self.git_operate(
-            t!("git-op-merge", name = name.as_str()),
-            move |git, root| git.operate(root, &["merge", "--no-edit", "--end-of-options", &name]),
-        );
+        let (what, rev) = (t!("git-op-merge", name = &name), self.git.branch_rev(name));
+        self.git_operate(what, move |git, root| {
+            git.operate(root, &["merge", "--no-edit", "--end-of-options", &rev])
+        });
     }
 
     /// 对分支 `branch` 执行操作菜单中的 `op`。
@@ -704,10 +704,13 @@ impl App {
                 self.open_branch_dialog(Some(name), None);
             }
             BranchOp::Merge => self.git_merge_branch(name),
-            BranchOp::Rebase => self.git_operate(
-                t!("git-op-rebase-onto", name = name.as_str()),
-                move |git, root| git.operate(root, &["rebase", "--end-of-options", &name]),
-            ),
+            BranchOp::Rebase => {
+                let what = t!("git-op-rebase-onto", name = name.as_str());
+                let rev = self.git.branch_rev(name);
+                self.git_operate(what, move |git, root| {
+                    git.operate(root, &["rebase", "--end-of-options", &rev])
+                });
+            }
             BranchOp::ToggleFavorite => {
                 self.toggle_favorite_branch_key(branch.remote, branch.name);
             }

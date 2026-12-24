@@ -621,6 +621,20 @@ impl GitState {
             .load(std::sync::atomic::Ordering::Acquire)
     }
 
+    /// 返回在 `git` 命令中指代分支 `name` 的写法：与标签同名时加上 `heads/` 或 `remotes/`，否则
+    /// `git` 取标签。
+    pub(super) fn branch_rev(&self, name: String) -> String {
+        if !self.tags.contains(&name) {
+            return name;
+        }
+        let known = |remote| (self.branches.iter()).any(|b| b.remote == remote && b.name == name);
+        let kind = match !known(false) && known(true) {
+            true => "remotes",
+            false => "heads",
+        };
+        format!("{kind}/{name}")
+    }
+
     /// 切换到仓库 `next` 之前清空状态。
     ///
     /// `next` 是同一仓库的另一个工作树时保留共用的工作树列表和远程，使徽章、位置行和同步控件
