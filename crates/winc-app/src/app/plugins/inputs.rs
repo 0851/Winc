@@ -94,6 +94,8 @@ pub(crate) struct PluginInputDialog {
     pub(crate) scroll: f32,
     /// 当前键盘焦点所在的部件。
     pub(crate) focus: PluginInputPart,
+    /// 当前是否由键盘导航触发焦点；仅在键盘导航时绘制焦点环。
+    pub(crate) keyboard: bool,
     /// 最近聚焦的字段行。选择插件时焦点离开各行后，Tab 回到这一行。
     pub(crate) row: usize,
     /// 当前鼠标悬停的部件。
@@ -423,6 +425,7 @@ impl App {
             remember,
             scroll: 0.0,
             focus,
+            keyboard: false,
             row: 0,
             hover: None,
             back,
@@ -893,6 +896,9 @@ impl App {
         let Some(part) = layout.part_at(x, y) else {
             return;
         };
+        if let Some(dialog) = self.overlays.plugin_input.as_mut() {
+            dialog.keyboard = false;
+        }
         match part {
             PluginInputPart::Close | PluginInputPart::Cancel => self.close_plugin_input(),
             PluginInputPart::Confirm => self.submit_plugin_input(),
