@@ -1,4 +1,4 @@
-//! 代码插件的机密设置、文件变化通知和项目列表的权限，以及窗口之间的消息。
+//! 代码插件报告的问题、机密设置、文件变化通知和项目列表的权限，以及窗口之间的消息。
 
 use std::time::Instant;
 
@@ -26,6 +26,53 @@ fn app_with_document(dir: &Path) -> App {
     app.code_tick(Instant::now());
     app.code_fake_sent("acme.a");
     app
+}
+
+/// 不能报告工作区以外文件的问题。进程停止后，它报告的问题从打开的文档和问题列表中去掉。
+#[test]
+fn reported_problems_end_with_the_process() {
+    let dir = sample_folder("settings-plugin-problems");
+    let mut app = app_with_document(&dir);
+    app.code_fake_grants("acme.a", &[]);
+    let doc = app.editor.active().unwrap();
+    let path = Json::String(doc.path.as_ref().unwrap().to_string_lossy().into_owned());
+    let params = format!(
+        r#"{{"files":[{{"path":{},"items":[{{"start":{{"line":2,"column":1}},"message":"no"}}]}}]}}"#,
+        path.compact()
+    );
+    app.code_message("acme.a", &message(None, "winc/setDiagnostics", &params));
+    let shown = |app: &App| {
+        let doc = app.editor.active().unwrap();
+        (
+            doc.diagnostics(0..4).count(),
+            app.code_problem_items().count(),
+        )
+    };
+    assert_eq!(shown(&app), (1, 1));
+    let in_workspace = Json::String(dir.join("other.rs").to_string_lossy().into_owned());
+    let in_workspace_params = format!(
+        r#"{{"files":[{{"path":{},"items":[{{"start":{{"line":1,"column":1}},"message":"ok"}}]}}]}}"#,
+        in_workspace.compact()
+    );
+    app.code_message(
+        "acme.a",
+        &message(None, "winc/setDiagnostics", &in_workspace_params),
+    );
+    assert_eq!(shown(&app), (1, 2));
+    let outside = dir.join("../outside-secret.rs");
+    let outside_json = Json::String(outside.to_string_lossy().into_owned());
+    let outside_params = format!(
+        r#"{{"files":[{{"path":{},"items":[{{"start":{{"line":1,"column":1}},"message":"no"}}]}}]}}"#,
+        outside_json.compact()
+    );
+    app.code_message(
+        "acme.a",
+        &message(None, "winc/setDiagnostics", &outside_params),
+    );
+    assert_eq!(shown(&app), (1, 2));
+    app.code_fake_stop("acme.a");
+    assert_eq!(shown(&app), (0, 0));
+    delete_for_test(&dir).unwrap();
 }
 
 /// 清单没有声明的机密设置不能读取，没有读取文件的权限时不能得知文件变化。
