@@ -332,7 +332,7 @@ impl Backup {
     /// 同 [`Backup::text`]；这时不读对应的文件。
     pub fn read(&self) -> io::Result<BackupRead> {
         let text = self.text()?;
-        let file = self.path.as_deref().filter(|path| path.exists());
+        let file = (self.path.as_deref()).filter(|path| winc_backend::fs::exists(path));
         let file = file.map(|path| {
             let path = crate::canonical_path(path);
             let opened = Document::read(&path, false, None, None);
