@@ -115,6 +115,8 @@ pub struct Shared {
     history: Vec<String>,
     /// 多个光标逐个执行命令期间，各光标写入寄存器的内容暂存于此，结束时合成一份。
     capture: Option<Vec<(Content, Source)>>,
+    /// 最近一次执行的命令按整行作用时的首末行，多个光标逐个执行时据此使同一行只执行一次。
+    by_line: Option<(usize, usize)>,
     /// 多个光标逐个粘贴期间，当前光标读到的寄存器内容。
     piece: Option<Content>,
     /// 最近一次由多个光标写入寄存器的各段文本；寄存器的内容仍是这些文本时，同样个数的光标
