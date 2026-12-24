@@ -22,6 +22,10 @@ pub const MAX_THREADS: usize = 8;
 /// 取值过大时，线程空闲退出的时刻相应推迟，空闲线程占用的内存保留更久。
 pub const KEEP_ALIVE: Duration = Duration::from_secs(10);
 
+/// 用 [`together`] 同时等待的远端操作数（个）：与读取仓库的分支、储藏等各项时同时发出的请求数
+/// 相当。请求在一条连接上传输，各线程只是分别等待应答。
+pub(crate) const REMOTE_TOGETHER: usize = 8;
+
 type Task = Box<dyn FnOnce() + Send>;
 
 /// 执行互不依赖的 `first` 和 `second`，返回两者的结果。

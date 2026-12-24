@@ -5,6 +5,7 @@
 //! 目录读一遍要十几毫秒，网络盘上可能长时间阻塞。
 
 use super::*;
+use crate::background::{REMOTE_TOGETHER, together};
 
 /// 要在后台重读的目录，见 [`Workspace::scan`]。
 #[derive(Debug)]
@@ -89,16 +90,12 @@ impl DirScan {
     }
 }
 
-/// 同时等待读取的远端目录数（个）：与读取仓库的分支、储藏等各项时同时发出的请求数相当。
-/// 请求在一条连接上传输，这里的线程只是各自等待应答。
-const TOGETHER: usize = 8;
-
-/// 读 `dirs` 中的各个目录，最多 [`TOGETHER`] 个同时进行，结果的顺序同 `dirs`。
+/// 读 `dirs` 中的各个目录，最多 [`REMOTE_TOGETHER`] 个同时进行，结果的顺序同 `dirs`。
 pub(super) fn read_together<T: Send>(
     dirs: &[PathBuf],
     read: &(impl Fn(&Path) -> T + Sync),
 ) -> Vec<T> {
-    crate::background::together(dirs.len(), TOGETHER, |index| read(&dirs[index]))
+    together(dirs.len(), REMOTE_TOGETHER, |index| read(&dirs[index]))
 }
 
 impl DirListing {
