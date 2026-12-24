@@ -299,7 +299,7 @@ impl Listed {
     fn plugin_list_sections(&self) -> Vec<Section> {
         let plain = |items| Section { title: None, items };
         let mut sections = vec![plain(vec![Setting::InstallPlugin])];
-        if !self.plugin_categories().is_empty() {
+        if self.has_plugin_categories() {
             sections.push(plain(vec![Setting::PluginCategory]));
         }
         match self.plugin_tab {
@@ -404,6 +404,20 @@ impl Listed {
     /// 插件列表是否按搜索词或分类筛选。
     pub fn plugins_filtered(&self) -> bool {
         !self.plugin_filter.is_empty() || self.plugin_category.is_some()
+    }
+
+    /// [`Self::plugin_categories`] 是否不为空，不分配内存。
+    pub fn has_plugin_categories(&self) -> bool {
+        let listed = match (self.plugin_tab, &self.community) {
+            (PluginTab::Marketplace, CommunityView::Loaded(items)) => {
+                items.iter().any(|item| !item.categories.is_empty())
+            }
+            (PluginTab::Installed, _) => {
+                (self.plugin_details_page.iter()).any(|page| !page.categories.is_empty())
+            }
+            _ => return false,
+        };
+        listed || self.plugin_category.is_some()
     }
 
     /// 返回当前标签的列表中出现的分类和正在筛选的分类，按界面显示的顺序排列。

@@ -310,7 +310,7 @@ pub fn compute_plugin_split(
         });
     }
 
-    if !listed.plugin_categories().is_empty() {
+    if listed.has_plugin_categories() {
         let right = rows.last().map_or(bar_right, |row| row.control.x - 8.0);
         let label = plugin_category_label(listed.plugin_category);
         let w = (measure(label, SettingsText::Description).ceil() + 34.0)
