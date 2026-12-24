@@ -102,9 +102,11 @@ impl App {
                     .then_some(Broken::Heading)
             }
             None if url.starts_with(WIKI) => {
-                // 文件表没有建好或不全时不下结论，也不在绘制时建立远端目录的文件表。
+                // 文件表首次建好之前或不全时不下结论，也不在绘制时建立远端目录的文件表。更新期间
+                // 按原来的表判断，表有变化时重新检查。
                 let index = &self.overlays.picker.index;
-                if self.index_deferred() || !index.is_ready() || index.failed() {
+                let building = !index.is_ready() && index.is_empty();
+                if self.index_deferred() || building || index.failed() {
                     return None;
                 }
                 (self.wiki_target(&url[WIKI.len()..]).is_none()).then_some(Broken::File)
