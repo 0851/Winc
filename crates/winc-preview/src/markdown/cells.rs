@@ -324,7 +324,7 @@ pub fn change(text: &str, caret: usize, change: Change) -> Option<(String, usize
         .unwrap_or(lines.len());
     let delim = lines[..end].iter().position(|l| is_delimiter(l))?;
     let table_cols = raw_count(lines[delim]);
-    let quote = &lines[delim][..quote_prefix(lines[delim])];
+    let quote = row_prefix(lines[delim]);
     let here = (0..end).find(|&i| (starts[i]..=starts[i] + lines[i].len()).contains(&caret))?;
     if here == delim {
         return None;
@@ -350,6 +350,10 @@ pub fn change(text: &str, caret: usize, change: Change) -> Option<(String, usize
             };
             let cols = table_cols.max(row.len());
             out.insert(at, format!("{quote}|{}", "  |".repeat(cols)));
+            // 换行符是 `\r\n` 时每行保留 `\r`，新行成为没有换行的末行时补给它的上一行。
+            if lines[0].ends_with('\r') {
+                out[if at < lines.len() { at } else { at - 1 }].push('\r');
+            }
             (at, col, 0)
         }
         Change::DeleteRow => {
@@ -357,6 +361,10 @@ pub fn change(text: &str, caret: usize, change: Change) -> Option<(String, usize
                 return None;
             }
             out.remove(here);
+            // 删除没有换行的末行后，上一行成为末行，它的 `\r` 一并去掉。
+            if here + 1 == lines.len() && out[here - 1].ends_with('\r') {
+                out[here - 1].pop();
+            }
             // 光标留在下一行的同一单元格；删除的是最后一行时移到上一行（跳过分隔行）。
             let line = if here + 1 < end { here } else { here - 1 };
             (if line == delim { 0 } else { line }, col, 0)
