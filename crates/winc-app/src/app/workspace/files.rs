@@ -341,7 +341,7 @@ impl App {
         ) {
             return;
         }
-        self.open_file_text(path, preview, new, opened, None);
+        self.open_file_text_resolved(path, preview, new, opened, None);
     }
 
     /// 在文本编辑器中打开文件 `path`，不经过插件页面。文件已在标签中打开时切换过去。
@@ -359,7 +359,17 @@ impl App {
         origin: Option<OpenOrigin>,
     ) {
         let resolved = winc_editor::wsl::resolve_symlink_here(path);
-        let path = resolved.as_path();
+        self.open_file_text_resolved(&resolved, preview, new, opened, origin);
+    }
+
+    fn open_file_text_resolved(
+        &mut self,
+        path: &Path,
+        preview: bool,
+        new: bool,
+        opened: Option<winc_editor::Opened>,
+        origin: Option<OpenOrigin>,
+    ) {
         if self.is_folder(path) {
             self.open_folder(path);
             return;

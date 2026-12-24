@@ -801,6 +801,28 @@ const TERMINAL: &[Field] = &[
     },
 ];
 
+/// 读取字符串数组；不是数组或含非字符串项时记录诊断。
+fn read_string_array(value: &Json, name: &str, problems: &mut Problems<'_>) -> Option<Vec<String>> {
+    let Some(items) = value.as_array() else {
+        problems.push(t!("config-not-array", name = name));
+        return None;
+    };
+    let strings = items.iter().enumerate().filter_map(|(index, item)| {
+        let problems = &mut problems.index(index);
+        let text = item.as_str();
+        if text.is_none() {
+            problems.push(t!("config-item-not-string", name = name));
+        }
+        text.map(str::to_owned)
+    });
+    Some(strings.collect())
+}
+
+/// 把字符串列表转为 JSON 数组。
+fn string_array_json(items: &[String]) -> Json {
+    Json::Array(items.iter().cloned().map(Json::String).collect())
+}
+
 /// 项目配置中允许的 `git` 一节字段。
 const PROJECT_GIT: &[Field] = &[GIT_IGNORED_REPOSITORIES];
 
@@ -809,34 +831,13 @@ const GIT_IGNORED_REPOSITORIES: Field = Field {
     key: "ignoredRepositories",
     hint: Hint::Array,
     read: |config, value, name, problems| {
-        let Some(items) = value.as_array() else {
-            problems.push(t!("config-not-array", name = name));
-            return;
-        };
-        config.git_ignored_repositories = items
-            .iter()
-            .enumerate()
-            .filter_map(|(index, item)| {
-                let problems = &mut problems.index(index);
-                let text = item.as_str();
-                if text.is_none() {
-                    problems.push(t!("config-item-not-string", name = name));
-                }
-                text.map(str::to_owned)
-            })
-            .collect();
+        if let Some(items) = read_string_array(value, name, problems) {
+            config.git_ignored_repositories = items;
+        }
     },
     write: |config| {
-        (!config.git_ignored_repositories.is_empty()).then(|| {
-            Json::Array(
-                config
-                    .git_ignored_repositories
-                    .iter()
-                    .cloned()
-                    .map(Json::String)
-                    .collect(),
-            )
-        })
+        (!config.git_ignored_repositories.is_empty())
+            .then(|| string_array_json(&config.git_ignored_repositories))
     },
 };
 
@@ -1005,8 +1006,7 @@ const GIT: &[Field] = &[
         },
         write: |config| {
             let globs = &config.git_worktree_copy;
-            (!globs.is_empty())
-                .then(|| Json::Array(globs.iter().cloned().map(Json::String).collect()))
+            (!globs.is_empty()).then(|| string_array_json(globs))
         },
     },
 ];
@@ -1259,26 +1259,11 @@ pub(super) const FILES: &[Field] = &[
         key: "exclude",
         hint: Hint::Array,
         read: |config, value, name, problems| {
-            let Some(items) = value.as_array() else {
-                problems.push(t!("config-not-array", name = name));
-                return;
-            };
-            let strings = items.iter().enumerate().filter_map(|(index, item)| {
-                let problems = &mut problems.index(index);
-                let text = item.as_str();
-                if text.is_none() {
-                    problems.push(t!("config-item-not-string", name = name));
-                }
-                text.map(str::to_owned)
-            });
-            config.files_exclude = Some(strings.collect());
+            if let Some(items) = read_string_array(value, name, problems) {
+                config.files_exclude = Some(items);
+            }
         },
-        write: |config| {
-            let patterns = config.files_exclude.as_ref()?;
-            Some(Json::Array(
-                patterns.iter().cloned().map(Json::String).collect(),
-            ))
-        },
+        write: |config| config.files_exclude.as_deref().map(string_array_json),
     },
 ];
 

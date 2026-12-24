@@ -80,20 +80,7 @@ impl IgnoredRepositories {
         let Some(rules) = &self.rules else {
             return false;
         };
-        let Ok(relative) = repo.strip_prefix(folder) else {
-            return false;
-        };
-        if relative.as_os_str().is_empty() {
-            return rules.excludes(repo, true);
-        }
-        let mut at = folder.to_path_buf();
-        for part in relative.components() {
-            at.push(part);
-            if rules.excludes(&at, true) {
-                return true;
-            }
-        }
-        false
+        repo.starts_with(folder) && rules.excludes_path(folder, repo, true)
     }
 
     pub(in crate::app) fn patterns(&self) -> &[String] {

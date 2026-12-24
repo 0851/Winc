@@ -72,17 +72,26 @@ impl Rules {
         }
     }
 
-    /// 是否不列出 `path` 或它的某一级上级目录（位于根目录之下的部分）。
-    pub fn excludes_any(&self, root: &Path, path: &Path) -> bool {
+    /// 是否不列出 `path` 或它的某一级上级目录（位于根目录之下的部分）；`dir` 指明 `path` 本身
+    /// 是否为目录。
+    pub fn excludes_path(&self, root: &Path, path: &Path, dir: bool) -> bool {
         let Ok(relative) = path.strip_prefix(root) else {
-            return self.excludes(path, false);
+            return self.excludes(path, dir);
         };
-        let mut at = root.to_path_buf();
         let parts: Vec<_> = relative.components().collect();
+        if parts.is_empty() {
+            return self.excludes(path, dir);
+        }
+        let mut at = root.to_path_buf();
         parts.iter().enumerate().any(|(i, part)| {
             at.push(part);
-            self.excludes(&at, i + 1 < parts.len())
+            self.excludes(&at, dir || i + 1 < parts.len())
         })
+    }
+
+    /// 是否不列出 `path` 或它的某一级上级目录（位于根目录之下的部分）。
+    pub fn excludes_any(&self, root: &Path, path: &Path) -> bool {
+        self.excludes_path(root, path, false)
     }
 
     /// 登记时的写法；用默认规则时为 `None`。

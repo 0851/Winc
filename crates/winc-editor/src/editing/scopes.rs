@@ -658,10 +658,16 @@ pub fn fold_ranges(
         return heading_ranges(text);
     }
 
+    struct Comment {
+        start: usize,
+        end: usize,
+        level: usize,
+    }
+
     let mut open: Vec<Open> = Vec::new();
     let mut found = Vec::new();
-    let mut line_comment: Option<(usize, usize, usize, usize)> = None;
-    let mut block_comment: Option<(usize, usize, usize)> = None;
+    let mut line_comment: Option<(Comment, usize)> = None;
+    let mut block_comment: Option<Comment> = None;
     let close = |o: Open, level: usize, found: &mut Vec<FoldRange>| {
         if let Some(end) = o.end {
             found.push(FoldRange {
@@ -671,20 +677,15 @@ pub fn fold_ranges(
             });
         }
     };
-    let flush_line_comment = |comment: &mut Option<(usize, usize, usize, usize)>,
-                              found: &mut Vec<FoldRange>| {
-        if let Some((start, end, _, level)) = comment.take()
-            && end > start
+    let flush_comment = |comment: Option<Comment>, found: &mut Vec<FoldRange>| {
+        if let Some(c) = comment
+            && c.end > c.start
         {
-            found.push(FoldRange { start, end, level });
-        }
-    };
-    let flush_block_comment = |comment: &mut Option<(usize, usize, usize)>,
-                               found: &mut Vec<FoldRange>| {
-        if let Some((start, end, level)) = comment.take()
-            && end > start
-        {
-            found.push(FoldRange { start, end, level });
+            found.push(FoldRange {
+                start: c.start,
+                end: c.end,
+                level: c.level,
+            });
         }
     };
     let comment_level =
@@ -701,41 +702,52 @@ pub fn fold_ranges(
         let content = head(text, line);
         let slice = content.slice();
         let is_quoted = quoted(line);
-        if let Some((_, ref mut end, _)) = block_comment {
+        if let Some(comment) = &mut block_comment {
             if is_quoted {
-                *end = line;
+                comment.end = line;
                 if !text::is_blank(slice) {
                     extend_open(&mut open, text::indent_cells(slice, tab_width), line);
                 }
                 continue;
             }
-            flush_block_comment(&mut block_comment, &mut found);
+            flush_comment(block_comment.take(), &mut found);
         }
         if text::is_blank(slice) {
-            flush_line_comment(&mut line_comment, &mut found);
+            flush_comment(line_comment.take().map(|(c, _)| c), &mut found);
             continue;
         }
         let indent = text::indent_cells(slice, tab_width);
         let head_buf = line_head(slice);
         let head_str = head_buf.as_str();
         if !is_quoted && starts_block_comment(head_str, language) {
-            flush_line_comment(&mut line_comment, &mut found);
+            flush_comment(line_comment.take().map(|(c, _)| c), &mut found);
             extend_open(&mut open, indent, line);
-            block_comment = Some((line, line, comment_level(&open, indent)));
+            block_comment = Some(Comment {
+                start: line,
+                end: line,
+                level: comment_level(&open, indent),
+            });
             continue;
         }
         if !is_quoted && is_line_comment(head_str, language) {
             extend_open(&mut open, indent, line);
             match &mut line_comment {
-                Some((_, end, c_indent, _)) if *c_indent == indent => *end = line,
+                Some((comment, c_indent)) if *c_indent == indent => comment.end = line,
                 _ => {
-                    flush_line_comment(&mut line_comment, &mut found);
-                    line_comment = Some((line, line, indent, comment_level(&open, indent)));
+                    flush_comment(line_comment.take().map(|(c, _)| c), &mut found);
+                    line_comment = Some((
+                        Comment {
+                            start: line,
+                            end: line,
+                            level: comment_level(&open, indent),
+                        },
+                        indent,
+                    ));
                 }
             }
             continue;
         }
-        flush_line_comment(&mut line_comment, &mut found);
+        flush_comment(line_comment.take().map(|(c, _)| c), &mut found);
         if is_comment(head_str, language) || is_quoted {
             extend_open(&mut open, indent, line);
             continue;
@@ -754,8 +766,8 @@ pub fn fold_ranges(
             end: None,
         });
     }
-    flush_block_comment(&mut block_comment, &mut found);
-    flush_line_comment(&mut line_comment, &mut found);
+    flush_comment(block_comment.take(), &mut found);
+    flush_comment(line_comment.take().map(|(c, _)| c), &mut found);
     while let Some(o) = open.pop() {
         let level = open.len() + 1;
         close(o, level, &mut found);
