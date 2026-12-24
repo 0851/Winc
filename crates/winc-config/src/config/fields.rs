@@ -807,6 +807,25 @@ const GIT: &[Field] = &[
     bool_field!("rememberCredentials", git_remember_credentials),
     bool_field!("trustAllRepositories", git_trust_all_repositories),
     bool_field!("inlineBlame", git_inline_blame),
+    Field {
+        key: "inlineBlameHoverDelay",
+        hint: Hint::Number,
+        read: |config, value, name, problems| {
+            let label = t!("config-label-git-inline-blame-hover-delay");
+            config.git_inline_blame_hover_delay = read_u64(
+                value,
+                name,
+                Config::GIT_INLINE_BLAME_HOVER_DELAY_RANGE,
+                label,
+                problems,
+            );
+        },
+        write: |config| {
+            config
+                .git_inline_blame_hover_delay
+                .map(|ms| Json::Number(ms as f64))
+        },
+    },
     bool_field!("commitHistory", git_commit_history),
     bool_field!("lineCounts", git_line_counts),
     bool_field!("autoFetch", git_auto_fetch),

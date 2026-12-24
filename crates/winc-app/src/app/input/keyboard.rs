@@ -367,7 +367,8 @@ impl App {
         location: KeyLocation,
     ) -> Option<Stroke> {
         let composing = !self.ime.preedit.is_empty() || !self.ime.field_preedit.is_empty();
-        if composing && *key == Key::Named(NamedKey::Process) {
+        let recording = self.settings.key_edit.is_some() || self.settings.recording;
+        if composing && !recording && *key == Key::Named(NamedKey::Process) {
             return None;
         }
         Stroke::from_event(key, base, physical, location, self.pointer.modifiers)

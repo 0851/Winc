@@ -489,6 +489,10 @@ pub struct Config {
     pub network_proxy_ai: Option<bool>,
     /// 是否在光标所在行的末尾淡淡地显示最后修改这一行的作者、时间和提交说明，默认为是。
     pub git_inline_blame: Option<bool>,
+    /// 鼠标悬停在行尾追溯信息上弹出提交详情卡片的延迟（毫秒），默认见
+    /// [`Config::GIT_INLINE_BLAME_HOVER_DELAY`]，可用范围见
+    /// [`Config::GIT_INLINE_BLAME_HOVER_DELAY_RANGE`]。
+    pub git_inline_blame_hover_delay: Option<u64>,
     /// 是否在提交视图的更改下方列出最近的提交和提交图，默认为否。
     pub git_commit_history: Option<bool>,
     /// 是否在提交视图中显示各文件和各组的增删行数，默认为是。
@@ -1047,6 +1051,10 @@ impl Config {
     ///
     /// 超出范围的值在读入时忽略并报告；上限取自调参，更长的等待与服务失去响应无异。
     pub const AI_TIMEOUT_RANGE: std::ops::RangeInclusive<f32> = 10.0..=600.0;
+    /// 行尾 Git Blame 悬浮卡片显示延迟的默认值（毫秒）。
+    pub const GIT_INLINE_BLAME_HOVER_DELAY: u64 = 900;
+    /// 行尾 Git Blame 悬浮卡片显示延迟的合法范围（毫秒）。
+    pub const GIT_INLINE_BLAME_HOVER_DELAY_RANGE: std::ops::RangeInclusive<f32> = 0.0..=5000.0;
     /// 语言服务器初始化握手的默认最长等待时间（秒）。
     pub const LSP_INITIALIZE_TIMEOUT: u64 = 15;
     /// 语言服务器初始化超时秒数的合法范围（5 到 600 秒）。

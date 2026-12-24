@@ -469,6 +469,7 @@ impl SettingsPage {
                             S::DiffCollapse,
                             S::DiffIndentHeuristic,
                             S::GitInlineBlame,
+                            S::GitInlineBlameHoverDelay,
                         ],
                     ),
                     group(
@@ -799,6 +800,7 @@ impl Setting {
             | S::DiffIndentHeuristic => SettingsPage::Git,
             S::GitCombinedDiff | S::GitScanDepth => SettingsPage::Git,
             S::GitInlineBlame
+            | S::GitInlineBlameHoverDelay
             | S::GitPullMode
             | S::GitConfirmPush
             | S::GitAutoFetch
