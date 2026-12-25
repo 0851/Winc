@@ -748,7 +748,10 @@ impl Hub {
         let timeout = match &request {
             Request::Raw { .. }
             | Request::Interactive(
-                InteractiveRequest::Execute(_)
+                InteractiveRequest::Format(_)
+                | InteractiveRequest::Actions { only: Some(_), .. }
+                | InteractiveRequest::ResolveAction(_)
+                | InteractiveRequest::Execute(_)
                 | InteractiveRequest::Rename { .. }
                 | InteractiveRequest::Diagnostics(_)
                 | InteractiveRequest::WorkspaceSymbols(_),

@@ -1,6 +1,6 @@
 //! 验证协议文本修改的范围和应用顺序。
 
-use winc_lsp::Position;
+use winc_lsp::{Position, Range};
 
 use super::*;
 

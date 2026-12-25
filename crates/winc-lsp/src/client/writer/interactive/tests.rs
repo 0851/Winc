@@ -36,6 +36,8 @@ fn code_action_context_echoes_diagnostic_tags() {
     let request = InteractiveRequest::Actions {
         range: span(0, 3, 3),
         diagnostics: vec![diagnostic.clone()],
+        only: None,
+        automatic: false,
     };
     let mut out = String::new();
     encode(&mut out, 7, "file:///a.rs", &request);
@@ -63,14 +65,23 @@ fn code_action_context_echoes_diagnostic_tags() {
             tags: DiagnosticTags::default(),
             ..diagnostic
         }],
+        only: Some("source.fixAll"),
+        automatic: true,
     };
     encode(&mut numeric, 8, "file:///a.ts", &request);
     assert!(!numeric.contains("\"tags\""));
     let numeric_value = Value::parse(&numeric).unwrap();
-    let numeric_code = numeric_value
+    let context = numeric_value
         .field("params")
         .and_then(|params| params.field("context"))
-        .and_then(|context| context.field("diagnostics"))
+        .unwrap();
+    assert_eq!(context.field("only").unwrap().0, r#"["source.fixAll"]"#);
+    assert_eq!(
+        context.field("triggerKind").and_then(Value::number::<i32>),
+        Some(2)
+    );
+    let numeric_code = context
+        .field("diagnostics")
         .and_then(Value::array)
         .and_then(|mut items| items.next())
         .and_then(|item| item.field("code"))
