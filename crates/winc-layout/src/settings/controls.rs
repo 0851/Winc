@@ -176,6 +176,7 @@ impl Setting {
             | Setting::StatusBar
             | Setting::FullTabNames
             | Setting::TabBarNavigation
+            | Setting::TabActionCloseVisibility
             | Setting::CloseTabOnDoubleClick
             | Setting::RenameOnTabClick
             | Setting::NewFileOnDoubleClick
