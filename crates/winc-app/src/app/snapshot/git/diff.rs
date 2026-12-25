@@ -2,6 +2,7 @@
 //! 跟随文件更新。
 
 use super::*;
+use crate::app::snapshot::workspace::selection::click_row_with;
 
 mod edit;
 mod side;
@@ -48,7 +49,66 @@ fn jump_to_source_uses_the_diff_caret_and_the_idea_shortcut() {
     assert_eq!(doc.path.as_deref(), Some(path.as_path()));
     assert_eq!(doc.text().pos_to_line_col(doc.selection.head), (1, 4));
     assert!(!app.on_shortcut(key));
-    std::fs::remove_dir_all(dir).unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn multi_select_copy_paths_in_a_git_repo_and_diff_copy_code() {
+    let dir = search_folder("git-copy-path-diff");
+    if !make_repo(&dir) {
+        return;
+    }
+    let (mut app, root) = git_app_in("git-copy-path-diff", false, false).unwrap();
+    paint(&mut app);
+
+    // 右键多选的两个文件：复制路径与相对路径都作用在多选项上。
+    let a = row_of(&app, "a.txt");
+    let short = row_of(&app, "short.rs");
+    click_row_with(&mut app, a, ModifiersState::empty());
+    click_row_with(&mut app, short, command_modifiers());
+    let at = tree_row_center(&app, a);
+    right_click(&mut app, at);
+    assert!(menu_commands(&app).contains(&(MenuCommand::CopyPath, true)));
+    assert!(menu_commands(&app).contains(&(MenuCommand::CopyRelativePath, true)));
+    app.run_menu_command(MenuCommand::CopyPath);
+    assert_eq!(
+        app.clipboard.copied.as_deref(),
+        Some(
+            format!(
+                "{}\n{}",
+                root.join("a.txt").display(),
+                root.join("short.rs").display()
+            )
+            .as_str()
+        )
+    );
+    right_click(&mut app, at);
+    app.run_menu_command(MenuCommand::CopyRelativePath);
+    assert_eq!(app.clipboard.copied.as_deref(), Some("a.txt\nshort.rs"));
+
+    // 差异标签：标题栏按钮与右键菜单都可复制差异代码。
+    app.fetch_changes(&root.join("src/main.rs"), Target::Open);
+    paint(&mut app);
+    let tab_id = app.editor.active().unwrap().id;
+    app.open_context_menu(MenuTarget::Tab(tab_id), (20.0, 20.0));
+    assert!(menu_commands(&app).contains(&(MenuCommand::CopyDiffCode, true)));
+    app.run_menu_command(MenuCommand::CopyDiffCode);
+    let copied = app.clipboard.copied.clone().unwrap();
+    assert!(
+        copied.contains("--- src/main.rs\n+++ src/main.rs\n"),
+        "{copied}"
+    );
+    assert!(copied.contains("@@ "), "{copied}");
+    assert!(copied.contains("-fn main() {\n"), "{copied}");
+    assert!(copied.contains("-    let config = load_config();\n"), "{copied}");
+    assert!(copied.contains("-    println!(\"{config:?}\");\n"), "{copied}");
+    assert!(copied.contains("-}\n"), "{copied}");
+    assert!(copied.contains("+fn main() {}\n"), "{copied}");
+    assert!(!copied.contains("\n\n"), "多余空行：{copied}");
+    assert!(copied.ends_with('\n'), "{copied}");
+
+    app.press_diff(DiffTarget::CopyDiffCode);
+    assert_eq!(app.clipboard.copied.as_deref(), Some(copied.as_str()));
 }
 
 /// 截图：当前文件改动的并排差异，深浅两套配色。

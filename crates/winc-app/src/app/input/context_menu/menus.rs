@@ -413,6 +413,8 @@ pub struct TabFileActions {
     pub opened: bool,
     /// 有可复制的路径：文件本身，或差异所比较的文件。
     pub copy: bool,
+    /// 当前标签是文字差异，可以复制差异代码。
+    pub diff: bool,
     /// 可复制的路径在打开的目录里。
     pub relative: bool,
     /// 菜单作用的单个标签支持重命名。
@@ -484,6 +486,7 @@ pub(super) fn tab_menu(
         Item(CopyPath, file.copy),
         Item(CopyRelativePath, file.relative),
         Item(CopyFileName, file.copy),
+        Item(CopyDiffCode, file.diff),
         Separator,
         Item(OpenWithDefaultApp, file.opened),
         Item(Reveal, file.reveal),
@@ -969,10 +972,11 @@ pub fn terminal_menu(
     menu
 }
 
-/// 返回差异标签里文字的菜单项：右侧（`right`）是剪切、复制、粘贴，光标在改动上
+/// 差异标签里文字的菜单项：右侧（`right`）是剪切、复制、粘贴，光标在改动上
 /// （`on_hunk`）时还有「回滚这处改动」；左侧只读，只有复制。两侧都有「复制代码引用」，差异是
-/// Git 中的版本（`blame`）时最后是同时开关两侧的「逐行追溯」。
-pub fn diff_menu(right: bool, on_hunk: bool, blame: bool) -> Vec<MenuEntry> {
+/// Git 中的版本（`blame`）时最后是同时开关两侧的「逐行追溯」。`copy_diff` 表示当前有可复制的
+/// 文字差异。
+pub fn diff_menu(right: bool, on_hunk: bool, blame: bool, copy_diff: bool) -> Vec<MenuEntry> {
     use MenuCommand::*;
     use MenuEntry::{Item, Separator};
 
@@ -987,7 +991,11 @@ pub fn diff_menu(right: bool, on_hunk: bool, blame: bool) -> Vec<MenuEntry> {
     } else {
         vec![Item(Copy, true)]
     };
-    menu.extend([Separator, Item(CopyReference, true)]);
+    menu.extend([
+        Separator,
+        Item(CopyReference, true),
+        Item(CopyDiffCode, copy_diff),
+    ]);
     if blame {
         menu.extend([Separator, Item(ToggleBlame, true)]);
     }

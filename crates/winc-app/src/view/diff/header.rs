@@ -115,14 +115,15 @@ pub(super) fn draw_header(
         p.separator,
     );
 
-    // 右端从右往左依次为：合并差异视图（提交视图中的文件）、布局切换、折叠开关、下一个文件与
-    // 上一个文件（可跨文件导航时）、下一处、上一处、打开文件（有对应的文件时）。布局切换和折叠
-    // 开关按状态更换图标，不绘制按下状态；合并差异视图是设置的开关，开着时绘制按下状态。
+    // 右端从右往左依次为：复制差异代码、合并差异视图（提交视图中的文件）、布局切换、折叠开关、
+    // 下一个文件与上一个文件（可跨文件导航时）、下一处、上一处、打开文件（有对应的文件时）。布局
+    // 切换和折叠开关按状态更换图标，不绘制按下状态；合并差异视图是设置的开关，开着时绘制按下状态。
     let y = header.y + (header.h - BUTTON) / 2.0;
     let mut right = header.right() - 10.0;
     let files = [DiffTarget::NextFile, DiffTarget::PreviousFile];
     let files = files.iter().copied().filter(|_| app.diff_steps_files());
     let open = view.file_path().map(|_| DiffTarget::OpenFile);
+    let copy_diff = app.can_copy_diff_code().then_some(DiffTarget::CopyDiffCode);
     // 提交视图中文件的差异：最右端是「合并差异视图」开关，打开后换成「未提交的更改」。
     let combined = app.diff_combinable().then_some(DiffTarget::Combined);
     let combined_on = app.config.git_combined_diff == Some(true);
@@ -132,7 +133,8 @@ pub(super) fn draw_header(
         .chain(text_only([DiffTarget::Layout, DiffTarget::Collapse]))
         .chain(files)
         .chain(text_only([DiffTarget::Next, DiffTarget::Previous]))
-        .chain(open);
+        .chain(open)
+        .chain(copy_diff);
     for target in targets {
         let rect = Rect::new(right - BUTTON, y, BUTTON, BUTTON);
         right = rect.x - 2.0;
@@ -158,6 +160,8 @@ pub(super) fn draw_header(
             }
             // 同提交视图文件行上的「打开文件」。
             DiffTarget::OpenFile => icons::open_file(frame, c, p.text_muted, rect),
+            // 复制当前差异的全部改动代码。
+            DiffTarget::CopyDiffCode => icons::copy(frame, c, p.text_muted, rect),
             // 图标表示点击后切换到的布局。
             DiffTarget::Layout if view.is_unified() => {
                 icons::split(frame, c, p.text_muted, rect);

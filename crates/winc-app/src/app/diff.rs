@@ -243,6 +243,8 @@ pub enum DiffTarget {
     Revert(usize),
     /// 复制一段改动：（段号，目标侧）。
     CopyHunk(usize, usize),
+    /// 复制当前差异视图中的全部差异代码到剪贴板。
+    CopyDiffCode,
     /// 切换提交时是否包含一段改动（参数为改动序号）。
     Include(usize),
     /// 切换提交时是否包含一行：（侧，行号，从 0 起）。
@@ -465,6 +467,7 @@ impl App {
             DiffTarget::CodeFold(side, line) => self.toggle_diff_code_fold(side, line),
             DiffTarget::Sticky(side, line) => self.click_diff_sticky(side, line),
             DiffTarget::CopyHunk(hunk, side) => self.copy_file_hunk(hunk, side),
+            DiffTarget::CopyDiffCode => self.copy_diff_code(),
             DiffTarget::Revert(hunk) => self.revert_diff_hunk(hunk),
             DiffTarget::Include(hunk) => self.toggle_diff_hunk(hunk),
             DiffTarget::IncludeLine(side, line) => self.toggle_diff_line(side, line),

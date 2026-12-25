@@ -700,9 +700,10 @@ impl Workspace {
             .is_some_and(|e| self.marked.contains(&e.path))
     }
 
-    /// 是否选中了不止一项。
+    /// 是否处于多选状态：`marked` 里有不止一项，或用户按着 `⌘`/`⇧` 单选了一项（此时右键菜单
+    /// 和复制路径等操作都应作用于 `selection()`，而不是退化成当前行）。
     pub fn multi_selected(&self) -> bool {
-        self.marked.len() > 1
+        self.marked.len() > 1 || self.marked.len() == 1 && self.selection().len() > 1
     }
 
     /// 返回选中的各项的路径，按显示顺序；没有选中时为空。
