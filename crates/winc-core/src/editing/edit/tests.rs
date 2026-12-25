@@ -15,6 +15,7 @@ const OPTIONS: EditOptions<'static> = EditOptions {
     line_comment: Some("# "),
     block_comment: None,
     single_quote_string: true,
+    brackets: None,
 };
 
 fn run(

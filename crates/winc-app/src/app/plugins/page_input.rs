@@ -18,7 +18,8 @@ use winit::keyboard::{Key, NamedKey};
 
 use super::pages::{PageAction, PageEvent, PageState, Reveal};
 use super::*;
-use crate::plugin_page::page_column;
+use crate::app::input::keyboard::is_modifier;
+use crate::plugin_page::page_pad;
 
 /// 页面上命中范围的种类。
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -445,7 +446,7 @@ impl App {
     /// 处理当前标签是插件页面时的按键 `key`，返回是否已处理。
     ///
     /// 当前标签不是页面时立即返回 `false`。焦点不在输入框中时页面不接收文字，带 `Ctrl`、`Alt`
-    /// 或 `⌘` 的按键和其余按键都不做任何事，也不再交给编辑区。
+    /// 或 `⌘` 的按键、单独的修饰键和其余按键都不做任何事，也不再交给编辑区。
     ///
     /// 上下键滚动两行，翻页键和空格滚动编辑区高度的九成，`Home` 和 `End` 到两端。`Tab` 和
     /// `⇧Tab` 按文档顺序循环移动焦点。回车激活焦点节点，空格在可激活的容器和 Markdown
@@ -462,9 +463,14 @@ impl App {
     pub(in crate::app) fn page_key_in(&mut self, doc: DocumentId, key: &Key) {
         self.page_interaction(Some(doc));
         let modifiers = self.pointer.modifiers;
-        if modifiers.control_key() || modifiers.alt_key() || modifiers.super_key() {
+        if modifiers.control_key()
+            || modifiers.alt_key()
+            || modifiers.super_key()
+            || is_modifier(key)
+        {
             return;
         }
+        self.set_page_keyboard(true);
         if self.document_key(doc, key) {
             return;
         }
@@ -556,7 +562,8 @@ impl App {
             && layout.key.view == page.view.revision
             && matches!(&page.state, PageState::Ready(tree) if tree.revision == layout.key.revision)
         {
-            layout.reveal(page, key, None, (area.h, page_column(area, false).2));
+            let pad = page_pad(page);
+            layout.reveal(page, key, None, (area.h, pad));
         } else {
             page.view.reveal = Some(Reveal::Node(key.to_owned()));
         }

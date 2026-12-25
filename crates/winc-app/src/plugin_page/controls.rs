@@ -20,11 +20,14 @@ impl Flow<'_> {
         2.0 * COMPACT_PAD + icon + text + COMPACT_GAP + COMPACT_CHEVRON
     }
 
+    /// 宽 `width` 的控件的说明所占的宽度，最多为整栏的 40%。横排中的控件已按内容定宽，整栏取
+    /// 横排的宽度。
     pub(super) fn label_width(&mut self, caption: &Caption, width: f32) -> f32 {
         if caption.label.is_empty() {
             return 0.0;
         }
-        (self.m.text(Font::ui(self.size), &caption.label).ceil() + 8.0).min(width * 0.4)
+        let most = (self.row.unwrap_or(width) * 0.4).min(width);
+        (self.m.text(Font::ui(self.size), &caption.label).ceil() + 8.0).min(most)
     }
 
     pub(super) fn control_size(

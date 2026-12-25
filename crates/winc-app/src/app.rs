@@ -472,6 +472,8 @@ pub enum UserEvent {
     CopyError(String),
     /// 远程选择面板在后台读好了一个目录。
     RemoteListed,
+    /// 后台为 Vim 命令行的补全列出了远端的路径。
+    VimPathsListed,
     /// 后台为目录菜单读好了一个远端目录。
     FolderListed,
     /// 后台为链接地址的补全读好了一个目录。
@@ -1165,6 +1167,7 @@ impl App {
             UserEvent::RemoteConnected => self.poll_remote(),
             UserEvent::TerminalEnvironment => self.relayout(),
             UserEvent::RemoteListed => self.poll_remote_listings(),
+            UserEvent::VimPathsListed => self.poll_vim_paths(),
             UserEvent::FolderListed => self.poll_folder_levels(),
             UserEvent::LinkFolderListed => self.poll_link_folders(),
             UserEvent::WatcherStarted => self.poll_watchers(),

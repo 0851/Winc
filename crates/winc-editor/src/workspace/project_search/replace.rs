@@ -68,6 +68,25 @@ pub fn replace_in_file(
     Ok(count)
 }
 
+/// 同时替换的远端文件数（个）。请求只是各自等待应答，取值限制的是同时留在内存中的文件内容。
+const REPLACE_TOGETHER: usize = 4;
+
+/// 依次用 `replace_in_file` 替换 `targets` 中的各个文件，返回各自的结果，顺序相同。
+///
+/// 其中有远端的文件时同时替换几个：每个文件的读取和保存各要等一次往返。在后台线程上调用。
+pub fn replace_in_files(
+    targets: &[ReplaceTarget],
+    query: &Query,
+    replacement: &str,
+) -> Vec<Result<usize, String>> {
+    let remote = (targets.iter()).any(|target| winc_backend::is_remote(&target.paths[0]));
+    let limit = if remote { REPLACE_TOGETHER } else { 1 };
+    crate::background::together(targets.len(), limit, |index| {
+        let ReplaceTarget { paths, matches } = &targets[index];
+        replace_in_file(&paths[0], query, replacement, matches)
+    })
+}
+
 /// 替换的一个目标：一个真实文件或一份已打开的文档，以及指向它的各个结果。
 pub struct ReplaceTarget {
     /// 指向该文件的各个路径，读写时使用第一个。

@@ -54,6 +54,8 @@ pub(super) enum Arrival {
     Opened(String, Result<DiffView, String>),
     /// 提交（提交号）的一批比较完了，各段已经由 [`Arrival::Compared`] 交回。
     Batched(String),
+    /// 远端文件现在的大小和修改时间（段的编号，取不到时为 `None`）。
+    Checked(Vec<(u32, Option<FileStamp>)>),
 }
 
 impl Source {
@@ -130,13 +132,15 @@ impl App {
         self.request_redraw();
     }
 
-    /// 处理后台交回的提交改动的文件和要单独打开的文件；比较完的段由 `poll_combined` 处理。
+    /// 处理后台交回的提交改动的文件、要单独打开的文件和远端文件的大小、修改时间。比较完的段由
+    /// `poll_combined` 处理。
     pub(super) fn commit_arrived(&mut self, arrivals: Vec<Arrival>) {
         for arrival in arrivals {
             match arrival {
                 Arrival::Files(oid, files) => self.commit_files_arrived(&oid, files),
                 Arrival::Opened(title, view) => self.commit_section_opened(&title, view),
                 Arrival::Batched(oid) => self.commit_batch_done(&oid),
+                Arrival::Checked(stamps) => self.remote_sections_checked(stamps),
                 Arrival::Compared(_) => {}
             }
         }

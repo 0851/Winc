@@ -469,19 +469,26 @@ impl App {
             return;
         }
         self.git.followed = Some(doc.id);
-        // 文件历史跟随它所在的仓库。
+        if let Some(dir) = self.active_git_dir() {
+            self.git_follow_dir(&dir);
+        }
+    }
+
+    /// 当前标签据以选择仓库的目录：文件所在的目录，文件历史则是它所在的仓库。
+    fn active_git_dir(&self) -> Option<PathBuf> {
+        let doc = self.editor.active()?;
         let history = doc.log.as_deref().filter(|v| v.query.path.is_some());
         let dir = match history {
             Some(view) => view.root.as_deref(),
             None => doc.path.as_deref().and_then(Path::parent),
         };
-        if let Some(dir) = dir.map(Path::to_path_buf) {
-            self.git_follow_dir(&dir);
-        }
+        dir.map(Path::to_path_buf)
     }
 
     /// 文档所在的目录 `dir` 在打开的目录（或附加的目录）中的仓库里时，把当前仓库换成它；提交
     /// 视图开着、正在提交或有没写完的提交信息时不换，只把仓库加入列表。
+    ///
+    /// 远端的目录在后台查找所在的仓库，结果由 [`App::git_take_followed`] 处理。
     pub(in crate::app) fn git_follow_dir(&mut self, dir: &Path) {
         let Some(folder) = self.editor.root().filter(|_| self.git_enabled()) else {
             return;
@@ -495,9 +502,40 @@ impl App {
         if !inside {
             return;
         }
-        let Some(root) = git::find_root(dir) else {
+        if winc_backend::is_remote(dir) {
+            let (folder, dir) = (folder.to_path_buf(), dir.to_path_buf());
+            // 各次查找单独接收结果，较早的查找无法覆盖新结果。
+            let slot = Arc::default();
+            self.git.follow_found = Arc::clone(&slot);
+            self.spawn_blocking_then(UserEvent::GitStatus, move || {
+                let root = git::find_root(&dir);
+                *slot.lock().unwrap_or_else(PoisonError::into_inner) = Some((folder, dir, root));
+            });
+            return;
+        }
+        if let Some(root) = git::find_root(dir) {
+            self.git_follow_root(root);
+        }
+    }
+
+    /// 收下 [`App::git_follow_dir`] 在后台查找的结果。期间换了目录，或当前标签、面板中的文件
+    /// 历史已不在查找的位置时丢弃。
+    pub(super) fn git_take_followed(&mut self) {
+        let taken = (self.git.follow_found.lock())
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        let Some((folder, dir, Some(root))) = taken else {
             return;
         };
+        let current = self.active_git_dir().as_ref() == Some(&dir)
+            || self.panel_history_root().as_ref() == Some(&dir);
+        if current && self.editor.root() == Some(folder.as_path()) {
+            self.git_follow_root(root);
+        }
+    }
+
+    /// 把 `root` 加入列表并换成当前仓库，规则见 [`App::git_follow_dir`]。
+    fn git_follow_root(&mut self, root: PathBuf) {
         // 用户从列表中移除的仓库不因打开其中的文件而回来。
         if self.git_repository_removed(&root) {
             return;

@@ -84,23 +84,25 @@ pub fn sticky(
     // 之后判断哪些行属于同一个块时需要逐行的结果，因此先记录每一行的 `Ancestry`；
     // 每行的计算从上方最近一个已计算的行继续。
     let mut known = std::mem::take(memo);
-    let mut around: Vec<Vec<Scope>> = Vec::with_capacity(rows.len());
+    if let Some(&first) = rows.first() {
+        keep_anchor(text, language, first, tab_width, quoted, &mut known);
+    }
+    // 每一行外层的块，以及 Markdown 中该行之前是否处于代码块围栏内。
+    let mut around: Vec<(Vec<Scope>, bool)> = Vec::with_capacity(rows.len());
     for &line in &rows {
-        let hint = known
-            .iter()
-            .filter(|a| a.line <= line)
-            .max_by_key(|a| a.line);
+        let hint = nearest(&known, line);
         let ancestry = ancestry(text, language, line, tab_width, quoted, hint);
-        around.push(enclosing(text, language, &ancestry, tab_width, quoted));
+        let scopes = enclosing(text, language, &ancestry, tab_width, quoted);
+        around.push((scopes, ancestry.fenced));
         known.push(ancestry);
     }
-    known.sort_by_key(|a| a.line);
-    known.dedup_by_key(|a| a.line);
-    let keep = known.len().saturating_sub(MEMO);
-    *memo = known.split_off(keep);
+    if let Some(&first) = rows.first() {
+        trim(&mut known, first);
+    }
+    *memo = known;
 
     let inside = |i: usize, scope: &Scope| {
-        rows[i] == scope.start || around[i].iter().any(|a| a.start == scope.start)
+        rows[i] == scope.start || around[i].0.iter().any(|a| a.start == scope.start)
     };
 
     let mut stack: Vec<Scope> = Vec::new();
@@ -109,10 +111,10 @@ pub fn sticky(
         let Some(&probe) = rows.get(d) else {
             break;
         };
-        let mut here = around[d].clone();
+        let (mut here, fenced) = around[d].clone();
         if partial
             && here.len() == d
-            && let Some(own) = own_scope(text, language, probe, tab_width, quoted)
+            && let Some(own) = own_scope(text, language, probe, tab_width, fenced, quoted)
             && own.start == probe
             && here.last().is_none_or(|outer| outer.start != own.start)
         {
@@ -122,7 +124,15 @@ pub fn sticky(
         let Some(&scope) = here.get(d).filter(|_| same_outer) else {
             break;
         };
-        let end = scope_end(text, language, scope.start, probe, tab_width, quoted);
+        let end = scope_end(
+            text,
+            language,
+            scope.start,
+            probe,
+            tab_width,
+            fenced,
+            quoted,
+        );
         let last = (d..rows.len())
             .take_while(|&i| inside(i, &scope))
             .last()
@@ -142,15 +152,68 @@ pub fn sticky(
 /// 需容纳屏幕顶部的数行，以及向下滚动时新滚入顶部的数行。取自调参：16 行覆盖常见窗口高度。
 const MEMO: usize = 16;
 
+/// 参照行：查看某一行之前，在其上方 `ANCHOR` 行处保留一个结果。
+///
+/// 改动位于屏幕上时，屏幕顶部各行的结果随改动失效，向上滚动时上方也没有已计算的行。参照行不受
+/// 屏幕上的改动影响，从该行继续计算只需查看数百行。
+const ANCHOR: usize = 4 * SCAN_DOWN;
+
+/// `ancestry` 是否可以作为第 `line` 行的参照行：不受该行及其下方的改动影响，且相距不远。
+///
+/// 允许的距离是 [`ANCHOR`] 的两倍，逐行滚动时不必每次重新计算参照行。
+fn is_anchor(ancestry: &Ancestry, line: usize) -> bool {
+    ancestry.survives_edit_at(line) && ancestry.line + 2 * ANCHOR >= line
+}
+
+/// 返回 `known` 中位于第 `line` 行或其上方、离该行最近的结果。
+fn nearest(known: &[Ancestry], line: usize) -> Option<&Ancestry> {
+    known
+        .iter()
+        .filter(|a| a.line <= line)
+        .max_by_key(|a| a.line)
+}
+
+/// `known` 中没有第 `line` 行的参照行时计算一个。`line` 接近文档开头时不需要参照行。
+fn keep_anchor(
+    text: &impl Lines,
+    language: &Language,
+    line: usize,
+    tab_width: usize,
+    quoted: &mut dyn FnMut(usize) -> bool,
+    known: &mut Vec<Ancestry>,
+) {
+    if line <= ANCHOR || known.iter().any(|a| is_anchor(a, line)) {
+        return;
+    }
+    let at = line - ANCHOR;
+    let hint = nearest(known, at);
+    let found = ancestry(text, language, at, tab_width, quoted, hint);
+    known.push(found);
+}
+
+/// 把 `known` 按行号排序，只保留最靠下的 [`MEMO`] 个结果和第 `line` 行的参照行。
+fn trim(known: &mut Vec<Ancestry>, line: usize) {
+    known.sort_by_key(|a| a.line);
+    known.dedup_by_key(|a| a.line);
+    let recent = known.split_off(known.len().saturating_sub(MEMO));
+    let anchor = known.iter().rposition(|a| is_anchor(a, line));
+    let anchor = anchor.map(|i| known.swap_remove(i));
+    known.clear();
+    known.extend(anchor);
+    known.extend(recent);
+}
+
 /// 返回包含 `line` 的块：`line` 是块的开头，或是块开头后半部分所在的行时返回该块；
 /// 否则返回 `None`。
 ///
 /// 开头的后半部分指 `void f()` 下一行单独的 `{`，以及多行参数列表收尾的 `) -> T {`。
+/// `fenced` 表示 Markdown 中该行之前是否处于代码块围栏内。
 fn own_scope(
     text: &impl Lines,
     language: &Language,
     line: usize,
     tab_width: usize,
+    fenced: bool,
     quoted: &mut dyn FnMut(usize) -> bool,
 ) -> Option<Scope> {
     let header = |at: usize| {
@@ -161,6 +224,12 @@ fn own_scope(
             last_row: None,
         }
     };
+    if language.id == "markdown" {
+        let mut fences = Fences {
+            at: Some((line, fenced)),
+        };
+        return heading_starts_section(text, line, &mut fences).then(|| header(line));
+    }
     if starts_code_block(text, language, line, tab_width, quoted) {
         return Some(header(line));
     }
@@ -193,15 +262,6 @@ impl ScopeMemo {
         &mut self.found
     }
 
-    /// 返回版本 `revision`、Tab 宽度 `tab_width` 下可以复用的结果；条件不同时为空。
-    pub(crate) fn get(&self, revision: u64, tab_width: usize) -> &[Ancestry] {
-        if self.key == (revision, tab_width) {
-            &self.found
-        } else {
-            &[]
-        }
-    }
-
     /// 丢弃本次记录的结果：高亮尚未推算到位时，字符串中的行可能被当作代码。
     pub(crate) fn discard(&mut self) {
         self.found.clear();
@@ -231,20 +291,19 @@ impl Ancestry {
 /// 返回 `line` 外层的块数，即外层块固定显示在顶部时占用的行数。
 ///
 /// 光标移到被固定行遮住的位置时，需要多滚动相应行数。`memo` 是 [`sticky`] 记录的结果，
-/// 从上方最近一行已计算的结果继续计算，无需向上查看 `SCAN_UP` 行。
+/// 从上方最近一行已计算的结果继续计算，无需向上查看 `SCAN_UP` 行。其中没有参照行时补上一个，
+/// 供之后的计算复用。
 pub fn depth(
     text: &impl Lines,
     language: &Language,
     line: usize,
     tab_width: usize,
     quoted: &mut dyn FnMut(usize) -> bool,
-    memo: &[Ancestry],
+    memo: &mut Vec<Ancestry>,
 ) -> usize {
-    let hint = memo
-        .iter()
-        .filter(|a| a.line <= line)
-        .max_by_key(|a| a.line);
-    let ancestry = ancestry(text, language, line, tab_width, quoted, hint);
+    keep_anchor(text, language, line, tab_width, quoted, memo);
+    trim(memo, line);
+    let ancestry = ancestry(text, language, line, tab_width, quoted, nearest(memo, line));
     enclosing(text, language, &ancestry, tab_width, quoted).len()
 }
 
@@ -259,17 +318,16 @@ fn enclosing(
     tab_width: usize,
     quoted: &mut dyn FnMut(usize) -> bool,
 ) -> Vec<Scope> {
+    // 标题只占一行，没有后半部分。
+    if language.id == "markdown" {
+        return headings_around(text, ancestry);
+    }
     let line = ancestry.line;
-    let mut found = if language.id == "markdown" {
-        headings_around(text, ancestry)
-    } else {
-        let mut found: Vec<Scope> = ancestry.levels.iter().map(|&(scope, _)| scope).collect();
-        // 内层块的开头行可能与外层块相同（`append(` 下一行是 `{`）：同一行不重复固定，
-        // 保留外层的块，其范围包含内层。
-        found.dedup_by(|inner, outer| inner.start == outer.start);
-        found
-    };
-    if let Some(own) = own_scope(text, language, line, tab_width, quoted)
+    let mut found: Vec<Scope> = ancestry.levels.iter().map(|&(scope, _)| scope).collect();
+    // 内层块的开头行可能与外层块相同（`append(` 下一行是 `{`）：同一行不重复固定，
+    // 保留外层的块，其范围包含内层。
+    found.dedup_by(|inner, outer| inner.start == outer.start);
+    if let Some(own) = own_scope(text, language, line, tab_width, false, quoted)
         && own.start < line
         && found.last().is_none_or(|outer| outer.start != own.start)
     {
@@ -439,17 +497,18 @@ fn indent_of(text: &impl Lines, line: usize, tab_width: usize) -> usize {
 /// 返回以 `start` 为开头的块的最后一行（行号从 0 起）。
 ///
 /// `inside` 是已知位于块内的一行，从该行向下查找；向下 [`SCAN_DOWN`] 行内没有结束，
-/// 且未到文档末尾时返回 `None`。
+/// 且未到文档末尾时返回 `None`。`fenced` 表示 Markdown 中 `inside` 行之前是否处于代码块围栏内。
 fn scope_end(
     text: &impl Lines,
     language: &Language,
     start: usize,
     inside: usize,
     tab_width: usize,
+    fenced: bool,
     quoted: &mut dyn FnMut(usize) -> bool,
 ) -> Option<usize> {
     if language.id == "markdown" {
-        return section_end(text, start, inside);
+        return section_end(text, start, inside, fenced);
     }
     let indent = indent_of(text, start, tab_width);
     let mut last = inside;
@@ -569,14 +628,17 @@ fn headings_around(text: &impl Lines, ancestry: &Ancestry) -> Vec<Scope> {
 /// 返回 `start` 行标题所在的节的最后一行（行号从 0 起）。
 ///
 /// 节到下一个同级或更高级标题之前结束，末尾的空行不计。向下查看到 `inside` 之后
-/// [`SCAN_DOWN`] 行为止，范围内未结束且未到文档末尾时返回 `None`。
-fn section_end(text: &impl Lines, start: usize, inside: usize) -> Option<usize> {
+/// [`SCAN_DOWN`] 行为止，范围内未结束且未到文档末尾时返回 `None`。`inside` 是已知位于节内的一行，
+/// `fenced` 表示该行之前是否处于代码块围栏内。
+fn section_end(text: &impl Lines, start: usize, inside: usize, mut fenced: bool) -> Option<usize> {
     let level = heading_level(head(text, start).slice())?;
-    // 从标题开始逐行统计代码块围栏，才能判断 `inside` 之后的 `#` 是否位于代码块内。
-    let mut fenced = false;
-    let mut last = start;
+    fenced ^= is_fence(head(text, inside).slice());
+    let mut last = (start..=inside)
+        .rev()
+        .find(|&line| !is_empty_line(head(text, line).slice()))
+        .unwrap_or(start);
     let limit = text.line_count().min(inside + SCAN_DOWN);
-    for line in start + 1..limit {
+    for line in inside + 1..limit {
         let content = head(text, line);
         let slice = content.slice();
         if is_fence(slice) {
@@ -866,6 +928,7 @@ pub fn starts_block(
 }
 
 /// 是否为代码块的开头：`line` 之下第一个有内容的行缩进更深，或为单文件组件顶层标签。
+/// 不用于 Markdown。
 fn starts_code_block(
     text: &impl Lines,
     language: &Language,
@@ -873,9 +936,6 @@ fn starts_code_block(
     tab_width: usize,
     quoted: &mut dyn FnMut(usize) -> bool,
 ) -> bool {
-    if language.id == "markdown" {
-        return heading_starts_section(text, line, &mut Fences::default());
-    }
     let content = head(text, line);
     let slice = content.slice();
     if text::is_blank(slice) || is_comment(line_head(slice).as_str(), language) || quoted(line) {

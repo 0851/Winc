@@ -41,10 +41,16 @@ use progress::{Lines, Progress};
 
 /// 正文列的最大宽度（逻辑像素）。
 const MAX_WIDTH: f32 = 720.0;
-/// 编辑区不窄于 600 逻辑像素时，正文列两侧和上下的留白。
-const PAD: f32 = 32.0;
-/// 编辑区较窄时的留白。
-const PAD_NARROW: f32 = 20.0;
+/// 页面不窄于 600 逻辑像素时，正文列两侧的留白。
+const SIDE_PAD: f32 = 32.0;
+/// 页面较窄时正文列两侧的留白。
+const SIDE_PAD_NARROW: f32 = 20.0;
+/// 标签和预览中页面上下的留白。
+const TAB_PAGE_PAD: f32 = 16.0;
+/// 编辑区右边的面板中页面上下的留白。
+const PANEL_PAGE_PAD: f32 = 12.0;
+/// 终端停靠栏中页面上下的留白。
+const DOCK_PAGE_PAD: f32 = 8.0;
 /// 标题的字号比正文大多少（逻辑像素）。
 const HEADING_GROW: f32 = 6.0;
 /// 正文的行高与字号之比。
@@ -632,20 +638,38 @@ pub(crate) struct PageLayout {
     pub height: f32,
     /// 上次绘制时内容滚动的上限（逻辑像素）。
     pub max_scroll: f32,
-    /// 上次绘制时的视口高度和页面留白。
+    /// 上次绘制时的视口高度和页面上下的留白。
     pub viewport: (f32, f32),
     /// 页面和各层容器的可见滚动条。
     pub bars: PageBars,
 }
 
-/// 返回编辑区 `area` 中正文列的左边、宽度和上下留白（逻辑像素）。
-pub(crate) fn page_column(area: Rect, wide: bool) -> (f32, f32, f32) {
-    let pad = if area.w >= 600.0 { PAD } else { PAD_NARROW };
+/// 返回页面区域 `area` 中正文列的左边和宽度（逻辑像素）。
+pub(crate) fn page_column(area: Rect, wide: bool) -> (f32, f32) {
+    let pad = if area.w >= 600.0 {
+        SIDE_PAD
+    } else {
+        SIDE_PAD_NARROW
+    };
     let width = (area.w - pad * 2.0)
         .clamp(1.0, if wide { 1200.0 } else { MAX_WIDTH })
         .floor();
     let left = (area.x + (area.w - width) / 2.0).round();
-    (left, width, pad)
+    (left, width)
+}
+
+/// 返回页面 `page` 的内容上下的留白（逻辑像素），随页面所在的位置取值。侧栏视图和收缩栏的内容
+/// 紧接标题行，与文件树到标题行的间距相同。
+pub(crate) fn page_pad(page: &PluginPage) -> f32 {
+    if page.sidebar || page.section {
+        winc_theme::SIDEBAR_LIST_GAP
+    } else if page.panel {
+        PANEL_PAGE_PAD
+    } else if page.dock {
+        DOCK_PAGE_PAD
+    } else {
+        TAB_PAGE_PAD
+    }
 }
 
 /// 返回字号为 `size` 的正文一行的高度（逻辑像素）。
@@ -762,6 +786,7 @@ impl PageLayout {
             pending: false,
             grows: false,
             center: false,
+            row: None,
         };
         let mut named = HashMap::new();
         let mut live = HashSet::new();

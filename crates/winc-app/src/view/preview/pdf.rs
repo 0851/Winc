@@ -2,8 +2,8 @@
 //!
 //! 页面的位置由 `PdfPreview::lay_out` 排出；只请求视口内和视口上下各半屏范围内的页，离视口中线近的
 //! 先渲染（见 `App::request_pdf_pages`）。尚未渲染的页有缩略图时先放大显示缩略图，否则显示白色底；
-//! 渲染失败的页在页面中央显示原因。缩放后新尺寸的位图渲染完成之前，先把旧位图缩放显示。左侧是
-//! 缩略图栏，右下角是自动隐藏的工具栏。
+//! 渲染失败的页在页面中央显示原因。缩放或文件改变后，新的位图渲染完成之前先把旧位图缩放显示。左侧
+//! 是缩略图栏，右下角是自动隐藏的工具栏。
 
 use cpui_render::{Font, Frame, Rect};
 
@@ -108,7 +108,8 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
         // 页面四周一圈细边框与背景区分，裁剪到正文区域内：滚出顶部的页不画到标签栏上。
         frame.rect_clipped(page.inset(-1.0, -1.0), 0.0, border, body);
         frame.rect_clipped(page, 0.0, bg, body);
-        match app.preview.pdf.rendered.get(&i) {
+        let pdf = &app.preview.pdf;
+        match (pdf.rendered.get(&i)).or_else(|| pdf.previous.get(&(i, false))) {
             Some(pixels) if (pixels.width, pixels.height) == (dw, dh) => {
                 frame.pixels((page.x, page.y), dw, dh, &pixels.rgba, body);
             }
@@ -220,7 +221,10 @@ fn draw_strip(
         frame.rect_clipped(thumb, 0.0, thumb_bg, visible);
         let ready =
             |px: &&std::sync::Arc<winc_preview::image::Pixels>| px.width == w && px.height == h;
-        if let Some(pixels) = app.preview.pdf.thumbs.get(&i).filter(ready) {
+        let pdf = &app.preview.pdf;
+        let pixels = (pdf.thumbs.get(&i).filter(ready))
+            .or_else(|| pdf.previous.get(&(i, true)).filter(ready));
+        if let Some(pixels) = pixels {
             frame.pixels((thumb.x, thumb.y), w, h, &pixels.rgba, visible);
         }
         let text = (i + 1).to_string();

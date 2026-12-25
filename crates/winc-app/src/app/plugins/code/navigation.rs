@@ -1,4 +1,5 @@
-//! 页面的定位权限只属于最近操作的页面。焦点和滚动通知不授予其他操作权限。
+//! 页面的定位权限只属于最近操作的页面，正在显示的收缩栏页面另可滚动自身的内容。焦点和滚动通知
+//! 不授予其他操作权限。
 
 use super::super::pages::{NodeKind, PageAction, Reveal, controls::HIGH};
 use super::editor::Failure;
@@ -46,11 +47,28 @@ impl App {
         }
     }
 
+    /// 正在接收键盘输入的页面，被浮层遮挡时为 `None`。
     fn page_with_keyboard(&self) -> Option<DocumentId> {
         if !editor_or_page(self.focus) || self.page_covered() {
             return None;
         }
         self.keyboard_page()
+    }
+
+    /// 记下最近一次操作是页面上的按键（`on` 为真）还是鼠标按下。
+    pub(in crate::app) fn set_page_keyboard(&mut self, on: bool) {
+        if let Some(plugins) = &mut self.plugins
+            && plugins.pages.keyboard != on
+        {
+            plugins.pages.keyboard = on;
+            self.request_redraw();
+        }
+    }
+
+    /// 是否在页面 `doc` 的控件上绘制焦点环：页面正在接收键盘输入，且最近一次操作是按键。
+    pub(crate) fn page_shows_focus(&self, doc: DocumentId) -> bool {
+        self.plugins.as_ref().is_some_and(|p| p.pages.keyboard)
+            && self.page_with_keyboard() == Some(doc)
     }
 
     /// 关闭或停止页面时撤销定位权限。
@@ -85,7 +103,16 @@ impl App {
             || (self.window.handle.is_some() && !self.window.focused)
     }
 
+    /// 插件 `plugin` 的收缩栏页面 `name` 正在显示时返回它的标识，给出的标签编号 `tab` 须相符。
+    fn shown_section_page(&self, plugin: &str, name: &str, tab: Option<u64>) -> Option<DocumentId> {
+        let doc = self.plugins.as_ref()?.pages.docked(plugin, name)?;
+        (tab.is_none_or(|tab| tab == doc.0) && self.section_page_shown(doc)).then_some(doc)
+    }
+
     /// 核对接收时刻、进程、标签和实际显示的子树，避免排队中的请求移动其他页面的光标。
+    ///
+    /// 只滚动（`end` 为 `None`）正在显示的收缩栏页面时，不要求它是最近操作的页面，也不要求它
+    /// 正在接收键盘输入。
     pub(super) fn navigate_page(
         &mut self,
         plugin: &str,
@@ -95,10 +122,12 @@ impl App {
         end: Option<bool>,
         received: Instant,
     ) -> Result<(), Failure> {
-        let (doc, pane, since) = self
-            .plugins
-            .as_ref()
-            .and_then(|p| p.pages.interaction)
+        let section = (end.is_none())
+            .then(|| self.shown_section_page(plugin, name, tab))
+            .flatten();
+        let (doc, pane, since) = section
+            .map(|doc| (doc, None, received))
+            .or_else(|| self.plugins.as_ref()?.pages.interaction)
             .ok_or(Failure::PageDenied)?;
         let page = self.plugin_page(doc).ok_or(Failure::PageDenied)?;
         if since > received
@@ -106,7 +135,7 @@ impl App {
             || page.page != name
             || tab.is_some_and(|tab| tab != doc.0)
             || page.detached()
-            || self.page_covered()
+            || section.is_none() && self.page_covered()
         {
             return Err(Failure::PageDenied);
         }
@@ -123,10 +152,12 @@ impl App {
                 field: "id",
             }));
         }
-        if !self.ime.preedit.is_empty() || !self.ime.field_preedit.is_empty() {
+        if (section.is_none() || self.keyboard_page() == Some(doc))
+            && (!self.ime.preedit.is_empty() || !self.ime.field_preedit.is_empty())
+        {
             return Err(Failure::Composing);
         }
-        if self.page_with_keyboard() != Some(doc)
+        if section.is_none() && self.page_with_keyboard() != Some(doc)
             || pane.is_some_and(|pane| pane != self.editor.panes.focused)
             || page.sidebar && (!self.sidebar_open() || self.shown_sidebar_page() != Some(doc))
             || page.panel && self.shown_panel_page() != Some(doc)

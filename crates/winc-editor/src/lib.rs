@@ -39,8 +39,8 @@ pub use document::swatches::{ColorFormat, SWATCH_CELLS, format_color};
 pub use document::{
     ByteEdit, COPY_LIMIT, DiskChange, Document, DocumentId, EDIT_LIMIT, LARGE_FILE,
     LanguageDefaults, OpenError, PictureState, PreviewKind, PreviewMode, Reading, SaveFormat,
-    TableState, TableView, Unsupported, line_highlight_tokens, looks_binary, opens_as_large,
-    size_text,
+    TableRows, TableState, TableView, Unsupported, line_highlight_tokens, looks_binary,
+    opens_as_large, size_text,
 };
 pub use document::{editorconfig, encoding};
 pub use editing::command::{Command, normalize_newlines};
@@ -61,7 +61,7 @@ pub use workspace::picker::{FileIndex, IndexedFile, MAX_RESULTS as PICKER_MAX_RE
 pub use workspace::project_search::{
     FileResult, LineMatch, MAX_RESULTS, MAX_THREADS as MAX_SEARCH_THREADS, ProjectSearch, Query,
     ReplacePreview, ReplaceTarget, ReplacedFiles, Untitled, outdated_paths, replace_in_document,
-    replace_in_file, replace_targets, untitled_id, untitled_key,
+    replace_in_files, replace_targets, untitled_id, untitled_key,
 };
 pub use workspace::prompt::{
     MAX_PROMPT_BYTES, MAX_PROMPT_FILES, Prompt, PromptFile, prompt, prompt_folder_paths,
@@ -1056,7 +1056,8 @@ impl Editor {
     /// 同步磁盘上 `from` 到 `to` 的改名（文件或目录）。
     ///
     /// 路径位于 `from` 之下的已打开文档，以及未打开文件的书签，都改用 `to` 之下的新路径；
-    /// 文档在文件树中的写法（[`Document::opened_path`]）位于 `from` 之下时同样改用新路径。
+    /// 文档在文件树中的写法（[`Document::opened_path`]）和文件比较两侧的路径位于 `from` 之下时
+    /// 同样改用新路径。
     pub fn moved(&mut self, from: &Path, to: &Path) {
         self.moved_to(
             from,
@@ -1088,6 +1089,12 @@ impl Editor {
             let opened = doc.opened_path.as_deref();
             if let Some(path) = opened.and_then(|p| rebase(p, tree_from, tree_to)) {
                 doc.opened_path = (doc.path.as_ref() != Some(&path)).then_some(path);
+            }
+            let pair = doc.diff.as_deref_mut().and_then(|v| v.file_pair.as_mut());
+            for side in pair.into_iter().flat_map(|pair| &mut pair.paths) {
+                if let Some(path) = rebase(side, &from, &to) {
+                    *side = path;
+                }
             }
         }
         let moved: Vec<(PathBuf, PathBuf)> = self
@@ -1231,7 +1238,7 @@ fn stash_annotations(bookmarks: &mut BookmarkMap, folds: &mut FoldMap, document:
 /// 返回 `from` 改名为 `to` 后路径 `path` 的新路径。
 ///
 /// `path` 位于 `from` 之下（或等于 `from`）时返回 `to` 之下的对应路径；否则返回 `None`。
-fn rebase(path: &Path, from: &Path, to: &Path) -> Option<PathBuf> {
+pub fn rebase(path: &Path, from: &Path, to: &Path) -> Option<PathBuf> {
     let rest = path.strip_prefix(from).ok()?;
     Some(if rest.as_os_str().is_empty() {
         to.to_path_buf()

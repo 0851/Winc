@@ -154,15 +154,15 @@ impl App {
         l.plugin_panel_divider = Rect::new(l.editor.right(), top, gap, h);
     }
 
-    /// 面板里页面占据的区域：面板卡片中顶栏所在的一行以下的部分。
+    /// 面板里页面占据的区域：整张面板卡片，顶栏右端有窗口按钮时去掉按钮所在的一行。
     pub(crate) fn panel_page_area(&self) -> Rect {
         let card = self.layout.plugin_panel;
-        Rect::new(
-            card.x,
-            card.y + TOP_BAR,
-            card.w,
-            (card.h - TOP_BAR).max(0.0),
-        )
+        let top = if self.layout.controls.w > 0.0 {
+            TOP_BAR
+        } else {
+            0.0
+        };
+        Rect::new(card.x, card.y + top, card.w, (card.h - top).max(0.0))
     }
 
     /// 面板正在显示的页面的标识，面板收起或没有页面时为 `None`。

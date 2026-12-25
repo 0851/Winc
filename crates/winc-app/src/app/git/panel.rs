@@ -5,6 +5,8 @@
 //! 的标签。两种模式之间整体移动，同一时刻只绘制一个日志，日志视图的状态（`LogState`）因此共用一份。
 //! 日志的各个功能经 [`App::log_view`]、[`App::log_area`] 等取得所在的文档和区域，不区分模式。
 
+use std::path::PathBuf;
+
 use cpui_render::Rect;
 use winc_config::LogPlacement;
 use winc_editor::git::log::LogView;
@@ -331,12 +333,17 @@ impl App {
     /// 面板中显示的是文件历史时，当前仓库跟随它所在的仓库，与编辑区中切换到文件历史的标签相同
     /// （见 [`App::git_follow_dir`]）。
     pub(in crate::app) fn follow_panel_history(&mut self) {
+        if let Some(root) = self.panel_history_root() {
+            self.git_follow_dir(&root);
+        }
+    }
+
+    /// 面板中显示的文件历史所在的仓库，显示的不是文件历史时为 `None`。
+    pub(super) fn panel_history_root(&self) -> Option<PathBuf> {
         let view = self
             .log_view()
             .filter(|v| self.git.panel.docked && v.query.path.is_some());
-        if let Some(root) = view.and_then(|v| v.root.clone()) {
-            self.git_follow_dir(&root);
-        }
+        view?.root.clone()
     }
 
     /// 关闭面板中的全部日志并隐藏面板（关闭目录时）。

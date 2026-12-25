@@ -355,10 +355,12 @@ pub(crate) struct GitState {
     pub repositories: Vec<PathBuf>,
     /// 上次跟随的标签（[`App::git_follow_active`]）；只在切换标签时查找文件所在的仓库。
     followed: Option<DocumentId>,
+    /// 后台查找远端标签所在仓库的结果，见 [`App::git_take_followed`]。
+    follow_found: Arc<Mutex<Option<repo_list::FoundRoot>>>,
     /// 用户对该目录仓库列表的调整：手动添加的仓库和从列表中移除的仓库。
     pub(crate) edits: winc_config::SessionRepositories,
     /// 后台查找手动添加的仓库的结果，见 [`App::git_take_added`]。
-    added: Arc<Mutex<Option<repo_list::Added>>>,
+    added: Arc<Mutex<Option<repo_list::FoundRoot>>>,
     /// 正在进行的增删行数统计，见 `line_counts` 模块。
     line_counts_running: Option<Cancel>,
     /// 最近一次开始的增删行数统计的代数，只采用这一次的结果。
@@ -540,6 +542,7 @@ impl Default for GitState {
             root: None,
             repositories: Vec::new(),
             followed: None,
+            follow_found: Arc::default(),
             edits: Default::default(),
             added: Arc::default(),
             line_counts_running: None,
@@ -1172,6 +1175,7 @@ impl App {
         }
         self.refresh_other_diffs();
         self.git_take_added();
+        self.git_take_followed();
         self.adopt_nested_repositories();
     }
 
@@ -1369,10 +1373,7 @@ impl App {
         if !wanted {
             return;
         }
-        let (Some(root), Some(git)) = (self.git.root.as_deref(), self.git.tool.get()) else {
-            return;
-        };
-        let message = git.merge_message(root);
+        let message = self.git.status.as_ref().and_then(|s| s.message.clone());
         self.git.commit.prefilled_at = stopped_at;
         if message != self.git.commit.prefilled {
             let text = message.as_deref().unwrap_or_default();

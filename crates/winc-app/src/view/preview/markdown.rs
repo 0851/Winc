@@ -7,6 +7,7 @@
 
 use cpui_render::{Color, Font, Frame, Rect, Stroke};
 use winc_i18n::t;
+use winc_preview::markdown::syntax::WIKI;
 
 use crate::app::Hover;
 use crate::app::animation::CaretTarget;
@@ -102,8 +103,9 @@ fn draw_broken_links(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     // 检查链接需要可变借用 `app`，检查期间暂时移出本帧的链接。
     let links = std::mem::take(&mut app.hits.markdown_links);
     for (rect, url, ..) in &links {
-        // 预览控件的地址以 `\u{1}` 开头，不检查。
-        if url.starts_with('\u{1}') || app.check_markdown_link(url).is_none() {
+        // 预览控件的地址以 `\u{1}` 开头，不检查。维基链接的地址也以它开头，需要检查。
+        let control = url.starts_with('\u{1}') && !url.starts_with(WIKI);
+        if control || app.check_markdown_link(url).is_none() {
             continue;
         }
         let y = (rect.bottom() - 1.5).round();

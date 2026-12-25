@@ -68,6 +68,7 @@ impl Document {
             run: &mut self.run,
             inlays: &mut self.inlays,
             snippet: &mut self.snippet_edits,
+            hold: false,
         }
         .replace(range.start, range.len(), &inserted);
 
@@ -132,6 +133,7 @@ impl Document {
             inlays: &mut self.inlays,
             run: &mut self.run,
             snippet: &mut self.snippet_edits,
+            hold: false,
         };
         for &(from, to) in ranges.iter().rev() {
             text.replace(from, to - from, &inserted);

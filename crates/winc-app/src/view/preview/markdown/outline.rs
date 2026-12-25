@@ -1,6 +1,8 @@
 //! Markdown 预览的标题目录、滚动位置和标题跳转。
 
-use crate::app::preview::markdown::TocTarget;
+use std::sync::Arc;
+
+use crate::app::preview::markdown::{TocTarget, TocTitle, TocTitles};
 
 use super::*;
 
@@ -36,6 +38,67 @@ fn toc_dash(p: &Palette, i: usize, current: Option<usize>) -> (Color, f32) {
     }
 }
 
+/// 返回标题列表中的各标题，为标题编号时文字前加上编号。解析结果和编号的设置不变时沿用上次的。
+fn toc_titles(app: &mut App) -> Option<Arc<[TocTitle]>> {
+    let serial = app.preview.markdown.parse_serial;
+    let numbered = app.markdown_numbers_on();
+    if let Some(toc) = &app.preview.markdown.toc_titles
+        && (toc.serial, toc.numbered) == (serial, numbered)
+    {
+        return Some(Arc::clone(&toc.titles));
+    }
+    let parsed = app.preview.markdown.parsed.clone()?;
+    let labels = numbered.then(|| app.heading_numbers(&parsed, serial));
+    let titles: Arc<[TocTitle]> = (parsed.blocks.iter().enumerate())
+        .filter_map(|(block, content)| match content {
+            winc_preview::markdown::Block::Heading(level, inline) => {
+                let title = heading_title(&inline.text);
+                let text = match labels.as_ref().and_then(|n| n.heading(block)) {
+                    Some(number) if !title.is_empty() => format!("{number} {title}"),
+                    _ => title,
+                };
+                let level = *level;
+                (!text.is_empty()).then_some(TocTitle { level, text, block })
+            }
+            _ => None,
+        })
+        .collect();
+    app.preview.markdown.toc_titles = Some(TocTitles {
+        serial,
+        numbered,
+        titles: Arc::clone(&titles),
+        widest: None,
+    });
+    Some(titles)
+}
+
+/// 返回标题列表中 `titles` 各行缩进与文字宽度之和的最大值，`depth` 为各级别缩进的级数。
+///
+/// `titles` 是 [`toc_titles`] 的结果或其开头的一段，标题和字号不变时沿用上次的结果。
+fn widest_title(
+    app: &mut App,
+    frame: &mut Frame<'_>,
+    titles: &[TocTitle],
+    depth: impl Fn(u8) -> f32,
+) -> f32 {
+    let size = app.fonts.ui;
+    let key = (titles.len(), size, frame.scale());
+    let widest = &mut app.preview.markdown.toc_titles;
+    let widest = widest.as_mut().map(|toc| &mut toc.widest);
+    if let Some(Some((known, width))) = &widest
+        && *known == key
+    {
+        return *width;
+    }
+    let width = (titles.iter())
+        .map(|t| depth(t.level) * TOC_INDENT + frame.measure(Font::ui(size), &t.text))
+        .fold(0.0_f32, f32::max);
+    if let Some(widest) = widest {
+        *widest = Some((key, width));
+    }
+    width
+}
+
 /// 在预览左侧的留白中绘制标题指示条：每个标题一条横线，颜色表示阅读进度（见 [`toc_dash`]）。
 ///
 /// 鼠标停留满 `TOC_HOVER_DELAY` 后标题列表在指示条处展开，点击一项滚动到该标题；
@@ -46,16 +109,10 @@ pub(super) fn draw_toc(app: &mut App, frame: &mut Frame<'_>, area: Rect, body: R
     if !shows_outline(app) {
         return;
     }
-    // 为标题编号时列表中的标题文字前加上编号。
-    let serial = app.preview.markdown.parse_serial;
-    let labels = (app.markdown_numbers_on())
-        .then(|| app.preview.markdown.parsed.clone())
-        .flatten()
-        .map(|parsed| app.heading_numbers(&parsed, serial));
-    let (Some(parsed), Some(laid)) = (
-        app.preview.markdown.parsed.clone(),
-        app.preview.markdown.layout.as_ref(),
-    ) else {
+    let Some(titles) = toc_titles(app) else {
+        return;
+    };
+    let Some(laid) = app.preview.markdown.layout.as_ref() else {
         return;
     };
     // 可编辑的预览在正文左侧显示原文行号，指示条位于行号左侧。
@@ -63,28 +120,17 @@ pub(super) fn draw_toc(app: &mut App, frame: &mut Frame<'_>, area: Rect, body: R
     if laid.left - numbers - area.x < TOC_ROOM {
         return;
     }
-    // 各标题：（级别，文字，所在顶层块的上边缘，块高）。
-    let headings: Vec<(u8, String, f32, f32, usize)> = parsed
-        .blocks
-        .iter()
-        .zip(laid.tops.iter().zip(&laid.blocks))
-        .enumerate()
-        .filter_map(|(i, (block, (&top, entry)))| match block {
-            winc_preview::markdown::Block::Heading(level, inline) => {
-                let title = heading_title(&inline.text);
-                let title = match labels.as_ref().and_then(|n| n.heading(i)) {
-                    Some(number) if !title.is_empty() => format!("{number} {title}"),
-                    _ => title,
-                };
-                Some((*level, title, top, entry.block.height, i))
-            }
-            _ => None,
+    // 已排版的各标题：所在顶层块的上边缘和块高，与 `titles` 一一对应。
+    let headings: Vec<(f32, f32)> = (titles.iter())
+        .map_while(|title| {
+            let entry = laid.blocks.get(title.block)?;
+            Some((*laid.tops.get(title.block)?, entry.block.height))
         })
-        .filter(|(_, title, ..)| !title.is_empty())
         .collect();
     if headings.len() < 2 {
         return;
     }
+    let titles = &titles[..headings.len()];
     let palette = std::sync::Arc::clone(&app.palette);
     let p = &*palette;
     let scroll = drawn_scroll(app.preview.markdown.scroll());
@@ -104,12 +150,12 @@ pub(super) fn draw_toc(app: &mut App, frame: &mut Frame<'_>, area: Rect, body: R
         if max > 0.0 && scroll >= max - 0.5 {
             headings
                 .iter()
-                .rposition(|h| h.2 < scroll + area.h - pad * 2.0)
+                .rposition(|h| h.0 < scroll + area.h - pad * 2.0)
         } else {
-            headings.iter().rposition(|h| h.2 <= scroll + 1.0)
+            headings.iter().rposition(|h| h.0 <= scroll + 1.0)
         }
     });
-    let top_level = headings.iter().map(|h| h.0).min().unwrap_or(1);
+    let top_level = titles.iter().map(|t| t.level).min().unwrap_or(1);
     let depth = |level: u8| f32::from(level.saturating_sub(top_level).min(3));
 
     // 标题很多时缩小间距，放不下的部分不画。
@@ -131,7 +177,7 @@ pub(super) fn draw_toc(app: &mut App, frame: &mut Frame<'_>, area: Rect, body: R
     // 点过的标题在正文里铺一层强调色的底色，慢慢淡出。底色与正文同宽，左右与表格、代码块的
     // 边缘对齐。
     if let Some((i, clock)) = app.preview.markdown.toc_flash
-        && let Some(&(_, _, top, height, _)) = headings.get(i)
+        && let Some(&(top, height)) = headings.get(i)
     {
         let alpha = 0.14 * (1.0 - clock.linear());
         let band = Rect::new(left, y0 - scroll + top, width, height);
@@ -153,13 +199,8 @@ pub(super) fn draw_toc(app: &mut App, frame: &mut Frame<'_>, area: Rect, body: R
     let pinned = app.state.markdown_toc_pinned;
     // 收起过渡中的列表仍然绘制，展开程度从 1 降到 0。
     let closing = (app.preview.markdown.toc_close).map(|clock| 1.0 - clock.progress());
-    let widest = (hovered || pinned || closing.is_some()).then(|| {
-        (headings.iter())
-            .map(|(level, title, ..)| {
-                depth(*level) * TOC_INDENT + frame.measure(Font::ui(size), title)
-            })
-            .fold(0.0_f32, f32::max)
-    });
+    let widest =
+        (hovered || pinned || closing.is_some()).then(|| widest_title(app, frame, titles, depth));
     let natural = widest
         .map(|w| (w + inner + TOC_DASH + 10.0 + 8.0 + TOC_PAD).clamp(TOC_WIDTHS.0, TOC_WIDTHS.1));
     // 钉住的列表靠着正文放在左侧留白里，右边与正文之间留 8，留白不够时变窄（标题省略）；窄于
@@ -277,7 +318,7 @@ pub(super) fn draw_toc(app: &mut App, frame: &mut Frame<'_>, area: Rect, body: R
                 crate::view::draw_card(frame, p, reveal, winc_theme::RADIUS_POPUP, p.popup_bg);
             });
             for (n, i) in (start..start + rows).enumerate() {
-                let (level, title, ..) = &headings[i];
+                let title = &titles[i];
                 let band = Rect::new(
                     card.x + TOC_PAD,
                     card.y + TOC_PAD + n as f32 * TOC_ROW,
@@ -290,11 +331,11 @@ pub(super) fn draw_toc(app: &mut App, frame: &mut Frame<'_>, area: Rect, body: R
                 let row_mid = band.y + band.h / 2.0;
                 let from = if i < shown { bar_y(i) } else { row_mid };
                 dashes.push((i, from + (row_mid - from) * progress));
-                let tx = card.x + text_x + depth(*level) * TOC_INDENT;
+                let tx = card.x + text_x + depth(title.level) * TOC_INDENT;
                 // 第一行的右端是图钉按钮。
                 let pin_room = if n == 0 { TOC_PIN } else { 0.0 };
                 let room = (band.right() - 8.0 - pin_room - tx).max(0.0);
-                let title = crate::view::ellipsize(frame, title, size, room);
+                let title = crate::view::ellipsize(frame, &title.text, size, room);
                 // 当前所在一节的标题加粗显示。
                 let font = if current == Some(i) {
                     Font::ui(size).bold()
@@ -356,8 +397,8 @@ pub(super) fn draw_toc(app: &mut App, frame: &mut Frame<'_>, area: Rect, body: R
     }
     hits.push((bars, TocTarget::Bars));
     app.hits.markdown_toc = hits;
-    app.hits.markdown_toc_tops = headings.iter().map(|h| h.2).collect();
-    app.hits.markdown_toc_blocks = headings.iter().map(|h| h.4).collect();
+    app.hits.markdown_toc_tops = headings.iter().map(|h| h.0).collect();
+    app.hits.markdown_toc_blocks = titles.iter().map(|t| t.block).collect();
     app.preview.markdown.toc_current = current;
 }
 

@@ -43,8 +43,9 @@ pub(crate) struct EditorCaches {
     pub(in crate::app) max_scroll_x: Option<(editor::editing::MaxScrollKey, f32)>,
     /// 各行的显示宽度，供 [`App::text_max_scroll_x`] 复用。
     pub(in crate::app) line_widths: editor::editing::LineWidths,
-    /// 滚动条上标出的光标所在词的缓存。
-    pub(crate) ruler_cache: Option<crate::view::RulerCache>,
+    /// 滚动条上标出的选中文字的缓存（按窗格分存）。
+    pub(crate) ruler_cache:
+        std::collections::HashMap<winc_editor::panes::PaneId, crate::view::RulerCache>,
     /// 光标所在的词在文件中是否不止出现一次（按窗格分存）。
     pub(crate) word_cache:
         std::collections::HashMap<winc_editor::panes::PaneId, crate::view::WordCache>,

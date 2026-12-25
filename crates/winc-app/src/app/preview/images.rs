@@ -19,7 +19,7 @@ mod copy;
 mod playback;
 mod viewport;
 pub(crate) use copy::is_picture_file;
-pub(crate) use viewport::PictureView;
+pub(crate) use viewport::{PictureView, ZOOMS};
 
 /// 图片标签的首帧和可选的 GIF 播放状态。
 type Loaded = Result<(Picture, Option<image::Gif>), String>;

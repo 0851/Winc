@@ -486,13 +486,19 @@ impl App {
         let path = doc.path.clone().unwrap_or_default();
         let relative = self.relative_name();
         let name_len = filter.name_len();
-        let mut items: Vec<Place> = found
-            .into_iter()
-            .zip(keep)
-            .filter(|&((at, _), keep)| keep && at != line)
-            .map(|((at, col), _)| local_place(&path, &relative, text, at, col, name_len))
-            .collect();
-        merge_lines(&mut items);
+        // 同一行的几处合并成一项，预览只取一次。
+        let mut items: Vec<Place> = Vec::new();
+        let kept = found.into_iter().zip(keep);
+        for ((at, col), _) in kept.filter(|&((at, _), keep)| keep && at != line) {
+            if let Some(last) = items.last_mut().filter(|last| last.line == at)
+                && let (Some(first), Some(mark)) = (last.col, last.marks.first())
+            {
+                let start = mark.start + (col - first);
+                last.marks.push(start..start + name_len);
+            } else {
+                items.push(local_place(&path, &relative, text, at, col, name_len));
+            }
+        }
         let name = filter.name();
         match items.len() {
             0 => self.hint_at_name(t!("editor-usages-not-found", name = name.as_str())),

@@ -49,6 +49,8 @@ struct PickedCommit {
     added: Vec<PathBuf>,
     /// 暂存区中已有内容而没有勾上的文件：提交前移出暂存区。
     dropped: Vec<PathBuf>,
+    /// 其中有冲突的文件：写入暂存区之前检查，见 [`refuse_unresolved`]。
+    conflicted: Vec<PathBuf>,
     /// 是否勾上了已暂存的删除（见 [`Entry::staged_deletion`]）：不必再暂存，提交时一并写入。
     already_staged: bool,
 }
@@ -162,9 +164,13 @@ impl App {
             return;
         };
         // 勾上的冲突文件中仍有冲突标记时不提交，否则标记和两侧的内容会一并进入提交；这里读取刚
-        // 保存的磁盘内容。
+        // 保存的本机磁盘内容。远端仓库的冲突标记改在后台线程检查（见 `refuse_unresolved`）。
         let unresolved = (self.git.commit.picked_entries(status))
-            .filter(|e| e.conflicted() && winc_editor::git::merge::file_has_conflicts(&e.path))
+            .filter(|e| {
+                e.conflicted()
+                    && !winc_backend::is_remote(&e.path)
+                    && winc_editor::git::merge::file_has_conflicts(&e.path)
+            })
             .count();
         if unresolved > 0 {
             self.flash(t!("git-commit-unresolved-conflicts", count = unresolved));
@@ -179,6 +185,9 @@ impl App {
             }
             if entry.untracked() {
                 plan.added.push(entry.path.clone());
+            }
+            if entry.conflicted() {
+                plan.conflicted.push(entry.path.clone());
             }
         }
         let left = (status.entries.iter())
@@ -200,7 +209,9 @@ impl App {
         // 变基停下来时：勾上的文件标记为已解决，继续变基（git 用原来的提交信息）。
         if rebasing {
             let paths = plan.whole;
+            let conflicted = plan.conflicted;
             self.git_operate(t!("git-op-continue-rebase").to_owned(), move |git, root| {
+                refuse_unresolved(root, &conflicted)?;
                 if !paths.is_empty() {
                     git.stage(root, &paths)?;
                 }
@@ -319,6 +330,32 @@ fn commits_disk_content(entry: &Entry) -> bool {
     entry.unstaged != Some(Change::Deleted) && !entry.staged_deletion()
 }
 
+/// 暂存 `root` 中有冲突的文件 `conflicted`，即标记为已解决，没有时不做处理。
+///
+/// # Errors
+///
+/// 仍有冲突标记（见 [`refuse_unresolved`]）或 `git` 报错时返回原因。
+pub(super) fn stage_resolved(git: &Git, root: &Path, conflicted: &[PathBuf]) -> Result<(), String> {
+    if conflicted.is_empty() {
+        return Ok(());
+    }
+    refuse_unresolved(root, conflicted)?;
+    git.stage(root, conflicted).map(drop)
+}
+
+/// 远端仓库 `root` 中的 `conflicted` 仍有冲突标记时返回说明，在后台线程上调用。
+///
+/// 界面线程不能等待远端的内容，提交前在那里的检查只对本机的仓库有效。
+fn refuse_unresolved(root: &Path, conflicted: &[PathBuf]) -> Result<(), String> {
+    if !winc_backend::is_remote(root) {
+        return Ok(());
+    }
+    match winc_editor::git::merge::unresolved_files(root, conflicted.to_vec()).len() {
+        0 => Ok(()),
+        count => Err(t!("git-commit-unresolved-conflicts", count = count)),
+    }
+}
+
 /// 把 `plan` 写入暂存区并提交，返回新提交号的前 7 位。
 ///
 /// `merging` 为真（合并、拣选、还原进行中）时暂存区里已有自动合并的结果，只加入勾上的文件，不把
@@ -331,6 +368,7 @@ fn write_picked(
     merging: bool,
     indent_heuristic: bool,
 ) -> Result<String, String> {
+    refuse_unresolved(root, &plan.conflicted)?;
     // 先得出各文件的内容再写暂存区：其中一个失败时暂存区保持原样。
     let mut partial = Vec::with_capacity(plan.partial.len());
     for file in &plan.partial {

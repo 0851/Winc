@@ -512,6 +512,7 @@ impl App {
     ) {
         self.editor.moved_to(from, destination);
         let to = destination.path.as_path();
+        self.file_copies_moved(from, to);
         self.reload_remote_configs(to);
         self.page_files_moved(from, to);
         self.debug_paths_moved(from, to);

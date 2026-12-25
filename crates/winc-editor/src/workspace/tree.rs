@@ -1399,8 +1399,9 @@ pub fn list_dir(dir: &Path) -> io::Result<Vec<DirEntry>> {
 
 /// 按 `listing` 读取目录的直接子项：跳过排除的条目，目录始终在前。
 ///
-/// 要用元数据时（[`Listing::metadata`]）批量查询各项的修改时间和文件的大小，远端的目录只需
-/// 一次往返；读不到元数据的项仍保留，按修改时间排序时排在有修改时间的同类项之后。
+/// 符号链接指向的是否为目录，以及要用元数据时（[`Listing::metadata`]）各项的修改时间和文件的
+/// 大小一次批量查询，远端的目录只需一次往返。读不到元数据的项仍保留，按修改时间排序时排在有
+/// 修改时间的同类项之后。
 ///
 /// # Errors
 ///
@@ -1417,21 +1418,15 @@ pub fn list_dir_with(dir: &Path, listing: Listing) -> io::Result<Vec<DirEntry>> 
                 || entry.name.to_string_lossy().into_owned(),
                 Cow::into_owned,
             );
-            // 只有符号链接需要再调用一次 `stat`，判断它指向的是否为目录。
-            let symlink = entry.kind.is_symlink();
-            let is_dir = if symlink {
-                winc_backend::fs::is_dir(&path)
-            } else {
-                entry.kind.is_dir()
+            let kind = match entry.kind.is_dir() {
+                true => EntryKind::Dir,
+                false => EntryKind::File,
             };
-            if rules.excludes_child(dir, &name, is_dir) {
+            // 符号链接指向的是否为目录在下面查询，之后再按规则排除。
+            let symlink = entry.kind.is_symlink();
+            if !symlink && rules.excludes_child(dir, &name, kind == EntryKind::Dir) {
                 return None;
             }
-            let kind = if is_dir {
-                EntryKind::Dir
-            } else {
-                EntryKind::File
-            };
             Some(DirEntry {
                 path,
                 name,
@@ -1443,17 +1438,33 @@ pub fn list_dir_with(dir: &Path, listing: Listing) -> io::Result<Vec<DirEntry>> 
         })
         .collect();
 
-    if listing.metadata() && !children.is_empty() {
-        let paths: Vec<&Path> = children.iter().map(|entry| entry.path.as_path()).collect();
-        let metadata = winc_backend::fs::metadata_many(&paths);
-        for (entry, meta) in children.iter_mut().zip(metadata) {
-            let Ok(meta) = meta else {
-                continue;
-            };
+    // 不要元数据时只查询符号链接。
+    let queried = |entry: &DirEntry| entry.symlink || listing.metadata();
+    let paths: Vec<&Path> = (children.iter())
+        .filter(|entry| queried(entry))
+        .map(|entry| entry.path.as_path())
+        .collect();
+    let mut metadata = winc_backend::fs::metadata_many(&paths).into_iter();
+    children.retain_mut(|entry| {
+        if !queried(entry) {
+            return true;
+        }
+        let meta = metadata.next().and_then(Result::ok);
+        if entry.symlink {
+            let is_dir = meta.as_ref().is_some_and(|meta| meta.is_dir());
+            if rules.excludes_child(dir, &entry.name, is_dir) {
+                return false;
+            }
+            if is_dir {
+                entry.kind = EntryKind::Dir;
+            }
+        }
+        if let Some(meta) = meta.filter(|_| listing.metadata()) {
             entry.modified = meta.modified;
             entry.size = (entry.kind == EntryKind::File).then_some(meta.len);
         }
-    }
+        true
+    });
 
     sort_entries(&mut children, listing.order);
     Ok(children)

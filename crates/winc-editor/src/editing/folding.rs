@@ -750,33 +750,39 @@ pub(crate) struct Tracked<'a> {
     pub run: &'a mut Option<Box<crate::document::diagnostics::RunDiagnostics>>,
     /// 活动片段使用的修改记录。
     pub snippet: &'a mut Option<Vec<crate::snippet::Edit>>,
+    /// 其后还有同一批的修改：为真时不调用 [`settle`]，由调用方在整批结束后调用一次。
+    pub hold: bool,
 }
 
 impl Drop for Tracked<'_> {
-    /// 一批修改结束：重建内联提示和色块的索引，补断有提示或色块的行。修改期间索引待重建，各行
-    /// 按没有提示断开。
     fn drop(&mut self) {
-        if !self.inlays.stale() {
-            return;
+        if !self.hold {
+            settle(self.text, self.folds, self.whole, self.parked, self.inlays);
         }
-        let Some(rope) = self.text.rope() else { return };
-        self.inlays.reindex(rope);
-        let Some(lines) = self.inlays.lines(rope) else {
-            return;
-        };
-        let last = lines.end - 1;
-        let inlays = Some(&*self.inlays);
-        (self.folds).edit_wrap(
-            &*self.text,
-            (lines.start, last, last),
-            (&*self.whole, inlays),
-        );
-        (self.parked).edit_wraps(
-            &*self.text,
-            (lines.start, last, last),
-            (&*self.whole, inlays),
-        );
     }
+}
+
+/// 一批修改结束：重建内联提示和色块的索引，补断有提示或色块的行。修改期间索引待重建，各行按
+/// 没有提示断开。
+pub(crate) fn settle(
+    text: &Content,
+    folds: &mut Folds,
+    whole: &WholeLines,
+    parked: &mut crate::document::Parked,
+    inlays: &mut Inlays,
+) {
+    if !inlays.stale() {
+        return;
+    }
+    let Some(rope) = text.rope() else { return };
+    inlays.reindex(rope);
+    let Some(lines) = inlays.lines(rope) else {
+        return;
+    };
+    let last = lines.end - 1;
+    let inlays = Some(&*inlays);
+    folds.edit_wrap(text, (lines.start, last, last), (whole, inlays));
+    parked.edit_wraps(text, (lines.start, last, last), (whole, inlays));
 }
 
 impl EditBuffer for Tracked<'_> {

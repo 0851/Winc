@@ -31,7 +31,7 @@ pub(super) fn draw(
         .and_then(|_| app.ink_toolbar(paint.doc, id));
     let view = toolbar.as_ref().map(|(v, _)| *v);
     let area = toolbar.map_or(area, |bar| {
-        toolbar::draw(app, frame, (paint.doc, id), bar, area, clip)
+        toolbar::draw(app, frame, (paint.doc, id, paint.keyboard), bar, area, clip)
     });
     let clip = area.intersect(clip);
     let scale = frame.scale();

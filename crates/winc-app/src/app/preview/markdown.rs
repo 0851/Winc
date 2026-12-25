@@ -150,6 +150,25 @@ pub enum TocTarget {
     Pin,
 }
 
+/// 标题列表中文字不为空的一个标题。
+#[derive(Debug)]
+pub(crate) struct TocTitle {
+    pub(crate) level: u8,
+    /// 显示的文字，含编号。
+    pub(crate) text: String,
+    /// 所在顶层块的序号。
+    pub(crate) block: usize,
+}
+
+/// 标题列表的内容，按解析结果的序号和是否编号缓存。
+pub(crate) struct TocTitles {
+    pub(crate) serial: usize,
+    pub(crate) numbered: bool,
+    pub(crate) titles: Arc<[TocTitle]>,
+    /// 量过的标题数、字号、缩放比例，以及各行缩进与文字宽度之和的最大值。换字体时清除。
+    pub(crate) widest: Option<((usize, f32, f32), f32)>,
+}
+
 /// 当前标签的 Markdown 预览。
 /// 可横向滚动的表格的滚动条，见 [`MarkdownPreview::table_bar`]。
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -176,6 +195,8 @@ pub(crate) struct MarkdownPreview {
     pub(crate) parse_serial: usize,
     /// 标题编号和它所依据的解析结果的序号，见 [`App::heading_numbers`]。
     numbers: Option<(usize, Arc<markdown::numbers::HeadingNumbers>)>,
+    /// 标题列表中的标题，文字或编号的设置变化后重新整理。
+    pub(crate) toc_titles: Option<TocTitles>,
     /// LaTeX 原文各行在转换出的 Markdown 中的位置；Markdown 为 `None`。
     pub lines: Option<Arc<LineMap>>,
     /// 最新解析过的文档版本号（`revision`）。
@@ -433,6 +454,7 @@ impl Default for MarkdownPreview {
             parsed: None,
             parse_serial: 0,
             numbers: None,
+            toc_titles: None,
             lines: None,
             checked: None,
             pending: None,
@@ -560,6 +582,7 @@ impl MarkdownPreview {
         self.parsed = None;
         self.parse_serial = self.parse_serial.wrapping_add(1);
         self.numbers = None;
+        self.toc_titles = None;
         self.lines = None;
         self.checked = None;
         self.pending = None;

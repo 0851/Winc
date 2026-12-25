@@ -148,8 +148,8 @@ pub(crate) type RulerCache = (
 /// 只依据选区，不依据光标所在的词：按光标所在的词标记时，整列标记随光标移动频繁变化，
 /// 光标停在 `self`、`return` 等常见词上时整列布满标记。
 ///
-/// 结果按（文档、版本号、查找内容）缓存，选区不变时滚动不重新计算。每次修改都需要重新搜索
-/// 整个文件，因此文件超过 [`RULER_SCAN_MAX`] 时不查找。
+/// 结果按窗格缓存，键为（文档、版本号、查找内容），选区不变时滚动不重新计算。每次修改都需要
+/// 重新搜索整个文件，因此文件超过 [`RULER_SCAN_MAX`] 时不查找。
 fn occurrence_lines(app: &mut App, index: usize) -> Option<Arc<[usize]>> {
     let doc = &app.editor.documents[index];
     if doc
@@ -169,7 +169,8 @@ fn occurrence_lines(app: &mut App, index: usize) -> Option<Arc<[usize]>> {
         occurrences.needle.clone(),
         occurrences.whole_word,
     );
-    if let Some((cached, lines)) = &app.caches.ruler_cache
+    let pane = app.editor.panes.focused;
+    if let Some((cached, lines)) = app.caches.ruler_cache.get(&pane)
         && *cached == key
     {
         return lines.clone();
@@ -195,7 +196,7 @@ fn occurrence_lines(app: &mut App, index: usize) -> Option<Arc<[usize]>> {
             ControlFlow::Continue(())
         });
     let lines: Option<Arc<[usize]>> = (count >= 2).then(|| lines.into());
-    app.caches.ruler_cache = Some((key, lines.clone()));
+    app.caches.ruler_cache.insert(pane, (key, lines.clone()));
     lines
 }
 

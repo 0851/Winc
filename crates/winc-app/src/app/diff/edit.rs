@@ -3,6 +3,7 @@
 use std::path::PathBuf;
 
 use super::*;
+use crate::app::git::changes::in_document_ending;
 use crate::app::input::keyboard::EditorKey;
 
 pub(in crate::app) struct DeferredRevert {
@@ -59,11 +60,11 @@ fn pending_diff_selection(view: &DiffView) -> Option<ReadSelection> {
 }
 
 impl App {
-    /// 关闭的本机文件没有撤销记录，磁盘内容须与差异一致才写入。
+    /// 关闭的本机文件没有撤销记录，磁盘内容须与差异一致才写入。`inserted` 取自基准 `base`。
     fn write_closed_diff_hunk(
         &self,
         path: &Path,
-        shown: &ropey::Rope,
+        [base, shown]: [&ropey::Rope; 2],
         range: std::ops::Range<usize>,
         inserted: String,
     ) -> Result<Option<ropey::Rope>, String> {
@@ -79,6 +80,7 @@ impl App {
         {
             return Err(error.to_owned());
         }
+        let inserted = in_document_ending(&doc, winc_core::LineEnding::detect(base), inserted);
         replace_lines(&mut doc, range, inserted).map_err(str::to_owned)?;
         let written = if private {
             doc.save_private(None)
@@ -520,6 +522,7 @@ impl App {
         let inserted = view.old_lines(hunk);
         // 差异右侧显示的那份内容：行号是按它算的。
         let shown = view.new.text.clone();
+        let base = view.old.text.clone();
         // 记录该段改动首行与视图顶部的距离，替换后使该行停留在原位置。
         let offset = view.hunk_rows[RIGHT][hunk].start as f64
             - view.row_at(RIGHT, self.editor.documents[index].scroll_line);
@@ -533,9 +536,10 @@ impl App {
         };
         match self.diff_source(&path, false) {
             Some(source) => {
-                if let Err(reason) =
-                    replace_lines(&mut self.editor.documents[source], h.new, inserted)
-                {
+                let doc = &mut self.editor.documents[source];
+                let inserted =
+                    in_document_ending(doc, winc_core::LineEnding::detect(&base), inserted);
+                if let Err(reason) = replace_lines(doc, h.new, inserted) {
                     self.flash(reason);
                     return;
                 }
@@ -552,7 +556,7 @@ impl App {
                 return;
             }
             None => {
-                let written = self.write_closed_diff_hunk(&path, &shown, h.new, inserted);
+                let written = self.write_closed_diff_hunk(&path, [&base, &shown], h.new, inserted);
                 match written {
                     Ok(rope) => {
                         if let Some((view, rope)) =

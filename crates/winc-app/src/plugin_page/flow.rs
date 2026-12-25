@@ -194,6 +194,8 @@ pub(super) struct Flow<'a> {
     pub(super) grows: bool,
     /// 正在排的节点所在的纵排容器是否让子节点横向居中。
     pub(super) center: bool,
+    /// 正在排的节点是横排中按自身内容定宽的一个时，该横排的宽度。
+    pub(super) row: Option<f32>,
 }
 
 impl Flow<'_> {
@@ -395,7 +397,9 @@ impl Flow<'_> {
                     .min(x + width - left)
                     .max(1.0);
                 path.push(at as u16);
+                self.row = self.widths[base + at].map(|_| width);
                 let h = self.node(&nodes[at], path, (left, top, w), rows);
+                self.row = None;
                 path.pop();
                 tallest = tallest.max(h);
                 left += w + gap;
@@ -656,7 +660,7 @@ impl Flow<'_> {
                 let kind = RowKind::Control {
                     id: id.clone(),
                     caption: caption.clone(),
-                    label: self.label_width(caption, w),
+                    label: self.label_width(caption, width),
                     widget: widget.clone(),
                     columns,
                 };

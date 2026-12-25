@@ -17,6 +17,7 @@ impl App {
         self.pointer.deferred_press = None;
         if self.plugins.is_some() {
             self.page_interaction(None);
+            self.set_page_keyboard(false);
         }
         if button == MouseButton::Left
             && let Some(press) = self.deferred_target(self.pointer.mouse)

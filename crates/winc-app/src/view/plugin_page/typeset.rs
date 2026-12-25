@@ -220,7 +220,7 @@ pub(super) fn draw(
                 if visible.w <= 0.0 || visible.h <= 0.0 {
                     continue;
                 }
-                let focused = paint.focus.as_deref().is_some_and(|focus| laid.links.iter().any(|(at,key)| {
+                let focused = paint.ring_key().is_some_and(|focus| laid.links.iter().any(|(at,key)| {
                     &**key == focus && matches!(&block.items[*at], Item::Link { occurrence: first, .. } if first == occurrence)
                 }));
                 if focused {

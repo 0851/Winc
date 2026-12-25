@@ -34,7 +34,7 @@ use content::Content;
 use editorconfig::FileConfig;
 pub use edits::ByteEdit;
 use edits::EditLog;
-pub(crate) use edits::Measured;
+pub(crate) use edits::{Measured, measure};
 use encoding::{self as charset, Encoding, UTF8_BOM, utf16_text, utf16_unmarked};
 use large::LargeText;
 use winc_preview::image::Picture;
@@ -80,6 +80,11 @@ pub struct SaveFormat {
 }
 
 impl SaveFormat {
+    /// 是否与 `other` 写出相同的编码和 UTF-16 BOM。
+    pub fn same_encoding(&self, other: &Self) -> bool {
+        (self.encoding, self.utf16_bom) == (other.encoding, other.utf16_bom)
+    }
+
     /// 即使关闭文档，恢复基线也会继续持有转义原貌。
     pub fn retained_bytes(&self) -> usize {
         self.escape_origin
@@ -150,6 +155,17 @@ pub enum TableState {
     Failed(String),
 }
 
+/// 后台按读取时的条件算好的可见行。
+#[derive(Debug)]
+pub struct TableRows {
+    /// 工作表的序号（从 0 起）。
+    pub sheet: usize,
+    /// 计算所用的筛选与排序条件。
+    pub filter: winc_preview::table::SheetFilter,
+    /// 可见行映射，见 [`TableView::visible_rows`]。
+    pub rows: Option<Arc<[usize]>>,
+}
+
 /// 编辑区中只读的表格：xlsx 工作簿，或切换到预览、分栏的 csv、tsv。
 #[derive(Debug, Clone)]
 pub struct TableView {
@@ -177,7 +193,7 @@ pub struct TableView {
     /// 各工作表的筛选与排序条件（工作表序号 -> 条件），仅作用于预览，不修改源文件。
     pub filters: std::collections::HashMap<usize, winc_preview::table::SheetFilter>,
     /// 当前工作表应用筛选/排序后的可见行映射（显示行号 -> 原始行号）；未启用筛选排序时为 `None`。
-    pub visible_rows: Option<Vec<usize>>,
+    pub visible_rows: Option<Arc<[usize]>>,
     /// 可见行映射的变化次数：筛选、排序、切换工作表或重新读取后递增，供查找等缓存判断是否过期。
     pub generation: u64,
 }
@@ -213,7 +229,7 @@ impl TableView {
     pub fn display_row_count(&self, sheet: &winc_preview::table::Sheet) -> usize {
         self.visible_rows
             .as_ref()
-            .map_or_else(|| sheet.row_count(), Vec::len)
+            .map_or_else(|| sheet.row_count(), |rows| rows.len())
     }
 
     /// 将显示行号映射为原始工作表中的行号。
@@ -243,6 +259,11 @@ impl TableView {
                     .get(&self.sheet)
                     .and_then(|f| f.compute_rows(sheet))
             });
+        self.show_rows(rows.map(Arc::from));
+    }
+
+    /// 采用可见行映射 `rows`，并修正越界的选区。
+    fn show_rows(&mut self, rows: Option<Arc<[usize]>>) {
         self.visible_rows = rows;
         let max_row = self
             .table()
@@ -1191,11 +1212,16 @@ impl Document {
 
     /// 返回包含第 `line` 行的块的层数，即粘滞滚动时顶部需要固定的行数。
     pub fn scope_depth(&mut self, line: usize, tab_width: usize) -> usize {
+        let settled = self.prepare_highlight(line);
         let language = self.highlighter.language();
         let (text, highlighter) = (&self.text, &mut self.highlighter);
         let mut quoted = |line| starts_quoted(highlighter, text, line);
-        let memo = self.sticky_memo.get(self.revision, tab_width);
-        scopes::depth(text, language, line, tab_width, &mut quoted, memo)
+        let memo = self.sticky_memo.records(self.revision, tab_width);
+        let depth = scopes::depth(text, language, line, tab_width, &mut quoted, memo);
+        if !settled {
+            self.sticky_memo.discard();
+        }
+        depth
     }
 
     /// 返回位置 `from` 到 `to` 之间的文本（字符偏移），用于复制；
@@ -1338,6 +1364,7 @@ impl Document {
             inlays: &mut self.inlays,
             run: &mut self.run,
             snippet: &mut self.snippet_edits,
+            hold: false,
         });
         self.selection = transaction.after.clamped(self.text.end_pos());
         let extra = transaction.extra_after.clone();
