@@ -1131,6 +1131,14 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
             };
             Some((rect, label.to_owned()))
         }
+        Hover::MarkdownToc(target @ crate::app::preview::markdown::TocTarget::Heading(i)) => {
+            if !app.hits.markdown_toc_ellipsized.contains(&i) {
+                return None;
+            }
+            let rect = app.hits.markdown_toc.iter().find(|(_, t)| *t == target)?.0;
+            let title = app.preview.markdown.toc_titles.as_ref()?.titles.get(i)?;
+            Some((rect, title.text.clone()))
+        }
         Hover::Outline(target @ OutlineTarget::FoldAll) => {
             let rect = app.hits.outline.iter().find(|(_, t)| *t == target)?.0;
             let label = if app.outline_any_expanded() {
