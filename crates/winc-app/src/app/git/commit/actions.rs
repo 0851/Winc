@@ -731,7 +731,7 @@ impl App {
         self.run_git_job(move |git, root| {
             // 先提交当前仓库，再依次提交其他仓库暂存的内容；其中一个失败就停下，已经提交的保留。
             let result = git.and_then(|git| {
-                let mut done = CommittedIn::default();
+                let mut done = super::others::CommittedIn::default();
                 if own {
                     super::picks::stage_resolved(git, root, &conflicted)?;
                     done.add(root, git.commit_with(root, &message, options)?);
@@ -1462,40 +1462,6 @@ fn push_with_others(
             failed.insert(0, format!("{}: {error}", winc_editor::display_name(root)));
             Err(failed.join(separator))
         }
-    }
-}
-
-/// 一次提交依次写入几个仓库时，已经提交了的：失败时的说明里写明哪些仓库已经提交，用户不会
-/// 以为什么都没发生。
-#[derive(Default)]
-pub(super) struct CommittedIn {
-    /// 第一个新提交的提交号。
-    pub first: Option<String>,
-    /// 已经提交了的仓库的名字。
-    names: Vec<String>,
-}
-
-impl CommittedIn {
-    /// 记下仓库 `root` 已经提交，新提交号是 `oid`。
-    pub fn add(&mut self, root: &Path, oid: String) {
-        self.first.get_or_insert(oid);
-        self.names
-            .push(winc_editor::display_name(root).into_owned());
-    }
-
-    /// 仓库 `root` 提交失败（原因 `error`）时的说明：写明是哪个仓库，前面已经提交了的一并写出。
-    pub fn failed(&self, root: &Path, error: &str) -> String {
-        let name = winc_editor::display_name(root);
-        if self.names.is_empty() {
-            return format!("{name}: {error}");
-        }
-        let done = self.names.join(t!("common-list-separator"));
-        t!(
-            "git-commit-partial",
-            done = done,
-            name = name,
-            error = error
-        )
     }
 }
 
