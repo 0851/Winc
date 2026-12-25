@@ -279,7 +279,16 @@ fn resolve_conflicts_handles_content_and_modify_delete_sides() {
     let dir = crate::test_util::scratch("git-resolve-conflicts");
     let root = winc_config::files::canonicalize(&dir).unwrap();
     init_repo(&root);
-    sh(&root, &["checkout", "-b", "main"]);
+    set_identity(&root, "t", "t@t");
+    fixtures::append_config(&root, "[core]\n\tautocrlf = false\n");
+    let run = |args: &[&str]| {
+        let out = fixture_command(&root).args(args).output().unwrap();
+        assert!(
+            out.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    };
 
     let both = root.join("both.txt");
     let del_ours = root.join("del_ours.txt");
@@ -301,7 +310,7 @@ fn resolve_conflicts_handles_content_and_modify_delete_sides() {
     .unwrap();
     git.commit(&root, "base", false).unwrap();
 
-    sh(&root, &["checkout", "-b", "feature"]);
+    run(&["checkout", "-b", "feature"]);
     std::fs::write(&both, "feature\n").unwrap();
     std::fs::write(&del_ours, "feature-modified\n").unwrap();
     std::fs::remove_file(&del_theirs).unwrap();
@@ -309,7 +318,7 @@ fn resolve_conflicts_handles_content_and_modify_delete_sides() {
         .unwrap();
     git.commit(&root, "feature changes", false).unwrap();
 
-    sh(&root, &["checkout", "main"]);
+    run(&["checkout", "main"]);
     std::fs::write(&both, "main\n").unwrap();
     std::fs::remove_file(&del_ours).unwrap();
     std::fs::write(&del_theirs, "main-modified\n").unwrap();
@@ -324,6 +333,7 @@ fn resolve_conflicts_handles_content_and_modify_delete_sides() {
     assert!(!merged.status.success(), "expected merge conflicts");
 
     let status = git.status(&root, &Cancel::default()).unwrap();
+    assert_eq!(status.operation, Some(Operation::Merge));
     assert_eq!(
         status.conflict_targets(),
         [Some("main".into()), Some("feature".into())]
@@ -363,13 +373,14 @@ fn resolve_conflicts_handles_content_and_modify_delete_sides() {
 
     // 变基场景：`conflict_targets` 标出基底 `HEAD · <oid>` 与正在重放的分支 `feature · <oid>`。
     git.abort_operation(&root, Operation::Merge).unwrap();
-    sh(&root, &["checkout", "-f", "feature"]);
+    run(&["checkout", "-f", "feature"]);
     let rebased = fixture_command(&root)
         .args(["rebase", "main"])
         .output()
         .unwrap();
     assert!(!rebased.status.success(), "expected rebase conflicts");
     let rebase_status = git.status(&root, &Cancel::default()).unwrap();
+    assert_eq!(rebase_status.operation, Some(Operation::Rebase));
     let [ours, theirs] = rebase_status.conflict_targets();
     assert!(
         ours.as_deref().is_some_and(|s| s.starts_with("HEAD · ")),
