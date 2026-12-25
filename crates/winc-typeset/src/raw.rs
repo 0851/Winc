@@ -20,6 +20,8 @@ impl Cx<'_, '_> {
             }
             Block::Code { map, .. } => map.source(0),
             Block::Rule(at) => *at,
+            // 光标在 HTML 表格单元格里写的 Markdown 中：整张表显示原文。
+            Block::Table(..) if !raw.has_table() => None,
             Block::Table(_, rows, _) => rows
                 .iter()
                 .flatten()
@@ -46,8 +48,15 @@ impl Cx<'_, '_> {
                 if matches!(block, Block::Paragraph(_) | Block::Heading(..))
                     && let Some(raw) = self.raw.as_ref().filter(|r| r.kind == RawKind::Prose)
                 {
-                    let (revealed, blanks, placed) = reveal(raw);
+                    let (mut revealed, blanks, placed) = reveal(raw);
                     self.preedit |= placed;
+                    // 外层 HTML 标签的对齐不在这一段原文里，取自解析结果。
+                    if let Block::Paragraph(from) | Block::Heading(_, from) = block
+                        && let Block::Paragraph(to) | Block::Heading(_, to) = &mut revealed
+                        && to.align == Align::None
+                    {
+                        to.align = from.align;
+                    }
                     return RawState::Reveal(Box::new(revealed), blanks);
                 }
                 if matches!(block, Block::Rule(_)) {
@@ -87,7 +96,7 @@ impl Cx<'_, '_> {
         let table_cols = text
             .split('\n')
             .find(|line| cells::is_delimiter(line))
-            .map_or(0, cells::raw_count);
+            .map(cells::raw_count)?;
         let mut start = raw.leaf.start;
         let mut row = 0;
         let mut found = None;

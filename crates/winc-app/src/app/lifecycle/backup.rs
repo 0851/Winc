@@ -943,6 +943,15 @@ impl App {
     /// 只有存在备份时才记录为未命名标签。文件页面标签记录所示文件的路径，页面另记在
     /// [`Session::page_tabs`] 中。
     pub(in crate::app) fn session_tab(&self, doc: &winc_editor::Document) -> Option<Tab> {
+        self.session_tab_with(doc, |path| winc_backend::fs::is_file(path))
+    }
+
+    /// 同 [`Self::session_tab`]，由 `exists` 判断本机文件是否在磁盘上。
+    pub(in crate::app) fn session_tab_with(
+        &self,
+        doc: &winc_editor::Document,
+        exists: impl FnOnce(&Path) -> bool,
+    ) -> Option<Tab> {
         if doc.terminal {
             return None;
         }
@@ -953,11 +962,7 @@ impl App {
         let page_file = self.plugin_page_file(doc.id).map(Path::to_path_buf);
         match doc.path.as_ref().or(page_file.as_ref()) {
             // 文件在远端主机上时无法在界面线程判断是否存在，保留标签。
-            Some(path)
-                if backed_up
-                    || winc_backend::is_remote(path)
-                    || winc_backend::fs::is_file(path) =>
-            {
+            Some(path) if backed_up || winc_backend::is_remote(path) || exists(path) => {
                 Some(Tab::File(path.clone()))
             }
             Some(_) => None,

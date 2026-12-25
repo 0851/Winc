@@ -109,6 +109,7 @@ impl Vim {
     pub(super) fn change_jump(&mut self, host: &mut impl Host, older: bool, count: Option<u32>) {
         let changes = host.changes();
         if changes.is_empty() {
+            self.failed = true;
             return;
         }
         let count = count.map_or(1, |n| usize::try_from(n).unwrap_or(usize::MAX));
@@ -120,11 +121,13 @@ impl Vim {
             .min(changes.len());
         let target = if older {
             if index == 0 {
+                self.failed = true;
                 return;
             }
             index.saturating_sub(count)
         } else {
             if index == last {
+                self.failed = true;
                 return;
             }
             index.saturating_add(count).min(last)

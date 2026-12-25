@@ -477,7 +477,7 @@ impl Files {
     fn package(&mut self, dir: &Path) -> Option<&Json> {
         let package = self.packages.entry(dir.to_path_buf()).or_insert_with(|| {
             let text = winc_backend::fs::read_to_string(dir.join("package.json")).ok()?;
-            Json::parse(&text)
+            Json::parse(text.strip_prefix('\u{feff}').unwrap_or(&text))
         });
         package.as_ref()
     }
@@ -886,6 +886,7 @@ enum Edition {
 ///
 /// 没有该节时返回 `None`。
 fn edition_in(text: &str, section: &str) -> Option<Edition> {
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let mut current = String::new();
     let mut found = section.is_empty();
     for line in text.lines() {

@@ -279,3 +279,27 @@ fn mappings_wait_for_more_keys_and_do_not_recurse() {
         ("Y", "three")
     );
 }
+
+#[test]
+fn writing_and_closing_never_fall_back_to_the_current_document() {
+    let mut s = Session::new("one\ntwo");
+    for line in [
+        "w !sudo tee %",
+        "%w !cat",
+        "up !cat",
+        "w >> log.txt",
+        "w! >>log.txt",
+        "wq other.txt",
+        "x other.txt",
+        "bd! 2",
+        "2bd",
+        "bd main.rs",
+        "tabc 2",
+    ] {
+        s.ex(line);
+        assert_eq!(s.host.apps, [], "{line}");
+        assert_eq!(s.messages(), [Message::Unsupported], "{line}");
+    }
+    s.ex("w other.txt").ex("wq").ex("bd!");
+    assert_eq!(s.host.apps.len(), 3);
+}

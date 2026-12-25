@@ -9,10 +9,19 @@ use super::*;
 const METADATA_BATCH: usize = 4096;
 
 impl Connection {
-    /// 取若干远端路径的文件信息（跟随符号链接），结果与 `paths` 的顺序对应。
+    /// 取若干远端路径的文件信息，结果与 `paths` 的顺序对应，`follow` 为是否跟随符号链接。
     ///
     /// 每 [`METADATA_BATCH`] 个路径一次往返：各应答合计不能超过一帧。
-    pub(crate) fn metadata_many(&self, paths: &[&[u8]]) -> io::Result<Vec<io::Result<Metadata>>> {
+    pub(crate) fn metadata_many(
+        &self,
+        paths: &[&[u8]],
+        follow: bool,
+    ) -> io::Result<Vec<io::Result<Metadata>>> {
+        let kind = if follow {
+            kind::METADATA
+        } else {
+            kind::SYMLINK_METADATA
+        };
         let decode = |reply: Vec<u8>| {
             let mut reply = Reader::new(&reply);
             let metadata = wire::read_metadata(&mut reply)?;
@@ -22,7 +31,7 @@ impl Connection {
         let mut found = Vec::with_capacity(paths.len());
         for paths in paths.chunks(METADATA_BATCH) {
             let requests: Vec<(u8, Vec<u8>)> = (paths.iter())
-                .map(|path| (kind::METADATA, Writer::default().bytes(path).finish()))
+                .map(|path| (kind, Writer::default().bytes(path).finish()))
                 .collect();
             let replies = self.batch(&requests)?;
             found.extend(replies.into_iter().map(|reply| reply.and_then(decode)));

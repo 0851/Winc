@@ -24,7 +24,7 @@ mod taskbar;
 mod theme;
 mod touch;
 
-pub(crate) use browser::open_in_browser;
+pub(crate) use browser::{open_in_browser, shell_open};
 #[cfg_attr(test, allow(unused_imports))]
 pub(crate) use clipboard::{ClipboardImage, clipboard_has_image, clipboard_image};
 pub use cloak::{set_cloaked, show_cloaked};

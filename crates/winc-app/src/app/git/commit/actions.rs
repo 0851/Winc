@@ -731,7 +731,7 @@ impl App {
         self.run_git_job(move |git, root| {
             // 先提交当前仓库，再依次提交其他仓库暂存的内容；其中一个失败就停下，已经提交的保留。
             let result = git.and_then(|git| {
-                let mut done = CommittedIn::default();
+                let mut done = super::others::CommittedIn::default();
                 if own {
                     super::picks::stage_resolved(git, root, &conflicted)?;
                     done.add(root, git.commit_with(root, &message, options)?);
@@ -1022,7 +1022,8 @@ impl App {
             self.wait_for_saves();
         }
         let current = self.git.root.as_deref() == Some(root.as_path());
-        let count = paths.len() + partial.len();
+        let (count, mut whole) = (paths.len() + partial.len(), paths);
+        whole.retain(|_| to == RollbackTo::Head);
         let only_trash =
             restore.is_empty() && submodules.is_empty() && added.is_empty() && partial.is_empty();
         self.git.commit.busy |= current && !only_trash;
@@ -1042,17 +1043,18 @@ impl App {
                 app.notify_delete_failed(&failed, |name, error| {
                     t!("git-rollback-file-failed", name = name, error = error)
                 });
-                app.rollback_in_git(root, to, restore, submodules, added, partial, count);
+                whole.retain(|path| failed.iter().all(|(kept, _)| kept != path));
+                app.rollback_in_git(root, to, restore, submodules, added, partial, count, whole);
             });
         } else {
-            self.rollback_in_git(root, to, restore, submodules, added, partial, count);
+            self.rollback_in_git(root, to, restore, submodules, added, partial, count, whole);
         }
     }
 
     /// 在仓库 `root` 中把 `restore` 回滚到 `to`，把 `added` 从暂存区移除，把 `partial` 改为放弃
     /// 勾上的改动之后的内容（见 [`App::rollback_files`]）。普通文件与子模块分开处理，子模块的
     /// 工作区最后用 `git submodule update` 更新。各项都为空时只提示完成并刷新状态。
-    /// `count` 是回滚的文件数。
+    /// `count` 是回滚的文件数，`whole` 是成功后清理勾选和变更列表的文件。
     #[allow(clippy::too_many_arguments)]
     fn rollback_in_git(
         &mut self,
@@ -1063,9 +1065,11 @@ impl App {
         added: Vec<PathBuf>,
         partial: Vec<PartialFile>,
         count: usize,
+        whole: Vec<PathBuf>,
     ) {
         let current = self.git.root.as_deref() == Some(root.as_path());
         if restore.is_empty() && submodules.is_empty() && added.is_empty() && partial.is_empty() {
+            self.forget_rolled_back(&root, &whole, &[]);
             self.flash(t!("git-rollback-done", count = count));
             match current {
                 true => self.git_refresh(),
@@ -1099,7 +1103,7 @@ impl App {
                 }
                 Ok(count)
             });
-            let _ = sender.send(Outcome::RolledBack(result, root, unchecked));
+            let _ = sender.send(Outcome::RolledBack(result, root, whole, unchecked));
         });
     }
 
@@ -1312,7 +1316,10 @@ impl App {
                         self.git_refresh();
                     }
                 }
-                Outcome::RolledBack(result, root, unchecked) => {
+                Outcome::RolledBack(result, root, whole, unchecked) => {
+                    if result.is_ok() {
+                        self.forget_rolled_back(&root, &whole, &unchecked);
+                    }
                     if self.git.root.as_deref() != Some(root.as_path()) {
                         // 另一个仓库：重读该仓库的状态，打开着的文档由目录监视重新读取。
                         self.git_read_summaries();
@@ -1330,12 +1337,7 @@ impl App {
                     }
                     self.git.commit.busy = false;
                     match result {
-                        Ok(count) => {
-                            for path in &unchecked {
-                                self.git.commit.picks.set(path, false);
-                            }
-                            self.flash(t!("git-rollback-done", count = count));
-                        }
+                        Ok(count) => self.flash(t!("git-rollback-done", count = count)),
                         Err(e) => {
                             self.notify(NoticeKind::Error, t!("git-rollback-failed", error = e))
                         }
@@ -1460,40 +1462,6 @@ fn push_with_others(
             failed.insert(0, format!("{}: {error}", winc_editor::display_name(root)));
             Err(failed.join(separator))
         }
-    }
-}
-
-/// 一次提交依次写入几个仓库时，已经提交了的：失败时的说明里写明哪些仓库已经提交，用户不会
-/// 以为什么都没发生。
-#[derive(Default)]
-pub(super) struct CommittedIn {
-    /// 第一个新提交的提交号。
-    pub first: Option<String>,
-    /// 已经提交了的仓库的名字。
-    names: Vec<String>,
-}
-
-impl CommittedIn {
-    /// 记下仓库 `root` 已经提交，新提交号是 `oid`。
-    pub fn add(&mut self, root: &Path, oid: String) {
-        self.first.get_or_insert(oid);
-        self.names
-            .push(winc_editor::display_name(root).into_owned());
-    }
-
-    /// 仓库 `root` 提交失败（原因 `error`）时的说明：写明是哪个仓库，前面已经提交了的一并写出。
-    pub fn failed(&self, root: &Path, error: &str) -> String {
-        let name = winc_editor::display_name(root);
-        if self.names.is_empty() {
-            return format!("{name}: {error}");
-        }
-        let done = self.names.join(t!("common-list-separator"));
-        t!(
-            "git-commit-partial",
-            done = done,
-            name = name,
-            error = error
-        )
     }
 }
 

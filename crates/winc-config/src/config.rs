@@ -791,7 +791,8 @@ impl TreeSortOrder {
 /// 复制路径时用的分隔符。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum PathSeparator {
-    /// 保持路径原有的分隔符：本机路径用系统的写法，远端和 WSL 路径用 `/`。
+    /// 保持路径原有的分隔符：本机的路径和 Windows 主机上的绝对路径用系统的写法，其他远端和 WSL
+    /// 路径用 `/`。
     #[default]
     Auto,
     /// 全部写成 `/`。

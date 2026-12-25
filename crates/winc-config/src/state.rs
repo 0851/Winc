@@ -115,7 +115,8 @@ pub struct State {
     pub places: Vec<(PathBuf, FilePlace)>,
     /// 每个目录上次的现场，最近的在前，每个目录一条，最多 [`MAX_SESSIONS`] 条。
     pub sessions: Vec<Session>,
-    /// 上次退出时当前窗口没有打开目录：其中的标签，下次启动时恢复；现场的 `folder` 为空。
+    /// 没有打开目录的窗口中的标签，下次启动时恢复，现场的 `folder` 为空。退出时取自当前窗口，运行中
+    /// 窗口失去焦点时取自当前窗口，它打开了目录时取自最近用过的一个。
     pub standalone: Option<Session>,
     /// 上次退出时记下的目录；没有可恢复的目录时为 `None`。
     pub last: Option<PathBuf>,
@@ -1032,7 +1033,8 @@ impl State {
     /// 读改写期间锁住旁边的 `<文件>.lock`（建议锁），锁文件打不开时仍然读改写。
     ///
     /// `current` 是调用方内存中的状态，文件读不出来时在它之上修改：读取失败时不写回；内容损坏时
-    /// 把文件留存为同名、扩展名为 `damaged` 的文件，再写入修改后的 `current`。
+    /// 把文件留存为同名、扩展名为 `damaged` 的文件，再写入修改后的 `current`。修改没有改变内容时
+    /// 不写文件。
     ///
     /// # Errors
     ///
@@ -1053,8 +1055,13 @@ impl State {
             file.lock().ok()?;
             Some(file)
         });
+        let mut stored = None;
         let mut state = match State::read(path) {
-            Ok(stored) => stored.unwrap_or_default(),
+            Ok(Some(state)) => {
+                stored = Some(state.to_json());
+                state
+            }
+            Ok(None) => State::default(),
             Err(error) if error.kind() == std::io::ErrorKind::InvalidData => {
                 let _ = std::fs::rename(path, path.with_extension("damaged"));
                 current.clone()
@@ -1066,7 +1073,11 @@ impl State {
             }
         };
         change(&mut state);
-        let result = state.save_to(path);
+        let text = state.to_json();
+        let result = match stored {
+            Some(stored) if stored == text => Ok(()),
+            _ => crate::files::write_atomic(path, &text),
+        };
         drop(lock);
         (state, result)
     }

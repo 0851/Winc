@@ -49,7 +49,7 @@ pub use registry::{
 pub use running::{Feed, Running, Stopper, spawn};
 #[cfg(feature = "test-support")]
 pub use server::{Builtin, register_builtin};
-pub use server::{answer_from_server, serve};
+pub use server::{answer_from_server, serve, set_askpass_display};
 pub use session::Session;
 #[cfg(unix)]
 pub use terminal::serve_terminal;

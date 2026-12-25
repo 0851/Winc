@@ -43,6 +43,8 @@ pub(super) struct Pending {
     local_revision: u64,
     started: Instant,
     cancelled: bool,
+    /// 保存期间内容又有修改，并再次要求保存：这一次确认后接着保存。
+    again: bool,
     close_if_deleted: bool,
     pub(super) until: Instant,
     after: After,
@@ -677,6 +679,15 @@ impl App {
         {
             return;
         }
+        if then.is_none()
+            && to.is_none()
+            && let Some(plugins) = &mut self.plugins
+            && let Some(pending) = (plugins.code.saving.iter_mut())
+                .find(|p| p.tab == tab && p.token.is_some() && p.to.is_none() && !p.cancelled)
+        {
+            pending.again = true;
+            return;
+        }
         if self.page_request_pending(tab)
             && let Some(prompt) = then
         {
@@ -859,6 +870,7 @@ impl App {
             after,
             started: now,
             cancelled: false,
+            again: false,
             close_if_deleted: false,
             until,
         });
@@ -988,6 +1000,7 @@ impl App {
                 }
             }
         }
+        let again = pending.again && confirmed && retries.is_empty() && !pending.close_if_deleted;
         for prompt in retries {
             self.resume_close_after_save(prompt);
         }
@@ -995,5 +1008,8 @@ impl App {
             self.close_deleted_page(tab, pending.file);
         }
         self.resume_page_close();
+        if again && self.editor.document(tab).is_some_and(|doc| doc.is_dirty()) {
+            self.save_page(tab, None, None);
+        }
     }
 }

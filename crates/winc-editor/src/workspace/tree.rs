@@ -1256,7 +1256,12 @@ pub fn move_at(root: &Path, path: &Path, dir: &Path) -> io::Result<winc_backend:
     }
 
     let resolve = crate::document::lsp::followed_under(path);
-    winc_backend::fs::Destination::rename(path, target, resolve)
+    winc_backend::fs::Destination::rename(path, target, resolve).map_err(|error| {
+        if error.kind() == io::ErrorKind::CrossesDevices {
+            return io::Error::new(error.kind(), t!("workspace-tree-move-across-disks"));
+        }
+        error
+    })
 }
 
 /// 只改大小写的改名：先改成同一目录下的临时名字，再改成 `target`。

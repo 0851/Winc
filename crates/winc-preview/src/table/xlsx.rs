@@ -584,7 +584,7 @@ fn write_cell(out: &mut String, cell: &Cell, context: &Context) {
 pub(super) fn format_number(number: f64, format: NumberFormat, date1904: bool) -> String {
     match format {
         NumberFormat::General => general(number),
-        NumberFormat::Percent(decimals) => format!("{:.*}%", decimals, number * 100.0),
+        NumberFormat::Percent(decimals) => percent(number, decimals),
         NumberFormat::Date {
             date,
             time,
@@ -594,6 +594,17 @@ pub(super) fn format_number(number: f64, format: NumberFormat, date1904: bool) -
             elapsed(number, first, last).unwrap_or_else(|| general(number))
         }
     }
+}
+
+/// 按 `decimals` 位小数写出百分数：先取 15 位有效数字，恰好一半时远离零舍入，0.125 写成 13%。
+fn percent(number: f64, decimals: usize) -> String {
+    let scale = 10f64.powi(decimals as i32);
+    let scaled = format!("{:.14e}", number * 100.0 * scale).parse::<f64>();
+    let value = match scaled {
+        Ok(scaled) if scaled.is_finite() => scaled.round() / scale,
+        _ => number * 100.0,
+    };
+    format!("{value:.decimals$}%")
 }
 
 /// 把天数 `days` 写成经过的时间：从 `first` 写到 `last`，`first` 不进位。超出范围时返回 `None`。

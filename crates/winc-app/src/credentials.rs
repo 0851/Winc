@@ -128,7 +128,8 @@ pub(crate) fn find(origin: &str, username: Option<&str>) -> Option<Credential> {
 
 /// 保存 `origin` 的凭据，返回是否成功。
 ///
-/// 写入两个条目：该用户名专用的条目，以及地址不含用户名时使用的条目。
+/// 写入两个条目：该用户名专用的条目，以及地址不含用户名时使用的条目。第一个写入失败时不写第二个，
+/// 用户取消系统的对话框后不再次显示。
 pub(crate) fn save(origin: &str, credential: &Credential) -> bool {
     // 用户名含换行符时无法按「用户名、换行符、密码」存取。
     if credential.username.contains('\n') {
@@ -141,8 +142,7 @@ pub(crate) fn save(origin: &str, credential: &Credential) -> bool {
         return false;
     };
     let secret = format!("{}\n{}", credential.username, credential.password);
-    let own = imp::set(GIT, &own, &secret);
-    imp::set(GIT, &shared, &secret) && own
+    imp::set(GIT, &own, &secret) && imp::set(GIT, &shared, &secret)
 }
 
 /// 删除 `origin` 的凭据；`username` 不为空时只删除该用户名的凭据。

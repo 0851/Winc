@@ -242,7 +242,10 @@ impl ReplacePreview {
             .then(|| Pattern::new(&query.text, !query.case_sensitive, false).ok())
             .flatten();
         let template = match regex {
-            Some(regex) => PreviewTemplate::Regex(regex, Replacement::new(replacement, "\n")),
+            Some(regex) => {
+                let template = Replacement::new(replacement, "\n", &regex);
+                PreviewTemplate::Regex(regex, template)
+            }
             None => PreviewTemplate::Literal(replacement.to_owned()),
         };
 

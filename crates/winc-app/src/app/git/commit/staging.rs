@@ -9,6 +9,7 @@ use winc_editor::git::Change;
 use super::*;
 use crate::app::NoticeKind;
 use crate::app::git::DiffKind;
+use crate::app::git::diffs::strip_bom;
 use crate::app::input::context_menu::MenuEntry;
 
 /// 写入暂存区的一步操作。
@@ -512,14 +513,19 @@ impl App {
             let mut entries = self.git.status.iter().flat_map(|s| &s.entries);
             entries.any(|e| e.path == path && e.staged.is_some() && stages_by_hunk(e))
         };
-        let wanted: Vec<PathBuf> = (self.editor.documents.iter())
-            .filter_map(|d| d.diff.as_deref()?.repo_path.clone())
-            .filter(|path| staged(path))
+        // 差异左侧的文字不含 BOM 时，暂存区中的内容也去掉 BOM。
+        let wanted: Vec<(PathBuf, bool)> = (self.editor.documents.iter())
+            .filter_map(|d| {
+                let view = d.diff.as_deref()?;
+                let bare = view.old.text.chars().next() != Some('\u{feff}');
+                Some((view.repo_path.clone()?, bare))
+            })
+            .filter(|(path, _)| staged(path))
             .collect();
         self.git
             .commit
             .index
-            .retain(|path, _| wanted.contains(path));
+            .retain(|path, _| wanted.iter().any(|(p, _)| p == path));
         if wanted.is_empty() {
             return;
         }
@@ -529,9 +535,16 @@ impl App {
             let Ok(git) = git else {
                 return;
             };
-            for path in wanted {
+            for (path, bare) in wanted {
                 let content = git.index_content(root, &path, &Cancel::default());
-                let text = (content.ok().flatten()).and_then(|bytes| String::from_utf8(bytes).ok());
+                let text = (content.ok().flatten())
+                    .and_then(|bytes| String::from_utf8(bytes).ok())
+                    .map(|mut text| {
+                        if bare {
+                            strip_bom(&mut text);
+                        }
+                        text
+                    });
                 let _ = sender.send(Outcome::IndexText(root.to_path_buf(), path, version, text));
             }
         });
@@ -597,7 +610,9 @@ pub(super) fn flip_staged(entry: &mut Entry, on: bool, touched: &mut Vec<PathBuf
 /// 改动所在的差异，决定它相对哪两份内容。
 ///
 /// 新文件的内容全部取消暂存后移出暂存区，恢复为未跟踪。改名的文件在 `HEAD` 中的版本按改名前的
-/// 路径 `from` 读取，新路径在暂存区中没有内容时，暂存区一侧同样取改名前的版本。
+/// 路径 `from` 读取，新路径在暂存区中没有内容时，暂存区一侧同样取改名前的版本。差异视图按
+/// 右侧的编码解码两侧：右侧有 BOM 时两侧的文字都不含 BOM，这里同样去掉再计算，写入时沿用暂存区的
+/// BOM，暂存区中没有内容时沿用磁盘文件的。
 fn write_part(
     git: &Git,
     root: &Path,
@@ -621,12 +636,23 @@ fn write_part(
     let text = |bytes: Vec<u8>| {
         String::from_utf8(bytes).map_err(|_| t!("git-stage-partial-not-utf8", name = &name))
     };
-    let (head, disk) = (text(head.unwrap_or_default())?, text(disk)?);
-    let index = match index {
+    let (mut head, mut disk) = (text(head.unwrap_or_default())?, text(disk)?);
+    let mut index = match index {
         Some(bytes) => text(bytes)?,
         None => String::new(),
     };
-    let next = match (kind, on) {
+    let right = if kind == DiffKind::Staged {
+        &index
+    } else {
+        &disk
+    };
+    let mut bom = false;
+    if right.starts_with('\u{feff}') {
+        bom = strip_bom(&mut index) || index.is_empty();
+        strip_bom(&mut head);
+        strip_bom(&mut disk);
+    }
+    let mut next = match (kind, on) {
         (DiffKind::Whole, true) => stage(&head, &index, &disk, indent_heuristic, hunk, line),
         (DiffKind::Whole, false) => unstage(&head, &index, &disk, indent_heuristic, hunk, line),
         (DiffKind::Unstaged, _) => take_hunk(&index, &disk, indent_heuristic, hunk, line),
@@ -637,6 +663,9 @@ fn write_part(
     }
     if next == index {
         return Ok(());
+    }
+    if bom {
+        next.insert(0, '\u{feff}');
     }
     git.stage_content(root, path, next.into_bytes())
 }

@@ -7,8 +7,30 @@ use super::*;
 impl Builder<'_> {
     pub(super) fn event(&mut self, event: Event<'_>) {
         match event {
-            Event::Start(tag) => self.start(tag),
-            Event::End(tag) => self.end(tag),
+            Event::Start(tag) => {
+                let container = matches!(
+                    tag,
+                    Tag::BlockQuote(_) | Tag::List(_) | Tag::Item | Tag::FootnoteDefinition(_)
+                );
+                self.start(tag);
+                if container {
+                    self.marked.push(self.stack.len());
+                }
+            }
+            Event::End(tag) => {
+                // 其中没有写结束标签的 HTML 容器随它一起结束。
+                if matches!(
+                    tag,
+                    TagEnd::BlockQuote(_)
+                        | TagEnd::List(_)
+                        | TagEnd::Item
+                        | TagEnd::FootnoteDefinition
+                ) && let Some(depth) = self.marked.pop()
+                {
+                    self.end_html(depth);
+                }
+                self.end(tag);
+            }
             Event::Text(text) => self.text(&text, 0),
             Event::Code(text) => self.text(&text, Style::CODE),
             Event::InlineMath(text) => self.text(&text, Style::MATH),
@@ -28,6 +50,7 @@ impl Builder<'_> {
                 None => self.html(&html, false),
             },
             Event::FootnoteReference(label) => {
+                self.link_range(self.start..self.end);
                 let n = match self.notes.iter().position(|l| *l == *label) {
                     Some(i) => i + 1,
                     None => {
@@ -67,13 +90,8 @@ impl Builder<'_> {
     fn start(&mut self, tag: Tag<'_>) {
         match tag {
             // HTML 的 `<td>` 里空一行写的 Markdown：接在单元格里，另起一行。
-            Tag::Paragraph if self.in_cell() => {
-                if self.inline().text.trim().is_empty() {
-                    self.inline = Some((Leaf::Cell, Inline::default()));
-                } else {
-                    self.text("\n", 0);
-                }
-            }
+            Tag::Paragraph if self.in_cell() => self.cell_line(),
+            Tag::Heading { .. } if self.in_cell() => self.start_cell_heading(),
             Tag::Paragraph => self.start_leaf(Leaf::Paragraph),
             Tag::Heading { .. } if self.empty_sublist().is_some() => {
                 self.start_leaf(Leaf::Paragraph)
@@ -91,13 +109,18 @@ impl Builder<'_> {
                     .push(Container::Quote(kind.map(alert), Vec::new()));
             }
             Tag::CodeBlock(kind) => {
-                self.finish_inline();
                 let lang = match kind {
                     CodeBlockKind::Fenced(info) => winc_core::text::fence::language_in_info(&info)
                         .map_or("", |range| &info[range])
                         .to_owned(),
                     CodeBlockKind::Indented => String::new(),
                 };
+                // 单元格里的代码是其中的文字；图单独成块，保持单元格开启以继续收集其后的文字。
+                if self.in_cell() {
+                    self.end_cell_heading();
+                } else {
+                    self.finish_inline();
+                }
                 self.code = Some((lang, String::new()));
                 self.code_map = SourceMap::default();
             }
@@ -169,6 +192,10 @@ impl Builder<'_> {
     pub(super) fn end(&mut self, tag: TagEnd) {
         match tag {
             TagEnd::Paragraph if self.in_cell() => {}
+            TagEnd::Heading(_) if self.in_cell() => {
+                self.end_cell_heading();
+                self.cell_line();
+            }
             TagEnd::Paragraph | TagEnd::Heading(_) | TagEnd::TableCell => {
                 let sublist = matches!(tag, TagEnd::Heading(_)).then(|| self.empty_sublist());
                 let Some(marker) = sublist.flatten() else {
@@ -211,6 +238,16 @@ impl Builder<'_> {
                 if let Some((lang, mut text)) = self.code.take() {
                     if text.ends_with('\n') {
                         text.pop();
+                    }
+                    if self.in_cell() && lang != "mermaid" {
+                        self.leaves.push(LeafRange {
+                            range: self.start..self.end,
+                            prose: false,
+                            table: false,
+                        });
+                        self.cursor = self.end;
+                        let map = std::mem::take(&mut self.code_map);
+                        return self.cell_code(&lang, &text, map);
                     }
                     // front matter 是简单的「键: 值」时显示成一张表。
                     let table = std::mem::take(&mut self.front)

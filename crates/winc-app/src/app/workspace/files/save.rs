@@ -342,6 +342,7 @@ impl App {
         }
         self.snippet_file_saved(id);
         self.theme_file_saved(id);
+        self.search_dialog_file_saved(id);
         if saved_as {
             if let Some(other) = other {
                 self.close_documents(&[other]);

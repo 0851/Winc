@@ -277,8 +277,12 @@ impl DiffView {
                 (h.new.clone(), h.old.clone())
             }
         };
-        // 第一段结束晚于 `b` 的改动：`b` 在这段改动中间，或在其前面的未改动内容中。
-        let i = self.hunks.partition_point(|h| lines(h).0.end <= b);
+        // 第一段结束晚于 `b` 的改动：`b` 在这段改动中间，或在其前面的未改动内容中。隐藏范围的终点
+        // 正好是只有另一侧有行的改动时取这段改动之前，不隐藏其中的行。
+        let i = self.hunks.partition_point(|h| {
+            let own = lines(h).0;
+            own.end < b || (own.end == b && !(matches!(edge, Edge::End) && own.is_empty()))
+        });
         if let Some(h) = self.hunks.get(i)
             && lines(h).0.start < b
             && b < lines(h).0.end

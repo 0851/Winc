@@ -49,6 +49,10 @@ impl State {
     pub(crate) fn comment_language(&self, host: &'static Language) -> &'static Language {
         self.markup.comment_language(host)
     }
+
+    pub(crate) fn in_jsx_text(&self) -> bool {
+        self.jsx.in_text()
+    }
 }
 
 /// 从 `base` 处的续扫状态开始分析，依次给出转换后的范围，并在每个可续扫的行首调用 `save`。
@@ -132,6 +136,8 @@ fn convert(
     let verilog = language.id == "verilog";
     let types = language.capitalized_types || markup;
     if regex_flags.is_empty() && !(verilog || types) {
+        // PowerShell 的 `$(` 和 Clojure 的 `#{` 归为关键字，对应的闭括号归为标点，两者都参与配对。
+        let keyword_brackets = matches!(language.id, "powershell" | "clojure");
         scan(first, &mut |span, raw| {
             let raw = state.borrow_mut().doc_comment(&source[span.clone()], raw);
             let kind = match raw {
@@ -143,7 +149,8 @@ fn convert(
                 L::Variable => variable(language, source, &span),
                 _ => language_color(language, &source[span.clone()], raw),
             };
-            emit(span, kind, if kind.is_some() { NO_BRACKETS } else { 0 })
+            let brackets = kind.is_none() || (keyword_brackets && raw == L::Keyword);
+            emit(span, kind, if brackets { 0 } else { NO_BRACKETS })
         });
         return;
     }

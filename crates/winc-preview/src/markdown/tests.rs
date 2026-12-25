@@ -303,3 +303,27 @@ fn inline_html_colors_support_font_span_nesting_and_do_not_leak() {
     assert!(p2.colors.is_empty());
     assert_eq!(p2.runs[0].style.color, 0);
 }
+
+#[test]
+fn html_table_cells_keep_mermaid_blocks_and_code_runs() {
+    let doc = parse(
+        "<table><tr><th><h3>Head\n\n```mermaid\ngraph LR\n  A --> B\n```\n\nAfter\n\n</th><td><code> </code></td><td>Plain</td></tr></table>",
+    );
+    assert_eq!(doc.blocks.len(), 2, "{:?}", doc.blocks);
+    assert!(matches!(&doc.blocks[0], Block::Code { lang, .. } if lang == "mermaid"));
+    let Block::Table(_, rows, head) = &doc.blocks[1] else {
+        panic!("{:?}", doc.blocks[1]);
+    };
+    assert!(head);
+    assert_eq!(rows[0][0].text, "Head \nAfter");
+    assert_eq!(rows[0][0].ids, vec!["head"]);
+    assert_eq!(rows[0][1].text, " ");
+    assert!(rows[0][1].runs.iter().any(|r| r.style.has(Style::CODE)));
+    assert_eq!(rows[0][2].text, "Plain");
+    assert!(rows[0][2].runs.iter().all(|r| !r.style.has(Style::STRONG)));
+    assert!(
+        doc.leaves
+            .windows(2)
+            .all(|w| w[0].range.end <= w[1].range.start)
+    );
+}
