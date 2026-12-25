@@ -115,8 +115,10 @@ impl Builder<'_> {
                         .to_owned(),
                     CodeBlockKind::Indented => String::new(),
                 };
-                // 单元格里的代码是其中的文字。图不能排在文字里，仍单独成块。
-                if !self.in_cell() || lang == "mermaid" {
+                // 单元格里的代码是其中的文字；图单独成块，保持单元格开启以继续收集其后的文字。
+                if self.in_cell() {
+                    self.end_cell_heading();
+                } else {
                     self.finish_inline();
                 }
                 self.code = Some((lang, String::new()));
@@ -237,7 +239,7 @@ impl Builder<'_> {
                     if text.ends_with('\n') {
                         text.pop();
                     }
-                    if self.in_cell() {
+                    if self.in_cell() && lang != "mermaid" {
                         self.leaves.push(LeafRange {
                             range: self.start..self.end,
                             prose: false,

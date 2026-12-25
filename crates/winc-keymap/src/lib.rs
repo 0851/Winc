@@ -155,6 +155,23 @@ fn is_shortcut_mods(m: ModifiersState) -> bool {
     (m.control_key() || m.alt_key() || m.super_key()) && !altgr
 }
 
+fn ctrl_alt_letter(physical: PhysicalKey, m: ModifiersState) -> Option<char> {
+    (m.control_key() && m.alt_key())
+        .then(|| us_char(physical))
+        .flatten()
+        .filter(char::is_ascii_alphabetic)
+}
+
+/// 输入法接管按键（`NamedKey::Process`）时按物理键位取快捷键字符：常规快捷键修饰键取任意美式键位字符，
+/// Windows 的 `Ctrl+Alt` 与 [`base_of`] 一致只取字母键。
+fn ime_shortcut_char(physical: PhysicalKey, m: ModifiersState) -> Option<char> {
+    if is_shortcut_mods(m) {
+        us_char(physical)
+    } else {
+        ctrl_alt_letter(physical, m)
+    }
+}
+
 /// 返回按键不含修饰键时输入的字符 `plain`（小写），快捷键按它识别：按住 Ctrl、Alt 或 ⌘ 时
 /// 按物理键位 `physical` 换成美式键盘上的字符（见 [`latin`]），俄文、希腊文等键盘上 Ctrl+A
 /// 所在的键输入的是「ф」，按住修饰键时仍是 Ctrl+A。
@@ -173,11 +190,8 @@ pub fn base_of(plain: &Key, physical: PhysicalKey, m: ModifiersState) -> String 
                 (Some(c), None) if shortcut => digit_key(c, physical)
                     .unwrap_or_else(|| latin(c, physical))
                     .to_string(),
-                (Some(c), None) if !c.is_ascii() && m.control_key() && m.alt_key() => {
-                    us_char(physical)
-                        .filter(char::is_ascii_alphabetic)
-                        .unwrap_or(c)
-                        .to_string()
+                (Some(c), None) if !c.is_ascii() => {
+                    ctrl_alt_letter(physical, m).unwrap_or(c).to_string()
                 }
                 _ => text,
             }
@@ -338,7 +352,7 @@ impl Stroke {
                 NamedKey::Home => KeyCode::Home,
                 NamedKey::End => KeyCode::End,
                 NamedKey::Insert => KeyCode::Insert,
-                NamedKey::Process if is_shortcut_mods(m) => KeyCode::Char(us_char(physical)?),
+                NamedKey::Process => KeyCode::Char(ime_shortcut_char(physical, m)?),
                 named => {
                     let n = function_key(named)?;
                     KeyCode::F(n)

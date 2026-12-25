@@ -266,6 +266,17 @@ fn left_title(kind: DiffKind, oid: Option<&str>, present: bool) -> String {
     }
 }
 
+/// 子模块在差异视图中显示的一行提交号文字。
+pub(super) fn submodule_line(oid: &str) -> String {
+    format!("Subproject commit {oid}\n")
+}
+
+/// 子模块差异的一侧：固定为纯文本只读，没有子模块时标为缺失。
+pub(super) fn submodule_side(title: impl Into<String>, text: Option<&str>) -> DiffSide {
+    DiffSide::new(title, text.unwrap_or(""), None, winc_syntax::detect(""))
+        .with_missing(text.is_none())
+}
+
 /// 子模块差异：比较父仓库中两侧的 gitlink 提交号，各显示一行 `Subproject commit <提交号>`。
 ///
 /// 两侧都不是磁盘文件，右侧只读，不读取快照、逐行追溯或图片。
@@ -285,8 +296,10 @@ fn prepare_submodule(
         DiffKind::Unstaged => (commits.index, commits.worktree),
         DiffKind::Staged => (commits.head, commits.index),
     };
-    let line = |oid: Option<&String>| oid.map(|oid| format!("Subproject commit {oid}\n"));
-    let (old, new) = (line(old.as_ref()), line(new.as_ref()));
+    let (old, new) = (
+        old.as_deref().map(submodule_line),
+        new.as_deref().map(submodule_line),
+    );
     let left_title = left_title(kind, oid, old.is_some());
     let right_title = match (kind, new.is_some()) {
         (DiffKind::Staged, present) => index_title(present).to_owned(),
@@ -294,11 +307,8 @@ fn prepare_submodule(
         (_, false) => t!("git-diff-side-worktree-missing").to_owned(),
     };
     // 两侧内容固定为 `Subproject commit <oid>` 纯文本，不按子模块目录名猜测语法高亮。
-    let language = winc_syntax::detect("");
-    let left = DiffSide::new(left_title, old.as_deref().unwrap_or(""), None, language)
-        .with_missing(old.is_none());
-    let right = DiffSide::new(right_title, new.as_deref().unwrap_or(""), None, language)
-        .with_missing(new.is_none());
+    let left = submodule_side(left_title, old.as_deref());
+    let right = submodule_side(right_title, new.as_deref());
     let mut view = DiffView::new(left, right);
     view.repo_path = Some(path.to_path_buf());
     Ok(view)

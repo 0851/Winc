@@ -18,11 +18,6 @@ use super::{App, Focus, HeldInput, TermTab, os_bytes};
 /// 该间隔足以让解释器先读完粘贴序列，同时不产生可察觉的执行延迟。
 const PASTE_SETTLE: Duration = Duration::from_millis(30);
 
-/// 返回拖到终端上的 `path` 插入的文字：见 [`path_text`]，后跟一个空格。
-fn dropped_path_text(path: &Path) -> String {
-    format!("{} ", path_text(path))
-}
-
 /// 返回拖到或粘贴到终端中的文件 `path` 的文字：该文件在所在主机上的路径，按需加引号。
 ///
 /// Windows 本机的路径，以及用 cmd 或 PowerShell 登录的 Windows 主机上的路径，按 Windows 命令行的
@@ -110,7 +105,11 @@ impl App {
         y: f32,
         paths: &[PathBuf],
     ) {
-        let text: String = paths.iter().map(|path| dropped_path_text(path)).collect();
+        let mut text = String::new();
+        for path in paths {
+            text.push_str(&path_text(path));
+            text.push(' ');
+        }
         if text.chars().any(char::is_control) {
             return;
         }

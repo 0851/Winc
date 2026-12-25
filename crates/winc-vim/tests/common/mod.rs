@@ -111,10 +111,11 @@ impl TestHost {
     /// 标记一并删除。
     fn commit(&mut self, transaction: Transaction) {
         // 修改按位置从后往前排列，各处的起点都是修改之前的位置。
-        // 字符数与行数都不变的替换不影响标记。
-        let size = |text: &str| (text.chars().count(), text.matches('\n').count());
+        // 字符数与各换行符的位置和种类都不变的替换不影响标记。
         let resized: Vec<Change> = (transaction.changes.iter())
-            .filter(|change| size(&change.removed) != size(&change.inserted))
+            .filter(|change| {
+                !winc_core::text::same_line_breaks(change.removed.chars(), change.inserted.chars())
+            })
             .cloned()
             .collect();
         let rope = &self.rope;

@@ -223,8 +223,12 @@ impl Git {
     /// 仓库不受信任、`git` 报错时返回说明。
     pub fn unstage(&self, root: &Path, paths: &[PathBuf]) -> Result<(), String> {
         self.require_trust(root)?;
+        if paths.is_empty() {
+            return Ok(());
+        }
         let cancel = Cancel::default();
         let born = self.born(root, &cancel);
+        let sparse = (!born && self.sparse(root)).then_some("--sparse");
         for batch in path_batches(root, paths) {
             let mut command = self.command(root);
             if born {
@@ -232,7 +236,10 @@ impl Git {
             } else {
                 // `--force`：暂存的内容与工作区不同（只暂存了一部分）时 `git rm` 默认拒绝。
                 let args = ["rm", "--cached", "--force", "--quiet", "-r"];
-                command.args(args).args(["--ignore-unmatch", "--"]);
+                command
+                    .args(args)
+                    .args(sparse)
+                    .args(["--ignore-unmatch", "--"]);
             }
             command.args(batch);
             self.run(&mut command, OPERATION_TIMEOUT, &cancel)?;

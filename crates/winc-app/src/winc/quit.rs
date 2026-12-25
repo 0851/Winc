@@ -25,6 +25,14 @@ struct Asking {
     deferred: bool,
 }
 
+/// 运行期间上一次记入状态文件的窗口摘要，没变时跳过分配与写盘。
+pub(super) struct RecordedWindows {
+    folders: Vec<PathBuf>,
+    mark: (Option<WindowKey>, bool, usize),
+    head: bool,
+    standalone: Option<winc_config::Session>,
+}
+
 impl Winc {
     /// 推进退出流程：有窗口请求退出（⌘Q，`Closing::quit_requested`）时逐个请求其他窗口退出，
     /// 由各窗口自行完成保存询问；全部窗口均已退出时返回 `true`，此时应结束事件循环。
@@ -248,8 +256,23 @@ impl Winc {
         let ordered = open()
             .filter(|(front, _)| *front)
             .chain(open().filter(|(front, _)| !front));
-        let recorded = self.recorded_windows.iter().map(PathBuf::as_path);
-        if !left && ordered.clone().map(|(_, folder)| folder).eq(recorded) {
+        let standalone_count = (self.windows.iter())
+            .filter(|slot| {
+                reopen
+                    && !slot.app.is_settings_window()
+                    && !slot.app.window.hidden
+                    && slot.app.session_key().is_none()
+            })
+            .count();
+        let mark = (active, reopen, standalone_count);
+        let same_folders = self.recorded_windows.as_ref().is_some_and(|r| {
+            ordered
+                .clone()
+                .map(|(_, folder)| folder)
+                .eq(r.folders.iter().map(PathBuf::as_path))
+        });
+        if !left && same_folders && (self.recorded_windows.as_ref()).is_some_and(|r| r.mark == mark)
+        {
             return;
         }
         let head = current.app.session_path().is_some();
@@ -261,13 +284,32 @@ impl Winc {
                 .max_by_key(|(at, _)| *at)
                 .map(|(_, session)| session)
         });
-        let folders: Vec<PathBuf> = ordered.map(|(_, folder)| folder.to_path_buf()).collect();
-        self.recorded_windows.clone_from(&folders);
+        let unchanged = same_folders
+            && self
+                .recorded_windows
+                .as_ref()
+                .is_some_and(|recorded| recorded.head == head && recorded.standalone == standalone);
+        let folders = (!unchanged).then(|| match &self.recorded_windows {
+            Some(recorded) if same_folders => recorded.folders.clone(),
+            _ => ordered.map(|(_, folder)| folder.to_path_buf()).collect(),
+        });
         for slot in &mut self.windows {
             if !slot.app.window.hidden {
                 slot.app.persist_window_frame();
             }
         }
+        let Some(folders) = folders else {
+            if let Some(recorded) = &mut self.recorded_windows {
+                recorded.mark = mark;
+            }
+            return;
+        };
+        self.recorded_windows = Some(RecordedWindows {
+            folders: folders.clone(),
+            mark,
+            head,
+            standalone: standalone.clone(),
+        });
         let Some(app) = active.and_then(|key| self.by_key(key)) else {
             return;
         };

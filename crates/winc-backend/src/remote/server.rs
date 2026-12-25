@@ -686,15 +686,9 @@ fn read(payload: &[u8]) -> io::Result<(Vec<u8>, bool)> {
             "read too large",
         ));
     }
-    // 只读取普通文件：打开命名管道会一直等到另一端出现，占住执行请求的线程。
-    if !std::fs::metadata(&path)?.is_file() {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "not a regular file",
-        ));
-    }
-    let mut data = vec![0; len as usize];
+    // `fs::open` 先拒绝命名管道、设备和目录，不占住执行请求的线程。
     let handle = crate::fs::open(path, 0)?.into_handle();
+    let mut data = vec![0; len as usize];
     let read = handle.read_full(offset, &mut data)?;
     data.truncate(read);
     Ok((data, read < len as usize))

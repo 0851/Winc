@@ -41,6 +41,20 @@ pub(crate) struct Marks {
     tracked: VecDeque<usize>,
 }
 
+fn keeps_layout(text: &Content, start: usize, end: usize, inserted: &str) -> bool {
+    if end > text.end_pos() {
+        return false;
+    }
+    match text {
+        Content::Rope(rope) => {
+            winc_core::text::same_line_breaks(rope.slice(start..end).chars(), inserted.chars())
+        }
+        Content::Large(large) => {
+            winc_core::text::same_line_breaks(large.substring(start, end).chars(), inserted.chars())
+        }
+    }
+}
+
 impl Marks {
     /// 是否没有任何标记与修改记录。
     pub(crate) fn is_empty(&self) -> bool {
@@ -49,15 +63,12 @@ impl Marks {
 
     /// 文本 `text` 即将被修改：从 `start` 起的 `removed` 个字符换成 `inserted`。
     ///
-    /// 所在的行被整行删除的标记一并删除，其余位置随修改移动。字符数与行数都不变的替换（如切换
-    /// 大小写）不移动也不删除任何位置。
+    /// 所在的行被整行删除的标记一并删除，其余位置随修改移动。字符数与各换行符的位置和种类都不变
+    /// 的替换（如切换大小写）不移动也不删除任何位置。
     pub(crate) fn edit(&mut self, text: &Content, start: usize, removed: usize, inserted: &str) {
         let end = start + removed;
-        let newlines = inserted.matches('\n').count();
-        let inserted = inserted.chars().count();
-        if removed == inserted
-            && text.line_of(end.min(text.end_pos())) - text.line_of(start) == newlines
-        {
+        let count = inserted.chars().count();
+        if count == removed && keeps_layout(text, start, end, inserted) {
             return;
         }
         let moved = |pos: usize| {
@@ -66,7 +77,7 @@ impl Marks {
             } else if pos < end {
                 start
             } else {
-                pos - removed + inserted
+                pos - removed + count
             }
         };
         // 位置所在的行是否被整行删除。

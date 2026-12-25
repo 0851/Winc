@@ -120,7 +120,9 @@ impl Session {
             Ok(prompt)
         };
         // 密钥环被锁住时 `CreateItem` 返回错误，不显示提示，因此先解锁。用户取消解锁时创建失败。
-        self.unlock(std::slice::from_ref(&collection))?;
+        if self.unlock(std::slice::from_ref(&collection))?.is_empty() {
+            return Err(zbus::Error::Failure("dismissed".to_owned()));
+        }
         let prompt = create(&collection)?;
         if prompt.as_str() != NONE && self.prompt(&prompt)?.is_none() {
             return Err(zbus::Error::Failure("dismissed".to_owned()));

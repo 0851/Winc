@@ -6,7 +6,9 @@ use winc_editor::Encoding;
 use winc_editor::git::VersionContent;
 
 use super::*;
-use crate::app::git::diffs::{checked_text, optional_worktree_text};
+use crate::app::git::diffs::{
+    checked_text, optional_worktree_text, submodule_line, submodule_side,
+};
 use crate::app::git::image;
 use crate::app::git::merge::MergeReview;
 
@@ -260,7 +262,7 @@ fn submodule_text(
     let oid = git
         .submodule_at(root, rev, path, cancel)
         .map_err(|e| t!("git-read-file-failed", name = name, error = e))?;
-    Ok(oid.map(|oid| format!("Subproject commit {oid}\n")))
+    Ok(oid.as_deref().map(submodule_line))
 }
 
 /// 把批量读到的一个版本解码为文字：没有该文件时为 `None`；超过 [`LARGE_FILE`] 或是二进制
@@ -374,7 +376,8 @@ fn local_submodule_diff(
         .submodule_commits(root, path, &cancel)
         .map_err(|e| t!("git-read-file-failed", name = name, error = e))?
         .worktree
-        .map(|oid| format!("Subproject commit {oid}\n"));
+        .as_deref()
+        .map(submodule_line);
     if old.is_none() && new.is_none() {
         return Ok(None);
     }
@@ -382,13 +385,11 @@ fn local_submodule_diff(
         Some(_) => t!("git-diff-side-worktree"),
         None => t!("git-diff-side-worktree-missing"),
     };
-    let side = |title: String, text: Option<String>| {
-        let language = winc_syntax::detect("");
-        DiffSide::new(title, text.as_deref().unwrap_or(""), None, language)
-            .with_missing(text.is_none())
-    };
     let old_title = revision_title(Some(rev), old.is_some());
-    let mut view = DiffView::new(side(old_title, old), side(new_title.to_owned(), new));
+    let mut view = DiffView::new(
+        submodule_side(old_title, old.as_deref()),
+        submodule_side(new_title, new.as_deref()),
+    );
     view.snapshot_path = Some(path.to_path_buf());
     Ok(Some(view))
 }

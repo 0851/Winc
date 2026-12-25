@@ -372,9 +372,9 @@ impl Inline {
         self.map.char_source(at).map(|s| s + self.source)
     }
 
-    /// 是否没有可显示的内容（只有空白）。
+    /// 是否没有可显示的内容（只有空白，且不含行内代码）。
     pub fn is_blank(&self) -> bool {
-        self.text.trim().is_empty()
+        self.text.trim().is_empty() && !self.runs.iter().any(|run| run.style.has(Style::CODE))
     }
 
     fn push(&mut self, text: &str, style: Style) {
@@ -391,12 +391,17 @@ impl Inline {
         }
     }
 
-    /// 去掉开头和末尾的空白（HTML 里常见，分段处的换行和缩进），行内代码开头的缩进保留。
+    /// 去掉开头和末尾的空白（HTML 里常见，分段处的换行和缩进），行内代码的首尾空白保留。
     fn trim(mut self) -> Inline {
-        let code = self.runs().find(|(_, style)| style.has(Style::CODE));
-        let start = (self.text.len() - self.text.trim_start().len())
-            .min(code.map_or(usize::MAX, |(range, _)| range.start));
-        let end = self.text.trim_end().len().max(start);
+        let mut code = self
+            .runs()
+            .filter(|(_, style)| style.has(Style::CODE))
+            .map(|(range, _)| range);
+        let first = code.next();
+        let last_end = code.last().or_else(|| first.clone()).map_or(0, |r| r.end);
+        let first_start = first.map_or(usize::MAX, |r| r.start);
+        let start = (self.text.len() - self.text.trim_start().len()).min(first_start);
+        let end = self.text.trim_end().len().max(last_end).max(start);
         if start == 0 && end == self.text.len() {
             return self;
         }
@@ -747,7 +752,7 @@ impl Builder<'_> {
                 | Container::Footnote(_, blocks)
                 | Container::Details(_, _, blocks),
             ) => blocks.push(block),
-            // 列表和表格里直接只会有项和行，不会走到这里。
+            // 列表和表格里直接只会有项和行；HTML 单元格中需单独成块的图、列表和引用也放在顶层。
             Some(Container::List(..) | Container::Table(..)) | None => {
                 self.root.push(block);
                 self.ranges.push(self.start_at..self.end.max(self.start_at));
@@ -813,8 +818,9 @@ impl Builder<'_> {
 
     /// 单元格里另起一行：还没有文字时去掉开头的空白，已经在行首时不变。
     fn cell_line(&mut self) {
+        self.soft = false;
         let inline = self.inline();
-        if inline.text.trim().is_empty() {
+        if inline.is_blank() {
             inline.text.clear();
             inline.runs.clear();
             inline.map = SourceMap::default();

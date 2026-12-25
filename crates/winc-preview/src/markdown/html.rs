@@ -58,12 +58,15 @@ impl Builder<'_> {
             let first = rest.chars().next().map_or(1, char::len_utf8);
             let end = rest[first..].find('<').map_or(rest.len(), |i| i + first);
             let text = collapse(&decode_entities(&rest[..end]));
-            // 单元格里行首的空白不显示。
+            let in_code = self.style().has(Style::CODE);
+            // 单元格里行首的空白不显示（行内代码除外）。
             let text = match &self.inline {
-                Some((Leaf::Cell, inline)) if inline.text.ends_with('\n') => text.trim_start(),
+                Some((Leaf::Cell, inline)) if inline.text.ends_with('\n') && !in_code => {
+                    text.trim_start()
+                }
                 _ => &text,
             };
-            if !text.trim().is_empty() || self.inline.is_some() {
+            if !text.trim().is_empty() || self.inline.is_some() || in_code {
                 self.text(text, 0);
             }
             rest = &rest[end..];
