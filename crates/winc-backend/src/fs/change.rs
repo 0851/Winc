@@ -158,6 +158,8 @@ pub fn rename(from: impl AsRef<Path>, to: impl AsRef<Path>) -> io::Result<()> {
 
 /// 把文件 `from` 的内容和权限复制到 `to`，返回复制的字节数；`to` 已存在时覆盖。
 ///
+/// `to` 所在的文件系统不支持修改权限时只复制内容。
+///
 /// # Errors
 ///
 /// 与 `std::fs::copy` 相同。
@@ -187,7 +189,14 @@ pub fn copy_watched(
         return Err(io::ErrorKind::Interrupted.into());
     }
     let copied = match remote::pair(from, to)? {
-        None => std::fs::copy(from, to),
+        None => std::fs::copy(from, to).or_else(|error| match error.kind() {
+            // 文件系统不支持修改权限：标准库在写入内容之前放弃，改为只复制内容。
+            io::ErrorKind::Unsupported => io::copy(
+                &mut std::fs::File::open(from)?,
+                &mut std::fs::File::create(to)?,
+            ),
+            _ => Err(error),
+        }),
         Some((connection, from, to)) => connection.copy(&from, &to),
     }?;
     watch(copied);
@@ -239,7 +248,11 @@ fn transfer(from: &Path, to: &Path, watch: &dyn Fn(u64) -> bool) -> io::Result<u
         Err(other) => return Err(io::Error::other(other.to_string())),
     }
     if let Some(mode) = mode {
-        set_mode(to, mode)?;
+        match set_mode(to, mode) {
+            // `to` 所在的文件系统不支持修改权限，内容已复制完整。
+            Err(error) if error.kind() == io::ErrorKind::Unsupported => {}
+            result => result?,
+        }
     }
     Ok(copied)
 }
@@ -280,6 +293,10 @@ fn symlink(target: &Path, link: &Path) -> io::Result<()> {
 /// Windows 上链接分为指向目录的和指向文件的两种，按 `from` 此刻指向的目标选择；创建符号链接
 /// 需要相应的权限。
 ///
+/// 没有权限时，指向本机目录的链接改建为目录联接，其中写入目标的绝对路径。目录联接和以绝对路径
+/// 指向目录的符号链接复制到附属工作树中相同的位置时，原来指向原目录树的改为指向新工作树中对应的
+/// 位置。
+///
 /// # Errors
 ///
 /// 读取或创建链接失败时返回对应的 `io::Error`。
@@ -296,10 +313,126 @@ pub fn copy_symlink(from: impl AsRef<Path>, to: impl AsRef<Path>) -> io::Result<
     return std::os::unix::fs::symlink(target, to);
     #[cfg(windows)]
     return if std::fs::metadata(from).is_ok_and(|m| m.is_dir()) {
-        std::os::windows::fs::symlink_dir(target, to)
+        /// 没有创建符号链接的权限（`ERROR_PRIVILEGE_NOT_HELD`）。
+        const PRIVILEGE_NOT_HELD: i32 = 1314;
+        let mapped = from.parent().unwrap_or(Path::new("")).join(&target);
+        let mapped = worktree_target(from, to, mapped);
+        let link = match &mapped {
+            Ok(mapped) if target.is_absolute() => mapped,
+            _ => &target,
+        };
+        std::os::windows::fs::symlink_dir(link, to).or_else(|error| {
+            if error.raw_os_error() != Some(PRIVILEGE_NOT_HELD) {
+                return Err(error);
+            }
+            mapped
+                .and_then(|target| junction(&target, to))
+                .map_err(|_| error)
+        })
     } else {
         std::os::windows::fs::symlink_file(target, to)
     };
+}
+
+/// 把 `from` 复制到附属工作树中相同的位置 `to` 时，返回链接的目标：`target` 在 `from` 所在的目录树
+/// 中时是新工作树中对应的位置，它可能稍后才复制出来，其余情况是 `target`。
+///
+/// `git worktree remove` 可能进入联接删除其中的内容，因此新工作树中的联接不指回原来的目录树。
+///
+/// # Errors
+///
+/// 取不到真实路径时返回对应的 `io::Error`。
+#[cfg(windows)]
+fn worktree_target(
+    from: &Path,
+    to: &Path,
+    target: std::path::PathBuf,
+) -> io::Result<std::path::PathBuf> {
+    // 附属工作树中的 `.git` 是文件。
+    let new = to.ancestors().filter(|dir| dir.join(".git").is_file());
+    let Some(new) = new.last() else {
+        return Ok(target);
+    };
+    let inner = to.strip_prefix(new).unwrap_or(to);
+    let old = from.ancestors().nth(inner.components().count());
+    let Some(old) = old.filter(|_| from.ends_with(inner)) else {
+        return Ok(target);
+    };
+    let canonical = super::bounded::canonical;
+    Ok(match canonical(&target)?.strip_prefix(canonical(old)?) {
+        Ok(rest) => new.join(rest),
+        Err(_) => target,
+    })
+}
+
+/// 创建指向目录 `target` 的目录联接 `link`，`target` 可以尚不存在，不需要创建符号链接的权限。
+///
+/// # Errors
+///
+/// `target` 不在有盘符的本机路径上、不能经联接访问，或系统拒绝创建时返回错误，不留下 `link`。
+#[cfg(windows)]
+#[allow(unsafe_code)] // DeviceIoControl
+fn junction(target: &Path, link: &Path) -> io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use std::os::windows::fs::OpenOptionsExt;
+    use std::os::windows::io::AsRawHandle;
+    use std::path::{Component, Prefix};
+    use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_BACKUP_SEMANTICS;
+    use windows_sys::Win32::System::IO::DeviceIoControl;
+    /// `FSCTL_SET_REPARSE_POINT`。
+    const SET_REPARSE_POINT: u32 = 0x0009_00A4;
+
+    // 联接中的路径由内核直接使用，不能含 `.` 和 `..`。
+    let target = std::path::absolute(target)?;
+    let Some(Component::Prefix(prefix)) = target.components().next() else {
+        return Err(io::ErrorKind::InvalidInput.into());
+    };
+    if !matches!(prefix.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_)) {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    let wide: Vec<u16> = target.as_os_str().encode_wide().collect();
+    let verbatim: Vec<u16> = r"\\?\".encode_utf16().collect();
+    let mut name: Vec<u16> = r"\??\".encode_utf16().collect();
+    name.extend(wide.strip_prefix(&verbatim[..]).unwrap_or(&wide));
+    let length = u16::try_from(name.len() * 2 + 12).map_err(|_| io::ErrorKind::InvalidInput)?;
+    // `REPARSE_DATA_BUFFER`：标记 `IO_REPARSE_TAG_MOUNT_POINT`（低位在前）、其后数据的字节数、
+    // 保留，再是目标路径的偏移和字节数、显示名称的偏移和字节数，最后是各以 NUL 结尾的两者，
+    // 显示名称为空。
+    let mut buffer = vec![0x0003, 0xA000, length, 0, 0, length - 12, length - 10, 0];
+    buffer.extend(name);
+    buffer.extend([0, 0]);
+
+    std::fs::create_dir(link)?;
+    let created = (|| {
+        let dir = std::fs::OpenOptions::new()
+            .write(true)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+            .open(link)?;
+        let mut returned = 0;
+        // SAFETY: `dir` 是有效句柄，`buffer` 在调用期间有效，长度与传入的一致，没有输出缓冲区，
+        // 调用同步完成。
+        let ok = unsafe {
+            DeviceIoControl(
+                dir.as_raw_handle(),
+                SET_REPARSE_POINT,
+                buffer.as_ptr().cast(),
+                u32::from(length) + 8,
+                std::ptr::null_mut(),
+                0,
+                &mut returned,
+                std::ptr::null_mut(),
+            )
+        };
+        if ok == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        // 映射的网络盘上的目标不能经联接访问。
+        match target.exists() {
+            true => std::fs::metadata(link).map(drop),
+            false => Ok(()),
+        }
+    })();
+    created.inspect_err(|_| _ = std::fs::remove_dir(link))
 }
 
 /// 删除文件 `path`（符号链接删除链接本身）。

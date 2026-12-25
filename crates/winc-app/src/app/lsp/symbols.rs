@@ -42,7 +42,8 @@ struct Entry {
 }
 
 impl Entry {
-    /// 返回平移到 `doc` 当前版本的范围；改动日志不足以确定改动位置时返回 `None`。
+    /// 返回平移到 `doc` 当前版本的范围；改动日志不足以确定改动位置，或某次改动有多处且行数有
+    /// 变化时返回 `None`。
     ///
     /// 首个改动行之后的范围按行数差平移，该行上开始的范围保持起点。
     fn blocks_in(&self, doc: &Document) -> Option<Cow<'_, [Block]>> {
@@ -53,6 +54,9 @@ impl Entry {
         let edit = doc.byte_span_since(self.revision)?;
         let kept = rope.try_byte_to_line(edit.new.start).ok()?;
         let delta = rope.len_lines() as isize - self.lines as isize;
+        if delta != 0 && doc.byte_edit_since(self.revision).is_none() {
+            return None;
+        }
         let shift = |line: usize| line.saturating_add_signed(delta);
         let mut blocks: Vec<Block> = (self.blocks.iter())
             .filter_map(|&block| {

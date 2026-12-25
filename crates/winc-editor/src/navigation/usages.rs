@@ -180,6 +180,10 @@ impl Filter {
         let strings_count = self.origin.names_in_strings;
         let kinds = token_kinds(text, language, matches);
         let mut line_text = String::new();
+        let mut chars: Vec<char> = Vec::new();
+        // 同一行的命中共用该行的文字和其中定义的列。
+        let mut checked = None;
+        let mut defined = None;
         matches
             .iter()
             .zip(kinds)
@@ -187,17 +191,22 @@ impl Filter {
                 if line >= text.len_lines() {
                     return false;
                 }
-                line_text.clear();
-                line_text.extend(text.line(line).chunks());
-                let chars: Vec<char> = line_text.trim_end_matches(['\n', '\r']).chars().collect();
+                if checked != Some(line) {
+                    checked = Some(line);
+                    line_text.clear();
+                    line_text.extend(text.line(line).chunks());
+                    chars.clear();
+                    chars.extend(line_text.trim_end_matches(['\n', '\r']).chars());
+                    defined = (self.finder)
+                        .definition_at(text, line, &line_text, language)
+                        .map(|d| d.col);
+                }
                 let in_text = match kind {
                     Some(TokenKind::Comment) => true,
                     Some(TokenKind::String) => !strings_count,
                     _ => false,
                 };
-                let defined = self.finder.definition_at(text, line, &line_text, language);
-                let elsewhere_defined = defined.is_some_and(|d| d.col == col);
-                self.is_name_at(&chars, col) && !in_text && !elsewhere_defined
+                self.is_name_at(&chars, col) && !in_text && defined != Some(col)
             })
             .collect()
     }
@@ -212,6 +221,9 @@ impl Filter {
         matches: &[(usize, usize)],
     ) -> Vec<bool> {
         let mut line_text = String::new();
+        // 同一行的命中共用该行的核对结果。
+        let mut checked = None;
+        let mut defined = false;
         token_kinds(text, language, matches)
             .into_iter()
             .zip(matches)
@@ -222,11 +234,15 @@ impl Filter {
                 if line >= text.len_lines() {
                     return true;
                 }
-                line_text.clear();
-                line_text.extend(text.line(line).chunks());
-                self.finder
-                    .definition_at(text, line, &line_text, language)
-                    .is_some()
+                if checked != Some(line) {
+                    checked = Some(line);
+                    line_text.clear();
+                    line_text.extend(text.line(line).chunks());
+                    defined = (self.finder)
+                        .definition_at(text, line, &line_text, language)
+                        .is_some();
+                }
+                defined
             })
             .collect()
     }

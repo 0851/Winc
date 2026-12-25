@@ -17,6 +17,7 @@ impl App {
         self.pointer.deferred_press = None;
         if self.plugins.is_some() {
             self.page_interaction(None);
+            self.set_page_keyboard(false);
         }
         if button == MouseButton::Left
             && let Some(press) = self.deferred_target(self.pointer.mouse)
@@ -672,6 +673,15 @@ impl App {
             Target::Preview(mode) => self.choose_preview_mode(mode),
             Target::BarButton(id) => self.click_bar_button(id),
             Target::MarkdownLink(link) => self.open_markdown_link(link),
+            Target::MarkdownToc(crate::app::preview::markdown::TocTarget::Divider)
+                if self.click_count(x, y) == 2 =>
+            {
+                self.reset_markdown_toc_width();
+            }
+            Target::MarkdownToc(crate::app::preview::markdown::TocTarget::Divider) => {
+                let size = self.preview.markdown.toc_list.card.w;
+                self.pointer.drag = Drag::MarkdownTocDivider { start: x, size };
+            }
             Target::MarkdownToc(target) => self.press_toc(target),
             Target::MarkdownText(_) => self.click_markdown(x, y),
             Target::MarkdownHandle(element) => self.press_markdown_handle(element, x, y),

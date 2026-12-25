@@ -22,7 +22,7 @@ pub(in crate::app) use pointer::DragView;
 mod split;
 mod sticky;
 mod transfer;
-pub(super) use transfer::{ClosedCompareSide, Transfers};
+pub(super) use transfer::{ClosedCompareSide, Transfers, leave_closed, with_line_ending};
 
 use crate::app::scroll::set_scroll_line;
 use std::path::Path;
@@ -138,6 +138,8 @@ pub(crate) struct Rediffed {
     tab_revision: u64,
     /// 所属的差异标签。
     id: DocumentId,
+    /// 右侧跟随的文档。
+    document: DocumentId,
     /// 右侧的文件：「未提交的更改」标签里按它找到是哪一段。
     path: std::path::PathBuf,
     /// 比较时的左侧；采用结果前据此确认左侧未变。
@@ -647,6 +649,7 @@ impl App {
             return;
         };
         let source = &self.editor.documents[source];
+        let document = source.id;
         let (revision, dirty, encoding) = (source.revision, source.is_dirty(), source.encoding);
         let Some(rope) = source.text().rope().cloned() else {
             return;
@@ -693,6 +696,7 @@ impl App {
             let _ = sender.send(Rediffed {
                 tab_revision,
                 id,
+                document,
                 path,
                 old,
                 new: rope,
@@ -711,6 +715,9 @@ impl App {
         self.poll_pair_rediffs();
         while let Ok(done) = self.diff.rediff.results.1.try_recv() {
             self.diff.rediff.running.remove(&done.id);
+            if self.editor.document(done.document).is_none() {
+                continue;
+            }
             // 「未提交的更改」中一段的差异只在换进标签时才挂在文档上，平时按文件找到那一段。
             let tab = (self.editor.document(done.id)).filter(|d| d.revision == done.tab_revision);
             let Some(in_tab) = tab.map(|d| d.diff.is_some()) else {
@@ -724,8 +731,8 @@ impl App {
             let Some(view) = view else {
                 continue;
             };
-            // 比较期间左侧已变化（`HEAD` 变化、标签内容被替换）、缩进启发式开关已变，或已应用
-            // 更新的结果时，丢弃该结果。
+            // 比较期间右侧的文档已关闭、左侧已变化（`HEAD` 变化、标签内容被替换）、缩进启发式开关
+            // 已变，或已应用更新的结果时，丢弃该结果。
             if view.source.is_some_and(|s| s >= done.revision)
                 || view.old.text != done.old
                 || done.compared.indent_heuristic() != view.indent_heuristic()

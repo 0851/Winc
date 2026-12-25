@@ -300,7 +300,7 @@ fn helper_program() -> io::Result<PathBuf> {
     if let Some(appimage) = crate::shell_command::current_appimage() {
         return Ok(appimage);
     }
-    std::env::current_exe()
+    crate::shell_command::current_program()
 }
 
 /// 没有以管理员身份写成的原因。

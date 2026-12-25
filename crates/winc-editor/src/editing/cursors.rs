@@ -13,15 +13,18 @@ use positions::*;
 use std::ops::Range;
 
 use memchr::memmem::Finder;
-use winc_core::edit::{Change, EditKind, Transaction, selected_lines, shift_selection};
+use winc_core::edit::{
+    BracketMemo, Change, EditKind, Transaction, selected_lines, shift_selection,
+};
 use winc_core::selection::merge;
 use winc_core::{Lines, Selection, movement};
 use winc_i18n::t;
 
 use crate::Document;
 use crate::document::content::Content;
-use crate::editing::command::Command;
-use crate::editing::folding::Tracked;
+use crate::document::measure;
+use crate::editing::command::{Command, STATE_SCAN};
+use crate::editing::folding::{Tracked, settle};
 use crate::editing::search::MAX_MATCHES;
 
 /// 主选区以外的其余选区（多光标）。
@@ -666,15 +669,66 @@ impl Document {
         let goals = self.goals(primary);
         let mut moved = Vec::with_capacity(all.len());
         let mut moved_goals = Vec::with_capacity(all.len());
-        for (selection, goal) in all.into_iter().zip(goals) {
+        // 沿移动方向逐个处理：按段落移动时，下一个光标可能停在上一个光标停下的位置。
+        let upward = matches!(command, Command::ParagraphUp { .. });
+        let mut each: Vec<_> = all.into_iter().zip(goals).collect();
+        if upward {
+            each.reverse();
+        }
+        let mut crossed = None;
+        for (selection, goal) in each {
             self.selection = selection;
             self.goal_cell = goal;
-            self.execute_one(command.clone(), page_lines, tab_width, auto_pairs);
+            if !self.follow_paragraph(&command, &crossed) {
+                self.execute_one(command.clone(), page_lines, tab_width, auto_pairs);
+                crossed = self.crossed_lines(&command, selection.head);
+            }
             moved.push(self.selection);
             moved_goals.push(self.goal_cell);
         }
+        if upward {
+            moved.reverse();
+            moved_goals.reverse();
+        }
         self.grown.clear();
         self.set_selections_with_goals(moved, moved_goals, primary);
+    }
+
+    /// 按段落移动的命令 `command` 把光标从 `before` 移到当前位置后，返回越过的各行（含出发行，不含
+    /// 停下的行）和停下的位置，其他命令返回 `None`。
+    ///
+    /// 移动方向上文档的最后一行不显示时也返回 `None`：停下的位置与出发位置有关。
+    fn crossed_lines(&self, command: &Command, before: usize) -> Option<(Range<usize>, usize)> {
+        let head = self.selection.head;
+        let (from, to) = (self.text.line_of(before), self.text.line_of(head));
+        let (lines, edge) = match command {
+            Command::ParagraphDown { .. } => (from..to, self.text.line_count().saturating_sub(1)),
+            Command::ParagraphUp { .. } => (to + 1..from + 1, 0),
+            _ => return None,
+        };
+        (!self.folds.is_hidden(edge)).then_some((lines, head))
+    }
+
+    /// 当前光标在 `crossed`（见 [`Self::crossed_lines`]）的行中时，把它移到同一个停下的位置并返回
+    /// `true`：从这些行出发遇到的是同一个段落边界。
+    fn follow_paragraph(
+        &mut self,
+        command: &Command,
+        crossed: &Option<(Range<usize>, usize)>,
+    ) -> bool {
+        let (Command::ParagraphUp { extend } | Command::ParagraphDown { extend }) = *command else {
+            return false;
+        };
+        let line = self.text.line_of(self.selection.head);
+        let Some((_, head)) = crossed.as_ref().filter(|(lines, _)| lines.contains(&line)) else {
+            return false;
+        };
+        if self.folds.is_hidden(line) {
+            return false;
+        }
+        self.selection = self.selection.moved_to(*head, extend);
+        self.goal_cell = None;
+        true
     }
 
     /// 在每个选区（或每组行）上执行编辑命令 `command`，全部修改合成一个撤销单元。
@@ -705,12 +759,22 @@ impl Document {
         // 从后往前处理，前面的选区通常不受后面修改的影响；向上移动行时反过来，否则前一组
         // 移上去时会换到已经处理过的那一组上。
         let upward = matches!(command, Command::MoveLines { down: false });
-        // 各选区的当前位置：每应用一处修改，其余选区都随之移动。
-        let mut current = Positions::new(all, upward);
         let mut changes = Vec::new();
         let mut typing = true;
         let mut first = usize::MAX;
+        // 改动之前的文本，与文档共用节点。
+        let old = self.text.rope().cloned();
+        let brackets = BracketMemo::default();
+        let mut scan = STATE_SCAN;
+        if all.len() > 1 && command.uses_comment_scope() {
+            let lines: Vec<usize> = (all.iter())
+                .map(|sel| self.text.line_of(sel.from()))
+                .collect();
+            scan = (self.highlighter).prepare_comment_scopes(&self.text, &lines, scan);
+        }
 
+        // 各选区的当前位置：每应用一处修改，其余选区都随之移动。
+        let mut current = Positions::new(all, upward);
         let order: Vec<&Unit> = if upward {
             units.iter().collect()
         } else {
@@ -739,7 +803,9 @@ impl Document {
                 }
                 None => &command,
             };
-            let Some(transaction) = self.transaction(command, tab_width, auto_pairs) else {
+            let Some(transaction) =
+                self.transaction(command, tab_width, auto_pairs, Some((&brackets, scan)))
+            else {
                 continue;
             };
             transaction.apply(&mut Tracked {
@@ -753,6 +819,7 @@ impl Document {
                 inlays: &mut self.inlays,
                 run: &mut self.run,
                 snippet: &mut self.snippet_edits,
+                hold: true,
             });
             typing &= transaction.kind == EditKind::Typing;
             first = first.min(transaction.first_offset());
@@ -760,6 +827,13 @@ impl Document {
             current.apply(members, command, &transaction);
             changes.extend(transaction.changes);
         }
+        settle(
+            &self.text,
+            &mut self.folds,
+            &self.whole,
+            &mut self.parked,
+            &mut self.inlays,
+        );
 
         // 只移动了光标而没有改动文本的修改（例如跳过已有的右括号）不记入撤销栈。
         changes.retain(|c| c.removed != c.inserted);
@@ -789,8 +863,9 @@ impl Document {
             transaction.extra_before = extra_before;
             transaction.extra_after = others(&merged, primary);
         }
+        let measured = old.and_then(|old| measure(&old, &transaction.changes, false));
         self.history.push(transaction);
-        self.after_change(first);
+        self.changed(first, measured);
         self.set_selections(merged, primary);
     }
 

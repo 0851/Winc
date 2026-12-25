@@ -284,6 +284,7 @@ impl App {
         if !matches!(key, Key::Named(NamedKey::Escape)) {
             self.page_interaction(Some(doc));
         }
+        self.set_page_keyboard(true);
         if self.ink_typing(doc) {
             match key {
                 Key::Named(NamedKey::Escape) => {

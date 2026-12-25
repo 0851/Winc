@@ -30,8 +30,6 @@ pub(in crate::app) const WORKSPACE_REQUEST_TIMEOUT: Duration = Duration::from_se
 pub(super) enum Lane {
     /// 定义和引用共享跳转位置。
     Navigation,
-    /// 格式化文档或选区。
-    Format,
     /// 查询鼠标或光标处的说明。
     Hover,
     /// 查询当前调用的签名。
@@ -70,11 +68,27 @@ pub(super) enum Lane {
     Each(RequestId),
 }
 
+/// 语言服务器格式化或全文修复任务所处的阶段。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::app) enum LspTaskStep {
+    /// 直接格式化全文或选区（`textDocument/formatting`、`textDocument/rangeFormatting`）。
+    Format,
+    /// 查询全文自动修复（`textDocument/codeAction`，`only: ["source.fixAll"]`）。
+    FixAll,
+    /// 延迟获取所选自动修复操作的编辑内容（`codeAction/resolve`）。
+    ResolveFixAll,
+}
+
 /// 收到应答后要执行的操作。
 #[derive(Clone)]
 pub(super) enum Feature {
-    /// 应用格式化结果。
-    Format,
+    /// 语言服务器格式化或全文修复任务，携带 `FormatState` 分配的唯一序号。
+    FormatTask {
+        /// 任务在 `FormatState` 中的唯一标识。
+        token: u64,
+        /// 当前请求阶段。
+        step: LspTaskStep,
+    },
     /// 查询鼠标或光标处的说明。
     Hover,
     /// 查询当前调用的签名。
@@ -150,11 +164,13 @@ impl Feature {
     fn lane(&self) -> Option<Lane> {
         let lane = match self {
             Self::Navigate { .. } | Self::SwitchSourceHeader => Lane::Navigation,
-            Self::Format => Lane::Format,
             Self::Hover => Lane::Hover,
             Self::Signature => Lane::Signature,
             Self::Completion => Lane::Completion,
-            Self::ResolveCompletion(_) | Self::PullDiagnostics | Self::Plugin { .. } => {
+            Self::FormatTask { .. }
+            | Self::ResolveCompletion(_)
+            | Self::PullDiagnostics
+            | Self::Plugin { .. } => {
                 return None;
             }
             Self::ResolveSnippet(_) => Lane::ResolveSnippet,
@@ -180,7 +196,12 @@ impl Feature {
     fn retries_content_modified(&self) -> bool {
         matches!(
             self,
-            Self::Hover | Self::Signature | Self::Navigate { .. } | Self::Symbols | Self::Folding
+            Self::FormatTask { .. }
+                | Self::Hover
+                | Self::Signature
+                | Self::Navigate { .. }
+                | Self::Symbols
+                | Self::Folding
         )
     }
 
@@ -191,9 +212,14 @@ impl Feature {
                 Mode::All
             }
             Self::Hover => Mode::Stream,
-            Self::Signature | Self::Navigate { .. } | Self::Symbols | Self::Folding => {
-                Mode::One { retry: true }
+            Self::FormatTask {
+                step: LspTaskStep::Format | LspTaskStep::FixAll,
+                ..
             }
+            | Self::Signature
+            | Self::Navigate { .. }
+            | Self::Symbols
+            | Self::Folding => Mode::One { retry: true },
             _ => Mode::One { retry: false },
         }
     }
@@ -429,16 +455,17 @@ impl App {
             .min()
     }
 
-    /// 按顺序对当前文档已关联的就绪服务器调用 `f`，返回第一个非空的结果。
-    pub(super) fn lsp_find<R>(
+    /// 按顺序对文档 `id` 已关联的就绪服务器调用 `f`，返回第一个非空的结果。
+    pub(in crate::app) fn lsp_find_in<R>(
         &self,
+        id: DocumentId,
         mut f: impl FnMut(&ServerKey, &Capabilities) -> Option<R>,
     ) -> Option<R> {
         let hub = self.link.shared.lsp.borrow();
         if !hub.running() {
             return None;
         }
-        let doc = self.editor.active().filter(|doc| doc.lsp_attached())?;
+        let doc = self.editor.document(id).filter(|doc| doc.lsp_attached())?;
         self.lsp.keys(doc.id).find_map(|key| {
             let server = hub.get(key).filter(|server| !server.stopping)?;
             let sent = self.lsp.sessions.get(key)?.documents.get(&doc.id)?;
@@ -447,8 +474,46 @@ impl App {
         })
     }
 
+    /// 按顺序对当前文档已关联的就绪服务器调用 `f`，返回第一个非空的结果。
+    pub(super) fn lsp_find<R>(
+        &self,
+        f: impl FnMut(&ServerKey, &Capabilities) -> Option<R>,
+    ) -> Option<R> {
+        let id = self.editor.active()?.id;
+        self.lsp_find_in(id, f)
+    }
+
+    /// 格式化/修复请求 `token` 是否仍在等待任一服务器的应答。
+    pub(in crate::app) fn lsp_format_task_waiting(&self, token: u64) -> bool {
+        self.lsp.sessions.values().any(|session| {
+            session.requests.values().any(|pending| {
+                matches!(pending.feature, Feature::FormatTask { token: t, .. } if t == token)
+            })
+        })
+    }
+
+    /// 取消格式化/修复请求 `token`，并返回对应的服务器键。
+    pub(in crate::app) fn lsp_format_task_cancel(&mut self, token: u64) -> Option<ServerKey> {
+        let mut found = None;
+        for (key, session) in &mut self.lsp.sessions {
+            let lane = session.requests.iter().find_map(|(&lane, pending)| {
+                matches!(pending.feature, Feature::FormatTask { token: t, .. } if t == token)
+                    .then_some(lane)
+            });
+            if let Some(pending) = lane.and_then(|lane| session.requests.remove(&lane)) {
+                found = Some((key.clone(), pending.id));
+                break;
+            }
+        }
+        if let Some((key, id)) = found {
+            self.lsp_hub().borrow_mut().cancel(&key, id);
+            return Some(key);
+        }
+        None
+    }
+
     /// 返回服务器 `key` 协商的能力；服务器未就绪或正在关闭时返回 `None`。
-    pub(super) fn lsp_server_caps(&self, key: &ServerKey) -> Option<Rc<Capabilities>> {
+    pub(in crate::app) fn lsp_server_caps(&self, key: &ServerKey) -> Option<Rc<Capabilities>> {
         let hub = self.link.shared.lsp.borrow();
         hub.get(key).filter(|s| !s.stopping)?.caps.clone()
     }
@@ -474,6 +539,56 @@ impl App {
             return false;
         };
         self.request_lsp_in(id, feature, make)
+    }
+
+    /// 服务器 `key` 返回的文档编辑 `(uri, version)` 是否作用于当前仍保持已同步版本的文档 `id`。
+    pub(in crate::app) fn lsp_edit_targets_doc(
+        &self,
+        key: &ServerKey,
+        id: DocumentId,
+        uri: &str,
+        version: Option<i32>,
+    ) -> bool {
+        let Some(doc) = self.editor.document(id) else {
+            return false;
+        };
+        let Some(sent) = self
+            .lsp
+            .sessions
+            .get(key)
+            .and_then(|s| s.documents.get(&id))
+        else {
+            return false;
+        };
+        let same_uri = sent.uri == uri
+            || (doc.path.is_some()
+                && winc_editor::shell::lsp_path(&key.root, uri).is_some_and(|given| {
+                    Some(&self.editor.document_path(&given)) == doc.path.as_ref()
+                }));
+        same_uri && !sent.has_unsent_edits(doc) && !sent.version_stale(version)
+    }
+
+    /// 按文档 `id` 发出语言服务器格式化或全文修复任务请求。
+    pub(in crate::app) fn request_lsp_format_task(
+        &mut self,
+        id: DocumentId,
+        token: u64,
+        step: LspTaskStep,
+        make: impl Fn(&Document, &Capabilities) -> Option<Request> + 'static,
+    ) -> bool {
+        self.request_lsp_in(id, Feature::FormatTask { token, step }, make)
+    }
+
+    /// 向指定服务器 `key` 发出文档 `id` 的格式化或全文修复后续请求（如 `codeAction/resolve`）。
+    pub(in crate::app) fn request_lsp_format_task_to(
+        &mut self,
+        id: DocumentId,
+        key: ServerKey,
+        token: u64,
+        step: LspTaskStep,
+        make: impl Fn(&Document, &Capabilities) -> Option<Request> + 'static,
+    ) -> bool {
+        self.request_lsp_to(id, key, Feature::FormatTask { token, step }, make)
     }
 
     /// 按文档 `id` 的状态构造请求并按功能分派，发送前同步已捕获的修改。
@@ -848,6 +963,10 @@ impl App {
                 self.lsp_rename_response(wake, pending.doc, edit);
                 return;
             }
+            Feature::FormatTask { token, step } => {
+                self.lsp_format_task_answered(key, token, step, encoding, result);
+                return;
+            }
             feature => feature,
         };
         let pending = Pending { feature, ..pending };
@@ -909,6 +1028,7 @@ impl App {
             | Feature::ResolveInlay(_)
             | Feature::PullDiagnostics
             | Feature::Plugin { .. }
+            | Feature::FormatTask { .. }
             | Feature::Rename => unreachable!(),
             Feature::PrepareRename => {
                 let target = match result {
@@ -967,15 +1087,6 @@ impl App {
                 }
             }
 
-            Feature::Format => {
-                if let Ok(Response::Interactive(InteractiveResponse::Format(edits))) = result
-                    && self.lsp_format_result(encoding, edits).is_some()
-                {
-                    return;
-                }
-                self.hint_at_name(t!("lsp-format-failed"));
-            }
-
             Feature::Navigate { goal, name } => {
                 self.lsp_navigation_result(key, goal, name, wake, encoding, result);
             }
@@ -1005,6 +1116,9 @@ fn unanswered(result: &Result<Response, RequestError>) -> bool {
         Ok(Response::Interactive(InteractiveResponse::Signature(signature))) => signature.is_none(),
         Ok(Response::Interactive(InteractiveResponse::Symbols(symbols))) => symbols.is_empty(),
         Ok(Response::Interactive(InteractiveResponse::Folding(ranges))) => ranges.is_empty(),
+        Ok(Response::Interactive(InteractiveResponse::Actions(actions))) => {
+            !actions.iter().any(|action| action.is_fix_all(true))
+        }
         Ok(_) => false,
     }
 }

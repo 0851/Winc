@@ -61,7 +61,9 @@ impl ToolPlace {
         if absolute {
             return Some(Program::Path(PathBuf::from(name)));
         }
-        if !name.contains('/') && !(windows && name.contains('\\')) {
+        // 本机 Windows 上没有 `/` 的绝对路径仍在 `PATH` 中查找，由查找补全扩展名。
+        let backslash = windows || self.windows_programs() && !Path::new(name).is_absolute();
+        if !name.contains('/') && !(backslash && name.contains('\\')) {
             return None;
         }
         let path = match self {

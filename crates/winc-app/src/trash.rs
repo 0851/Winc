@@ -23,6 +23,11 @@ use std::path::{Path, PathBuf};
 /// `path` 不存在、回收站或记录无法创建、移动失败时返回 `io::Error`；失败时原来的项不动。
 pub fn move_to_trash(path: &Path) -> io::Result<PathBuf> {
     let path = std::path::absolute(path)?;
+    // 所在的目录解开符号链接，才能找到文件系统的顶层。`path` 自身是链接时删除的是链接，不解开。
+    let path = match (path.parent(), path.file_name()) {
+        (Some(dir), Some(name)) => winc_config::files::canonicalize(dir)?.join(name),
+        _ => path,
+    };
     let device = fs::symlink_metadata(&path)?.dev();
     let home = home_trash();
     // 家目录的回收站可能尚未创建，此时用最近的已存在上级目录的设备号判断它所在的文件系统。

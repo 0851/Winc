@@ -1,7 +1,8 @@
 //! 在文件所在的机器上运行的监视程序：启动、接收它报告的变化，以及另外监视公共 Git 目录。
 //!
 //! WSL 发行版内是程序 `winc-watch`，标准输入结束时自行退出，因此 winc 异常退出时不会留下
-//! 进程。远端主机上由服务进程运行同样的监视，经连接读取它的输出，连接断开时由服务进程结束。
+//! 进程。远端主机上由服务进程运行同样的监视，经连接读取它的输出、写入命令，连接断开时由服务进程
+//! 结束。
 //! 消息格式见 `winc_watch` 的说明。
 
 use std::io::{self, BufRead, BufReader, Write};
@@ -10,7 +11,7 @@ use std::process::{Child, ChildStdin};
 #[cfg(all(test, unix))]
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU8, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -39,6 +40,8 @@ const LIMITED: u8 = 4;
 pub(super) struct Helper {
     child: Option<Child>,
     stdin: Option<ChildStdin>,
+    /// 发给远端主机上的监视的命令，由后台线程写出。
+    commands: Option<mpsc::Sender<Vec<u8>>>,
     /// 远端主机上的监视：释放时经它结束。
     remote: Option<winc_backend::remote::Stopper>,
     state: Arc<AtomicU8>,
@@ -69,25 +72,41 @@ impl Helper {
         Ok(Helper {
             child: Some(child),
             stdin: Some(stdin),
+            commands: None,
             remote: None,
             state: read(stdout, to_local, record)?,
         })
     }
 
-    /// 读取远端主机上的监视 `running` 的输出，其余同 [`Helper::spawn`]。不能另外监视其他目录。
+    /// 读取远端主机上的监视 `running` 的输出，其余同 [`Helper::spawn`]。`running` 须以
+    /// 保持打开的标准输入启动。
     ///
     /// # Errors
     ///
-    /// 无法创建读取的线程时返回错误。
+    /// 无法创建读写的线程时返回错误。
     pub(super) fn remote(
         running: winc_backend::remote::Running,
         to_local: impl Fn(&str) -> PathBuf + Send + 'static,
         record: impl Fn(Report) + Send + 'static,
     ) -> io::Result<Helper> {
         let stopper = running.stopper();
+        // 写出和关闭输入都可能等待停滞的网络，不能在界面线程上进行。线程持有输入，发送端
+        // 丢弃后关闭。
+        let mut input = running.input();
+        let (commands, queued) = mpsc::channel::<Vec<u8>>();
+        thread::Builder::new()
+            .name("winc-watch 写".into())
+            .spawn(move || {
+                for command in queued {
+                    if input.write_all(&command).is_err() {
+                        return;
+                    }
+                }
+            })?;
         Ok(Helper {
             child: None,
             stdin: None,
+            commands: Some(commands),
             remote: Some(stopper),
             state: read(running, to_local, record)?,
         })
@@ -103,12 +122,12 @@ impl Helper {
         self.state.load(Ordering::Relaxed) == EXITED
     }
 
-    /// 让程序另外监视发行版内的目录 `path`。
+    /// 让程序另外监视它所在系统上的目录 `path`。
     pub(super) fn watch(&mut self, path: &str) {
         self.send(b'W', path);
     }
 
-    /// 让程序不再监视发行版内的目录 `path`。
+    /// 让程序不再监视它所在系统上的目录 `path`。
     pub(super) fn unwatch(&mut self, path: &str) {
         self.send(b'U', path);
     }
@@ -123,13 +142,14 @@ impl Helper {
 
     /// 发送一条命令；程序已退出时什么也不做，退出由读线程发现。
     fn send(&mut self, kind: u8, path: &str) {
-        let Some(stdin) = &mut self.stdin else {
-            return;
-        };
         let mut message = vec![kind];
         message.extend_from_slice(path.as_bytes());
         message.push(0);
-        let _ = stdin.write_all(&message).and_then(|()| stdin.flush());
+        if let Some(commands) = &self.commands {
+            let _ = commands.send(message);
+        } else if let Some(stdin) = &mut self.stdin {
+            let _ = stdin.write_all(&message).and_then(|()| stdin.flush());
+        }
     }
 }
 

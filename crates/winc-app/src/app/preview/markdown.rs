@@ -148,6 +148,27 @@ pub enum TocTarget {
     Heading(usize),
     /// 标题列表右上角的图钉：钉住后列表一直展开，再点一次取消。
     Pin,
+    /// 钉住目录的右边缘分隔线：拖动调整目录宽度，双击恢复自动宽度。
+    Divider,
+}
+
+/// 标题列表中文字不为空的一个标题。
+#[derive(Debug)]
+pub(crate) struct TocTitle {
+    pub(crate) level: u8,
+    /// 显示的文字，含编号。
+    pub(crate) text: String,
+    /// 所在顶层块的序号。
+    pub(crate) block: usize,
+}
+
+/// 标题列表的内容，按解析结果的序号和是否编号缓存。
+pub(crate) struct TocTitles {
+    pub(crate) serial: usize,
+    pub(crate) numbered: bool,
+    pub(crate) titles: Arc<[TocTitle]>,
+    /// 量过的标题数、字号、缩放比例，以及各行缩进与文字宽度之和的最大值。换字体时清除。
+    pub(crate) widest: Option<((usize, f32, f32), f32)>,
 }
 
 /// 当前标签的 Markdown 预览。
@@ -176,6 +197,8 @@ pub(crate) struct MarkdownPreview {
     pub(crate) parse_serial: usize,
     /// 标题编号和它所依据的解析结果的序号，见 [`App::heading_numbers`]。
     numbers: Option<(usize, Arc<markdown::numbers::HeadingNumbers>)>,
+    /// 标题列表中的标题，文字或编号的设置变化后重新整理。
+    pub(crate) toc_titles: Option<TocTitles>,
     /// LaTeX 原文各行在转换出的 Markdown 中的位置；Markdown 为 `None`。
     pub lines: Option<Arc<LineMap>>,
     /// 最新解析过的文档版本号（`revision`）。
@@ -259,6 +282,10 @@ pub(crate) struct MarkdownPreview {
     pub toc_current: Option<usize>,
     /// 展开的标题列表列出的一段，供滚轮滚动。
     pub toc_list: scroll::TocList,
+    /// 拖动钉住目录右边缘期间的临时宽度（逻辑像素）；未拖动时为 `None`，松开后写入状态文件。
+    pub toc_drag_width: Option<f32>,
+    /// 当前预览区域允许的钉住目录最大宽度（逻辑像素），由排版时按窗口与正文保底宽度算出。
+    pub toc_max_width: f32,
     /// 分帧排版的状态。
     pub catch_up: scroll::CatchUp,
     /// 点击过的标题在正文中的底色：标题的序号与淡出的时钟。
@@ -430,6 +457,7 @@ impl Default for MarkdownPreview {
             parsed: None,
             parse_serial: 0,
             numbers: None,
+            toc_titles: None,
             lines: None,
             checked: None,
             pending: None,
@@ -464,6 +492,8 @@ impl Default for MarkdownPreview {
             toc_picked: None,
             toc_current: None,
             toc_list: scroll::TocList::default(),
+            toc_drag_width: None,
+            toc_max_width: 0.0,
             catch_up: scroll::CatchUp::default(),
             toc_flash: None,
             anchor_flash: None,
@@ -558,6 +588,7 @@ impl MarkdownPreview {
         self.parsed = None;
         self.parse_serial = self.parse_serial.wrapping_add(1);
         self.numbers = None;
+        self.toc_titles = None;
         self.lines = None;
         self.checked = None;
         self.pending = None;

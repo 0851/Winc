@@ -10,7 +10,7 @@ use winc_editor::{DocumentId, FolderLinks};
 use winc_lsp::{Diagnostic, Position, Range, Severity};
 
 use super::App;
-use super::logs::LINE_LIMIT;
+use super::logs::{LINE_LIMIT, complete_end};
 use crate::app::terminal::{reported_path, run::RunEntry};
 
 const MAX_PROBLEMS: usize = 1000;
@@ -148,7 +148,12 @@ impl PluginProblemRun {
 
     /// 用各条规则匹配一行输出 `line`，匹配到的问题接在 `found` 末尾。
     fn match_line(&self, line: &[u8], found: &mut Vec<(String, Diagnostic)>) {
-        let line = String::from_utf8_lossy(line);
+        // 截断可能落在字符中间，留下的半个字符会使整行不再按 UTF-8 解码。
+        let end = match line.len() {
+            LINE_LIMIT => complete_end(line),
+            len => len,
+        };
+        let line = winc_backend::local::decode_console_output(&line[..end]);
         let line = winc_pty::strip_ansi(&line);
         let line = line.strip_suffix('\r').unwrap_or(&line);
         let items = (self.patterns.iter()).filter_map(|pattern| pattern.captures(line));

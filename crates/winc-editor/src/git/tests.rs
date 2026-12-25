@@ -929,3 +929,55 @@ fn only_msys_git_commands_turn_off_argument_expansion() {
     let inherited = std::env::var_os("MSYS").map(|value| value.to_string_lossy().into_owned());
     assert_eq!(msys(&git), inherited);
 }
+
+#[test]
+fn conflict_list_is_removed_from_a_cherry_pick_message() {
+    let draft = "pick me\n\n# Conflicts:\n#\tsrc/a.rs\n";
+    assert_eq!(without_conflict_list(draft), "pick me\n");
+    // 提交信息自己以 `#` 开头、后面没有冲突列表时保留。
+    let kept = "pick me\n\n# 说明\n# 第二行\n";
+    assert_eq!(without_conflict_list(kept), kept);
+    // `commit.cleanup=scissors` 时连同分隔线后面的说明一起去掉。
+    let scissors = "pick me\n\n# 说明\n# ------------------------ >8 ------------------------\n# comment line\n";
+    assert_eq!(without_conflict_list(scissors), "pick me\n\n# 说明");
+    // 冲突列表位于 scissors 分隔线之前时只去掉列表及之后的内容。
+    let both = "pick me\n\n# Conflicts:\n#\tsrc/a.rs\n# ------------------------ >8 ------------------------\n# comment line\n";
+    assert_eq!(without_conflict_list(both), "pick me\n");
+    // 列表之后还有非 `#` 的内容时不当作冲突列表。
+    let trailing = "# Conflicts:\n/* keep */\n";
+    assert_eq!(without_conflict_list(trailing), trailing);
+}
+
+#[test]
+fn grep_names_cover_the_worktree_and_the_auto_merge_tree() {
+    let output = b"\0AUTO_MERGE:src/a.rs\0src/b.rs\0";
+    let found = parse_grep_names(output, &root());
+    assert_eq!(
+        found,
+        HashSet::from([root().join("src/a.rs"), root().join("src/b.rs")])
+    );
+    assert!(parse_grep_names(b"", &root()).is_empty());
+}
+
+#[test]
+fn conflicts_deleted_on_one_side_are_unmarked() {
+    let output = [
+        "u DU N... 100644 100644 000000 000000 a b c deleted-ours.rs",
+        "u UD N... 100644 000000 100644 000000 a b c deleted-theirs.rs",
+        "u UU N... 100644 100644 100644 100644 a b c normal.rs",
+        "",
+    ]
+    .join("\0");
+    let status = parse_status(output.as_bytes(), &root()).unwrap();
+    let unmarked: Vec<_> = status
+        .unmarked_conflicts()
+        .map(|e| e.path.clone())
+        .collect();
+    assert_eq!(
+        unmarked,
+        [
+            root().join("deleted-ours.rs"),
+            root().join("deleted-theirs.rs")
+        ]
+    );
+}

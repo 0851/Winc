@@ -110,7 +110,10 @@ impl Canvas<'_, '_> {
                             x = 0.;
                             continue;
                         }
-                        x -= cut + spaces as f32 * self.frame.advance(font, ' ');
+                        // 新行的横坐标从行首算起，留在新行内的断点随之平移。
+                        let gone = cut + spaces as f32 * self.frame.advance(font, ' ');
+                        x -= gone;
+                        split.1 -= gone;
                     }
                     x += step;
                 }
@@ -252,6 +255,9 @@ impl App {
             .iter_mut()
             .find(|m| m.doc == doc && &*m.id == id && !m.retired)?;
         let e = m.edit.as_mut()?;
+        if let Some(book) = &m.book {
+            e.bar.show_zoom(m.port.zoom, book.zoom_range());
+        }
         e.bar.undo = e.history.undo || !e.queue.is_empty();
         e.bar.redo = e.history.redo;
         e.bar.busy = busy;

@@ -38,7 +38,7 @@ pub enum Handoff {
     /// 对方已收下。
     Accepted,
     /// 连上了对方而对方没有收下：正在退出、界面线程迟迟不答复、不是本用户的进程或不认识消息。
-    /// 也包括本平台没有可连接的位置的情形。
+    /// 也包括本平台没有可连接的位置，以及 Windows 上无权打开对方的管道的情形。
     Refused,
     /// 没有连上：还没有进程在等待，或者等待连接的管道实例暂时都被占用。
     Unreachable,
@@ -842,13 +842,18 @@ mod imp {
     /// 把 `launch` 转交 `pipe` 上的 winc，返回转交的结果。
     ///
     /// 打不开管道（还没有进程创建它，或者它的实例都已被其他连接占用）时为
-    /// [`Handoff::Unreachable`]。对方不是本用户的进程、写入失败、超过 [`REPLY_TIMEOUT`] 或对方
-    /// 没有回复 `ok` 时为 [`Handoff::Refused`]。
+    /// [`Handoff::Unreachable`]。无权打开管道、对方不是本用户的进程、写入失败、超过
+    /// [`REPLY_TIMEOUT`] 或对方没有回复 `ok` 时为 [`Handoff::Refused`]。
     pub fn forward_to(pipe: &Path, launch: &Launch) -> Handoff {
         let reached = std::cell::Cell::new(false);
         let accepted = deliver(launch, |message| {
-            let stream = File::options().read(true).write(true).open(pipe)?;
-            reached.set(true);
+            let opened = File::options().read(true).write(true).open(pipe);
+            // 以管理员身份运行的 winc 创建的管道不允许普通进程打开，再试也不会成功。
+            reached.set(match &opened {
+                Ok(_) => true,
+                Err(error) => error.kind() == std::io::ErrorKind::PermissionDenied,
+            });
+            let stream = opened?;
             // 目标和激活令牌只交给本用户的进程；系统只允许拥有前台权限的进程切换前台窗口，
             // 由用户启动的新进程有，正在运行的没有：转让给它，否则它的窗口留在后台。
             let server = peer(&stream, true).filter(|pid| same_user(*pid));

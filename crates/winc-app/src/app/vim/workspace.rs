@@ -220,7 +220,7 @@ impl App {
             false => ModifiersState::empty(),
         };
         match listed {
-            Listed::Tree => self.on_key_tree(&key),
+            Listed::Tree => self.on_key_tree(&key, false),
             Listed::Results => self.results_key(&key),
             Listed::Outline => self.outline_key(&key),
             Listed::Changes => self.commit_list_key(&key),

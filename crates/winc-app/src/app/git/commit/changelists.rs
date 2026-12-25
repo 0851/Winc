@@ -491,11 +491,7 @@ impl App {
         } else {
             vec![path.clone()]
         };
-        let name = path
-            .file_name()
-            .unwrap_or_default()
-            .to_string_lossy()
-            .into_owned();
+        let name = winc_editor::display_name(&path).into_owned();
         self.git.commit.drag = Some(CommitDrag {
             paths,
             name,

@@ -181,6 +181,39 @@ fn expand_selection_skips_unmatched_inner_opener() {
     assert_eq!((outer.from(), outer.to()), (5, 13));
 }
 
+/// 嵌套括号从内层逐级扩大到外层，宽度相同时按内层内容优先。
+#[test]
+fn expand_selection_walks_out_through_nested_brackets() {
+    let text = Rope::from_str("x([abc])");
+    let word = expand_selection(&text, Selection::point(4)).unwrap();
+    assert_eq!((word.from(), word.to()), (3, 6));
+    let bracket = expand_selection(&text, word).unwrap();
+    assert_eq!((bracket.from(), bracket.to()), (2, 7));
+    let whole = expand_selection(&text, bracket).unwrap();
+    assert_eq!((whole.from(), whole.to()), (1, 8));
+    let line = expand_selection(&text, whole).unwrap();
+    assert_eq!((line.from(), line.to()), (0, 8));
+    assert!(expand_selection(&text, line).is_none());
+}
+
+/// 向上查找左括号时不在给定的下界之前继续扫描。
+#[test]
+fn enclosing_open_respects_the_floor() {
+    let text = Rope::from_str("((a))");
+    assert_eq!(enclosing_open(&text, 3, 0), Some(1));
+    assert_eq!(enclosing_open(&text, 3, 1), Some(1));
+    assert_eq!(enclosing_open(&text, 3, 2), None);
+}
+
+/// 括号对宽于最窄的候选时不再向外查找。
+#[test]
+fn brackets_around_skips_openers_before_the_width_floor() {
+    let text = Rope::from_str("(a)");
+    assert_eq!(brackets_around(&text, 1, 2, 4), Some((0, 2)));
+    assert_eq!(brackets_around(&text, 1, 2, 1), Some((0, 2)));
+    assert_eq!(brackets_around(&text, 1, 2, 0), None);
+}
+
 /// 按 `java.util.Properties` 读出的值（UTF-16 码元）；转义残缺或末尾是反斜杠时返回 `None`。
 fn java_value(raw: &str) -> Option<Vec<u16>> {
     let chars: Vec<char> = raw.chars().collect();

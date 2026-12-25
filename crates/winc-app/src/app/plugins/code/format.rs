@@ -8,7 +8,7 @@ use std::ops::Range;
 use ropey::Rope;
 use winc_core::Change;
 use winc_editor::DocumentId;
-use winc_editor::format::{FormatError, Formatted};
+use winc_editor::format::FormatError;
 use winc_editor::shell::PLUGIN_TEXT_LIMIT;
 
 use super::documents::Flush;
@@ -88,18 +88,6 @@ fn parse_reply(body: &str, text: &Rope, ending: &str) -> Result<Vec<Change>, Str
         })
     });
     Ok(changes.collect())
-}
-
-/// 只有一处修改时它可能覆盖全文，按行拆开后未改动的行保留折叠、书签和断点。
-fn split_lines(changes: Vec<Change>) -> Vec<Change> {
-    let [whole] = &changes[..] else {
-        return changes;
-    };
-    let mut split = winc_core::diff::line_changes(&whole.removed, &whole.inserted);
-    for change in &mut split {
-        change.start += whole.start;
-    }
-    split
 }
 
 impl App {
@@ -213,14 +201,9 @@ impl App {
             Ok(changes) => {
                 let tool = self.plugin_display_name(plugin);
                 self.format_answered(document, move || {
-                    let changes = split_lines(changes);
-                    Ok(Formatted {
-                        lines: (changes.iter())
-                            .map(|c| c.removed.lines().count().max(c.inserted.lines().count()))
-                            .sum(),
-                        changes,
-                        tool,
-                    })
+                    Ok(crate::app::editor::format::formatted_from_changes(
+                        changes, tool,
+                    ))
                 });
             }
             Err(reason) => {

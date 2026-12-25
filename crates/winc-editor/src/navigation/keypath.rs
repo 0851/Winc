@@ -1,8 +1,9 @@
 //! 计算配置文件中光标所在的键路径（JSON、YAML、TOML），显示在状态栏上，也可以复制。
 //!
-//! 不解析整个文件，只读光标之前的文本，因此编辑到一半或格式有误的文件也能给出路径：JSON 从文件
+//! 不解析整个文件，路径取自光标之前的文本，因此编辑到一半或格式有误的文件也能给出路径：JSON 从文件
 //! 开头扫到光标处，取仍未闭合的对象和数组；YAML 从光标行向上按缩进找上级；TOML 找最近的表头。
 //! JSON 的扫描可以在上次停下的地方继续（[`KeyPathScan`]），每隔 [`CHECKPOINT`] 个字符记下状态。
+//! 光标在写完的 JSON 键内时，另从光标处读到这个键的末尾。
 
 use std::borrow::Cow;
 
@@ -70,7 +71,7 @@ fn is_plain(key: &str) -> bool {
 /// 不检查文件大小，调用方应在文件超过 [`KEY_PATH_MAX`] 字节时跳过。
 pub fn key_path(text: &Rope, language: &str, pos: usize) -> Vec<Segment> {
     match language {
-        "json" => json(prefix(text, pos)),
+        "json" => json(prefix(text, pos), text.chars_at(pos.min(text.len_chars()))),
         "yaml" => yaml(text, pos),
         "toml" => toml(text, pos),
         _ => Vec::new(),
@@ -106,12 +107,17 @@ fn line_chars(line: Line<'_>) -> impl Iterator<Item = char> + '_ {
         .chain(owned.into_iter().flatten())
 }
 
-/// 返回 `before` 中仍未闭合的对象和数组构成的键路径，兼容 JSONC 的注释和多余的逗号。
-fn json(before: impl Iterator<Item = char>) -> Vec<Segment> {
+/// 返回 `before` 中仍未闭合的对象和数组构成的键路径，兼容 JSONC 的注释和多余的逗号。`after` 是
+/// 光标之后的字符，用来补全光标所在的键。
+fn json(before: impl Iterator<Item = char>, after: impl Iterator<Item = char>) -> Vec<Segment> {
     let mut scan = Json::default();
     before.for_each(|c| scan.feed(c));
+    scan.finish_key(after);
     scan.path()
 }
+
+/// 补全光标所在的键时最多向后读的字符数（`char`），避免在很长的一行上读到行尾。
+const KEY_REST_MAX: usize = 1024;
 
 /// 两次扫描记录点之间相隔的字符数（`char`）。
 ///
@@ -155,6 +161,7 @@ impl KeyPathScan {
                 self.marks.push(scan.clone());
             }
         }
+        scan.finish_key(text.chars_at(pos));
         scan.path()
     }
 }
@@ -294,6 +301,28 @@ impl Json {
                 None => {}
             },
             _ => {}
+        }
+    }
+
+    /// 光标位于写完的键内时，从光标之后的字符 `after` 读完这个键。
+    ///
+    /// 同一行内有右引号且其后是冒号才算写完，否则状态不变。最多读 [`KEY_REST_MAX`] 个字符。
+    fn finish_key(&mut self, after: impl Iterator<Item = char>) {
+        if !matches!(self.mode, Mode::Str(..))
+            || !matches!(self.stack.last(), Some(Open::Object(_, false)))
+        {
+            return;
+        }
+        let mut after = after.take(KEY_REST_MAX).take_while(|&c| c != '\n');
+        let mut whole = self.clone();
+        while matches!(whole.mode, Mode::Str(..)) {
+            let Some(c) = after.next() else {
+                return;
+            };
+            whole.feed(c);
+        }
+        if after.find(|c| !matches!(c, ' ' | '\t')) == Some(':') {
+            *self = whole;
         }
     }
 

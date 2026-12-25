@@ -41,7 +41,7 @@ fn main() -> ExitCode {
         let Some(Ok(root)) = root else {
             return ExitCode::FAILURE;
         };
-        return match winc_watch::run(&root, false) {
+        return match winc_watch::run(&root) {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {
                 eprintln!("winc-server: {error}");

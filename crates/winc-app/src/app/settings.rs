@@ -253,17 +253,21 @@ fn tool_setting(setting: Setting) -> Option<(Task, &'static str)> {
 pub(crate) const ZOOM_STEPS: [u16; 9] = [70, 80, 90, 100, 110, 125, 150, 175, 200];
 
 impl App {
-    /// 插件设置页当前是否有旋转加载器、骨架脉冲、滑块或淡入过渡需要持续刷新帧。
+    /// 插件设置页当前是否有滑块或淡入过渡在进行。
     pub(in crate::app) fn plugin_settings_animating(&self) -> bool {
-        if self.settings.plugin_detail_fade.is_some()
+        self.settings.plugin_detail_fade.is_some()
             || self.settings.plugin_body_fade.is_some()
             || self.settings.plugin_tab_slide.is_some()
             || self.settings.plugin_subtab_slide.is_some()
-            || self
-                .overlays
-                .form_dialog
-                .as_ref()
-                .is_some_and(|d| d.running.is_some())
+    }
+
+    /// 表单或插件设置页当前是否有旋转加载器或骨架脉冲。
+    pub(in crate::app) fn plugin_settings_spinning(&self) -> bool {
+        if self
+            .overlays
+            .form_dialog
+            .as_ref()
+            .is_some_and(|d| d.running.is_some())
         {
             return true;
         }
@@ -1294,13 +1298,17 @@ impl App {
 
     pub(super) fn apply_saved_config(&mut self, config: Config) {
         self.store.saved_config = config.clone();
+        // `:set` 的改动不写进配置文件：比较时换回配置文件中的值，读入之后照样保留。
+        self.vim_swap_options();
         if config != self.config {
             self.store.config_rev += 1;
-            // `:set` 的改动不写进配置文件，读入之后照样保留。
-            self.vim_swap_options();
+            // Vim 模式随之关闭时 `:set` 的改动不再保留。
+            if config.vim_enabled != Some(true) {
+                self.vim_sync_kept(Default::default());
+            }
             self.adopt_config(config);
-            self.vim_swap_options();
         }
+        self.vim_swap_options();
     }
 
     /// 把配置写入配置文件。

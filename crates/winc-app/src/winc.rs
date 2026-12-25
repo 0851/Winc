@@ -656,6 +656,7 @@ impl Winc {
     pub fn add(&mut self, key: WindowKey, mut app: App) {
         if let Some(source) = self.active_key().and_then(|key| self.by_key(key)) {
             app.config_notice(source.user_config_problems());
+            app.inherit_config(source);
         }
         if app.plugins_enabled()
             && let Some(catalog) = &self.plugin_catalog
@@ -880,9 +881,11 @@ impl Winc {
         let config = self.windows[from].app.config.clone();
         // 一并同步配置文件的内容：该窗口写入失败时，未写入的项在之后任一窗口写回时仍算作修改。
         let saved = self.windows[from].app.store.saved_config.clone();
+        let kept = self.windows[from].app.vim_kept();
         for (i, slot) in self.windows.iter_mut().enumerate() {
             if i != from {
                 slot.app.store.saved_config = saved.clone();
+                slot.app.vim_sync_kept(kept.clone());
                 slot.app.adopt_config(config.clone());
             }
             slot.config_rev = slot.app.store.config_rev;

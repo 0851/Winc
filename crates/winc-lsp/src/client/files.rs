@@ -426,12 +426,13 @@ impl Worker {
                 continue;
             }
             let real = real_path(&base);
-            let mode = match recursive {
-                true => RecursiveMode::Recursive,
-                false => RecursiveMode::NonRecursive,
+            let dir = real.as_ref().unwrap_or(&base);
+            let watched = match recursive {
+                true => winc_watch::watch_tree(watcher, dir),
+                false => watcher.watch(dir, RecursiveMode::NonRecursive),
             };
             // 不存在的目录监视不了；之后再有登记变化时重试。
-            if watcher.watch(real.as_ref().unwrap_or(&base), mode).is_ok() {
+            if watched.is_ok() {
                 kept.push(Watched {
                     base,
                     real,

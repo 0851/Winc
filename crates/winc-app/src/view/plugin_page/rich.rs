@@ -34,10 +34,7 @@ pub(super) fn draw_rich(
     let clip = Rect::new(rect.x - 2.0, area.y, rect.w + 4.0, area.h).intersect(area);
     let skipped = ((area.y - top) / line).floor().max(0.0) as usize;
     let plain = SpanStyle::default();
-    let focused = paint
-        .focus
-        .as_deref()
-        .and_then(|key| lines.focused_span(key));
+    let focused = paint.ring_key().and_then(|key| lines.focused_span(key));
     for i in skipped..lines.len() {
         let row = Rect::new(x, top + i as f32 * line, rect.w - 2.0 * pad, line);
         if row.y >= area.bottom() {

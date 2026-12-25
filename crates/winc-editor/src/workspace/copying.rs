@@ -12,6 +12,8 @@ use winc_i18n::t;
 
 use winc_backend::fs::Kind;
 
+use crate::background::{REMOTE_TOGETHER, together};
+
 /// 一次复制的进度和取消的入口：执行复制的线程写入，界面线程读取和取消。
 #[derive(Debug, Default)]
 pub struct Copying {
@@ -185,6 +187,10 @@ fn copy_tree(
         return winc_backend::fs::copy_watched(from, to, &watch).map(drop);
     }
     winc_backend::fs::create_dir(to)?;
+    let host = |path| winc_backend::locate(path).map(|at| at.target);
+    if skips.is_none() && host(from).is_some_and(|target| host(to) == Some(target)) {
+        return copy_children(from, to, links, copying);
+    }
     for entry in winc_backend::fs::read_dir(from)? {
         let entry = entry?;
         let path = entry.path();
@@ -209,6 +215,28 @@ fn copy_tree(
         }
     }
     Ok(())
+}
+
+/// 把目录 `from` 中的各项复制到同一台远端主机上已建立的目录 `to`。
+///
+/// 内容不经过本机，每个文件只是等一次应答：其中的文件先同时复制，之后逐项复制子目录和其余各项。
+/// 一个文件出错或复制被取消后不再开始复制其他文件，返回时已开始的都已结束。
+fn copy_children(from: &Path, to: &Path, links: Links, copying: &Copying) -> io::Result<()> {
+    let entries: Vec<_> = winc_backend::fs::read_dir(from)?.collect::<io::Result<_>>()?;
+    let copy = |entry: &winc_backend::fs::Entry| {
+        let target = to.join(winc_backend::carry_name(&entry.name, from, to));
+        copy_tree(&entry.path(), &target, entry.kind, links, copying, None)
+    };
+    let (files, rest): (Vec<_>, Vec<_>) = entries.iter().partition(|entry| entry.kind.is_file());
+    let failed = AtomicBool::new(false);
+    let copied = together(files.len(), REMOTE_TOGETHER, |index| {
+        if failed.load(Ordering::Relaxed) {
+            return Ok(());
+        }
+        copy(files[index]).inspect_err(|_| failed.store(true, Ordering::Relaxed))
+    });
+    copied.into_iter().collect::<io::Result<()>>()?;
+    rest.into_iter().try_for_each(copy)
 }
 
 /// 符号链接复制失败的错误 `error` 表明该链接无法跨主机传输时，返回用于提示的原因；其他错误

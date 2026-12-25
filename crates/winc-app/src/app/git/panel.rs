@@ -6,7 +6,7 @@
 //! 每个仓库的 Git 日志是各自的标签（标题带仓库名），文件历史也各自一个标签。
 //! 日志的各个功能经 [`App::log_view`]、[`App::log_area`] 等取得所在的文档和区域，不区分模式。
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use cpui_render::Rect;
 use winc_config::LogPlacement;
@@ -378,6 +378,14 @@ impl App {
         if let Some(root) = view.and_then(|v| v.root.clone()) {
             self.git_follow_dir(&root);
         }
+    }
+
+    /// 面板中显示的文件历史所在的仓库，显示的不是文件历史时为 `None`。
+    pub(super) fn panel_history_root(&self) -> Option<PathBuf> {
+        let view = self
+            .log_view()
+            .filter(|v| self.git.panel.docked && v.query.path.is_some());
+        view?.root.clone()
     }
 
     /// 关闭面板中的全部日志并隐藏面板（关闭目录时）。

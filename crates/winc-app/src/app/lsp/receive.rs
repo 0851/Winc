@@ -1,5 +1,6 @@
 //! 处理交给本窗口的服务器事件：采用诊断、进度、日志、编辑请求和各功能的应答。
 
+use super::features::Feature;
 use super::*;
 
 impl App {
@@ -50,8 +51,10 @@ impl App {
                     let Some(session) = self.lsp.sessions.remove(&key) else {
                         continue;
                     };
-                    // 合并的请求不再等待此服务器的应答。
-                    let gathered = session.requests.into_values().filter(|p| p.group.is_some());
+                    // 合并的请求与格式化/修复任务不再等待此服务器的应答。
+                    let gathered = session.requests.into_values().filter(|p| {
+                        p.group.is_some() || matches!(p.feature, Feature::FormatTask { .. })
+                    });
                     for pending in gathered {
                         responses.push((key.clone(), 0, pending, Err(RequestError::Closed)));
                     }
@@ -115,13 +118,18 @@ impl App {
                     let Some(pending) = lane.and_then(|lane| session.requests.remove(&lane)) else {
                         continue;
                     };
-                    let current = hub.borrow().get(&key).is_some_and(Server::live)
-                        && revision == pending.revision
+                    let live = hub.borrow().get(&key).is_some_and(Server::live)
                         && (session.documents.get(&pending.doc)).is_some_and(|s| s.uri == uri);
-                    // 合并的请求中失效的一份按失败计入，其余份仍可合并。
-                    let result = if current {
+                    let current = live && revision == pending.revision;
+                    // 合并的请求中失效的一份按失败计入，其余份仍可合并；格式化/修复期间文档被编辑时
+                    // 仍交回任务收尾，由 `apply_formatted` 识别版本已变并提示或继续保存。
+                    let result = if current
+                        || (live && matches!(pending.feature, Feature::FormatTask { .. }))
+                    {
                         result
-                    } else if pending.group.is_some() {
+                    } else if pending.group.is_some()
+                        || matches!(pending.feature, Feature::FormatTask { .. })
+                    {
                         Err(RequestError::Closed)
                     } else {
                         continue;

@@ -2,6 +2,31 @@
 
 use super::*;
 
+impl Shared {
+    /// WSL 发行版中的文件 `path`（`\\wsl.localhost\…`）位于经连接打开的目录中时，返回它在该连接上的
+    /// 路径，使它与从文件树打开的是同一个文档。`window` 有值时只看该窗口的目录。
+    ///
+    /// 没有连接、文件不在打开的目录中，以及 `path` 是目录或项目文件时返回 `None`。
+    pub(crate) fn wsl_project_file(
+        &self,
+        path: &Path,
+        window: Option<WindowKey>,
+    ) -> Option<PathBuf> {
+        let place = winc_editor::wsl::locate_here(path)?;
+        let target = winc_backend::Target::wsl(&place.distro)?;
+        let file = winc_backend::virtual_path(&target, place.path.as_bytes());
+        let (roots, extra) = (self.roots.borrow(), self.extra.borrow());
+        let inside = (roots.iter().chain(extra.iter())).any(|(key, root)| {
+            window.is_none_or(|window| window == *key) && file.starts_with(root)
+        });
+        let opens = inside
+            && winc_backend::remote::is_connected(&target)
+            && winc_config::project_kind(path).is_none()
+            && !winc_backend::fs::is_dir(path);
+        opens.then_some(file)
+    }
+}
+
 impl Winc {
     /// 新启动的 `winc` 把 `targets` 交给了整个应用，按 [`Self::open_targets`] 打开。
     ///
@@ -123,6 +148,9 @@ impl Winc {
     /// 的文件按右侧的文件选窗口），开始三路合并 `merges`（结果文件已在 `targets` 中），并把该窗口
     /// 切到前台。
     ///
+    /// 都是经连接打开的 WSL 目录中的文件时，按连接上的路径打开（见 [`Shared::wsl_project_file`]），
+    /// `--wait` 和三路合并不支持远端的路径，仍用原来的路径。
+    ///
     /// `token` 是新启动的 winc 交来的激活令牌，`answer` 由打开文件的窗口持有到标签全部关闭。
     pub(super) fn open_targets(
         &mut self,
@@ -136,6 +164,19 @@ impl Winc {
             self.open_remote(event_loop, open, token);
             return;
         }
+        let mapped: Option<Vec<Target>> = (answer.is_none() && merges.is_empty())
+            .then(|| {
+                let file = |target: &Target| {
+                    let path = self.shared.wsl_project_file(&target.path, None)?;
+                    Some(Target {
+                        path,
+                        ..target.clone()
+                    })
+                };
+                targets.iter().map(file).collect()
+            })
+            .flatten();
+        let targets = mapped.as_deref().unwrap_or(targets);
         let rights = diffs.iter().map(|diff| Target::path(diff.right.clone()));
         let chosen: Vec<Target> = targets.iter().cloned().chain(rights).collect();
         let key = match self.window_for(&chosen) {

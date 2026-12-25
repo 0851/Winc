@@ -337,9 +337,14 @@ impl Notices {
         self.animating()
     }
 
-    /// 是否有动画在进行：提示出现、淡出，或显示转动图标的提示。
+    /// 是否有动画在进行：提示出现或淡出。
     pub(in crate::app) fn animating(&self) -> bool {
-        (self.cards.iter()).any(|card| card.entering.is_some() || !card.live() || card.busy())
+        (self.cards.iter()).any(|card| card.entering.is_some() || !card.live())
+    }
+
+    /// 是否有显示转动图标的提示。
+    pub(in crate::app) fn spinning(&self) -> bool {
+        self.cards.iter().any(Notice::busy)
     }
 
     /// 返回下一条提示到期的时刻；没有有期限的提示时返回 `None`。

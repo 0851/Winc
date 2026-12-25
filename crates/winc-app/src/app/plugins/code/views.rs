@@ -6,7 +6,7 @@ mod gesture;
 mod objects;
 mod paint;
 use annotations::EditorState;
-pub(crate) use annotations::{Button, Tool, Toolbar};
+pub(crate) use annotations::{Button, PALETTE, Tool, Toolbar};
 use objects::{Layer, Mark};
 mod input;
 pub(super) mod live;
@@ -708,7 +708,21 @@ impl App {
         } else {
             m.port.max
         };
-        m.port.sync(book, area, page.view.offset(id, max, false));
+        let bar = self.layout.search;
+        let over = bar.intersect(area);
+        // 查找条只画在前台窗格中。
+        let covered = if !self.panes.drawing_background && over.w > 0. && over.h > 0. {
+            bar.bottom() - area.y
+        } else {
+            0.
+        };
+        let head = spec.height.is_none();
+        m.port.sync(
+            book,
+            area,
+            page.view.offset(id, max, false),
+            (covered, head),
+        );
         let scroll = m.port.y as f32;
         let max = m.port.max;
         page.view.sync_offset(id, scroll, max, false);

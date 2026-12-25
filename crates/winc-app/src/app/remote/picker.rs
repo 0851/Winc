@@ -289,18 +289,26 @@ fn matching<'a>(names: &'a [String], typed: &str) -> Vec<&'a str> {
 fn entries(target: Option<&Target>, dir: &str) -> Result<Entries, String> {
     let path = located(target, dir);
     let listed = winc_backend::fs::read_dir(&path).map_err(|e| e.to_string())?;
+    let listed: Vec<_> = listed.flatten().collect();
+    // 各个符号链接指向的内容一次查完：远端的目录只需一次往返。
+    let links: Vec<PathBuf> = (listed.iter())
+        .filter(|entry| entry.kind.is_symlink())
+        .map(|entry| entry.path())
+        .collect();
+    let mut targets = winc_backend::fs::metadata_many(&links).into_iter();
     let mut found = Entries {
         folders: Vec::new(),
         files: Vec::new(),
     };
-    for entry in listed.flatten() {
-        let link = entry.kind.is_symlink();
-        let names = if entry.kind.is_dir() || link && winc_backend::fs::is_dir(entry.path()) {
-            &mut found.folders
-        } else if entry.kind.is_file() || link && winc_backend::fs::is_file(entry.path()) {
-            &mut found.files
-        } else {
-            continue;
+    for entry in listed {
+        let kind = match entry.kind.is_symlink() {
+            true => targets.next().and_then(Result::ok).map(|meta| meta.kind),
+            false => Some(entry.kind),
+        };
+        let names = match kind {
+            Some(kind) if kind.is_dir() => &mut found.folders,
+            Some(kind) if kind.is_file() => &mut found.files,
+            _ => continue,
         };
         // 远端的名字在虚拟路径中可能经过转义，取远端主机上的原名。
         let name = match target {

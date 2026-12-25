@@ -69,7 +69,7 @@ fn shell_message(message: &str) -> String {
 /// 改写信息的 `exec` 行中信息前后的部分。
 const REWORD: (&str, &str) = (
     " printf '%b' ",
-    " | git commit --amend --cleanup=whitespace --file=-",
+    " | git commit --amend --allow-empty --cleanup=whitespace --file=-",
 );
 
 /// 去掉待办列表 `todo` 开头改写信息的 `exec` 行，第一行不是这样的行时返回 `None`。

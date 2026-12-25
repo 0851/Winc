@@ -764,6 +764,8 @@ pub(crate) struct PluginPages {
     pub pending: bool,
     /// 最近获得键盘输入的页面输入框所在的页面，侧栏页面据此与当前标签中的页面区分。
     pub typing: Option<DocumentId>,
+    /// 最近一次操作是页面上的按键而不是鼠标按下，只有这时绘制焦点环。
+    pub(crate) keyboard: bool,
     /// 上次操作的页面、所在窗格和进入该页面的时刻。
     pub(super) interaction: Option<(
         DocumentId,

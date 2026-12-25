@@ -273,9 +273,12 @@ impl App {
         let Some(path) = self.editor.active().and_then(|d| d.path.as_deref()) else {
             return false;
         };
+        // 换成文档路径要访问磁盘，绘制时也会调用：只处理可能同名的文件。
         self.git.status.as_ref().is_some_and(|s| {
             s.entries.iter().any(|e| {
-                e.shown() == Change::Conflicted && self.editor.document_path(&e.path) == path
+                e.shown() == Change::Conflicted
+                    && super::diffs::may_share_name(&e.path, path)
+                    && self.editor.document_path(&e.path) == path
             })
         })
     }

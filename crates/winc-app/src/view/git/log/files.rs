@@ -569,8 +569,7 @@ fn draw_file_row(
     let dir = file
         .path
         .parent()
-        .and_then(|d| list.root.and_then(|r| d.strip_prefix(r).ok()))
-        .map(|d| d.to_string_lossy().into_owned())
+        .and_then(|d| winc_backend::relative_lossy(d, list.root?))
         .filter(|d| !d.is_empty());
     // 树里所在的目录已经是上级的目录行，不再写；改过名时写原来的名字。
     let after = match (&file.from, file.change) {

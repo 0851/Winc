@@ -470,6 +470,8 @@ impl App {
     }
 
     /// 收取 X11 XIM 产生的输入法事件（组字、提交与未被输入法消费的按键）并分发。
+    ///
+    /// 未被消费的按键按其按下时的修饰键处理：输入法答复时修饰键可能已经松开或按下。
     #[cfg(all(unix, not(target_os = "macos")))]
     pub(in crate::app) fn poll_xim(&mut self) {
         let Some(window) = self.window.handle.clone() else {
@@ -478,7 +480,13 @@ impl App {
         for event in crate::x11::xim::take_events(&window) {
             match event {
                 crate::x11::xim::XimEvent::Ime(ime) => self.on_ime(ime),
-                crate::x11::xim::XimEvent::Key(key) => self.on_key(&key),
+                crate::x11::xim::XimEvent::Key(key, modifiers) => {
+                    let held = std::mem::replace(&mut self.pointer.modifiers, modifiers);
+                    self.on_key(&key);
+                    self.pointer.modifiers = held;
+                    // 按键打开的切换列表在修饰键已松开时随即确认。
+                    self.tab_switch_modifiers();
+                }
             }
         }
     }

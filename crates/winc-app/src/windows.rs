@@ -55,9 +55,10 @@ use windows_sys::Win32::UI::Shell::{
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     FE_FONTSMOOTHINGCLEARTYPE, FE_FONTSMOOTHINGORIENTATIONBGR, FE_FONTSMOOTHINGORIENTATIONRGB,
-    FE_FONTSMOOTHINGSTANDARD, GetSystemMetrics, SM_CXSMICON, SM_CYSMICON, SPI_GETFONTSMOOTHING,
-    SPI_GETFONTSMOOTHINGORIENTATION, SPI_GETFONTSMOOTHINGTYPE, SPI_GETWHEELSCROLLCHARS,
-    SPI_GETWHEELSCROLLLINES, SystemParametersInfoW,
+    FE_FONTSMOOTHINGSTANDARD, GetSystemMetrics, SM_CXSMICON, SM_CYSMICON,
+    SPI_GETCLIENTAREAANIMATION, SPI_GETFONTSMOOTHING, SPI_GETFONTSMOOTHINGORIENTATION,
+    SPI_GETFONTSMOOTHINGTYPE, SPI_GETWHEELSCROLLCHARS, SPI_GETWHEELSCROLLLINES,
+    SystemParametersInfoW,
 };
 
 /// 本应用在 Windows 任务栏与快捷方式中使用的显式应用用户模型标识（AppUserModelID）。
@@ -163,6 +164,16 @@ pub fn wheel_scroll_amounts() -> (Option<u32>, u32) {
     )
 }
 
+/// 系统设置中的「动画效果」是否开启，读取失败时视为开启。
+#[allow(unsafe_code)] // SystemParametersInfoW
+pub fn client_area_animation() -> bool {
+    let mut value: i32 = 1;
+    // SAFETY: 该设置向 `pvparam` 指向的位置写入一个 `BOOL`，`value` 在调用期间有效。
+    let ok =
+        unsafe { SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, (&raw mut value).cast(), 0) };
+    ok == 0 || value != 0
+}
+
 /// 把多个文件或目录一次性移到回收站（`SHFileOperationW` 单次批量调用），避免批量回滚或
 /// 删除时按文件逐个触发系统确认弹窗。
 ///
@@ -209,7 +220,10 @@ pub fn move_all_to_recycle_bin(paths: &[std::path::PathBuf]) -> io::Result<()> {
         // SAFETY: 与上面成功的 `CoInitializeEx` 配对。
         unsafe { CoUninitialize() };
     }
-    if operation.fAnyOperationsAborted != 0 {
+    /// 用户取消时返回的错误码（`DE_OPCANCELLED` 和 `ERROR_CANCELLED`）。
+    const CANCELLED: [i32; 2] = [0x75, 1223];
+    // 不显示错误提示时系统自行中止也会设置 `fAnyOperationsAborted`，有错误码时以错误码为准。
+    if CANCELLED.contains(&code) || code == 0 && operation.fAnyOperationsAborted != 0 {
         return Err(io::Error::new(
             io::ErrorKind::Interrupted,
             winc_i18n::t!("common-trash-cancelled"),

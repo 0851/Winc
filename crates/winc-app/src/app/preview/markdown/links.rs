@@ -68,15 +68,24 @@ impl App {
         None
     }
 
+    /// 丢掉各窗格中已检查的链接，磁盘上的文件或文件表变化后调用。
+    pub(in crate::app) fn forget_checked_links(&mut self) {
+        self.preview.markdown.links.clear();
+        for preview in self.parked_previews_mut() {
+            preview.markdown.links.clear();
+        }
+    }
+
     /// 返回正文链接 `url` 无法打开的原因，结果按文档版本号缓存；网址、脚注和远端文件不检查。
     pub(crate) fn check_markdown_link(&mut self, url: &str) -> Option<Broken> {
         let doc = self.editor.active()?;
         let of = Some((doc.id, doc.revision, self.preview.markdown.checked));
-        if self.preview.markdown.links.of != of {
-            self.preview.markdown.links = LinkChecks {
-                of,
-                results: HashMap::new(),
-            };
+        let links = &mut self.preview.markdown.links;
+        if links.of != of {
+            // 维基链接的结果取决于文件表，与文字无关，同一文档修改后保留。
+            let same = links.of.map(|(id, ..)| id) == Some(doc.id);
+            (links.results).retain(|url, _| same && url.starts_with(WIKI));
+            links.of = of;
         }
         if let Some(&known) = self.preview.markdown.links.results.get(url) {
             return known;
@@ -93,9 +102,12 @@ impl App {
                     .then_some(Broken::Heading)
             }
             None if url.starts_with(WIKI) => {
-                // 远端的目录此时才建立查找所用的文件表。
-                if self.index_deferred() {
-                    self.prepare_index();
+                // 文件表首次建好之前或不全时不下结论，也不在绘制时建立远端目录的文件表。更新期间
+                // 按原来的表判断，表有变化时重新检查。
+                let index = &self.overlays.picker.index;
+                let building = !index.is_ready() && index.is_empty();
+                if self.index_deferred() || building || index.failed() {
+                    return None;
                 }
                 (self.wiki_target(&url[WIKI.len()..]).is_none()).then_some(Broken::File)
             }

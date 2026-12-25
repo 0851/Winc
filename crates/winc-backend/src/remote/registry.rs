@@ -126,6 +126,18 @@ pub fn is_stalled(target: &Target) -> bool {
         })
 }
 
+/// 是否有保存已把内容全部发给 `target`，而 20 秒后仍没有结果：对端的磁盘多半没有响应。连接本身
+/// 可能仍在应答其他请求，[`is_stalled`] 此时为假。保存有了结果后随即为假。
+pub fn is_save_overdue(target: &Target) -> bool {
+    let connections = CONNECTIONS.lock().unwrap_or_else(PoisonError::into_inner);
+    (connections.as_ref())
+        .and_then(|all| all.get(target))
+        .is_some_and(|connection| {
+            let waiting = connection.link.waiting.lock();
+            waiting.unwrap_or_else(PoisonError::into_inner).overdue > 0
+        })
+}
+
 /// 返回到 `target` 的连接至今发出的请求数；没有连接时为 0。
 ///
 /// 每个请求要等一次网络往返，往返次数决定了延迟较高的连接上各项操作的快慢；用于测量和测试。

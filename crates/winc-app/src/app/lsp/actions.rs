@@ -3,7 +3,9 @@
 use std::time::{Duration, Instant};
 
 use winc_core::{Lines, Selection};
-use winc_lsp::{CodeAction, InteractiveRequest, Range, Request, ServerCommand};
+use winc_lsp::{
+    CodeAction, InteractiveRequest, Range, Request, ServerCommand, code_action_kind_within,
+};
 
 use super::features::{Feature, Lane};
 use super::workspace::AfterEdit;
@@ -157,9 +159,10 @@ impl App {
             self.lsp_actions_result(vec![(0, action)]);
             return true;
         }
-        self.request_lsp(Feature::Actions, |doc, caps| {
+        let automatic = !self.lsp.actions.show;
+        self.request_lsp(Feature::Actions, move |doc, caps| {
             caps.interactive.code_actions.then_some(())?;
-            actions_request(doc, caps, doc.selection.range())
+            actions_request(doc, caps, doc.selection.range(), None, automatic)
         })
     }
 
@@ -369,10 +372,12 @@ impl App {
 }
 
 /// 构造字符范围 `span` 上的代码操作查询，附上与该范围重叠的诊断。
-pub(super) fn actions_request(
+pub(in crate::app) fn actions_request(
     doc: &Document,
     caps: &winc_lsp::Capabilities,
     span: std::ops::Range<usize>,
+    only: Option<&'static str>,
+    automatic: bool,
 ) -> Option<Request> {
     let rope = doc.text().rope()?;
     let encoding = caps.encoding;
@@ -399,6 +404,8 @@ pub(super) fn actions_request(
     Some(Request::Interactive(InteractiveRequest::Actions {
         range,
         diagnostics,
+        only,
+        automatic,
     }))
 }
 
@@ -417,8 +424,8 @@ impl ActionGroup {
     /// 按协议类别的层级前缀确定操作所属的分组。
     pub(crate) fn of(action: &CodeAction) -> Self {
         match action.kind.as_deref() {
-            Some(kind) if within(kind, "quickfix") => Self::QuickFix,
-            Some(kind) if within(kind, "refactor") => Self::Refactor,
+            Some(kind) if code_action_kind_within(kind, "quickfix") => Self::QuickFix,
+            Some(kind) if code_action_kind_within(kind, "refactor") => Self::Refactor,
             _ => Self::Other,
         }
     }
@@ -433,17 +440,15 @@ impl ActionGroup {
     }
 }
 
-/// 协议类别 `kind` 是否是 `base` 或其子类别（`base.xxx`）。
-fn within(kind: &str, base: &str) -> bool {
-    kind.strip_prefix(base)
-        .is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
-}
-
 /// 操作是否让行号栏亮起灯泡：可用，且不是整个文件的 `source` 类操作。
 ///
 /// 整理导入、生成代码这类操作几乎在每一行都有，只出现在菜单里，不单独提示。
 fn lights_gutter(action: &CodeAction) -> bool {
-    action.disabled.is_none() && !action.kind.as_deref().is_some_and(|k| within(k, "source"))
+    action.disabled.is_none()
+        && !action
+            .kind
+            .as_deref()
+            .is_some_and(|k| code_action_kind_within(k, "source"))
 }
 
 /// 按分组排列操作，组内优先操作在前，其余保持服务器给出的顺序。

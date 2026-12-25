@@ -302,7 +302,7 @@ impl Document {
         self.collapse_selections();
         self.selection = Selection::point(at.min(self.text.end_pos()));
         self.goal_cell = None;
-        match self.transaction(&Command::Newline, tab_width, Default::default()) {
+        match self.transaction(&Command::Newline, tab_width, Default::default(), None) {
             Some(mut transaction) => {
                 transaction.before = original;
                 self.apply(transaction);
@@ -321,7 +321,7 @@ impl Document {
         let last = last.min(self.text.line_count().saturating_sub(1));
         self.selection = Selection::new(self.text.line_start(first), self.text.line_end(last));
         let Some(mut transaction) =
-            self.transaction(&Command::ToggleComment, tab_width, Default::default())
+            self.transaction(&Command::ToggleComment, tab_width, Default::default(), None)
         else {
             self.selection = original;
             return false;

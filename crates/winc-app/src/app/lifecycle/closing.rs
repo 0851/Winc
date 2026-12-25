@@ -1156,6 +1156,7 @@ impl App {
         for doc in &closed {
             self.refresh_closed_compare_side(doc);
         }
+        self.refresh_closed_diffs(&closed);
     }
 
     /// 从窗口中去掉 `ids` 对应的标签，不询问，返回因此不再打开的文档。
@@ -1264,6 +1265,7 @@ impl App {
                 self.close_editor_terminal_session(doc.id);
             }
             self.http.responses.remove(&doc.id);
+            self.panels.global.result_editors.remove(&doc.id);
             self.cancel_load(doc.id);
             self.forget_git_document(doc.id, doc.path.as_deref());
             self.local_history_tab_closed(doc.id, doc.path.as_deref());

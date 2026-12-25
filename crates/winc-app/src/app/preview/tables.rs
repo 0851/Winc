@@ -13,15 +13,15 @@ use std::collections::HashSet;
 use std::sync::mpsc;
 
 use cpui_render::Rect;
-use winc_editor::DocumentId;
+use winc_editor::{DocumentId, TableRows};
 use winc_preview::table::{self, Area, Table};
 use winit::keyboard::{Key, NamedKey};
 
 use crate::app::{App, Drag, Focus, UserEvent};
 use winc_layout::{hscrollbar_thumb, scroll_for_thumb, scrollbar_thumb};
 
-/// 后台读好的表格：文档、读取依据的文档版本号、读取结果。
-type Done = (DocumentId, u64, Result<Table, String>);
+/// 后台读好的表格：文档、读取依据的文档版本号、读取结果、按提交时的筛选和排序算好的可见行。
+type Done = (DocumentId, u64, Result<Table, String>, Option<TableRows>);
 
 /// 表格的后台任务状态。
 pub(crate) struct TableJobs {
@@ -66,6 +66,8 @@ impl App {
             return;
         }
         let path = doc.path.clone();
+        let filter = (doc.table.as_deref())
+            .and_then(|view| Some((view.sheet, view.active_filter()?.clone())));
         let job: Box<dyn FnOnce() -> Result<Table, String> + Send> = if doc.unsupported.is_some() {
             let Some(path) = path else {
                 return;
@@ -93,7 +95,15 @@ impl App {
         let (sender, proxy) = (self.preview.tables.sender.clone(), self.link.proxy.clone());
         winc_editor::background::spawn(move || {
             let result = job();
-            if sender.send((key.0, key.1, result)).is_ok()
+            let rows = filter.and_then(|(sheet, filter)| {
+                let rows = filter.compute_rows(result.as_ref().ok()?.sheets.get(sheet)?);
+                Some(TableRows {
+                    sheet,
+                    filter,
+                    rows: rows.map(Into::into),
+                })
+            });
+            if sender.send((key.0, key.1, result, rows)).is_ok()
                 && let Some(proxy) = proxy
             {
                 let _ = proxy.send_event(UserEvent::ImageReady);
@@ -103,10 +113,10 @@ impl App {
 
     /// 接收后台读好的表格，放入对应的文档。
     pub(crate) fn poll_tables(&mut self) {
-        while let Ok((id, revision, result)) = self.preview.tables.receiver.try_recv() {
+        while let Ok((id, revision, result, rows)) = self.preview.tables.receiver.try_recv() {
             self.preview.tables.pending.remove(&(id, revision));
             let doc = self.editor.documents.iter_mut().find(|d| d.id == id);
-            if doc.is_some_and(|d| d.set_table(revision, result)) {
+            if doc.is_some_and(|d| d.set_table(revision, result, rows)) {
                 self.request_redraw();
             }
         }
