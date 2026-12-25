@@ -822,48 +822,27 @@ fn unmarked(output: &[u8]) -> String {
             }
         }
     };
-    if !output.contains(&0) {
+    let Some(nul) = output.iter().position(|&byte| byte == 0) else {
         let mut out = String::new();
         keep_lines(&String::from_utf8_lossy(output), &mut out);
         return out;
-    }
-    let is_utf16le = |bytes: &[u8]| {
-        if !bytes.len().is_multiple_of(2) {
-            return false;
-        }
-        let sample = &bytes[..bytes.len().min(64)];
-        let odd_nuls = sample
-            .iter()
-            .skip(1)
-            .step_by(2)
-            .filter(|&&b| b == 0)
-            .count();
-        let even_nuls = sample.iter().step_by(2).filter(|&&b| b == 0).count();
-        odd_nuls > even_nuls
     };
+    // `wsl.exe` 的 UTF-16LE 输出位于末尾且双字节对齐：任何 UTF-16LE 字符（含 `'\n'` 与「上」等低字节为
+    // `0x0A` 的字符）的低字节之后都剩奇数个字节，因此前段 UTF-8 各行的切分点必定使剩余字节数为偶数。
+    let split = (1..=nul)
+        .rev()
+        .find(|&at| {
+            output[at - 1] == b'\n'
+                && (output.len() - at).is_multiple_of(2)
+                && std::str::from_utf8(&output[..at]).is_ok()
+        })
+        .unwrap_or(0);
     let mut out = String::new();
-    let mut rest = output;
-    // 先取出前段不含 NUL 的 UTF-8 各行（如远端 shell 或引导脚本的输出），不破坏后续 UTF-16LE 的双字节对齐。
-    while let Some(end) = rest.iter().position(|&byte| byte == b'\n') {
-        let line = &rest[..=end];
-        // 在遇到不含 NUL 的单字节 `\n` 时，也避免把以 `U+xx0A` 开头的 UTF-16LE 字符（如「上」）从中间拆开。
-        let breaks_utf16 = end == 0 && is_utf16le(rest);
-        if line.contains(&0) || rest.get(end + 1) == Some(&0) || breaks_utf16 {
-            break;
-        }
-        let Ok(text) = std::str::from_utf8(line) else {
-            break;
-        };
-        if !line.starts_with(MARKER) {
-            out.push_str(text);
-        }
-        rest = &rest[end + 1..];
+    if let Ok(prefix) = std::str::from_utf8(&output[..split]) {
+        keep_lines(prefix, &mut out);
     }
-    if !rest.contains(&0) {
-        keep_lines(&String::from_utf8_lossy(rest), &mut out);
-        return out;
-    }
-    // `Kept` 只从头部截断，`wsl.exe` 的 UTF-16LE 输出在末尾天然双字节对齐；剩余奇数个字节时去掉头部残余的半个码元。
+    let rest = &output[split..];
+    // `Kept` 只从头部截断；整段已被截成奇数个字节的 UTF-16LE 时，去掉头部残余的半个码元。
     let aligned = &rest[rest.len() % 2..];
     let units: Vec<u16> = aligned
         .as_chunks()
@@ -1222,14 +1201,17 @@ mod tests {
                 .flat_map(u16::to_le_bytes)
                 .collect::<Vec<u8>>()
         };
-        let utf16 = encode("上\nerror\r\n");
+        let utf16 = encode("中上\nerror\r\n");
         let mut mixed = Vec::new();
         mixed.extend_from_slice(b"hi\n");
         mixed.extend_from_slice(b"winc:host Linux-x86_64\n");
         mixed.extend_from_slice(&utf16);
-        assert_eq!(unmarked(&mixed), "hi\n上\nerror\r\n");
+        assert_eq!(unmarked(&mixed), "hi\n中上\nerror\r\n");
 
-        let truncated = encode("hello\r\nworld");
-        assert_eq!(unmarked(&truncated[1..]), "ello\r\nworld");
+        let pure = encode("中上\r\n");
+        assert_eq!(unmarked(&pure), "中上\r\n");
+
+        let truncated = encode("一中上\r\nworld");
+        assert_eq!(unmarked(&truncated[1..]), "中上\r\nworld");
     }
 }
