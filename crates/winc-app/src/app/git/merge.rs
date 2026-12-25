@@ -267,19 +267,22 @@ impl App {
     /// 当前文件在仓库状态中是否仍标记为冲突（冲突标记已全部移除，但尚未 `git add`）；命令行要求
     /// 的三路合并在完成之前同样算作未合并。
     pub(crate) fn active_unmerged(&self) -> bool {
-        if self.active_external_merge() {
-            return true;
-        }
-        let Some(path) = self.editor.active().and_then(|d| d.path.as_deref()) else {
-            return false;
-        };
+        self.active_external_merge() || self.active_unmerged_path().is_some()
+    }
+
+    /// 返回当前标签对应的仓库冲突条目路径；不在冲突条目中时为 `None`。
+    fn active_unmerged_path(&self) -> Option<PathBuf> {
+        let path = self.editor.active().and_then(|d| d.path.as_deref())?;
         // 换成文档路径要访问磁盘，绘制时也会调用：只处理可能同名的文件。
-        self.git.status.as_ref().is_some_and(|s| {
-            s.entries.iter().any(|e| {
-                e.shown() == Change::Conflicted
-                    && super::diffs::may_share_name(&e.path, path)
-                    && self.editor.document_path(&e.path) == path
-            })
+        self.git.status.as_ref().and_then(|s| {
+            s.entries
+                .iter()
+                .find(|e| {
+                    e.shown() == Change::Conflicted
+                        && super::diffs::may_share_name(&e.path, path)
+                        && self.editor.document_path(&e.path) == path
+                })
+                .map(|e| e.path.clone())
         })
     }
 
@@ -1069,7 +1072,7 @@ impl App {
     }
 
     /// 展开三栏合并折叠的冲突。
-    fn unfold_merge_conflicts(&mut self) {
+    pub(in crate::app::git) fn unfold_merge_conflicts(&mut self) {
         let Some(panes) = self.git.merge.panes.as_mut().filter(|p| p.folded) else {
             return;
         };
@@ -1323,22 +1326,13 @@ impl App {
             self.flash(t!("git-merge-unresolved-left"));
             return;
         }
-        let doc = &self.editor.documents[index];
-        let (id, dirty) = (doc.id, doc.is_dirty());
+        let id = self.editor.documents[index].id;
         if self.external_merge(id).is_some() {
             return self.complete_external_merge(id);
         }
-        let Some(path) = doc.path.clone() else {
-            return;
-        };
-        if dirty && !self.write_document(id, None, true) {
-            return;
+        if let (Some(root), Some(path)) = (self.git.root.clone(), self.active_unmerged_path()) {
+            self.mark_conflicts_resolved(root, vec![path]);
         }
-        let name = winc_editor::display_name(&path).into_owned();
-        self.git_operate(
-            t!("git-op-mark-resolved", name = name.as_str()),
-            move |git, root| git.stage(root, &[path]),
-        );
     }
 }
 

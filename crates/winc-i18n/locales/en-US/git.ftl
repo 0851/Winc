@@ -1111,3 +1111,33 @@ git-generate-prompt-failed = Cannot access the commit message prompt: { $error }
 
 git-log-repositories-all = All repositories
 git-log-repositories-count = { $count } repositories
+
+git-conflict-use-current = Accept Current
+git-conflict-use-current-target = Accept Current ({ $target })
+git-conflict-use-incoming = Accept Incoming
+git-conflict-use-incoming-target = Accept Incoming ({ $target })
+git-conflict-resolve-current-one = Accept Current Version for “{ $name }”?
+git-conflict-resolve-current-many = { $count ->
+    [one] Accept Current Version for { $count } Conflicted File?
+   *[other] Accept Current Version for { $count } Conflicted Files?
+}
+git-conflict-resolve-incoming-one = Accept Incoming Version for “{ $name }”?
+git-conflict-resolve-incoming-many = { $count ->
+    [one] Accept Incoming Version for { $count } Conflicted File?
+   *[other] Accept Incoming Version for { $count } Conflicted Files?
+}
+git-conflict-resolve-detail = Working tree changes in the selected files will be overwritten with the chosen version and marked as resolved. This can’t be undone.
+git-conflict-resolve-detail-target = Working tree changes in the selected files will be replaced with the version from “{ $target }” and marked as resolved. This can’t be undone.
+git-conflict-resolve-detail-rebase = During a rebase, “Current” is the target base ({ $ours }) and “Incoming” is the commit being replayed ({ $theirs }). Working tree changes in the selected files will be overwritten and marked as resolved. This can’t be undone.
+git-op-accept-current = { $count ->
+    [one] Accept current version ({ $count } file)
+   *[other] Accept current version ({ $count } files)
+}
+git-op-accept-incoming = { $count ->
+    [one] Accept incoming version ({ $count } file)
+   *[other] Accept incoming version ({ $count } files)
+}
+git-op-mark-resolved-many = { $count ->
+    [one] Mark { $count } file as resolved
+   *[other] Mark { $count } files as resolved
+}

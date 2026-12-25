@@ -714,7 +714,7 @@ fn entry(path: PathBuf, from: Option<PathBuf>, xy: &[u8], sub: &[u8]) -> Option<
 ///
 /// 远端仓库中的名字换算为虚拟路径的分段：在需要转义的系统上，原样接在 `root` 之后得到的路径会
 /// 指向另一个文件或无法解析。
-fn path_in(root: &Path) -> impl Fn(&[u8]) -> PathBuf {
+pub(super) fn path_in(root: &Path) -> impl Fn(&[u8]) -> PathBuf {
     let at = winc_backend::locate(root);
     move |bytes| match &at {
         Some(at) => {
