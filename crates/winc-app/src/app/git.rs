@@ -1202,19 +1202,22 @@ impl App {
     /// 信任过相同配置时正常使用，否则询问用户一次。用户回答之前，读取状态时不运行这些命令，
     /// 修改仓库的操作被拒绝；被拒绝的操作的失败提示上可以再次确认（[`App::review_git_trust`]）。
     /// 提示框未能弹出时记下，由 [`App::tick`] 在下一次事件时再次询问。
+    ///
+    /// 状态里保存的信任先恢复给各个仓库（[`App::restore_git_trust`]），不只当前仓库：多根工作区里
+    /// 在其他仓库暂存、提交时同样以此为准。
     pub(in crate::app) fn check_git_trust(&mut self) {
         self.git.trust_due = false;
-        let (Some(root), Some(git)) = (self.git.root.clone(), self.git.tool.get()) else {
+        let Some(git) = self.git.tool.get() else {
+            return;
+        };
+        self.restore_git_trust(&git);
+        let Some(root) = self.git.root.clone() else {
             return;
         };
         // 只读取后台读取状态时的检查结果，不在界面线程上运行 `git`。
         let Some(risks) = git.known_untrusted(&root) else {
             return;
         };
-        if self.state.trusted_repo(&root) == Some(risks.fingerprint) {
-            git.trust(&root, risks.fingerprint);
-            return;
-        }
         if self.git.asked_trust.contains(&risks.fingerprint) {
             return;
         }
@@ -1223,6 +1226,20 @@ impl App {
             self.git.asked_trust.push(risks.fingerprint);
         } else {
             self.git.trust_due = true;
+        }
+    }
+
+    /// 把状态里保存的信任交给 `git`：用户信任过的每个仓库连同当时的指纹一起写入内存记录。
+    ///
+    /// 写入所有信任过的仓库，不只是当前仓库。多根工作区里其他仓库的暂存、提交与当前仓库共用这份
+    /// 记录；只恢复当前仓库时，信任过的其他仓库仍会以「请先信任此仓库」拒绝操作。配置或 hooks 变化
+    /// 后指纹不同，照常重新询问。
+    ///
+    /// 列表里还记着用户同意加载的 Python 环境目录，它们不是仓库，写进去也不会让任何仓库通过
+    /// 信任检查，不必排除（记录处见 [`App::answered_python_environment`]）。
+    fn restore_git_trust(&self, git: &Git) {
+        for (root, fingerprint) in self.state.trusted_repos() {
+            git.trust(root, *fingerprint);
         }
     }
 

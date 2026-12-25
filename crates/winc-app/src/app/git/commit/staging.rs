@@ -473,6 +473,16 @@ impl App {
         });
     }
 
+    /// 暂存失败的提示（「无法更新暂存区：原因」）。仓库 `root` 的配置不受信任而拒绝时带上
+    /// 「信任此仓库…」按钮（[`App::git_trust_action`]），当前仓库和其他仓库相同。
+    pub(super) fn notify_stage_failed(&mut self, error: String, root: &Path) {
+        let message = t!("git-stage-failed", error = error);
+        match self.git_trust_action(Some(root)) {
+            Some(action) => self.notify_with(NoticeKind::Error, message, action),
+            None => self.notify(NoticeKind::Error, message),
+        }
+    }
+
     /// 写入暂存区的一步操作结束：继续下一步；全部完成后重新读取状态，并执行等待中的提交。
     pub(super) fn staging_finished(&mut self, result: Result<(), String>, root: &Path) {
         if self.git.root.as_deref() != Some(root) {
@@ -485,11 +495,7 @@ impl App {
             self.git.commit.commit_queued = false;
             self.git.commit.drop_push_intent();
             self.git.commit.index.clear();
-            let message = t!("git-stage-failed", error = e);
-            match self.git_trust_action(Some(root)) {
-                Some(action) => self.notify_with(NoticeKind::Error, message, action),
-                None => self.notify(NoticeKind::Error, message),
-            }
+            self.notify_stage_failed(e, root);
         }
         if !self.git.commit.staging_queue.is_empty() {
             self.pump_staging();

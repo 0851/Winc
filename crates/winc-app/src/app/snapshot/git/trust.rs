@@ -112,3 +112,72 @@ fn trust_prompt_shows_full_path_and_settings_revokes_and_clears() {
 
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// 在 `root` 旁另建一个设置了凭据助手的仓库，作为多根工作区里不是当前仓库的其他仓库。
+fn other_repository(root: &Path, name: &str) -> PathBuf {
+    let other = root.parent().unwrap_or(root).join(format!(
+        "{}-{name}",
+        root.file_name().unwrap().to_string_lossy()
+    ));
+    let _ = std::fs::remove_dir_all(&other);
+    std::fs::create_dir_all(&other).unwrap();
+    git_in(&other, &["init", "--quiet"]);
+    add_credential_helper(&other);
+    other
+}
+
+/// 回归：多根工作区里，其他仓库（不是当前仓库）同样使用状态里保存的信任。此前保存的信任只恢复给
+/// 当前仓库，信任过的其他仓库暂存时仍以「请先信任此仓库」被拒绝。
+#[test]
+fn saved_trust_applies_to_other_repositories() {
+    let Some((mut app, root)) = git_app("git-trust-others", false) else {
+        return;
+    };
+    let other = other_repository(&root, "other");
+    let git = app.git.tool.get().unwrap();
+    let fingerprint = git.inspect(&other).unwrap().fingerprint;
+    // 此前打开过该仓库并信任了它的配置。
+    app.state.trust_repo(&other, fingerprint);
+    assert!(git.known_untrusted(&other).is_some());
+
+    app.check_git_trust();
+    assert!(
+        git.known_untrusted(&other).is_none() && git.untrusted(&other).is_none(),
+        "保存过的信任应同样作用于其他仓库"
+    );
+
+    // 配置变化后指纹不同：重新检查（读取状态时会做）后其他仓库同样回到未信任，等待重新确认。
+    git_in(
+        &other,
+        &["config", "credential.helper", "store --file=.git/other"],
+    );
+    git.inspect(&other).unwrap();
+    assert!(git.untrusted(&other).is_some());
+
+    let _ = std::fs::remove_dir_all(&other);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// 回归：在其他仓库暂存被拒绝时，失败提示带「信任此仓库…」，可以在提示上信任该仓库；与配置无关的
+/// 失败不带。
+#[test]
+fn refused_staging_in_other_repository_offers_trust() {
+    let Some((mut app, root)) = git_app("git-trust-other-notice", false) else {
+        return;
+    };
+    let other = other_repository(&root, "notice");
+    assert!(app.git.tool.get().unwrap().untrusted(&other).is_some());
+
+    app.other_staging_finished(Err("refused".to_owned()), &other);
+    assert_eq!(
+        app.notices.action(),
+        Some(&crate::app::NoticeAction::TrustGitRepository(other.clone()))
+    );
+
+    app.notices.clear();
+    app.other_staging_finished(Err("refused".to_owned()), &root);
+    assert_eq!(app.notices.action(), None);
+
+    let _ = std::fs::remove_dir_all(&other);
+    let _ = std::fs::remove_dir_all(&root);
+}

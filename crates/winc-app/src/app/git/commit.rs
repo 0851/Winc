@@ -741,8 +741,8 @@ enum Outcome {
     TodoChecked(usize, PathBuf),
     /// 提交前的修复和格式化做完了：改动了几个文件、几个没能整理，做了哪几步，在哪个仓库里进行的。
     Reformatted(usize, usize, Vec<winc_editor::format::Task>, PathBuf),
-    /// 写入其他仓库暂存区的一步操作完成，或者失败的原因。
-    OtherStaged(Result<(), String>),
+    /// 写入其他仓库暂存区的一步操作完成，或者失败的原因；第二项是在哪个仓库里进行的。
+    OtherStaged(Result<(), String>, PathBuf),
     /// 读到了文件在暂存区中的内容：仓库、文件、发出读取时暂存区的版本、内容（不是文本时为
     /// `None`）。
     IndexText(PathBuf, PathBuf, u64, Option<String>),

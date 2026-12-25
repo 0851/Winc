@@ -1276,7 +1276,7 @@ impl App {
                     self.git_refresh();
                 }
                 Outcome::Staged(result, root) => self.staging_finished(result, &root),
-                Outcome::OtherStaged(result) => self.other_staging_finished(result),
+                Outcome::OtherStaged(result, root) => self.other_staging_finished(result, &root),
                 Outcome::TodoChecked(count, root) => self.todo_checked(count, &root),
                 Outcome::Generated(id, result) => self.generated(id, result),
                 Outcome::Reformatted(count, failed, tasks, root) => {

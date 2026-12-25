@@ -7,7 +7,6 @@
 use std::sync::PoisonError;
 
 use super::*;
-use crate::app::NoticeKind;
 
 /// 仓库是否有本地更改，或存在领先/落后于上游的提交。
 fn status_active(status: &winc_editor::git::Status) -> bool {
@@ -1186,6 +1185,11 @@ impl App {
         let Some((other, on, paths)) = self.git.commit.other_stage_queue.pop_front() else {
             return;
         };
+        // 其他仓库同样使用状态里保存的信任。这份信任由 [`App::check_git_trust`] 在当前仓库的状态
+        // 读取完成后才交给 `git`，对其他仓库的暂存可能先于这一步，操作前先恢复一次。
+        if let Some(git) = self.git.tool.get() {
+            self.restore_git_trust(&git);
+        }
         self.git.commit.other_stage_running = true;
         let sender = self.git.commit.results.0.clone();
         self.run_git_job(move |git, _| {
@@ -1193,20 +1197,25 @@ impl App {
                 true => git.stage(&other, &paths).map(drop),
                 false => git.unstage(&other, &paths),
             });
-            let _ = sender.send(Outcome::OtherStaged(result));
+            let _ = sender.send(Outcome::OtherStaged(result, other));
         });
     }
 
     /// 写入其他仓库暂存区的一步操作结束：继续下一步；全部完成后重读各仓库的状态，并执行
-    /// 等待中的提交。
-    pub(super) fn other_staging_finished(&mut self, result: Result<(), String>) {
+    /// 等待中的提交。`root` 是这一步操作所在的仓库。
+    pub(in crate::app) fn other_staging_finished(
+        &mut self,
+        result: Result<(), String>,
+        root: &Path,
+    ) {
         self.git.commit.other_stage_running = false;
         if let Err(e) = result {
             // 界面已按成功的结果显示：放弃其余的操作，按各仓库的实际状态重新显示。
             self.git.commit.other_stage_queue.clear();
             self.git.commit.commit_queued = false;
             self.git.commit.drop_push_intent();
-            self.notify(NoticeKind::Error, t!("git-stage-failed", error = e));
+            // 仓库的配置不受信任而拒绝时，提示上带「信任此仓库…」，其他仓库同样可以由此信任。
+            self.notify_stage_failed(e, root);
         }
         if !self.git.commit.other_stage_queue.is_empty() {
             self.pump_other_staging();
