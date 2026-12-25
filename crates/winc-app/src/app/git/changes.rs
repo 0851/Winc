@@ -842,7 +842,7 @@ impl App {
             return;
         };
         let inserted = lines_of(&base, h.old.clone());
-        let inserted = in_document_ending(doc, &ropey::Rope::from_str(&base), inserted);
+        let inserted = in_document_ending(doc, winc_core::LineEnding::detect_str(&base), inserted);
         if let Err(reason) = replace_lines(&mut self.editor.documents[index], h.new, inserted) {
             self.flash(reason);
             return;
@@ -992,17 +992,18 @@ pub(crate) fn replace_lines(
     Ok(())
 }
 
-/// 返回回滚时写入 `doc` 的文本，`inserted` 是基准 `base` 中的若干行。
+/// 返回回滚时写入 `doc` 的文本，`inserted` 是基准文本中的若干行，`base_ending` 是基准的主要
+/// 换行风格。
 ///
 /// 两边的主要换行风格不同时改用文档的风格，否则原样返回，混用换行的文件也能恢复到与基准逐字节
 /// 相同。文档只有一行时没有自己的风格，同样原样返回。
 pub(in crate::app) fn in_document_ending(
     doc: &winc_editor::Document,
-    base: &ropey::Rope,
+    base_ending: winc_core::LineEnding,
     inserted: String,
 ) -> String {
     let ending = doc.line_ending;
-    if doc.text().line_count() <= 1 || winc_core::LineEnding::detect(base) == ending {
+    if doc.text().line_count() <= 1 || base_ending == ending {
         return inserted;
     }
     crate::app::diff::with_line_ending(&inserted, ending.as_str()).into_owned()

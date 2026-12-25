@@ -215,9 +215,13 @@ impl App {
             return;
         };
         // 勾上的冲突文件中仍有冲突标记时不提交，否则标记和两侧的内容会一并进入提交；这里读取刚
-        // 保存的磁盘内容。
+        // 保存的本机磁盘内容。远端仓库的冲突标记改在后台线程检查（见 `refuse_unresolved`）。
         let unresolved = (self.git.commit.picked_entries(status))
-            .filter(|e| e.conflicted() && winc_editor::git::merge::file_has_conflicts(&e.path))
+            .filter(|e| {
+                e.conflicted()
+                    && !winc_backend::is_remote(&e.path)
+                    && winc_editor::git::merge::file_has_conflicts(&e.path)
+            })
             .count();
         if unresolved > 0 {
             self.flash(t!("git-commit-unresolved-conflicts", count = unresolved));

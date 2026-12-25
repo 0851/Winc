@@ -696,9 +696,12 @@ impl App {
             return;
         }
         // 仍有冲突标记的文件不能提交，否则 `git add` 将其视为已解决，标记和两侧内容会一并进入
-        // 提交；这里读取刚保存的磁盘内容，使编辑器刚移除标记、状态尚未刷新时的结果也正确。
+        // 提交；这里读取刚保存的本机磁盘内容，使编辑器刚移除标记、状态尚未刷新时的结果也正确。
+        // 远端仓库的冲突标记改在后台线程检查（见 `picks::refuse_unresolved`）。
         let unresolved = (conflicted.iter())
-            .filter(|path| winc_editor::git::merge::file_has_conflicts(path))
+            .filter(|path| {
+                !winc_backend::is_remote(path) && winc_editor::git::merge::file_has_conflicts(path)
+            })
             .count();
         if unresolved > 0 {
             self.flash(t!("git-commit-unresolved-conflicts", count = unresolved));

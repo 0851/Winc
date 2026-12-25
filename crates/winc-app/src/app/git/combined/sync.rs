@@ -84,12 +84,17 @@ impl App {
 
     /// 重新比较大小或修改时间与上次比较时不同的段。此时比较的是编辑器中内容的段不受影响。
     pub(super) fn remote_sections_checked(&mut self, stamps: Vec<(u32, Option<FileStamp>)>) {
+        if stamps.is_empty() {
+            return;
+        }
         let Some(tab) = self.git.combined.as_mut() else {
             return;
         };
-        for (id, stamp) in stamps {
-            if let Some(section) = tab.sections.iter_mut().find(|s| s.id == id)
-                && section.revision.is_none()
+        let checked: std::collections::HashMap<u32, Option<FileStamp>> =
+            stamps.into_iter().collect();
+        for section in &mut tab.sections {
+            if section.revision.is_none()
+                && let Some(&stamp) = checked.get(&section.id)
             {
                 section.stale |= stamp.is_none() || section.stamp != stamp;
             }
