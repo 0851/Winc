@@ -1163,3 +1163,76 @@ const HEAD_BYTES: usize = 2048;
 fn head<T: Lines>(text: &T, line: usize) -> text::Line<'_> {
     text.line_prefix(line, HEAD_BYTES)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ropey::Rope;
+
+    fn markdown() -> &'static Language {
+        winc_syntax::find("markdown").unwrap()
+    }
+
+    fn ancestry(line: usize) -> Ancestry {
+        Ancestry {
+            line,
+            levels: Vec::new(),
+            threshold: 0,
+            open: Vec::new(),
+            fenced: false,
+        }
+    }
+
+    #[test]
+    fn markdown_section_end_skips_headings_inside_fences() {
+        let text = Rope::from_str("# 标题\n正文\n```sh\n# 不是标题\n```\n# 下一节\n内容\n");
+        assert_eq!(section_end(&text, 0, 1, false), Some(4));
+        // `inside` 已经在围栏内：该行不是标题；结束围栏后下一节才开始。
+        assert_eq!(section_end(&text, 0, 3, true), Some(4));
+        let text = Rope::from_str("# 标题\n```\n# 假标题\n```\n# 下一节\n");
+        // `inside` 是开始围栏的那一行：此前不在围栏内，这一行开启围栏。
+        assert_eq!(section_end(&text, 0, 1, false), Some(3));
+        assert_eq!(section_end(&text, 0, 2, true), Some(3));
+    }
+
+    #[test]
+    fn markdown_section_end_stops_at_a_higher_heading_after_a_closed_fence() {
+        let text = Rope::from_str("## 小节\n正文\n```\n# 假标题\n```\n# 下一个大节\n");
+        assert_eq!(section_end(&text, 0, 1, false), Some(4));
+        // 没有下一节时到文档末尾最后一个非空行。
+        let open = Rope::from_str("# 标题\n```\n# 假标题\n正文");
+        assert_eq!(section_end(&open, 0, 2, true), Some(3));
+        assert_eq!(section_end(&open, 0, 1, false), Some(3));
+    }
+
+    #[test]
+    fn keep_anchor_adds_a_reference_row_above_the_anchor_span() {
+        let text = Rope::from_str(&"x\n".repeat(5 * ANCHOR));
+        let mut known = Vec::new();
+        let mut quoted = |_| false;
+        keep_anchor(&text, markdown(), ANCHOR / 2, 4, &mut quoted, &mut known);
+        assert!(known.is_empty());
+        let line = 5 * ANCHOR;
+        keep_anchor(&text, markdown(), line, 4, &mut quoted, &mut known);
+        assert_eq!(known.len(), 1);
+        assert_eq!(known[0].line, line - ANCHOR);
+        // 已有可用的参照行时不重复计算。
+        keep_anchor(&text, markdown(), line + 1, 4, &mut quoted, &mut known);
+        assert_eq!(known.len(), 1);
+    }
+
+    #[test]
+    fn trim_keeps_the_anchor_and_the_most_recent_rows() {
+        let line = 6 * ANCHOR;
+        let mut known: Vec<Ancestry> = (0..MEMO + 4)
+            .map(|i| ancestry(line - MEMO - 4 + i))
+            .collect();
+        let anchor_line = line - ANCHOR;
+        known.push(ancestry(anchor_line));
+        trim(&mut known, line);
+        assert_eq!(known.len(), MEMO + 1);
+        assert_eq!(known[0].line, anchor_line);
+        assert_eq!(known[1].line, line - MEMO);
+        assert_eq!(known.last().unwrap().line, line - 1);
+    }
+}

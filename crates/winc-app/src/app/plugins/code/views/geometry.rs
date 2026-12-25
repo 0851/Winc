@@ -299,3 +299,58 @@ impl Port {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashMap;
+
+    fn book(picture: bool) -> Book {
+        Book {
+            pages: vec![Page {
+                width: 400.0,
+                height: 1000.0,
+                before: 0.0,
+            }],
+            stamps: vec![None],
+            unique: HashMap::new(),
+            width: 400.0,
+            text: false,
+            links: false,
+            history: None,
+            mapped: false,
+            picture,
+        }
+    }
+
+    #[test]
+    fn picture_books_use_picture_zooms_and_keep_their_own_size() {
+        let book = book(true);
+        assert_eq!(book.zooms(), &ZOOMS);
+        assert_eq!(
+            book.zoom_range(),
+            (f64::from(ZOOMS[0]), f64::from(ZOOMS[ZOOMS.len() - 1]))
+        );
+        let mut port = Port::default();
+        port.resize(&book, Rect::new(0.0, 0.0, 1200.0, 800.0), None);
+        // 图片不被放大到超过原始宽度：适配宽度为 400，缩放为 1。
+        assert_eq!(port.scale, 1.0);
+        assert_eq!(port.rect(&book, 0).w, 400.0);
+    }
+
+    #[test]
+    fn find_bar_room_adds_head_space_and_keeps_the_content_in_place() {
+        let book = book(false);
+        let area = Rect::new(0.0, 0.0, 800.0, 400.0);
+        let mut port = Port::default();
+        port.sync(&book, area, 0.0, (50.0, true));
+        assert_eq!(port.head, 18.0);
+        assert_eq!(port.top(&book, 0), PAD + 18.0);
+        assert_eq!(port.y, 18.0);
+        // 高度固定的视图不留白，滚动位置随留白收回。
+        port.sync(&book, area, 0.0, (50.0, false));
+        assert_eq!(port.head, 0.0);
+        assert_eq!(port.top(&book, 0), PAD);
+        assert_eq!(port.y, 0.0);
+    }
+}

@@ -403,3 +403,47 @@ fn pick_fix_all_action(mut actions: Vec<CodeAction>, can_resolve: bool) -> Optio
         .or_else(|| actions.iter().position(|a| a.is_fix_all(can_resolve)))?;
     Some(actions.swap_remove(idx))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn action(kind: &str, edit: bool) -> CodeAction {
+        let mut action = CodeAction::default();
+        action.kind = Some(kind.to_owned());
+        action.edit = edit.then(|| WorkspaceEdit {
+            documents: Vec::new(),
+            resource_operations: false,
+        });
+        action
+    }
+
+    #[test]
+    fn fix_all_prefers_the_general_action_over_subtypes() {
+        let general = action("source.fixAll", true);
+        let subtype = action("source.fixAll.eslint", true);
+        let picked = pick_fix_all_action(
+            vec![subtype, general.clone(), action("quickfix", true)],
+            false,
+        )
+        .unwrap();
+        assert_eq!(picked, general);
+    }
+
+    #[test]
+    fn fix_all_falls_back_to_a_subtype_with_edits() {
+        let subtype = action("source.fixAll.ruff", true);
+        let picked =
+            pick_fix_all_action(vec![action("quickfix", true), subtype.clone()], false).unwrap();
+        assert_eq!(picked, subtype);
+    }
+
+    #[test]
+    fn fix_all_ignores_disabled_actions_without_edits() {
+        let mut disabled = action("source.fixAll", true);
+        disabled.disabled = Some("server busy".to_owned());
+        let without_edit = action("source.fixAll", false);
+        let other = action("refactor", true);
+        assert!(pick_fix_all_action(vec![disabled, without_edit, other], false).is_none());
+    }
+}
