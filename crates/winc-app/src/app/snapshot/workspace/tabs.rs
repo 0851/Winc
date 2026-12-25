@@ -202,3 +202,35 @@ fn select_last_tab_focuses_the_last_tab() {
     assert_eq!(app.editor.active().unwrap().name(), "Cargo.toml");
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+/// 关闭「标签页关闭按钮」设置后，未固定标签的关闭按钮区域不再触发关闭，固定标签仍保留图钉点击。
+#[test]
+fn tab_close_button_visibility_hides_close_hit_but_keeps_pin_action() {
+    use winc_layout::Setting;
+
+    let dir = sample_folder("tab-close-visibility");
+    let mut app = app_with(&dir.join("a.txt"), false);
+    app.open_path(&dir.join("short.rs"));
+    app.editor.pin_tab(0, true);
+    paint(&mut app);
+
+    assert!(app.tab_close_button_visible());
+    let close_center = |app: &App, index: usize| {
+        let hit = app.hits.tabs.iter().find(|h| h.index == index).unwrap();
+        (
+            hit.close.x + hit.close.w / 2.0,
+            hit.close.y + hit.close.h / 2.0,
+        )
+    };
+    let (ux, uy) = close_center(&app, 1);
+    assert_eq!(app.tab_at(ux, uy), Some((1, true)));
+
+    app.settings_toggle(Setting::TabActionCloseVisibility);
+    assert!(!app.tab_close_button_visible());
+    paint(&mut app);
+    let (ux, uy) = close_center(&app, 1);
+    assert_eq!(app.tab_at(ux, uy), Some((1, false)));
+    let (px, py) = close_center(&app, 0);
+    assert_eq!(app.tab_at(px, py), Some((0, true)));
+    std::fs::remove_dir_all(dir).unwrap();
+}

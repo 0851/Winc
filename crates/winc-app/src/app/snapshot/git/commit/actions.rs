@@ -106,3 +106,49 @@ fn commit_file_menu_offers_file_history_and_compare() {
     assert!(recent.graph.is_empty());
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// 勾选式下，取消勾选的文件整体回滚到 HEAD 后，再次修改该文件时勾选状态恢复默认（已勾选）。
+#[test]
+fn rolling_back_to_head_resets_unchecked_file_state() {
+    use crate::app::git::commit::RollbackTo;
+
+    let Some((mut app, root)) = git_app("git-rollback-resets-check", false) else {
+        return;
+    };
+    app.settings_toggle(Setting::GitStagingArea);
+    app.run_action(Action::ShowCommit);
+    paint(&mut app);
+    let file = root.join("src/main.rs");
+    let index = app
+        .git
+        .status
+        .as_ref()
+        .unwrap()
+        .entries
+        .iter()
+        .position(|e| e.path == file)
+        .unwrap();
+    app.press_commit(CommitTarget::Check(index));
+    let entry = &app.git.status.as_ref().unwrap().entries[index];
+    assert_eq!(app.git.commit.file_state(entry), None);
+
+    app.git_rollback(vec![file.clone()], RollbackTo::Head);
+    git_wait(&mut app, |app| !app.git.commit.busy);
+
+    let mut content = std::fs::read_to_string(&file).unwrap();
+    content.push_str("\n// edited again\n");
+    std::fs::write(&file, content).unwrap();
+    app.git_refresh();
+
+    let entry = app
+        .git
+        .status
+        .as_ref()
+        .unwrap()
+        .entries
+        .iter()
+        .find(|e| e.path == file)
+        .unwrap();
+    assert_eq!(app.git.commit.file_state(entry), Some(true));
+    let _ = std::fs::remove_dir_all(&root);
+}

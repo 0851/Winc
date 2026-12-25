@@ -452,3 +452,16 @@ fn by_extension(ext: &str) -> Option<(FileGlyph, [u32; 2])> {
         _ => return None,
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn c3_files_use_c3_monogram_glyph() {
+        for name in ["main.c3", "module.c3i"] {
+            assert_eq!(file_kind(name).0, FileGlyph::Letters("C3"), "{name}");
+        }
+        assert!(FileGlyph::ALL.contains(&FileGlyph::Letters("C3")));
+    }
+}
