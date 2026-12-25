@@ -845,6 +845,15 @@ impl Raw {
         }
         RawKind::Plain
     }
+
+    /// 叶子块是否包含表格本身：HTML 块，或者有表头下面那一行的表格原文。HTML 表格单元格里的
+    /// 标题、段落和代码块不包含。
+    fn has_table(&self) -> bool {
+        let text = self.block.get(self.leaf.clone()).unwrap_or_default();
+        self.kind == RawKind::Html
+            || (!matches!(self.guess(), RawKind::Fenced(_))
+                && (text.split('\n')).any(winc_preview::markdown::cells::is_delimiter))
+    }
 }
 
 /// 可编辑的预览中光标所在的单元格：第几行（解析出的行，不含表头下面那一行）、第几列，和这一格
@@ -1150,6 +1159,10 @@ impl Cx<'_, '_> {
         };
         if let Block::Paragraph(inline) | Block::Heading(_, inline) = block {
             let ids = inline.ids.iter();
+            out.anchors
+                .extend(ids.map(|id| (id.clone(), y, flow.height)));
+        } else if let Block::Table(_, rows, _) = block {
+            let ids = rows.iter().flatten().flat_map(|cell| &cell.ids);
             out.anchors
                 .extend(ids.map(|id| (id.clone(), y, flow.height)));
         }

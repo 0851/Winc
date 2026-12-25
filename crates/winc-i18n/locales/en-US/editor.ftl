@@ -273,9 +273,26 @@ editor-vim-no-substitute = No previous substitute
 editor-vim-no-command = No previous command line
 editor-vim-interrupted = Stopped: too many steps or too much time
 editor-vim-unknown-option = Unknown option { $name }
-editor-vim-substituted = { $count } substitutions
-editor-vim-substituted-lines = { $count } substitutions on { $lines } lines
-editor-vim-matched = { $count } matches on { $lines } lines
+editor-vim-substituted = { $count ->
+    [one] { $count } substitution
+   *[other] { $count } substitutions
+}
+editor-vim-substituted-lines =
+    { $count ->
+        [one] { $count } substitution
+       *[other] { $count } substitutions
+    } on { $lines ->
+        [one] { $lines } line
+       *[other] { $lines } lines
+    }
+editor-vim-matched =
+    { $count ->
+        [one] { $count } match
+       *[other] { $count } matches
+    } on { $lines ->
+        [one] { $lines } line
+       *[other] { $lines } lines
+    }
 editor-vim-more-lines = { $count } more lines
 editor-vim-fewer-lines = { $count } fewer lines
 editor-vim-no-buffer = No such document

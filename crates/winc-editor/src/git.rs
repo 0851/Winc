@@ -1101,6 +1101,9 @@ impl Git {
     ///
     /// 同 [`Git::operate`]；某一批失败时不再暂存其后的各批。
     pub fn stage(&self, root: &Path, paths: &[PathBuf]) -> Result<String, String> {
+        if self.sparse(root) {
+            return self.stage_sparse(root, paths);
+        }
         let mut said = String::new();
         for batch in path_batches(root, paths) {
             let mut args: Vec<OsString> = ["add", "--all", "--"].map(OsString::from).into();
@@ -1251,8 +1254,12 @@ impl Git {
     /// 为 `command` 设置 [`Git::with_askpass`] 指定的 askpass 程序。
     ///
     /// `git` 优先使用凭据助手，没有结果时才运行该程序。`SSH_ASKPASS_REQUIRE` 使 `ssh` 不依赖
-    /// `DISPLAY` 和控制终端。
+    /// 控制终端。
     fn ask_through(&self, root: &Path, command: &mut Command) {
+        // 没有 askpass 程序时也设置：`ssh` 需要输入时直接失败，不等待。
+        if locate::runs_here(root) {
+            winc_backend::remote::set_askpass_display(command);
+        }
         let Some(askpass) = &self.askpass else {
             return;
         };

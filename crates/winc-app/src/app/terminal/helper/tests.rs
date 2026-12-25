@@ -237,7 +237,7 @@ fn a_windows_host_gets_a_command_its_login_shell_understands() {
     );
     assert_eq!(
         command(Shell::PowerShell, None),
-        r"Set-Location -LiteralPath 'C:\Users\me\My App'; & 'powershell.exe' '-NoLogo'"
+        r"Set-Location -LiteralPath 'C:\Users\me\My App'; & (Get-Process -Id $PID).Path -NoLogo"
     );
     // 含空格的程序路径：cmd 中加双引号，PowerShell 中加单引号并经调用运算符启动。
     let bash = Some(r#""C:\Program Files\Git\bin\bash.exe" --login -i"#);

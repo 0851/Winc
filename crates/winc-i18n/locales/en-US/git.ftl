@@ -500,8 +500,14 @@ git-push-confirm-more = { $count ->
 }
 git-push-confirm-push-button = Push
 git-push-confirm-sync = Sync with { $upstream }?
-git-push-confirm-sync-detail = Pulls { $behind } and pushes { $ahead } commits with { $target }.
-git-push-confirm-sync-detail-to = Pulls { $behind } commits from { $target } and pushes { $ahead } to { $destination }.
+git-push-confirm-sync-detail = { $ahead ->
+    [one] Pulls { $behind } and pushes { $ahead } commit with { $target }.
+   *[other] Pulls { $behind } and pushes { $ahead } commits with { $target }.
+}
+git-push-confirm-sync-detail-to = { $behind ->
+    [one] Pulls { $behind } commit from { $target } and pushes { $ahead } to { $destination }.
+   *[other] Pulls { $behind } commits from { $target } and pushes { $ahead } to { $destination }.
+}
 git-push-confirm-sync-button = Sync
 git-push-form-title = Push { $branch }
 git-push-multi-title = Push Commits
@@ -835,7 +841,10 @@ git-op-new-worktree = creating worktree “{ $name }”
 
 git-op-checkout-commit = checking out { $commit }
 git-op-cherry-pick = cherry-picking { $commit }
-git-op-cherry-pick-commits = cherry-picking { $count } commits
+git-op-cherry-pick-commits = { $count ->
+    [one] cherry-picking { $count } commit
+   *[other] cherry-picking { $count } commits
+}
 git-op-revert = reverting { $commit }
 git-op-reset = resetting “{ $branch }” to { $commit }
 git-op-reset-hard = hard resetting “{ $branch }” to { $commit }

@@ -302,7 +302,9 @@ impl EditBuffer for LargeText {
 /// 把依次修改的 `changes` 换算成改动之前的位置（起点、终点、插入的文字），按位置从前往后排列。
 ///
 /// 各处既不是从前往后、也不是从后往前互不重叠地排列时返回 `None`。
-fn sorted_ranges<'a>(changes: &[(usize, usize, &'a str)]) -> Option<Vec<(u64, u64, &'a str)>> {
+pub(crate) fn sorted_ranges<'a>(
+    changes: &[(usize, usize, &'a str)],
+) -> Option<Vec<(u64, u64, &'a str)>> {
     let len = |s: &str| s.chars().count();
     let ascending = changes.windows(2).all(|w| w[1].0 >= w[0].0 + len(w[0].2));
     if ascending {

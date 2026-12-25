@@ -11,6 +11,7 @@ use winc_editor::format::Cancel;
 use winc_editor::git::{Change, CommitOptions};
 
 use super::*;
+use crate::app::git::diffs::strip_bom;
 
 mod checks;
 pub(crate) use checks::Checks;
@@ -293,7 +294,7 @@ impl App {
         self.run_git_job(move |git, root| {
             // 先提交当前仓库，再依次提交其他仓库勾上的文件；其中一个失败就停下，已经提交的保留。
             let work = |git: &Git| {
-                let mut done = super::actions::CommittedIn::default();
+                let mut done = super::others::CommittedIn::default();
                 if own || amend {
                     let oid = write_picked(
                         git,
@@ -491,7 +492,8 @@ pub(super) fn refuse_link(path: &Path, name: &str) -> Result<(), String> {
 }
 
 /// 读出 `file` 在 `HEAD` 中的版本和磁盘上的内容，交给 `build` 按各段改动的提交方式（由勾掉的
-/// 记录得出）组成新内容，不是 UTF-8 文本时返回 `not_utf8` 按文件名给出的原因。
+/// 记录得出）组成新内容，不是 UTF-8 文本时返回 `not_utf8` 按文件名给出的原因。磁盘文件有
+/// BOM 时，两份文本都去掉 BOM 再比较（同差异视图中的文字），新内容再加上。
 fn rebuild_picked(
     git: &Git,
     root: &Path,
@@ -512,9 +514,13 @@ fn rebuild_picked(
         String::from_utf8(head.unwrap_or_default()),
         String::from_utf8(disk),
     );
-    let (Ok(head), Ok(disk)) = texts else {
+    let (Ok(mut head), Ok(mut disk)) = texts else {
         return Err(not_utf8(&name));
     };
+    let bom = strip_bom(&mut disk);
+    if bom {
+        strip_bom(&mut head);
+    }
     // 各处改动和取消勾选的记录一一对应（见 `assign`），内容相同的几处各按各的勾选处理。
     let (a, b) = (lines(&head), lines(&disk));
     let all: Vec<(u64, Range<usize>)> = (line_hunks_with(&head, &disk, indent_heuristic)
@@ -529,7 +535,11 @@ fn rebuild_picked(
         (all.iter().position(|(k, o)| *k == key && *o == old))
             .map_or(Pick::Apply, |h| picks[h].clone())
     };
-    Ok(build(&head, &disk, &pick).into_bytes())
+    let mut text = build(&head, &disk, &pick);
+    if bom {
+        text.insert(0, '\u{feff}');
+    }
+    Ok(text.into_bytes())
 }
 
 impl CommitState {

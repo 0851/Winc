@@ -13,7 +13,9 @@ pub(crate) struct View {
     extra: Extra,
     cursor_memory: CursorMemory,
     grown: Vec<(Selection, Selection)>,
-    scroll_line: f64,
+    /// 屏幕顶部的位置：（行号，段号，显示行内的小数部分），折叠和断行变化后仍指向同一行。不按
+    /// 文本显示的文档（差异、日志、十六进制）中，行号是显示行号。
+    top: (usize, usize, f64),
     scroll_x: f32,
     wrap: Option<Wrap>,
     wrap_wanted: Option<WrapKey>,
@@ -58,8 +60,8 @@ impl Parked {
                 Selection::new(moved(view.selection.anchor), moved(view.selection.head));
             view.extra = Extra::default();
             view.grown.clear();
-            if (first as f64) < view.scroll_line {
-                view.scroll_line = (view.scroll_line + delta as f64).max(first as f64);
+            if first < view.top.0 {
+                view.top.0 = view.top.0.saturating_add_signed(delta).max(first);
             }
             view.wrap_wanted = None;
         }
@@ -145,15 +147,33 @@ impl Document {
         self.parked.live = Some(pane);
     }
 
+    /// 滚动位置的显示行是否由文本的行经折叠和断行得到。
+    fn scrolls_by_line(&self) -> bool {
+        self.diff.is_none() && self.log.is_none() && self.hex.is_none()
+    }
+
+    /// 返回屏幕顶部的位置，形式同 `View::top`。
+    fn top(&self) -> (usize, usize, f64) {
+        let scroll = self.scroll_line.max(0.0);
+        let row = scroll as usize;
+        let (line, part) = if self.scrolls_by_line() {
+            self.folds.line_and_part(row)
+        } else {
+            (row, 0)
+        };
+        (line, part, scroll.fract())
+    }
+
     /// 把当前的视图状态存入窗格 `pane`，覆盖它原先保存的。
     fn park(&mut self, pane: PaneId) {
+        let top = self.top();
         let view = View {
             selection: self.selection,
             goal_cell: self.goal_cell,
             extra: std::mem::take(&mut self.extra),
             cursor_memory: std::mem::take(&mut self.cursor_memory),
             grown: std::mem::take(&mut self.grown),
-            scroll_line: self.scroll_line,
+            top,
             scroll_x: self.scroll_x,
             wrap: self.folds.take_wrap(),
             wrap_wanted: self.wrap_wanted.take(),
@@ -174,7 +194,7 @@ impl Document {
                 copy.map_or_else(View::default, |(_, v)| View {
                     selection: v.selection,
                     goal_cell: v.goal_cell,
-                    scroll_line: v.scroll_line,
+                    top: v.top,
                     scroll_x: v.scroll_x,
                     ..View::default()
                 })
@@ -190,7 +210,13 @@ impl Document {
         self.folds.put_wrap(view.wrap);
         self.wrap_wanted = view.wrap_wanted;
         let last = self.row_count().saturating_sub(1) as f64;
-        self.scroll_line = view.scroll_line.clamp(0.0, last);
+        let (line, part, fraction) = view.top;
+        let row = if self.scrolls_by_line() {
+            self.folds.row_of(line) + part.min(self.folds.rows_of(line) - 1)
+        } else {
+            line
+        };
+        self.scroll_line = (row as f64 + fraction).clamp(0.0, last);
         self.scroll_x = view.scroll_x;
     }
 
@@ -203,14 +229,14 @@ impl Document {
             Some((_, v)) => View {
                 selection: v.selection,
                 goal_cell: v.goal_cell,
-                scroll_line: v.scroll_line,
+                top: v.top,
                 scroll_x: v.scroll_x,
                 ..View::default()
             },
             None => View {
                 selection: self.selection,
                 goal_cell: self.goal_cell,
-                scroll_line: self.scroll_line,
+                top: self.top(),
                 scroll_x: self.scroll_x,
                 ..View::default()
             },

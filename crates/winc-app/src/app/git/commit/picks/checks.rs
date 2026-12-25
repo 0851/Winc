@@ -91,6 +91,19 @@ impl Checks {
         }
     }
 
+    /// `paths` 的勾选回到默认，其中取消勾选的各处改动作废。
+    pub(in crate::app::git) fn forget(&mut self, paths: &[PathBuf]) {
+        self.version += 1;
+        for path in paths {
+            self.excluded.remove(path);
+            self.included.remove(path);
+            self.skipped.remove(path);
+        }
+        if let Some(kept) = &mut self.kept {
+            kept.forget(paths);
+        }
+    }
+
     /// 按别处记下的勾选恢复文件 `path`（`untracked` 是否未跟踪）：`on` 是否勾上，`skips` 是其中
     /// 取消勾选的各处改动。
     pub(in crate::app::git) fn restore(

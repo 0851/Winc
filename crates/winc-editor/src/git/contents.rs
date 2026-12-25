@@ -90,6 +90,22 @@ impl Git {
         })
     }
 
+    /// 返回子模块 `path` 在版本 `rev` 中记录的提交号，该版本中没有这个子模块时为 `None`。
+    ///
+    /// # Errors
+    ///
+    /// `git` 运行失败、超时或被取消时返回原因。
+    pub fn submodule_at(
+        &self,
+        root: &Path,
+        rev: &str,
+        path: &Path,
+        cancel: &Cancel,
+    ) -> Result<Option<String>, String> {
+        let args = ["--literal-pathspecs", "ls-tree", "-z", rev, "--"];
+        self.gitlink(root, &args, &slash_path(root, path)?, cancel)
+    }
+
     /// 列出树或暂存区中 `relative` 的 gitlink 提交号；不是子模块或不存在时为 `None`。
     fn gitlink(
         &self,

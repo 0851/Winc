@@ -514,7 +514,7 @@ impl App {
         if let Some(open) = self.overlays.context_menu.as_mut() {
             open.entries = entries;
             if let Some(popup) = open.popup.as_mut() {
-                popup.replace_rows(rows);
+                popup.replace_rows(rows, self.pointer.mouse);
             }
         }
         self.request_redraw();

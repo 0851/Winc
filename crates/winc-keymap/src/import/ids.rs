@@ -80,11 +80,7 @@ const IDS: &[(Action, &[&str], &[&str])] = &[
     ),
     (RecordKeys, &[], &["keybindings.editor.recordSearchKeys"]),
     (Format, &["ReformatCode"], &["editor.action.formatDocument"]),
-    (
-        FormatSelection,
-        &["ReformatCode"],
-        &["editor.action.formatSelection"],
-    ),
+    (FormatSelection, &[], &["editor.action.formatSelection"]),
     (
         CompareWithClipboard,
         &["CompareClipboardWithSelection"],
@@ -167,11 +163,7 @@ const IDS: &[(Action, &[&str], &[&str])] = &[
             "workbench.action.files.openFileFolder",
         ],
     ),
-    (
-        OpenFolder,
-        &["OpenFile"],
-        &["workbench.action.files.openFolder"],
-    ),
+    (OpenFolder, &[], &["workbench.action.files.openFolder"]),
     (
         OpenRecent,
         &["ManageRecentProjects"],
@@ -243,11 +235,7 @@ const IDS: &[(Action, &[&str], &[&str])] = &[
         &["CloseProject"],
         &["workbench.action.closeFolder"],
     ),
-    (
-        CloseWindow,
-        &["CloseProject"],
-        &["workbench.action.closeWindow"],
-    ),
+    (CloseWindow, &[], &["workbench.action.closeWindow"]),
     (
         CopyPath,
         &["CopyPaths", "CopyAbsolutePath"],
@@ -264,7 +252,7 @@ const IDS: &[(Action, &[&str], &[&str])] = &[
     (RevealInFinder, &["RevealIn"], &["revealFileInOS"]),
     (
         CopyActivePath,
-        &["CopyPaths"],
+        &[],
         &["workbench.action.files.copyPathOfActiveFile"],
     ),
     (
@@ -447,16 +435,8 @@ const IDS: &[(Action, &[&str], &[&str])] = &[
     ),
     (CursorUndo, &["UnselectPreviousOccurrence"], &["cursorUndo"]),
     (CursorRedo, &[], &["cursorRedo"]),
-    (
-        ColumnSelectUp,
-        &["EditorCloneCaretAbove"],
-        &["cursorColumnSelectUp"],
-    ),
-    (
-        ColumnSelectDown,
-        &["EditorCloneCaretBelow"],
-        &["cursorColumnSelectDown"],
-    ),
+    (ColumnSelectUp, &[], &["cursorColumnSelectUp"]),
+    (ColumnSelectDown, &[], &["cursorColumnSelectDown"]),
     (ColumnSelectLeft, &[], &["cursorColumnSelectLeft"]),
     (ColumnSelectRight, &[], &["cursorColumnSelectRight"]),
     (

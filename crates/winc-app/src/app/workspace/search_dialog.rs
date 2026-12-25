@@ -173,9 +173,11 @@ pub struct SearchDialog {
     pub(crate) dir: Option<PathBuf>,
     /// 范围是「当前文件」时搜索的文档（未命名文档也支持）。
     pub(crate) file_doc: Option<DocumentId>,
-    /// 「当前文件」或「打开的文件」范围上次搜索时的文档摘要：再次打开对话框时仅在文档有变动后才
-    /// 重新搜索，未变动时保留原有的选中项与滚动位置。
+    /// 上次搜索时所涉文档的摘要（见 `App::open_search_digest`）：再次打开对话框时仅在文档有
+    /// 变动后才重新搜索，未变动时保留原有的选中项与滚动位置。
     open_digest: Option<u64>,
+    /// 上次搜索之后，结果中的文件在磁盘上有变化：范围是项目或目录时，再次打开对话框重新搜索。
+    pub(super) outdated: bool,
     pub(crate) engine: ProjectSearch,
     pub(crate) case_sensitive: bool,
     pub(crate) whole_word: bool,
@@ -421,9 +423,9 @@ impl App {
         let d = &mut self.search_dialog;
         d.open = true;
         let moved = (d.scope == SearchScope::Directory && d.dir != dir)
-            || (d.scope == SearchScope::File
-                && (d.file_doc != active_doc || d.open_digest != digest))
-            || (d.scope == SearchScope::Open && d.open_digest != digest);
+            || (d.scope == SearchScope::File && d.file_doc != active_doc)
+            || (matches!(d.scope, SearchScope::Project | SearchScope::Directory) && d.outdated)
+            || d.open_digest != digest;
         d.dir = dir;
         d.file_doc = active_doc;
         if (d.scope == SearchScope::Directory && d.dir.is_none())
@@ -547,6 +549,7 @@ impl App {
     fn run_search_dialog(&mut self) {
         self.list_results();
         self.search_dialog.rows.reset();
+        self.search_dialog.outdated = false;
         let scope = self.search_dialog.scope;
         if scope == SearchScope::File {
             let doc = self
@@ -590,7 +593,7 @@ impl App {
             let (files, untitled) = self.open_search_documents();
             return self.search_dialog_in_open(files, untitled);
         }
-        self.search_dialog.open_digest = None;
+        self.search_dialog.open_digest = self.open_search_digest(scope, None);
         let Some(mut root) = self.editor.root().map(std::path::Path::to_path_buf) else {
             return;
         };
@@ -621,7 +624,8 @@ impl App {
         self.sync_search_dialog(true);
     }
 
-    /// 返回「当前文件」或「打开的文件」范围所涉文档的摘要（标识、版本和路径）。
+    /// 返回搜索范围所涉文档的摘要（标识、版本和路径）。范围是项目或目录时只计有未保存修改的文档，
+    /// 其余文件按磁盘上的内容搜索。
     fn open_search_digest(&self, scope: SearchScope, file_doc: Option<DocumentId>) -> Option<u64> {
         use std::hash::{Hash, Hasher};
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
@@ -636,9 +640,21 @@ impl App {
                     (doc.id, doc.revision, &doc.path).hash(&mut hasher);
                 }
             }
-            SearchScope::Project | SearchScope::Directory => return None,
+            SearchScope::Project | SearchScope::Directory => {
+                let docs = self.editor.documents.iter();
+                for doc in docs.filter(|d| d.path.is_some() && d.is_dirty()) {
+                    (doc.id, doc.revision, &doc.path).hash(&mut hasher);
+                }
+            }
         }
         Some(hasher.finish())
+    }
+
+    /// 文档 `id` 保存完成时，若结果中有它的文件则记下结果已过时，不必依赖后台目录监视。
+    pub(in crate::app) fn search_dialog_file_saved(&mut self, id: DocumentId) {
+        let path = (self.editor.document(id)).and_then(|doc| doc.path.as_deref());
+        let d = &mut self.search_dialog;
+        d.outdated |= path.is_some_and(|path| d.engine.results.iter().any(|f| f.path == path));
     }
 
     /// 只在打开的文件 `files` 和未命名的文档 `untitled` 中搜索，查询为空或没有文件时清空结果。

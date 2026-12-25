@@ -109,7 +109,10 @@ impl Vim {
         for _ in 0..count {
             match text::next_in_line(text, end) {
                 Some(next) => end = next,
-                None => return,
+                None => {
+                    self.failed = true;
+                    return;
+                }
             }
         }
         let (inserted, after) = if with == '\r' {
@@ -160,6 +163,7 @@ impl Vim {
             }
         }
         if end == cursor {
+            self.failed = true;
             return;
         }
         let old = text.substring(cursor, end);
@@ -201,6 +205,8 @@ impl Vim {
         if count > available && (count <= 2 || available < 2) {
             if count > 2 {
                 self.settle(host, text.line_start(line));
+            } else {
+                self.failed = true;
             }
             return;
         }

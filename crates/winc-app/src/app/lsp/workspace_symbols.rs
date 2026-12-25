@@ -146,8 +146,14 @@ impl App {
     }
 
     /// 按输入筛选各服务器已给出的符号，保持服务器的排序，并限制列出的行数。
+    ///
+    /// 服务器给出的名称不含限定部分（`ns::name` 的 `ns`）和查询标记（`#`、`*` 等），只按最后一段
+    /// 名称筛选。
     fn workspace_symbols_filter(&mut self) {
-        let needle = crate::app::input::palette::needle(self.workspace_symbol_query());
+        let query = self.workspace_symbol_query();
+        let name = (query.rsplit(['.', ':']).next().unwrap_or(query))
+            .trim_matches(|c: char| !c.is_alphanumeric() && c != '_');
+        let needle = crate::app::input::palette::needle(name);
         let hits: Vec<usize> = (self.lsp.workspace_symbols.sources.iter())
             .flat_map(|source| source.symbols.iter())
             .enumerate()

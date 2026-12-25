@@ -41,24 +41,43 @@ pub(crate) struct Marks {
     tracked: VecDeque<usize>,
 }
 
+fn keeps_layout(text: &Content, start: usize, end: usize, inserted: &str) -> bool {
+    if end > text.end_pos() {
+        return false;
+    }
+    match text {
+        Content::Rope(rope) => {
+            winc_core::text::same_line_breaks(rope.slice(start..end).chars(), inserted.chars())
+        }
+        Content::Large(large) => {
+            winc_core::text::same_line_breaks(large.substring(start, end).chars(), inserted.chars())
+        }
+    }
+}
+
 impl Marks {
     /// 是否没有任何标记与修改记录。
     pub(crate) fn is_empty(&self) -> bool {
         self.marks.is_empty() && self.changes.is_empty() && self.tracked.is_empty()
     }
 
-    /// 文本 `text` 即将被修改：从 `start` 起的 `removed` 个字符换成 `inserted` 个字符。
+    /// 文本 `text` 即将被修改：从 `start` 起的 `removed` 个字符换成 `inserted`。
     ///
-    /// 所在的行被整行删除的标记一并删除，其余位置随修改移动。
-    pub(crate) fn edit(&mut self, text: &Content, start: usize, removed: usize, inserted: usize) {
+    /// 所在的行被整行删除的标记一并删除，其余位置随修改移动。字符数与各换行符的位置和种类都不变
+    /// 的替换（如切换大小写）不移动也不删除任何位置。
+    pub(crate) fn edit(&mut self, text: &Content, start: usize, removed: usize, inserted: &str) {
         let end = start + removed;
+        let count = inserted.chars().count();
+        if count == removed && keeps_layout(text, start, end, inserted) {
+            return;
+        }
         let moved = |pos: usize| {
             if pos < start {
                 pos
             } else if pos < end {
                 start
             } else {
-                pos - removed + inserted
+                pos - removed + count
             }
         };
         // 位置所在的行是否被整行删除。
@@ -320,6 +339,7 @@ impl Document {
         self.collapse_selections();
         let last = last.min(self.text.line_count().saturating_sub(1));
         self.selection = Selection::new(self.text.line_start(first), self.text.line_end(last));
+        self.prepare_jsx_comment();
         let Some(mut transaction) =
             self.transaction(&Command::ToggleComment, tab_width, Default::default(), None)
         else {

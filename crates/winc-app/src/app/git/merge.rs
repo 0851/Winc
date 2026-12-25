@@ -25,6 +25,7 @@ use winc_editor::{Document, DocumentId};
 use winc_i18n::t;
 
 use super::changes::replace_lines;
+use super::diffs::strip_bom;
 use crate::app::NoticeKind;
 use crate::app::diff::SelectUnit;
 use crate::app::{App, UserEvent};
@@ -407,7 +408,13 @@ impl App {
         let language = doc.highlighter.language();
         let labels = self.merge_side_titles(loaded.doc);
         let [ours, theirs] = sides;
-        let text = |bytes: Option<Vec<u8>>| String::from_utf8(bytes.unwrap_or_default());
+        // 文件开头的 BOM 不在中间一栏的文字里，两侧同样去掉，否则第一行总是显示为改动。
+        let text = |bytes: Option<Vec<u8>>| {
+            String::from_utf8(bytes.unwrap_or_default()).map(|mut text| {
+                strip_bom(&mut text);
+                text
+            })
+        };
         let (Ok(ours), Ok(theirs)) = (text(ours), text(theirs)) else {
             let name = winc_editor::display_name(&loaded.path);
             return self.notify(

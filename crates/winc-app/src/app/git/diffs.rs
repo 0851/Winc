@@ -24,6 +24,15 @@ pub(super) fn checked_text(
     })
 }
 
+/// 去掉 `text` 开头的 BOM，返回原来是否有 BOM。
+pub(super) fn strip_bom(text: &mut String) -> bool {
+    let bom = text.starts_with('\u{feff}');
+    if bom {
+        text.remove(0);
+    }
+    bom
+}
+
 /// 读取工作区中的文件 `path` 的文字；文件不存在时为 `None`。
 pub(super) fn optional_worktree_text(
     path: &Path,
@@ -257,6 +266,17 @@ fn left_title(kind: DiffKind, oid: Option<&str>, present: bool) -> String {
     }
 }
 
+/// 子模块在差异视图中显示的一行提交号文字。
+pub(super) fn submodule_line(oid: &str) -> String {
+    format!("Subproject commit {oid}\n")
+}
+
+/// 子模块差异的一侧：固定为纯文本只读，没有子模块时标为缺失。
+pub(super) fn submodule_side(title: impl Into<String>, text: Option<&str>) -> DiffSide {
+    DiffSide::new(title, text.unwrap_or(""), None, winc_syntax::detect(""))
+        .with_missing(text.is_none())
+}
+
 /// 子模块差异：比较父仓库中两侧的 gitlink 提交号，各显示一行 `Subproject commit <提交号>`。
 ///
 /// 两侧都不是磁盘文件，右侧只读，不读取快照、逐行追溯或图片。
@@ -276,8 +296,10 @@ fn prepare_submodule(
         DiffKind::Unstaged => (commits.index, commits.worktree),
         DiffKind::Staged => (commits.head, commits.index),
     };
-    let line = |oid: Option<&String>| oid.map(|oid| format!("Subproject commit {oid}\n"));
-    let (old, new) = (line(old.as_ref()), line(new.as_ref()));
+    let (old, new) = (
+        old.as_deref().map(submodule_line),
+        new.as_deref().map(submodule_line),
+    );
     let left_title = left_title(kind, oid, old.is_some());
     let right_title = match (kind, new.is_some()) {
         (DiffKind::Staged, present) => index_title(present).to_owned(),
@@ -285,11 +307,8 @@ fn prepare_submodule(
         (_, false) => t!("git-diff-side-worktree-missing").to_owned(),
     };
     // 两侧内容固定为 `Subproject commit <oid>` 纯文本，不按子模块目录名猜测语法高亮。
-    let language = winc_syntax::detect("");
-    let left = DiffSide::new(left_title, old.as_deref().unwrap_or(""), None, language)
-        .with_missing(old.is_none());
-    let right = DiffSide::new(right_title, new.as_deref().unwrap_or(""), None, language)
-        .with_missing(new.is_none());
+    let left = submodule_side(left_title, old.as_deref());
+    let right = submodule_side(right_title, new.as_deref());
     let mut view = DiffView::new(left, right);
     view.repo_path = Some(path.to_path_buf());
     Ok(view)
@@ -425,8 +444,12 @@ impl App {
         .flatten()
     }
 
-    /// 当前标签是 Git 差异时比较的两份内容；其他标签为 [`DiffKind::Whole`]。
+    /// 当前标签是 Git 差异时比较的两份内容，「未提交的更改」标签中换进来的一段取这一段的，其他
+    /// 标签为 [`DiffKind::Whole`]。
     pub(crate) fn active_diff_kind(&self) -> DiffKind {
+        if let Some(section) = (self.combined_tab()).and_then(|t| t.sections.get(t.inside?)) {
+            return section.kind;
+        }
         let tab = (self.editor.active()).and_then(|d| self.git.diff_tabs.get(&d.id));
         tab.map_or(DiffKind::Whole, |tab| tab.kind)
     }

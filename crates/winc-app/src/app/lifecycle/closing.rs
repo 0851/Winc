@@ -1151,10 +1151,15 @@ impl App {
     /// 直接关闭 `ids` 对应的标签，不询问。
     pub(in crate::app) fn remove_tabs(&mut self, ids: &[DocumentId]) {
         let closed = self.take_tabs(ids, true);
-        for doc in &closed {
+        self.refresh_closed(&closed);
+    }
+
+    /// 文档 `closed` 不再在本窗口打开：右侧或某一侧跟随它们的差异和文件比较改用磁盘上的内容。
+    pub(in crate::app) fn refresh_closed(&mut self, closed: &[Document]) {
+        for doc in closed {
             self.refresh_closed_compare_side(doc);
         }
-        self.refresh_closed_diffs(&closed);
+        self.refresh_closed_diffs(closed);
     }
 
     /// 从窗口中去掉 `ids` 对应的标签，不询问，返回因此不再打开的文档。
@@ -1214,6 +1219,7 @@ impl App {
             self.preview.markdown.forget(doc.id);
             self.preview.latex.forget(doc.id);
             self.forget_plugin_page(doc.id);
+            self.refresh_closed(std::slice::from_ref(&doc));
         }
         if self.tabs.preview == Some(id) {
             self.tabs.preview = None;

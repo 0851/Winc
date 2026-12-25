@@ -148,7 +148,9 @@ impl App {
         }
         self.leave_other_panes(&ids);
         let mut waits = self.take_waits(&ids);
-        (self.take_tabs(&ids, false).into_iter())
+        let documents = self.take_tabs(&ids, false);
+        self.refresh_closed(&documents);
+        (documents.into_iter())
             .map(|document| MovedTab {
                 wait: waits.remove(&document.id).unwrap_or_default(),
                 document,

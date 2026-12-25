@@ -378,6 +378,14 @@ impl Highlighter {
         }
         (Some(sel), language)
     }
+
+    /// 切换第 `line` 行起的行注释时，返回代替文档语言的注释写法所属的语言。
+    ///
+    /// JSX 标签之间的 `//` 会显示为文字，该处只能使用 `{/* */}`，与 MDX 相同。其余位置返回 `None`。
+    pub fn jsx_comment_language(&self, line: usize) -> Option<&'static Language> {
+        let jsx = self.current_cache()?.in_jsx_text(line);
+        jsx.then(|| by_id("mdx")).flatten()
+    }
 }
 
 #[cfg(test)]

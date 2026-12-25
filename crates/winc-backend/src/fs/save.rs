@@ -1,10 +1,9 @@
 //! 保存：把内容原子地写入文件，全部步骤在文件所在的机器上执行。
 //!
 //! 先写同目录下的临时文件，落盘后恢复原文件的权限和属组，再改名替换目标文件；断电或进程中止后
-//! 磁盘上是完整的旧文件或新文件。改名替换不可行、会改变文件属性或会移动桌面图标时退回原地写入，
-//! 见 [`save`]。
+//! 磁盘上是完整的旧文件或新文件。改名替换会移动桌面图标时退回原地写入，见 [`save`]。
 //!
-//! 系统拒绝改名、目录所在的文件系统只读，或 Windows 上改名会丢失硬链接或单独设置的权限时，用
+//! 系统拒绝改名、目录中不能新建文件，或改名会丢失硬链接、属主或 Windows 上单独设置的权限时，用
 //! 已落盘的临时文件覆盖目标的内容。覆盖中途失败时临时文件留在磁盘上，其中有完整的新内容。
 
 #[cfg(test)]
@@ -35,8 +34,8 @@ pub type BeforeReplace<'a> = &'a dyn Fn(&Path, &Path) -> io::Result<()>;
 pub struct SaveOptions<'a> {
     /// 是否先写入 UTF-8 的字节序标记。
     pub bom: bool,
-    /// 是否全部内容都在内存中：为真时，改名替换不可行或会改变文件属性的情况改为原地写入；
-    /// 为假时内容引用着目标文件本身（大文件的片段），无法原地写入，这些情况返回错误。
+    /// 是否全部内容都在内存中。为真时，改名替换不可行或会改变文件属性的情况改为覆盖原文件的
+    /// 内容。为假时内容引用着目标文件本身（大文件的片段），无法覆盖，这些情况返回错误。
     pub in_memory: bool,
     /// 在本机 Unix 上用私有权限原子替换，不继承原权限或改用原地写入。
     pub private: bool,
@@ -95,8 +94,9 @@ impl From<io::Error> for SaveError {
 /// 新文件使用默认权限。写入失败时删除临时文件，目标文件不变。Windows 桌面上的已有文件在内容
 /// 全部在内存中时原地写入，图标保持原位。
 ///
-/// 内容全部在内存中，而系统拒绝替换已有文件，或 Windows 上替换会丢失硬链接或单独设置的权限时，
-/// 用临时文件覆盖它的内容。此时开始覆盖后的失败会留下临时文件，错误的说明中带有它的路径。
+/// 内容全部在内存中，而系统拒绝替换已有文件、目录中不能新建文件，或替换会丢失硬链接、属主或
+/// Windows 上单独设置的权限时，用临时文件覆盖它的内容。此时开始覆盖后的失败会留下临时文件，错误
+/// 的说明中带有它的路径。
 ///
 /// # Errors
 ///
@@ -340,10 +340,7 @@ fn write_local(
         && existing
             .as_ref()
             .is_some_and(|metadata| rename_changes_identity(path, metadata));
-    if changes_identity && cfg!(unix) {
-        if in_place {
-            return Ok(write_in_place(path, options.bom, write)?);
-        }
+    if changes_identity && !in_place {
         return Err(SaveError::IdentityWouldChange);
     }
     // 为真时不改名，用临时文件覆盖目标的内容。
@@ -353,15 +350,17 @@ fn write_local(
     let (tmp, file) = match create_temporary(dir, &name, private || existing.is_some()) {
         Ok(created) => created,
         Err(e) if e.kind() == io::ErrorKind::AlreadyExists => return Err(SaveError::TemporaryFile),
-        // 目录不可写而文件可写：无法创建临时文件，改为原地写入。
-        Err(e) if in_place && e.kind() == io::ErrorKind::PermissionDenied => {
-            return Ok(write_in_place(path, options.bom, write)?);
-        }
-        // 目录只读而文件可写（容器中单独挂载的文件）：临时文件放在系统的临时目录中，那里也只读时
-        // 放在主目录中。
-        Err(e) if in_place && e.kind() == io::ErrorKind::ReadOnlyFilesystem => {
+        // 目录中不能新建文件而文件可写（没有目录的写权限，或容器中单独挂载的文件）：临时文件放在
+        // 主目录中，那里也不能新建时放在系统的临时目录中。后者可能在内存中，断电后内容不保留。
+        Err(e)
+            if in_place
+                && matches!(
+                    e.kind(),
+                    io::ErrorKind::PermissionDenied | io::ErrorKind::ReadOnlyFilesystem
+                ) =>
+        {
             overwrite = true;
-            [Some(std::env::temp_dir()), std::env::home_dir()]
+            [std::env::home_dir(), Some(std::env::temp_dir())]
                 .into_iter()
                 .flatten()
                 .find_map(|dir| create_temporary(&dir, &name, true).ok())
@@ -450,8 +449,8 @@ fn write_content(
 
 /// 原地写入 `path`：截断后写入新内容，再同步到磁盘，返回写入后的文件信息。
 ///
-/// 不经过临时文件：写入中途失败（磁盘已满、进程中止）时文件只剩部分内容，因此只在改名替换不可行
-/// 或会改变文件属性时使用，见 [`save`]。
+/// 不经过临时文件：写入中途失败（磁盘已满、进程中止）时文件只剩部分内容，因此只在调用方指定时
+/// 和 Windows 桌面上使用，见 [`save`]。
 fn write_in_place(
     path: &Path,
     bom: bool,
@@ -499,6 +498,8 @@ fn overwrite_from(tmp: &Path, path: &Path, keep: &mut bool) -> io::Result<Metada
         }
         let _ = target.unlock();
     }
+    // 截断之前先让临时文件的目录项落盘，断电后仍能找到它。
+    sync_dir(tmp.parent().unwrap_or(Path::new(".")));
     target.set_len(0)?;
     *keep = true;
     let written = write_content(target, false, |out| io::copy(&mut source, out).map(drop))

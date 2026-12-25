@@ -171,6 +171,7 @@ impl App {
                 }
                 self.snippet_file_saved(id);
                 self.theme_file_saved(id);
+                self.search_dialog_file_saved(id);
                 let created = self.disk.saves.creating.remove(&id);
                 if let Some(path) = &path
                     && (created

@@ -47,14 +47,17 @@ pub enum Scope {
 }
 
 impl Scope {
-    /// 依次给出要搜索的文件；目录边遍历边给出。`stop` 置位后查找嵌套版本库提前结束。
+    /// 依次给出要搜索的文件，目录边遍历边给出。`stop` 置位后，遍历目录和查找嵌套版本库都提前结束。
     pub fn paths<'a>(&'a self, stop: &'a AtomicBool) -> Box<dyn Iterator<Item = PathBuf> + 'a> {
-        let files = |builder: ignore::WalkBuilder| {
-            (builder.build().flatten())
-                .filter(|entry| {
-                    (entry.file_type()).is_some_and(|kind| is_listed_file(kind, entry.path()))
-                })
-                .map(ignore::DirEntry::into_path)
+        let files = move |builder: ignore::WalkBuilder| {
+            (builder
+                .build()
+                .take_while(move |_| !stop.load(Relaxed))
+                .flatten())
+            .filter(|entry| {
+                (entry.file_type()).is_some_and(|kind| is_listed_file(kind, entry.path()))
+            })
+            .map(ignore::DirEntry::into_path)
         };
         match self {
             Scope::Tree {

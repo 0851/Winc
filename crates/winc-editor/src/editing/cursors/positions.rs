@@ -33,7 +33,8 @@ pub(super) fn scope_of(command: &Command, all: &[Selection]) -> Scope {
 fn member_after(command: &Command, selection: Selection, transaction: &Transaction) -> Selection {
     match command {
         Command::MoveLines { .. } | Command::CopyLines { .. } => {
-            let delta = transaction.after.head as isize - transaction.before.head as isize;
+            // 整块的终点可能被限制在文本末尾之内，起点不会。
+            let delta = transaction.after.anchor as isize - transaction.before.anchor as isize;
             let moved = |pos: usize| pos.saturating_add_signed(delta);
             Selection::new(moved(selection.anchor), moved(selection.head))
         }
