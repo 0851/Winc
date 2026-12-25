@@ -68,6 +68,25 @@ impl Document {
         ranges
     }
 
+    /// 不扫描整个文件，返回从第 `line` 行开始的块。已有整个文件的结果、块由语言服务器或导入规则
+    /// 划分，或不能单独确定时返回 `None`，由调用方在 [`Self::fold_ranges`] 中查找。
+    fn fold_range_at(&mut self, line: usize, tab_width: usize) -> Option<FoldRange> {
+        let key = (self.revision, self.highlighter.syntax_revision(), tab_width);
+        if self.import_rule.is_some()
+            || self.fold_cache.as_ref().is_some_and(|c| c.0 == key)
+            || self.lsp_fold_ranges().is_some()
+        {
+            return None;
+        }
+        if !crate::document::prepare_exact_to(&mut self.highlighter, &self.text, line) {
+            return None;
+        }
+        let language = self.highlighter.language();
+        let (text, highlighter) = (&self.text, &mut self.highlighter);
+        let mut quoted = |line| crate::document::starts_quoted(highlighter, text, line);
+        scopes::fold_range_at(text, language, tab_width, line, &mut quoted)
+    }
+
     /// 是否第 `line` 行是一个块的开头。
     ///
     /// 供绘制行号栏的箭头使用，只向下检查几行，不扫描整个文件。
@@ -159,12 +178,11 @@ impl Document {
         if self.folds.remove(|f| f.start == line) {
             return true;
         }
-        let Some(range) = self
-            .fold_ranges(tab_width)
-            .iter()
-            .find(|r| r.start == line)
-            .copied()
-        else {
+        let range = self.fold_range_at(line, tab_width).or_else(|| {
+            let ranges = self.fold_ranges(tab_width);
+            ranges.iter().find(|r| r.start == line).copied()
+        });
+        let Some(range) = range else {
             return false;
         };
         self.folds

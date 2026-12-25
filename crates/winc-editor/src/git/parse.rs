@@ -457,7 +457,7 @@ pub(super) fn parse_refs(text: &str) -> Vec<Ref> {
 /// 改名是 `加\t删\t\0旧路径\0新路径\0`，二进制文件的行数是 `-`。第几条行数对应第几个文件。
 pub(super) fn parse_diff_tree(output: &[u8], root: &Path) -> Vec<CommitFile> {
     let mut fields = output.split(|b| *b == 0).peekable();
-    let path = |f: &[u8]| root.join(String::from_utf8_lossy(f).as_ref());
+    let path = path_in(root);
     let mut files = Vec::new();
     while let Some(raw) = fields.next_if(|f| f.first() == Some(&b':')) {
         let status = raw.rsplit(|b| *b == b' ').next().unwrap_or_default();
@@ -503,7 +503,7 @@ pub(super) fn parse_diff_tree(output: &[u8], root: &Path) -> Vec<CommitFile> {
 pub(super) fn parse_numstat(output: &[u8], root: &Path) -> HashMap<PathBuf, (usize, usize)> {
     let mut stats = HashMap::new();
     let mut fields = output.split(|b| *b == 0);
-    let path = |bytes: &[u8]| root.join(bytes_to_path(bytes));
+    let path = path_in(root);
     while let Some(record) = fields.next() {
         if record.is_empty() {
             break;
@@ -539,6 +539,7 @@ pub(super) fn parse_grep_counts(
     root: &Path,
 ) -> HashMap<PathBuf, (usize, usize)> {
     let mut stats = HashMap::new();
+    let path_of = path_in(root);
     while let Some(nul) = memchr::memchr(0, output) {
         let (path, rest) = (&output[..nul], &output[nul + 1..]);
         let Some(end) = memchr::memchr(b'\n', rest) else {
@@ -548,11 +549,33 @@ pub(super) fn parse_grep_counts(
             .ok()
             .and_then(|n| n.parse().ok());
         if let Some(added) = count.filter(|&n: &usize| n > 0) {
-            stats.insert(root.join(bytes_to_path(path)), (added, 0));
+            stats.insert(path_of(path), (added, 0));
         }
         output = &rest[end + 1..];
     }
     stats
+}
+
+/// 去掉提交信息草稿 `text` 末尾 `git` 附加的冲突文件列表，连同列表之前的分隔线
+/// （`commit.cleanup=scissors` 时才有）。
+pub(super) fn without_conflict_list(text: &str) -> &str {
+    let scissors = "\n# ------------------------ >8 ------------------------\n";
+    (["\n# Conflicts:\n", scissors].into_iter())
+        .filter_map(|line| text.rfind(line))
+        .filter(|&at| text[at + 1..].lines().all(|l| l.starts_with('#')))
+        .min()
+        .map_or(text, |at| &text[..at])
+}
+
+/// 解析 `git grep -l -z` 的输出，返回各文件的绝对路径。在 `AUTO_MERGE` 中查找时路径之前有它的
+/// 名字。
+pub(super) fn parse_grep_names(output: &[u8], root: &Path) -> HashSet<PathBuf> {
+    (output
+        .split(|b| *b == 0)
+        .filter(|record| !record.is_empty()))
+    .map(|record| record.strip_prefix(b"AUTO_MERGE:").unwrap_or(record))
+    .map(path_in(root))
+    .collect()
 }
 
 /// 解析 `git status --porcelain=v2 -z --branch` 的输出。
@@ -561,7 +584,7 @@ pub(super) fn parse_grep_counts(
 pub(super) fn parse_status(output: &[u8], root: &Path) -> Option<Status> {
     let mut status = Status::default();
     let mut fields = output.split(|b| *b == 0).filter(|f| !f.is_empty());
-    let path = |bytes: &[u8]| root.join(bytes_to_path(bytes));
+    let path = path_in(root);
 
     while let Some(field) = fields.next() {
         let text = field;
@@ -589,8 +612,13 @@ pub(super) fn parse_status(output: &[u8], root: &Path) -> Option<Status> {
             b'u' => {
                 // u XY sub m1 m2 m3 mW h1 h2 h3 path
                 let mut parts = text.splitn(11, |b| *b == b' ');
-                let sub = parts.nth(2)?;
+                let xy = parts.nth(1)?;
+                let sub = parts.next()?;
                 let rest = parts.nth(7)?;
+                // 一侧删除的文件从不写入标记，其余的由 [`Git::find_unmarked`] 判断。
+                if matches!(xy, b"DU" | b"UD") {
+                    status.unmarked.insert(path(rest));
+                }
                 let conflict = Entry {
                     path: path(rest),
                     from: None,
@@ -680,6 +708,20 @@ fn entry(path: PathBuf, from: Option<PathBuf>, xy: &[u8], sub: &[u8]) -> Option<
         is_dir: false,
         is_submodule: sub.starts_with(b"S"),
     })
+}
+
+/// 返回把 `git` 输出的路径（相对于仓库 `root`，以 `/` 分段）换算为绝对路径的函数。
+///
+/// 远端仓库中的名字换算为虚拟路径的分段：在需要转义的系统上，原样接在 `root` 之后得到的路径会
+/// 指向另一个文件或无法解析。
+fn path_in(root: &Path) -> impl Fn(&[u8]) -> PathBuf {
+    let at = winc_backend::locate(root);
+    move |bytes| match &at {
+        Some(at) => {
+            winc_backend::virtual_path(&at.target, &[at.path.as_slice(), bytes].join(&b'/'))
+        }
+        None => root.join(bytes_to_path(bytes)),
+    }
 }
 
 #[cfg(unix)]

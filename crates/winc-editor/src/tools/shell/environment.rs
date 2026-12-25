@@ -28,14 +28,15 @@ const SKIP: [&str; 5] = ["PWD", "OLDPWD", "SHLVL", "_", "WINC_RESOLVING_ENVIRONM
 
 /// 返回运行外部程序时使用的环境变量。
 ///
-/// 进程设置了 `TERM`（从命令行启动）时，直接使用继承来的环境；否则运行一次交互式登录 shell，
-/// 取它打印出的环境：nvm、pyenv 这类版本的初始化通常写在 `.zshrc` 里，只有交互式 shell 才会读取。
+/// 进程从终端启动时（见 [`super::started_from_terminal`]），直接使用继承来的环境，否则运行一次
+/// 交互式登录 shell，取它打印出的环境：nvm、pyenv 这类版本的初始化通常写在 `.zshrc` 里，只有
+/// 交互式 shell 才会读取。
 /// Windows 上使用继承来的环境与系统当前记录的环境变量合并的结果（见
 /// [`winc_backend::local::environment`]）。运行 shell 最多等待 [`SHELL_TIMEOUT`]，取不到时回退到
 /// 继承来的环境，并在 `PATH` 之后补上存在的常见安装目录。
 pub(super) fn resolve() -> Vars {
     // Windows 上没有登录 shell 的概念。
-    if cfg!(not(unix)) || std::env::var_os("TERM").is_some() {
+    if cfg!(not(unix)) || super::started_from_terminal() {
         return winc_backend::local::environment();
     }
 

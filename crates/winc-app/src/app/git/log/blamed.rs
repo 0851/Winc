@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::app::git::blame::BlamedLine;
+use winc_editor::git::BlameFile;
 
 impl App {
     /// 在后台读取逐行追溯中 `blamed` 一行所属提交对该文件的差异，打开后显示这一行。
@@ -20,7 +21,7 @@ impl App {
                 file,
                 line,
             } = blamed;
-            let path = root.join(&file.path);
+            let path = BlameFile::path_in(&root, &file.path);
             let name = winc_editor::display_name(&path);
             let mut source = LogDiffSource {
                 root,

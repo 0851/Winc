@@ -49,6 +49,13 @@ pub struct Highlighter {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TokenContext(usize, u64);
 
+impl TokenContext {
+    /// 该行是否从文件开头起逐行分析得到，而不是在远处的窗口中近似分析的。
+    pub fn is_exact(self) -> bool {
+        self.0 == 0
+    }
+}
+
 #[derive(Debug, Clone)]
 struct Runtime {
     registry: LanguageRegistry,

@@ -710,14 +710,53 @@ pub fn fold_ranges(
     tab_width: usize,
     quoted: &mut dyn FnMut(usize) -> bool,
 ) -> Vec<FoldRange> {
+    if language.id == "markdown" {
+        return heading_ranges(text);
+    }
+    let mut found = indent_ranges(text, language, tab_width, None, quoted);
+    if is_component_language(language) {
+        add_component_blocks(text, &mut found);
+    }
+    found.sort_by_key(|r| r.start);
+    found
+}
+
+/// 返回从第 `line` 行开始的块，只扫描到该块结束。起止行与 [`fold_ranges`] 的结果相同，层级从
+/// 该行算起。
+///
+/// 该行不是块的开头，或该语言的块不能单独确定（Markdown 和单文件组件）时返回 `None`。
+pub fn fold_range_at(
+    text: &impl Lines,
+    language: &Language,
+    tab_width: usize,
+    line: usize,
+    quoted: &mut dyn FnMut(usize) -> bool,
+) -> Option<FoldRange> {
+    if language.id == "markdown"
+        || is_component_language(language)
+        || line >= text.line_count()
+        || !starts_block(text, language, line, tab_width, quoted)
+    {
+        return None;
+    }
+    indent_ranges(text, language, tab_width, Some(line), quoted)
+        .into_iter()
+        .find(|r| r.start == line)
+}
+
+/// 按缩进和注释划分块，按块结束的先后排列。`only` 给出时从该行开始扫描，到从该行开始的块结束
+/// 为止。
+fn indent_ranges(
+    text: &impl Lines,
+    language: &Language,
+    tab_width: usize,
+    only: Option<usize>,
+    quoted: &mut dyn FnMut(usize) -> bool,
+) -> Vec<FoldRange> {
     struct Open {
         start: usize,
         indent: usize,
         end: Option<usize>,
-    }
-
-    if language.id == "markdown" {
-        return heading_ranges(text);
     }
 
     struct Comment {
@@ -760,7 +799,11 @@ pub fn fold_ranges(
             o.end = Some(line);
         }
     };
-    for line in 0..text.line_count() {
+    for line in only.unwrap_or(0)..text.line_count() {
+        // 其中的各块都先结束，从首行开始的块排在最后。
+        if only.is_some() && found.last().map(|r: &FoldRange| r.start) == only {
+            return found;
+        }
         let content = head(text, line);
         let slice = content.slice();
         let is_quoted = quoted(line);
@@ -834,10 +877,6 @@ pub fn fold_ranges(
         let level = open.len() + 1;
         close(o, level, &mut found);
     }
-    if is_component_language(language) {
-        add_component_blocks(text, &mut found);
-    }
-    found.sort_by_key(|r| r.start);
     found
 }
 

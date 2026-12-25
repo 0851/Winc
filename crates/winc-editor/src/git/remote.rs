@@ -234,6 +234,23 @@ fn parse_remote_head(text: &str) -> Option<String> {
     })
 }
 
+/// 使 Git Credential Manager 需要登录时直接失败，不弹出登录窗口。已保存的凭据照常使用。
+///
+/// 发行版中的 `git` 可以把 Windows 的程序用作凭据助手，它只收到 `WSLENV` 中列出的变量。
+pub(super) fn no_sign_in_window(command: &mut Command) {
+    const NAME: &str = "GCM_INTERACTIVE";
+    command.env(NAME, "never");
+    let mut vars = command.get_envs();
+    let list = vars.find_map(|(name, list)| list?.to_str().filter(|_| name == "WSLENV"));
+    if let Some(list) = list {
+        let list = match list {
+            "" => NAME.to_owned(),
+            _ => format!("{list}:{NAME}"),
+        };
+        command.env("WSLENV", list);
+    }
+}
+
 impl Git {
     /// 在目录 `dir` 中初始化仓库，返回 `git` 的结论。
     ///
@@ -395,6 +412,7 @@ impl Git {
         let git = self.clone().for_plugin();
         let mut command = git.command_with(dir, true);
         crate::proxy::apply(&mut command);
+        no_sign_in_window(&mut command);
         command.args(plugin_head_args(url));
         let stdout = git.run(&mut command, PLUGIN_HEAD_TIMEOUT, cancel)?;
         parse_remote_head(&String::from_utf8_lossy(&stdout))
@@ -477,7 +495,7 @@ impl Git {
             &args,
             Vec::new(),
             PLUGIN_TREES_TIMEOUT,
-            |_| {},
+            no_sign_in_window,
             control,
         )?;
         let repo = parent.join(dir);

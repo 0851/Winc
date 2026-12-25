@@ -3,6 +3,9 @@
 //! 先写同目录下的临时文件，落盘后恢复原文件的权限和属组，再改名替换目标文件；断电或进程中止后
 //! 磁盘上是完整的旧文件或新文件。改名替换不可行、会改变文件属性或会移动桌面图标时退回原地写入，
 //! 见 [`save`]。
+//!
+//! 系统拒绝改名、目录所在的文件系统只读，或 Windows 上改名会丢失硬链接或单独设置的权限时，用
+//! 已落盘的临时文件覆盖目标的内容。覆盖中途失败时临时文件留在磁盘上，其中有完整的新内容。
 
 #[cfg(test)]
 mod tests;
@@ -13,7 +16,10 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use super::Metadata;
-use crate::local::{create_temporary, is_desktop, replace_file, sync_dir, sync_file};
+use crate::local::{
+    create_temporary, is_desktop, is_held_open, is_sharing_violation, remove_held,
+    replace_file_within, restore_permissions, sync_dir, sync_file,
+};
 use crate::{locate, remote};
 
 /// UTF-8 的字节序标记。
@@ -85,9 +91,12 @@ impl From<io::Error> for SaveError {
 
 /// 把 `write` 写出的内容保存到 `path`，返回写入后的文件信息。
 ///
-/// 文件所在的目录不存在时先创建。已有文件的权限和属组保留（macOS 上还有扩展属性和 ACL）；
+/// 文件所在的目录不存在时先创建。已有文件的权限和属组保留（macOS 和 Linux 上还有扩展属性和 ACL）；
 /// 新文件使用默认权限。写入失败时删除临时文件，目标文件不变。Windows 桌面上的已有文件在内容
 /// 全部在内存中时原地写入，图标保持原位。
+///
+/// 内容全部在内存中，而系统拒绝替换已有文件，或 Windows 上替换会丢失硬链接或单独设置的权限时，
+/// 用临时文件覆盖它的内容。此时开始覆盖后的失败会留下临时文件，错误的说明中带有它的路径。
 ///
 /// # Errors
 ///
@@ -146,8 +155,20 @@ pub(super) fn save_local(
         if options.expected == Some(&None) {
             return crate::local::publish_new_file(tmp, dest);
         }
-        replace_file(tmp, dest)
+        // 替换不了还能覆盖内容时少等一些：保存可能在界面线程上进行。
+        let tries = if can_overwrite(options) && dest.exists() {
+            8
+        } else {
+            20
+        };
+        replace_file_within(tmp, dest, tries)
     })
+}
+
+/// 选项是否允许直接改写已有文件的内容。这样会先截断文件，无法在发布前再次核对版本，也不能换成
+/// 私有权限。
+fn can_overwrite(options: &SaveOptions<'_>) -> bool {
+    options.in_memory && options.expected.is_none() && !(cfg!(unix) && options.private)
 }
 
 /// 保存到已解析的本机路径，由调用方决定如何发布写好的临时文件。
@@ -259,7 +280,7 @@ impl StagedSave {
             check_version(&self.anchor.path, Some(&Some(self.expected)))
         })?;
         #[cfg(not(any(unix, windows)))]
-        replace_file(&self.temporary, &self.anchor.path)?;
+        crate::local::replace_file(&self.temporary, &self.anchor.path)?;
         self.temporary.clear();
         sync_dir(self.target.parent().unwrap_or(Path::new(".")));
         Ok(())
@@ -309,21 +330,24 @@ fn write_local(
         return Err(SaveError::ReadOnly);
     }
     // 原地写入会先截断文件，无法在发布前再次核对版本或锁住父目录句柄。
-    let in_place = !bounded
-        && options.expected.is_none()
-        && !private
-        && options.in_memory
-        && existing.is_some();
+    let in_place = !bounded && can_overwrite(options) && existing.is_some();
     // 桌面上图标的位置按目录项记录：改名替换删除原有的目录项，图标会移到第一个空位。
     if in_place && (options.prefer_in_place || is_desktop(dir)) {
         return Ok(write_in_place(path, options.bom, write)?);
     }
-    if existing.as_ref().is_some_and(rename_changes_identity) {
+    // Windows 上只在能覆盖内容时检查，其余的保存仍改名替换。
+    let changes_identity = (in_place || cfg!(unix))
+        && existing
+            .as_ref()
+            .is_some_and(|metadata| rename_changes_identity(path, metadata));
+    if changes_identity && cfg!(unix) {
         if in_place {
             return Ok(write_in_place(path, options.bom, write)?);
         }
         return Err(SaveError::IdentityWouldChange);
     }
+    // 为真时不改名，用临时文件覆盖目标的内容。
+    let mut overwrite = changes_identity;
     // 临时文件名带随机后缀且只新建、不跟随符号链接（`create_new`）：目录其他用户也能写时，
     // 对方预先放一个同名的符号链接就能让保存写进链接指向的文件。
     let (tmp, file) = match create_temporary(dir, &name, private || existing.is_some()) {
@@ -333,11 +357,23 @@ fn write_local(
         Err(e) if in_place && e.kind() == io::ErrorKind::PermissionDenied => {
             return Ok(write_in_place(path, options.bom, write)?);
         }
+        // 目录只读而文件可写（容器中单独挂载的文件）：临时文件放在系统的临时目录中，那里也只读时
+        // 放在主目录中。
+        Err(e) if in_place && e.kind() == io::ErrorKind::ReadOnlyFilesystem => {
+            overwrite = true;
+            [Some(std::env::temp_dir()), std::env::home_dir()]
+                .into_iter()
+                .flatten()
+                .find_map(|dir| create_temporary(&dir, &name, true).ok())
+                .ok_or(e)?
+        }
         Err(e) => return Err(e.into()),
     };
+    // 为真时目标只有部分内容，保留临时文件。
+    let mut keep = false;
     let result = (|| {
         let file = write_content(file, options.bom, write)?;
-        if let Some(metadata) = existing.as_ref().filter(|_| !private) {
+        if let Some(metadata) = existing.as_ref().filter(|_| !private && !overwrite) {
             // 新文件的属组是当前用户的默认组（macOS 上是目录的属组），改回原文件的属组；当前用户
             // 不在该组里时系统拒绝，沿用新文件的属组。改属组会清掉 setuid、setgid 位，所以要先于
             // 恢复权限。
@@ -347,8 +383,9 @@ fn write_local(
                 let _ = std::os::unix::fs::fchown(&file, None, Some(metadata.gid()));
             }
             // 临时文件新建时只给自己读写，写完再换成原文件的权限，写的过程中其他用户读不到内容。
-            file.set_permissions(metadata.permissions())?;
-            #[cfg(target_vendor = "apple")]
+            restore_permissions(&file, metadata.permissions())?;
+            // ACL 的掩码写在权限的属组位里，所以后于恢复权限。
+            #[cfg(any(target_vendor = "apple", target_os = "linux"))]
             copy_extended_attributes(path, &file);
             if let Some(before_replace) = options.before_replace {
                 before_replace(path, &tmp)?;
@@ -359,11 +396,16 @@ fn write_local(
         drop(file);
         let written = Metadata::from(&std::fs::metadata(&tmp)?);
         check_version(path, options.expected)?;
-        publish(&tmp, path)?;
-        Ok(written)
+        if !overwrite {
+            match publish(&tmp, path) {
+                Err(e) if in_place && replace_refused(&e) => {}
+                result => return result.map(|()| written),
+            }
+        }
+        overwrite_from(&tmp, path, &mut keep)
     })();
-    if result.is_err() {
-        let _ = std::fs::remove_file(&tmp);
+    if result.is_err() && !keep {
+        remove_held(&tmp);
     }
     result.map_err(SaveError::Io)
 }
@@ -424,21 +466,157 @@ fn write_in_place(
     Ok(Metadata::from(&std::fs::metadata(path)?))
 }
 
+/// 改名替换的错误 `error` 是否表示系统不允许替换目标，而直接写入目标仍可能成功：目标是单独挂载的
+/// 文件，或 Windows 上有程序打开着文件而不允许删除它。
+fn replace_refused(error: &io::Error) -> bool {
+    is_held_open(error) || cfg!(unix) && error.kind() == io::ErrorKind::ResourceBusy
+}
+
+/// 用已写好并落盘的临时文件 `tmp` 覆盖 `path` 的内容，成功后删除 `tmp`，返回写入后的文件信息。
+///
+/// 目标截断之后把 `keep` 设为真：此后出错或进程中止时目标只有部分内容，完整的内容在 `tmp` 中，
+/// 错误的说明中带有它的路径。
+fn overwrite_from(tmp: &Path, path: &Path, keep: &mut bool) -> io::Result<Metadata> {
+    let mut source = std::fs::File::open(tmp)?;
+    let mut tries = 0;
+    let target = loop {
+        match std::fs::OpenOptions::new().write(true).open(path) {
+            // 正在读取文件的程序可能不允许同时写入，通常很快关闭：每隔几毫秒重试，累计约 0.9 秒。
+            Err(e) if is_sharing_violation(&e) && tries < 18 => {
+                tries += 1;
+                std::thread::sleep(std::time::Duration::from_millis(5 * tries));
+            }
+            result => break result?,
+        }
+    };
+    // Windows 上其他程序锁住的内容不能写入，却会被截断，因此先确认能锁住整个文件。锁随即放开，
+    // 其他程序在写入期间仍可读取。文件系统不支持锁时照常写入。
+    if cfg!(windows) {
+        if let Err(std::fs::TryLockError::WouldBlock) = target.try_lock() {
+            /// 其他程序锁住了文件的一部分（`ERROR_LOCK_VIOLATION`）。
+            const LOCK_VIOLATION: i32 = 33;
+            return Err(io::Error::from_raw_os_error(LOCK_VIOLATION));
+        }
+        let _ = target.unlock();
+    }
+    target.set_len(0)?;
+    *keep = true;
+    let written = write_content(target, false, |out| io::copy(&mut source, out).map(drop))
+        .and_then(|target| {
+            // 关闭之后再取文件信息，原因见 [`save`] 中的说明。
+            drop(target);
+            std::fs::metadata(path)
+        })
+        .map_err(|e| io::Error::new(e.kind(), format!("{e} ({})", tmp.display())))?;
+    drop(source);
+    remove_held(tmp);
+    Ok(Metadata::from(&written))
+}
+
 /// 改名替换是否会改变已有文件 `metadata` 的身份：有多个硬链接（改名只替换一个名字，其他名字
 /// 仍指向旧内容），或属主不是当前用户（改名后属主变为当前用户）。
 #[cfg(unix)]
 // 本函数只有对 `libc::geteuid` 的一次调用需要 `unsafe`，因此只在此处放开 `unsafe_code`。
 #[allow(unsafe_code)]
-fn rename_changes_identity(metadata: &std::fs::Metadata) -> bool {
+fn rename_changes_identity(_path: &Path, metadata: &std::fs::Metadata) -> bool {
     use std::os::unix::fs::MetadataExt;
     // SAFETY: `geteuid` 没有参数，不访问内存，总是成功。
     let user = unsafe { libc::geteuid() };
     metadata.nlink() > 1 || metadata.uid() != user
 }
 
-/// 改名替换是否会改变已有文件 `metadata` 的身份；非 Unix 平台不检查。
-#[cfg(not(unix))]
-fn rename_changes_identity(_metadata: &std::fs::Metadata) -> bool {
+/// 改名替换是否会改变已有文件 `path` 的身份：有多个硬链接，或访问控制列表不是全部从目录继承的
+/// （新文件只有从目录继承的权限）。读不到这些信息时视为不会改变。
+///
+/// 网络上的文件只检查硬链接：服务器可能把每个文件的权限都报为不继承，而覆盖内容时连接中断会使
+/// 文件残缺。
+#[cfg(windows)]
+// 本函数读取链接数和访问控制列表的系统调用需要 `unsafe`，因此只在此处放开 `unsafe_code`。
+#[allow(unsafe_code)]
+fn rename_changes_identity(path: &Path, _metadata: &std::fs::Metadata) -> bool {
+    use std::os::windows::fs::OpenOptionsExt;
+    use std::os::windows::io::AsRawHandle;
+    use std::ptr::null_mut;
+    use windows_sys::Win32::Security::{
+        ACE_HEADER, DACL_SECURITY_INFORMATION, GetAce, GetKernelObjectSecurity,
+        GetSecurityDescriptorControl, GetSecurityDescriptorDacl, INHERITED_ACE, SE_DACL_PROTECTED,
+    };
+    use windows_sys::Win32::Storage::FileSystem::{
+        BY_HANDLE_FILE_INFORMATION, FILE_READ_ATTRIBUTES, FILE_REMOTE_PROTOCOL_INFO,
+        FileRemoteProtocolInfo, GetFileInformationByHandle, GetFileInformationByHandleEx,
+        READ_CONTROL,
+    };
+    let Ok(file) = std::fs::OpenOptions::new()
+        .access_mode(READ_CONTROL | FILE_READ_ATTRIBUTES)
+        .open(path)
+    else {
+        return false;
+    };
+    let handle = file.as_raw_handle();
+    // SAFETY: 这个结构只有整数字段，全零是有效的值。
+    let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
+    // SAFETY: `handle` 有效，`info` 可写。
+    if unsafe { GetFileInformationByHandle(handle, &mut info) } != 0 && info.nNumberOfLinks > 1 {
+        return true;
+    }
+    // SAFETY: 这个结构只有整数字段，全零是有效的值。
+    let mut remote: FILE_REMOTE_PROTOCOL_INFO = unsafe { std::mem::zeroed() };
+    let size = size_of_val(&remote) as u32;
+    // SAFETY: `handle` 有效，`remote` 可写，长度与传入的一致。本机的文件没有这项信息，调用失败。
+    if unsafe {
+        GetFileInformationByHandleEx(
+            handle,
+            FileRemoteProtocolInfo,
+            (&raw mut remote).cast(),
+            size,
+        )
+    } != 0
+    {
+        return false;
+    }
+    let mut size = 0;
+    // SAFETY: `handle` 有效，缓冲区大小为 0 时只写入所需的大小。
+    unsafe {
+        GetKernelObjectSecurity(handle, DACL_SECURITY_INFORMATION, null_mut(), 0, &mut size);
+    }
+    // 安全描述符要求按指针大小对齐。
+    let mut buffer = vec![0u64; (size as usize).div_ceil(8)];
+    let descriptor = buffer.as_mut_ptr().cast();
+    let (mut control, mut revision) = (0, 0);
+    let (mut present, mut defaulted, mut acl) = (0, 0, null_mut());
+    // SAFETY: `descriptor` 指向至少 `size` 字节的缓冲区，前一个调用成功后其中是有效的安全描述符，
+    // 其余的指针都指向可写的局部变量。
+    let read = unsafe {
+        GetKernelObjectSecurity(
+            handle,
+            DACL_SECURITY_INFORMATION,
+            descriptor,
+            size,
+            &mut size,
+        ) != 0
+            && GetSecurityDescriptorControl(descriptor, &mut control, &mut revision) != 0
+            && GetSecurityDescriptorDacl(descriptor, &mut present, &mut acl, &mut defaulted) != 0
+    };
+    if !read || acl.is_null() {
+        return false;
+    }
+    if control & SE_DACL_PROTECTED != 0 {
+        return true;
+    }
+    // SAFETY: `acl` 指向 `buffer` 中有效的访问控制列表，`GetAce` 成功时 `ace` 指向其中的一项，
+    // 每一项都以 `ACE_HEADER` 开头。
+    unsafe {
+        (0..(*acl).AceCount).any(|index| {
+            let mut ace = null_mut();
+            GetAce(acl, index.into(), &mut ace) != 0
+                && u32::from((*ace.cast::<ACE_HEADER>()).AceFlags) & INHERITED_ACE == 0
+        })
+    }
+}
+
+/// 其他平台不检查。
+#[cfg(not(any(unix, windows)))]
+fn rename_changes_identity(_path: &Path, _metadata: &std::fs::Metadata) -> bool {
     false
 }
 
@@ -470,5 +648,82 @@ fn copy_extended_attributes(source: &Path, target: &std::fs::File) {
             std::ptr::null_mut(),
             libc::COPYFILE_ACL | libc::COPYFILE_XATTR,
         );
+    }
+}
+
+/// 把 `source` 的访问 ACL、SELinux 标签和 `user.` 开头的扩展属性复制到 `target`，其余的属性属于原来
+/// 的内容或文件系统，不复制。`source` 没有访问 ACL 时去掉 `target` 从目录的默认 ACL 继承的条目。
+///
+/// 尽力而为：读不到原文件、文件系统不支持或系统拒绝时不复制，保存本身不受影响。
+#[cfg(target_os = "linux")]
+// 本函数只有对 `libc` 中读写扩展属性的函数的调用需要 `unsafe`，因此只在此处放开 `unsafe_code`。
+#[allow(unsafe_code)]
+fn copy_extended_attributes(source: &Path, target: &std::fs::File) {
+    use std::ffi::CStr;
+    use std::os::fd::AsRawFd;
+    use std::os::unix::fs::OpenOptionsExt;
+    const ACL: &CStr = c"system.posix_acl_access";
+
+    /// `call` 按给出的缓冲区和大小读取一次，大小为 0 时只返回需要的大小，失败时返回负数并立即捕获 `errno`。
+    fn read(call: impl Fn(*mut u8, usize) -> isize) -> io::Result<Vec<u8>> {
+        let size = call(std::ptr::null_mut(), 0);
+        if size < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let size =
+            usize::try_from(size).map_err(|_| io::Error::from(io::ErrorKind::InvalidData))?;
+        let mut bytes = vec![0; size];
+        let size = call(bytes.as_mut_ptr(), size);
+        if size < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let size =
+            usize::try_from(size).map_err(|_| io::Error::from(io::ErrorKind::InvalidData))?;
+        bytes.truncate(size);
+        Ok(bytes)
+    }
+    let Ok(source) = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(source)
+    else {
+        return;
+    };
+    if !source.metadata().is_ok_and(|meta| meta.is_file()) {
+        return;
+    }
+    let value = |file: &std::fs::File, name: &CStr| {
+        // SAFETY: 描述符有效，`name` 以 NUL 结尾，`read` 给出的指针可写 `size` 字节或大小为 0。
+        read(|to, size| unsafe {
+            libc::fgetxattr(file.as_raw_fd(), name.as_ptr(), to.cast(), size)
+        })
+    };
+    // SAFETY: 描述符有效，`read` 给出的指针可写 `size` 字节或大小为 0。
+    let names = read(|to, size| unsafe { libc::flistxattr(source.as_raw_fd(), to.cast(), size) })
+        .unwrap_or_default();
+    let user = names
+        .split_inclusive(|byte| *byte == 0)
+        .filter(|name| name.starts_with(b"user."))
+        .filter_map(|name| CStr::from_bytes_with_nul(name).ok());
+    for name in [ACL, c"security.selinux"].into_iter().chain(user) {
+        match value(&source, name) {
+            Ok(new) if value(target, name).ok().as_ref() != Some(&new) => {
+                // SAFETY: 描述符有效，`name` 以 NUL 结尾，`new` 在调用期间有效，长度与传入的一致。
+                unsafe {
+                    libc::fsetxattr(
+                        target.as_raw_fd(),
+                        name.as_ptr(),
+                        new.as_ptr().cast(),
+                        new.len(),
+                        0,
+                    );
+                }
+            }
+            Err(error) if name == ACL && error.raw_os_error() == Some(libc::ENODATA) => {
+                // SAFETY: 描述符有效，`name` 以 NUL 结尾。
+                unsafe { libc::fremovexattr(target.as_raw_fd(), name.as_ptr()) };
+            }
+            _ => {}
+        }
     }
 }

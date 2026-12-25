@@ -734,7 +734,7 @@ pub(in crate::fs) fn replace_windows_checked(
     let mut tries = 0u64;
     loop {
         match std::fs::rename(tmp, dest) {
-            Err(e) if e.kind() == io::ErrorKind::PermissionDenied => {
+            Err(e) if crate::local::is_held_open(&e) => {
                 if dest.is_dir() || tries >= 20 {
                     return Err(e);
                 }
@@ -864,7 +864,7 @@ pub fn save_bounded(
     clippy::disallowed_methods,
     reason = "根目录与目标统一使用系统返回的绝对路径"
 )]
-fn canonical(path: &Path) -> io::Result<PathBuf> {
+pub(in crate::fs) fn canonical(path: &Path) -> io::Result<PathBuf> {
     std::fs::canonicalize(path)
 }
 

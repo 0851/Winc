@@ -137,6 +137,20 @@ impl Shell {
         }
     }
 
+    /// Windows 上系统记录的 `PATH` 有变化时同 [`Shell::refresh`]，返回是否重新取过环境。没有变化时
+    /// 不列出各目录。
+    ///
+    /// 要读取系统记录的环境，应在后台线程调用。
+    pub fn refresh_path(&self) -> bool {
+        let now = winc_backend::local::environment();
+        let changed =
+            self.0.fixed.is_none() && path_value(&now, cfg!(windows)) != self.path_now().as_deref();
+        if changed {
+            self.refresh();
+        }
+        changed
+    }
+
     fn listing(&self) -> std::sync::MutexGuard<'_, Option<Arc<Listing>>> {
         self.0
             .listing
@@ -210,6 +224,14 @@ impl Shell {
             .env("NO_COLOR", "1");
         command
     }
+}
+
+/// 本进程是否从终端启动，环境继承自终端中的 shell。
+///
+/// `TERM` 为 `linux` 时是在 Linux 的虚拟控制台登录后启动的图形会话：其中的程序都继承这个值，但
+/// 没有 `.zshrc` 等交互式 shell 的设置，不算从终端启动。
+pub fn started_from_terminal() -> bool {
+    std::env::var_os("TERM").is_some_and(|term| term != "linux")
 }
 
 /// 命令名是否按路径解析：含路径分隔符，或在 Windows 上含盘符前缀。

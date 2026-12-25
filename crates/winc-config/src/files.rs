@@ -4,6 +4,7 @@ use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
+use winc_backend::local::restore_permissions;
 pub use winc_backend::local::{create_temporary, replace_file, sync_dir, sync_file};
 
 /// 便携数据目录的名称，位于 `winc.exe` 所在的目录中（见 [`portable_dir`]）。
@@ -226,7 +227,7 @@ fn write_atomic_as(path: &Path, bytes: &[u8], private: bool) -> std::io::Result<
         file.write_all(bytes)?;
         sync_file(&file)?;
         if let Some(metadata) = existing.as_ref().filter(|_| !private) {
-            file.set_permissions(metadata.permissions())?;
+            restore_permissions(&file, metadata.permissions())?;
         }
         replace_file(&temp, &path)?;
         sync_dir(dir);

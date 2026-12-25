@@ -22,7 +22,7 @@ use std::sync::{Arc, Condvar, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
 use windows_sys::Win32::Foundation::{HANDLE, INVALID_HANDLE_VALUE, WAIT_OBJECT_0};
-use windows_sys::Win32::System::Console::{COORD, HPCON};
+use windows_sys::Win32::System::Console::{COORD, HPCON, SetConsoleCtrlHandler};
 use windows_sys::Win32::System::JobObjects::{
     AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT, JOB_OBJECT_LIMIT_BREAKAWAY_OK,
     JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
@@ -408,6 +408,14 @@ pub fn wait(timeout: Option<Duration>) {
 fn stdin() -> &'static Arc<Buffer> {
     static STDIN: OnceLock<Arc<Buffer>> = OnceLock::new();
     STDIN.get_or_init(Arc::default)
+}
+
+/// 恢复本进程对 Ctrl+C 的处理，之后启动的 shell 及其中的程序继承这一设置。
+///
+/// 从命令行启动的主程序位于新的进程组，其中的进程及其子进程默认忽略 Ctrl+C。
+pub fn restore_ctrl_c() {
+    // SAFETY: 处理函数为空时只设置本进程的忽略标志，不传递指针。
+    unsafe { SetConsoleCtrlHandler(None, 0) };
 }
 
 /// 开始在后台读 stdin（主程序的消息）。

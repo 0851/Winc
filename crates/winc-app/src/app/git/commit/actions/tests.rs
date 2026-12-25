@@ -10,3 +10,34 @@ impl App {
         self.poll_commit();
     }
 }
+
+/// `git` 没有写入冲突标记的冲突文件，勾选式和暂存区视图都先询问，取消以后不提交。
+#[test]
+fn unmarked_conflicts_are_not_committed_without_asking() {
+    for staging in [false, true] {
+        let mut app = App::for_test(Default::default(), Default::default());
+        let root = std::env::temp_dir().join("winc-unmarked-conflict");
+        let path = root.join("image.png");
+        app.git.root = Some(root);
+        app.git.status = Some(Status {
+            entries: vec![Entry {
+                path: path.clone(),
+                from: None,
+                staged: None,
+                unstaged: Some(Change::Conflicted),
+                is_dir: false,
+                is_submodule: false,
+            }],
+            unmarked: [path].into(),
+            operation: Some(Operation::Merge),
+            ..Status::default()
+        });
+        app.git.commit.set_staging(staging);
+        app.git.commit.message.set_text("merge");
+        app.git_commit();
+        assert!(app.overlays.alert.take().is_some());
+        assert!(!app.git.commit.busy);
+        app.unmarked_confirmed(None);
+        assert!(!app.git.commit.busy && !app.git.commit.pending());
+    }
+}

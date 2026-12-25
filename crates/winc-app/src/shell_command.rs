@@ -111,6 +111,29 @@ pub(crate) fn current_appimage() -> Option<std::path::PathBuf> {
     appimage_of(&exe, appdir.as_deref(), appimage.as_deref())
 }
 
+/// 返回当前的可执行文件，供再次启动。
+///
+/// 软件包升级替换运行中的程序后，Linux 在报告的路径末尾加上 ` (deleted)`，此时返回原来位置上的
+/// 新程序。
+///
+/// # Errors
+///
+/// 系统无法给出当前程序的路径时返回错误。
+pub(crate) fn current_program() -> std::io::Result<std::path::PathBuf> {
+    let exe = std::env::current_exe()?;
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        if let Some(path) = exe.as_os_str().as_bytes().strip_suffix(b" (deleted)") {
+            let path = std::path::Path::new(std::ffi::OsStr::from_bytes(path));
+            if !exe.exists() && path.exists() {
+                return Ok(path.to_path_buf());
+            }
+        }
+    }
+    Ok(exe)
+}
+
 /// AppImage：链接到用户目录的 `~/.local/bin/winc`（XDG 约定的用户可执行文件目录），不需要授权。
 #[cfg(target_os = "linux")]
 fn appimage_placement(appimage: &std::path::Path, home: &std::path::Path) -> Option<Placement> {

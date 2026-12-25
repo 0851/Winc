@@ -118,6 +118,56 @@ impl App {
         self.request_redraw();
     }
 
+    /// 要提交的文件中有 `git` 没有写入冲突标记的冲突文件（见 [`Status::unmarked_conflicts`]）时，
+    /// 先询问是否按工作区里的版本提交，返回是否已接手这次提交。
+    ///
+    /// 提交时把这些文件加入暂存区，`git` 随即视为已解决，另一侧的更改不再保留。
+    pub(super) fn ask_unmarked(&mut self) -> bool {
+        const SHOWN: usize = 8;
+        let commit = &self.git.commit;
+        let (Some(status), Some(root)) = (&self.git.status, &self.git.root) else {
+            return false;
+        };
+        // 没写提交信息时不会提交，由提交的入口说明。
+        if commit.message_unwritten() && status.operation != Some(Operation::Rebase) {
+            return false;
+        }
+        let paths: Vec<PathBuf> = (status.unmarked_conflicts())
+            .filter(|e| commit.staging() || commit.picked(e))
+            .filter(|e| !commit.unmarked_agreed.contains(&e.path))
+            .map(|e| e.path.clone())
+            .collect();
+        if paths.is_empty() {
+            return false;
+        }
+        let names: Vec<String> = (paths.iter().take(SHOWN))
+            .filter_map(|path| winc_backend::relative_lossy(path, root))
+            .collect();
+        let mut names = names.join(t!("common-list-separator"));
+        if paths.len() > SHOWN {
+            names.push('…');
+        }
+        let message = t!("git-commit-unmarked-confirm", count = paths.len());
+        let detail = t!("git-commit-unmarked-confirm-detail", names = names);
+        let button = t!("git-commit-unmarked-confirm-button");
+        let shown = self.show_confirm(&message, &detail, button, move |ok| {
+            Some(UserEvent::GitCommitUnmarked(ok.then(|| paths.clone())))
+        });
+        self.git.commit.unmarked_asking = shown;
+        true
+    }
+
+    /// 没有冲突标记的冲突文件的确认框同意提交 `agreed` 中的文件，或取消（`None`）。
+    pub(in crate::app) fn unmarked_confirmed(&mut self, agreed: Option<Vec<PathBuf>>) {
+        self.git.commit.unmarked_asking = false;
+        let Some(agreed) = agreed else {
+            self.git.commit.drop_push_intent();
+            return;
+        };
+        self.git.commit.unmarked_agreed.extend(agreed);
+        self.git_commit_resumed();
+    }
+
     /// 勾选式下提交勾上的文件：把勾上的内容写入暂存区，再提交暂存区。
     ///
     /// 提交按磁盘上的内容：勾上的文件在编辑器中未保存的修改先保存。没写提交信息、一个都没勾时在
@@ -238,6 +288,7 @@ impl App {
         let sender = state.results.0.clone();
         let indent_heuristic = self.editor.diff_indent_heuristic;
         self.git.commit.busy = true;
+        self.git.commit.unmarked_agreed.clear();
         let pushes = self.git.commit.push_after;
         self.run_git_job(move |git, root| {
             // 先提交当前仓库，再依次提交其他仓库勾上的文件；其中一个失败就停下，已经提交的保留。
@@ -430,6 +481,15 @@ pub(super) fn discarded_content(
     )
 }
 
+/// 文件 `path`（显示为 `name`）是符号链接时返回说明：读写它得到的是所指文件的内容，只取一部分
+/// 改动会把链接换成普通文件。
+pub(super) fn refuse_link(path: &Path, name: &str) -> Result<(), String> {
+    match winc_backend::fs::is_symlink(path) {
+        true => Err(t!("git-partial-link", name = name)),
+        false => Ok(()),
+    }
+}
+
 /// 读出 `file` 在 `HEAD` 中的版本和磁盘上的内容，交给 `build` 按各段改动的提交方式（由勾掉的
 /// 记录得出）组成新内容，不是 UTF-8 文本时返回 `not_utf8` 按文件名给出的原因。
 fn rebuild_picked(
@@ -443,6 +503,7 @@ fn rebuild_picked(
     use winc_core::diff::{hunk_key, line_hunks_with, lines};
     let path = &file.path;
     let name = winc_editor::display_name(path).into_owned();
+    refuse_link(path, &name)?;
     let old_path = file.skipped.from.as_ref().unwrap_or(path);
     let head = git.head_content(root, old_path, &Cancel::default())?;
     let disk = winc_backend::fs::read(path)

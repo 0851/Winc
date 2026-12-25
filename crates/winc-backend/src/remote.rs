@@ -44,7 +44,7 @@ pub(crate) use registry::connection;
 use registry::{CONNECTION_EPOCH, CONNECTIONS};
 pub use registry::{
     Connecting, connected, connection_epoch, connection_state, connection_to, disconnect,
-    disconnect_all, is_connected, is_stalled, register, requests,
+    disconnect_all, is_connected, is_save_overdue, is_stalled, register, requests,
 };
 pub use running::{Feed, Running, Stopper, spawn};
 #[cfg(feature = "test-support")]
@@ -115,6 +115,8 @@ struct Waiting {
     replies: HashMap<u32, mpsc::Sender<Frame>>,
     /// 连接是否已中断：此后的请求立即失败。
     closed: bool,
+    /// 内容已全部发出、超过 [`STALL`] 仍没有结果的保存数（见 [`is_save_overdue`]）。
+    overdue: usize,
 }
 
 impl Link {
@@ -281,8 +283,7 @@ impl Link {
     }
 
     /// 每隔 [`PROBE`] 检查一次，直到连接中断：有请求在等待而对端没有动静时发出探测，探测
-    /// 之后仍没有动静、达到 [`STALL`] 时记为没有响应（见 [`check`]）。
-    /// 写入未阻塞时收到任何一帧即恢复。
+    /// 之后仍没有动静、达到 [`STALL`] 时记为没有响应（见 [`check`]）。写入未阻塞时收到一帧即恢复。
     ///
     /// 只持有连接的弱引用：连接被丢弃后下一次检查时退出。
     fn watch(link: std::sync::Weak<Self>) {

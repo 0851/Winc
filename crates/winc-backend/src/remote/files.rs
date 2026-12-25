@@ -246,9 +246,19 @@ impl Connection {
         }
         let end = Writer::default().u8(kind::SAVE_RESOLVED).finish();
         self.link.write(kind::SAVE_END, id, &end)?;
-        let reply = match replies.recv() {
-            Ok(frame) => finish(frame),
-            Err(_) => Err(unavailable(Unavailable::Lost)),
+        let reply = match replies.recv_timeout(STALL) {
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                let waiting = || (self.link.waiting.lock()).unwrap_or_else(PoisonError::into_inner);
+                waiting().overdue += 1;
+                let reply = replies.recv();
+                waiting().overdue -= 1;
+                reply.ok()
+            }
+            reply => reply.ok(),
+        };
+        let reply = match reply {
+            Some(frame) => finish(frame),
+            None => Err(unavailable(Unavailable::Lost)),
         };
         let reply = reply?;
         let mut reply = Reader::new(&reply);

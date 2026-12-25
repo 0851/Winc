@@ -360,7 +360,7 @@ fn changes(
 /// 返回未跟踪的文件 `path`（在仓库 `repo` 中）写为新增整个文件的补丁，只读取开头的
 /// [`FILE_LIMIT`] 字节；二进制文件只写一行说明。
 fn new_file(repo: &Path, path: &Path) -> FilePatch {
-    let name = path.strip_prefix(repo).unwrap_or(path).display();
+    let name = winc_editor::display_path(path, Some(repo));
     let mut text = format!("diff --git a/{name} b/{name}\nnew file\n");
     let size = winc_backend::fs::metadata(path).map_or(0, |m| m.len as usize);
     let Ok((bytes, end)) = winc_backend::fs::read_range(path, 0, FILE_LIMIT as u32) else {

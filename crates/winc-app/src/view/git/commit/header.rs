@@ -362,7 +362,7 @@ pub(super) fn draw_banner(
     };
     let p = &*app.palette;
     let clip = app.layout.sidebar.intersect(rect);
-    let unresolved = status.unresolved.len();
+    let unresolved = status.unresolved.len() + status.unmarked_conflicts().count();
     let conflicted = status
         .entries
         .iter()

@@ -775,16 +775,19 @@ impl Formatter {
 
     /// 在后台获取环境并更新 `PATH` 的清单，完成后调用 `done`。
     ///
-    /// 环境已取到时重新列出清单，反映期间安装或卸载的工具。同时通过 xcrun 查询需要查询才能
+    /// 环境已取到时重新列出清单，反映期间安装或卸载的工具。Windows 上安装程序会改动系统记录的
+    /// `PATH`，取环境也不运行 shell，因此连同环境一起重新读取。同时通过 xcrun 查询需要查询才能
     /// 确定是否安装的工具，使设置页能显示 C 和 Swift 所用的工具。
     pub fn prepare(&self, done: impl FnOnce() + Send + 'static) {
         let formatter = self.clone();
         crate::background::spawn(move || {
             // 第一次取到环境时已列出清单，不必再列一次。
-            if formatter.is_ready() {
-                formatter.0.shell.list();
-            } else {
+            if !formatter.is_ready() {
                 formatter.0.shell.resolve();
+            } else if cfg!(windows) {
+                formatter.0.shell.refresh();
+            } else {
+                formatter.0.shell.list();
             }
             for name in ["clang-format", "swift-format"] {
                 if tools::needs_xcrun(name) && formatter.in_path(name).is_none() {

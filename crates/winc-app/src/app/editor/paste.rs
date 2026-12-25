@@ -379,10 +379,18 @@ impl App {
             return;
         };
 
-        let files = self.clipboard_files();
+        let mut files = self.clipboard_files();
+        let cut = self.link.shared.cut_files.borrow().clone();
+        // 本机的文件写入系统剪贴板时解开了符号链接，与文件树中的写法可能不同。
+        let resolved = || -> Vec<PathBuf> {
+            cut.iter()
+                .filter_map(|path| winc_config::files::canonicalize(path).ok())
+                .collect()
+        };
         // 剪贴板里还是剪切的那些文件：移过去，只移一次。不同主机之间不能移动（只能在同一个连接
         // 上改名），改为复制，原处的保留。
-        if !files.is_empty() && files == *self.link.shared.cut_files.borrow() {
+        if !files.is_empty() && (files == cut || files == resolved()) {
+            files = cut;
             self.link.shared.cut_files.borrow_mut().clear();
             let host = |path: &Path| winc_backend::locate(path).map(|at| at.target);
             if files.iter().all(|file| host(file) == host(&dir)) {

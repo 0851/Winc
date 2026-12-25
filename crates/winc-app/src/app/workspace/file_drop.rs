@@ -199,6 +199,8 @@ impl App {
                 pane,
                 edge: Some(edge),
             })) if winc_backend::fs::is_file(path) => {
+                let mapped = (self.link.shared).wsl_project_file(path, self.link.key);
+                let path = mapped.as_deref().unwrap_or(path);
                 self.open_dropped_in_split(path, pane, edge);
                 self.note_opened_file(path);
                 return;

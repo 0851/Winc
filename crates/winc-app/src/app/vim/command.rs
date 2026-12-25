@@ -70,8 +70,8 @@ struct Completion {
 }
 
 /// `:set` 改动过的选项在配置文件中的值：保存配置时写入这些值，改动只在本次运行中生效。
-#[derive(Debug, Default)]
-pub(super) struct Kept {
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Kept {
     /// 是否显示行号。
     line_numbers: Option<Option<bool>>,
     /// 是否自动换行。
@@ -841,6 +841,31 @@ impl App {
         }
         if let Some(saved) = &mut kept.whitespace {
             std::mem::swap(saved, &mut config.render_whitespace);
+        }
+    }
+
+    /// 新窗口采用了窗口 `from` 的配置之后，沿用其中配置文件的内容和 `:set` 改动过的选项。
+    ///
+    /// 只在本次运行中生效的值和尚未写入文件的修改因此不会被当作配置文件的内容。
+    pub(crate) fn inherit_config(&mut self, from: &App) {
+        self.store.saved_config = from.store.saved_config.clone();
+        if let (Some(state), Some(from)) = (&mut self.vim, &from.vim) {
+            state.kept = from.kept.clone();
+        }
+    }
+
+    /// 返回 `:set` 改动过的选项在配置文件中的值，没有 Vim 状态时为空。
+    pub(crate) fn vim_kept(&self) -> Kept {
+        (self.vim.as_ref()).map_or_else(Kept::default, |state| state.kept.clone())
+    }
+
+    /// 采用另一窗口的配置之前，换成该窗口的 `kept`，使其与配置和配置文件的内容一致。
+    ///
+    /// 相对行号的值不在配置里，仍用本窗口的。
+    pub(crate) fn vim_sync_kept(&mut self, kept: Kept) {
+        if let Some(state) = &mut self.vim {
+            let relative = state.kept.relative;
+            state.kept = Kept { relative, ..kept };
         }
     }
 

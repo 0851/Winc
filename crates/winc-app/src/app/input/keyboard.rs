@@ -88,7 +88,8 @@ impl App {
         }
         self.clear_ime_empty_wait();
         // 模态提示框先于下层的筛选、取色和拖动处理按键。
-        let cmd = self.command_held();
+        let altgr = self.types_altgr(event);
+        let cmd = self.command_held() && !altgr;
         if self.alert_key(&event.logical_key, cmd) || self.lsp_tip_key(event) {
             return;
         }
@@ -223,7 +224,7 @@ impl App {
         {
             return;
         }
-        self.code_editor_key(&event.logical_key, event.physical_key);
+        self.code_editor_key(&event.logical_key, event.physical_key, altgr);
 
         // Vim 模式开启时，编辑区的按键先交给 Vim 层，列表中的移动按键换成方向键；Vim 层不处理
         // 的按键继续按原有的顺序处理。
@@ -273,7 +274,7 @@ impl App {
             | Focus::PluginSearch
             | Focus::Dialog
             | Focus::PluginInput => {}
-            Focus::Tree => self.on_key_tree(&event.logical_key),
+            Focus::Tree => self.on_key_tree(&event.logical_key, altgr),
             Focus::TreeFilter => self.on_key_tree_filter(event, &base, cmd),
             Focus::GlobalQuery
             | Focus::GlobalReplace
@@ -382,6 +383,20 @@ impl App {
             return None;
         }
         Stroke::from_event(key, base, physical, location, self.pointer.modifiers)
+    }
+
+    /// Windows 上按键 `event` 是否为以左侧的 `Ctrl`+`Alt` 代替 `AltGr` 键入的字符。没有绑定快捷键的
+    /// 这种组合按输入处理，两个修饰键不起作用。
+    ///
+    /// 只计入与不含修饰键时不同的可见字符，不区分二者的布局上的组合不算输入。
+    pub(in crate::app) fn types_altgr(&self, event: &KeyEvent) -> bool {
+        cfg!(windows)
+            && self.pointer.modifiers.control_key()
+            && self.pointer.modifiers.alt_key()
+            && event.text.as_deref().is_some_and(|text| {
+                !text.chars().any(char::is_control)
+                    && event.key_without_modifiers().to_text() != Some(text)
+            })
     }
 
     /// 按键 `event` 是否为应用在当前上下文中绑定的 `Alt` 组合；`Ctrl`+`Alt`（AltGr）不算。
@@ -1289,11 +1304,11 @@ impl App {
     /// 按住 `⇧` 时均扩展选区；`←` `→` 折叠、展开或跳到上一级目录；键入字母、数字跳到名称以其
     /// 开头的行（见 [`TYPE_RESET`]）；`Esc` 先将多选收回为当前行，再次按下时回到编辑区。
     /// 打开、重命名、删除在键位表中定义。
-    pub(in crate::app) fn on_key_tree(&mut self, key: &Key) {
+    pub(in crate::app) fn on_key_tree(&mut self, key: &Key, altgr: bool) {
         let shift = self.pointer.modifiers.shift_key();
-        let plain = !(self.pointer.modifiers.super_key()
-            || self.pointer.modifiers.control_key()
-            || self.pointer.modifiers.alt_key());
+        let plain = !self.pointer.modifiers.super_key()
+            && (altgr
+                || !(self.pointer.modifiers.control_key() || self.pointer.modifiers.alt_key()));
         // 翻一屏移动的行数为可见整行数减一，翻页后原来的最后一行仍然可见。
         let page = ((self.layout.tree.h / winc_theme::TREE_ROW).floor() as usize)
             .saturating_sub(1)

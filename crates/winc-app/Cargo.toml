@@ -31,7 +31,6 @@ winit.workspace = true
 zeno.workspace = true
 ropey.workspace = true
 arboard.workspace = true
-notify.workspace = true
 unicode-segmentation.workspace = true
 roxmltree.workspace = true
 tempfile = "3"
@@ -43,6 +42,9 @@ sha2 = { version = "0.10", default-features = false }
 # 插件终端退出信号的名字。
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true
+
+[target.'cfg(not(windows))'.dependencies]
+notify.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
@@ -79,6 +81,8 @@ arboard = { workspace = true, features = ["wayland-data-control"] }
 # 一致，避免重复链接同一个库。
 [target.'cfg(windows)'.dependencies]
 rfd = { version = "0.15", default-features = false }
+# 目录监视，版本与其他系统不同，原因见根目录的 `Cargo.toml`。
+notify = { version = "9.0.1", default-features = false }
 # 跳转列表、快捷方式图标、拖出文件等 COM 接口；版本与 winc-preview 保持一致。
 windows = { version = "0.62", default-features = false, features = [
     "std",

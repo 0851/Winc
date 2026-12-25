@@ -106,8 +106,7 @@ impl Adapter {
             let quote = if python.contains(' ') { "\"" } else { "" };
             return format!("{quote}{python}{quote} -m pip install debugpy");
         }
-        let windows = winc_backend::host_path::from_windows_text(&host_text(folder)).is_some();
-        match windows {
+        match on_windows(folder) {
             false => self.install,
             // 远端 Windows 主机的主目录无法得知，命令安装的位置不会被查找。
             true if winc_backend::is_remote(folder) => "",
@@ -115,6 +114,11 @@ impl Adapter {
         }
         .to_owned()
     }
+}
+
+/// 目录 `folder` 是否在 Windows 主机上。
+fn on_windows(folder: &Path) -> bool {
+    winc_backend::host_path::from_windows_text(&host_text(folder)).is_some()
 }
 
 /// 返回路径 `path` 在其所在主机上的写法，Windows 主机上为带盘符的路径。
@@ -332,7 +336,11 @@ impl App {
         } else {
             Vec::new()
         };
-        let commands = custom.map_or_else(|| adapter.commands.clone(), |command| vec![command]);
+        let mut commands = custom.map_or_else(|| adapter.commands.clone(), |command| vec![command]);
+        // Windows 自带的 `python3` 可能只是应用商店的占位程序，先尝试 `python`。
+        if python && on_windows(&root) {
+            commands.reverse();
+        }
         let used = Arc::clone(&adapter.interpreter);
         let host = root.clone();
         let connect = Arc::new(move |port| match winc_backend::locate(&host) {

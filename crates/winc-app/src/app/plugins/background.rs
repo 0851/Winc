@@ -477,7 +477,8 @@ impl App {
                 if edit.trim_break {
                     trim_single_break(&mut text);
                 }
-                if !replace_text(doc, edit.range, text, edit.caret) {
+                let text = winc_editor::normalize_newlines(&text, doc.line_ending.as_str());
+                if !replace_text(doc, edit.range, text.into_owned(), edit.caret) {
                     self.notify(
                         NoticeKind::Error,
                         t!("settings-plugin-command-output-edit-failed"),

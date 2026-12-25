@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use super::{DiffSide, DiffView, LEFT, RIGHT, SideRow};
 use crate::FoldCommand;
-use crate::document::starts_quoted;
+use crate::document::{prepare_exact_to, starts_quoted};
 use crate::editing::scopes::{self, FoldRange};
 
 /// 收起的一个代码块。
@@ -51,6 +51,24 @@ impl DiffSide {
             scopes::fold_ranges(text, language, tab_width, &mut quoted).into();
         self.fold_cache = Some((key.0, key.1, Arc::clone(&ranges)));
         ranges
+    }
+
+    /// 返回从第 `line` 行开始的代码块，没有整侧的结果时只扫描到该块结束。
+    fn fold_range_at(&mut self, line: usize, tab_width: usize) -> Option<FoldRange> {
+        let key = (self.revision, tab_width);
+        if self.fold_cache.as_ref().is_none_or(|c| (c.0, c.1) != key)
+            && prepare_exact_to(&mut self.highlighter, &self.text, line)
+        {
+            let language = self.highlighter.language();
+            let (text, highlighter) = (&self.text, &mut self.highlighter);
+            let mut quoted = |line| starts_quoted(highlighter, text, line);
+            let range = scopes::fold_range_at(text, language, tab_width, line, &mut quoted);
+            if range.is_some() {
+                return range;
+            }
+        }
+        let ranges = self.fold_ranges(tab_width);
+        ranges.iter().find(|r| r.start == line).copied()
     }
 
     /// 返回 `lines`（升序）中是代码块开头的行；只检查给出的行，供绘制屏幕上的折叠箭头。
@@ -146,8 +164,7 @@ impl DiffView {
         match header {
             Some(header) => self.code_folds.retain(|fold| *fold != header),
             None => {
-                let ranges = self.side_mut(side).fold_ranges(tab_width);
-                if let Some(range) = ranges.iter().find(|r| r.start == line) {
+                if let Some(range) = self.side_mut(side).fold_range_at(line, tab_width) {
                     self.code_folds.push(CodeFold {
                         side,
                         start: range.start,

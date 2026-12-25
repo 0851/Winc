@@ -1262,6 +1262,7 @@ impl App {
                 self.close_editor_terminal_session(doc.id);
             }
             self.http.responses.remove(&doc.id);
+            self.panels.global.result_editors.remove(&doc.id);
             self.cancel_load(doc.id);
             self.forget_git_document(doc.id, doc.path.as_deref());
             self.preview.markdown.forget(doc.id);

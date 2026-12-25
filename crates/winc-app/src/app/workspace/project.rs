@@ -131,7 +131,8 @@ impl App {
     }
 
     /// 从窗口外打开 `path`（「打开」面板、拖入编辑区）：项目文件打开项目，其余同
-    /// [`Self::open_path`] 并记入最近打开的文件。
+    /// [`Self::open_path`] 并记入最近打开的文件。本窗口经连接打开的 WSL 目录中的文件按连接上的
+    /// 路径打开，见 [`crate::winc::Shared::wsl_project_file`]。
     ///
     /// 文件树、快速打开等窗口内的入口将项目文件作为文本打开。
     pub(in crate::app) fn open_from_outside(&mut self, path: &Path) {
@@ -139,6 +140,8 @@ impl App {
             self.open_folder(path);
             return;
         }
+        let mapped = (self.link.shared).wsl_project_file(path, self.link.key);
+        let path = mapped.as_deref().unwrap_or(path);
         self.open_path(path);
         self.note_opened_file(path);
     }

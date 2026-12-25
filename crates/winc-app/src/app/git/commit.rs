@@ -955,6 +955,10 @@ pub(crate) struct CommitState {
     todo_asked: bool,
     /// 这次提交暂存全部更改的进度。
     stage_all: StageAll,
+    /// 正在询问是否提交没有冲突标记的冲突文件（见 [`App::ask_unmarked`]）。
+    unmarked_asking: bool,
+    /// 这次提交中用户同意按工作区里的版本提交的冲突文件。
+    unmarked_agreed: Vec<PathBuf>,
     /// 用模型生成提交信息的进度。
     pub(crate) generating: generate::Generating,
     /// 提交成功以后继续推送（「提交并推送」）。
@@ -979,11 +983,12 @@ impl CommitState {
         self.push_after = false;
         self.sync_after = false;
         self.stage_all = StageAll::Unasked;
+        self.unmarked_agreed.clear();
     }
 
     /// 是否有一次提交在进行或在等待：后台正在提交或检查、在等暂存写完，或在等用户回答。
     pub(super) fn pending(&self) -> bool {
-        let asking = self.todo_asked || self.stage_all == StageAll::Asking;
+        let asking = self.todo_asked || self.unmarked_asking || self.stage_all == StageAll::Asking;
         self.busy || self.commit_queued || asking
     }
 
@@ -1111,6 +1116,8 @@ impl Default for CommitState {
             peek_request: 0,
             todo_asked: false,
             stage_all: StageAll::default(),
+            unmarked_asking: false,
+            unmarked_agreed: Vec::new(),
             generating: Default::default(),
             push_after: false,
             sync_after: false,

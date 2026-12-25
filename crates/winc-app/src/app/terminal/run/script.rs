@@ -5,7 +5,7 @@ use std::path::Path;
 
 use winc_config::RunConfig;
 
-use super::{RunEntry, ShellKind, launch_kind, quote};
+use super::{RunEntry, ShellKind, launch_kind, powershell_single, quote};
 use crate::app::App;
 use crate::app::terminal::helper::{Integration, default_shell_applies, launch, os_bytes};
 
@@ -26,9 +26,11 @@ enum Script {
 ///
 /// PowerShell 和 Nushell 中带引号的路径是字符串，前面要加调用运算符。
 pub(super) fn program_word(program: &str, kind: ShellKind) -> String {
+    if kind == ShellKind::PowerShell {
+        return format!("& '{}'", powershell_single(program));
+    }
     let quoted = quote(program, kind);
     match kind {
-        ShellKind::PowerShell if quoted.starts_with('\'') => format!("& {quoted}"),
         ShellKind::Nu if quoted.starts_with('"') => format!("^{quoted}"),
         _ => quoted,
     }
@@ -65,7 +67,8 @@ fn script_kind(path: &Path, (windows, direct): (bool, bool)) -> Option<Script> {
 /// 返回运行 `script` 的命令，脚本的路径作为参数跟在后面；`kind` 是执行这一行的 shell，决定命令
 /// 提示符怎样调用。命令在 WSL 发行版内执行时为 `None`。
 ///
-/// `.ps1` 交给 PowerShell 并忽略执行策略（默认的策略不允许运行脚本）。
+/// `.ps1` 交给 PowerShell 并忽略执行策略（默认的策略不允许运行脚本）。执行这一行的就是 PowerShell
+/// 时用同一个程序，脚本的版本与终端中的一致。
 fn script_command(script: Script, kind: ShellKind) -> Option<&'static str> {
     if kind == ShellKind::Wsl {
         return None;
@@ -77,7 +80,12 @@ fn script_command(script: Script, kind: ShellKind) -> Option<&'static str> {
             // 引号开头时 cmd 可能去掉路径的引号，前面加上 `call` 使引号保留。
             _ => "cmd //C call",
         },
-        Script::PowerShell => "powershell -NoLogo -ExecutionPolicy Bypass -File",
+        Script::PowerShell => match kind {
+            ShellKind::PowerShell => {
+                "& (Get-Process -Id $PID).Path -NoLogo -ExecutionPolicy Bypass -File"
+            }
+            _ => "powershell -NoLogo -ExecutionPolicy Bypass -File",
+        },
         Script::Direct => "exec",
         Script::Shell(shell) => shell,
     })

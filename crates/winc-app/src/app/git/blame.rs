@@ -467,24 +467,18 @@ impl App {
         if !doc.shows_text() || doc.is_large() {
             return None;
         }
-        self.repo_of(doc.path.as_deref()?)
+        self.repo_of_document(doc.path.as_deref()?)
     }
 
     /// 仓库 `root` 里的文件 `path` 是否未跟踪或被忽略：`git blame` 对它总是失败。仓库的状态还
     /// 没读到时按已跟踪算。
     fn blame_untracked(&self, root: &Path, path: &Path) -> bool {
-        let check = |status: &winc_editor::git::Status| {
-            let untracked = status.entries.iter();
-            let mut untracked = untracked.filter(|e| e.untracked());
+        let untracked = self.status_in(root, |status| {
+            let mut untracked = status.entries.iter().filter(|e| e.untracked());
             untracked.any(|e| path.starts_with(&e.path))
-                || status.ignored.iter().any(|i| path.starts_with(i))
-        };
-        if self.git.root.as_deref() == Some(root) {
-            return self.git.status.as_ref().is_some_and(check);
-        }
-        let summaries = self.git.summaries.lock();
-        let summaries = summaries.unwrap_or_else(std::sync::PoisonError::into_inner);
-        summaries.get(root).is_some_and(check)
+        });
+        // 绘制时调用：被忽略的路径可能有上万个，按集合查找。
+        untracked.unwrap_or(false) || self.git.is_ignored(path)
     }
 
     /// 在绘制前更新文档 `id` 的逐行追溯；未开启或结果已是最新时不做处理。

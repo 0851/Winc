@@ -332,6 +332,7 @@ impl App {
             return;
         };
         self.settings_leave_field();
+        self.vim_forget_option(setting);
         let mut config = self.config.clone();
         config.unset(key);
         self.adopt_config(config);

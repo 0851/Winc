@@ -652,7 +652,7 @@ impl App {
             self.git.commit.commit_queued = true;
             return;
         }
-        if self.stage_all_first() {
+        if self.ask_unmarked() || self.stage_all_first() {
             return;
         }
         // 提交前先格式化、再检查新增的 TODO：都在后台进行，做完再随后提交（见
@@ -726,6 +726,7 @@ impl App {
         let sender = self.git.commit.results.0.clone();
         self.git.commit.busy = true;
         self.git.commit.stage_all = StageAll::Unasked;
+        self.git.commit.unmarked_agreed.clear();
         let pushes = self.git.commit.push_after;
         self.run_git_job(move |git, root| {
             // 先提交当前仓库，再依次提交其他仓库暂存的内容；其中一个失败就停下，已经提交的保留。
@@ -1014,8 +1015,10 @@ impl App {
         let Some((restore, submodules, added, trash)) = self.status_in(&root, sort) else {
             return;
         };
-        // 先等待本机正在进行的后台保存完成，避免回滚或移入废纸篓期间旧的保存晚一步把文件重新写出。
-        if !winc_backend::is_remote(&root) {
+        // 先等待正在进行的后台保存完成，避免回滚或移入废纸篓期间旧的保存晚一步把文件重新写出。
+        // 远端的保存在按顺序改动远端文件的线程上，回滚经过这个线程之后才开始。
+        let remote = winc_backend::is_remote(&root);
+        if !remote {
             self.wait_for_saves();
         }
         let current = self.git.root.as_deref() == Some(root.as_path());
@@ -1025,7 +1028,7 @@ impl App {
         self.git.commit.busy |= current && !only_trash;
         // 未跟踪和新加入的文件在后台移到废纸篓（和文件树的删除同一个入口），远端主机上的直接删除。
         // git 在删完之后执行：工作区里仍有文件时 `git rm --cached` 可能拒绝移除新加入的文件。
-        if !trash.is_empty() {
+        if remote || !trash.is_empty() {
             let (changes, mut trash) = (Some(trash.clone()), trash);
             let to_trash = self.trash;
             let remove = move || {

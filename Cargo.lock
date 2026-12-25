@@ -1647,10 +1647,28 @@ dependencies = [
 ]
 
 [[package]]
-name = "notify-types"
-version = "2.2.0"
+name = "notify"
+version = "9.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0a437a9308232ce794b1e7fdf540d38ea37efc3c73492640c13b4c8568b8f108"
+checksum = "e881f5cf1b314c98756a76a7e169f7108228ab74654c749b1c7bcf9127ce257f"
+dependencies = [
+ "bitflags 2.13.2",
+ "inotify",
+ "kqueue",
+ "libc",
+ "log",
+ "mio",
+ "notify-types",
+ "walkdir",
+ "windows-sys 0.101.0",
+ "xxhash-rust",
+]
+
+[[package]]
+name = "notify-types"
+version = "2.3.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cbd044e85df3d939d8e32a1c35a3b737c7d0a4eeb7acd737bd207644e00f4e5f"
 dependencies = [
  "bitflags 2.13.2",
 ]
@@ -3310,7 +3328,8 @@ dependencies = [
  "ed25519-dalek",
  "encoding_rs",
  "libc",
- "notify",
+ "notify 8.2.2",
+ "notify 9.0.1",
  "objc2 0.6.5",
  "objc2-core-foundation",
  "png",
@@ -3389,7 +3408,8 @@ dependencies = [
  "ignore",
  "libc",
  "memchr",
- "notify",
+ "notify 8.2.2",
+ "notify 9.0.1",
  "png",
  "regex",
  "ropey",
@@ -3401,6 +3421,7 @@ dependencies = [
  "winc-preview",
  "winc-search",
  "winc-syntax",
+ "winc-watch",
 ]
 
 [[package]]
@@ -3450,8 +3471,10 @@ version = "0.0.0"
 dependencies = [
  "globset",
  "libc",
- "notify",
+ "notify 8.2.2",
+ "notify 9.0.1",
  "ropey",
+ "winc-watch",
  "windows-sys 0.59.0",
 ]
 
@@ -3568,7 +3591,8 @@ dependencies = [
 name = "winc-watch"
 version = "0.0.0"
 dependencies = [
- "notify",
+ "notify 8.2.2",
+ "notify 9.0.1",
  "winc-backend",
  "winc-config",
 ]
@@ -3966,6 +3990,12 @@ dependencies = [
  "winc-version",
  "winc-vim",
 ]
+
+[[package]]
+name = "xxhash-rust"
+version = "0.8.21"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "40de123dbb523ebcc00d61ec01840ad192578afc378d859f3429caa38308fad5"
 
 [[package]]
 name = "yeslogic-fontconfig-sys"
