@@ -232,6 +232,8 @@ pub struct Hits {
     pub(crate) markdown_toc_tops: Vec<f32>,
     /// 标题指示条列出的各标题所在的顶层块，与 `markdown_toc_tops` 对应。
     pub(crate) markdown_toc_blocks: Vec<usize>,
+    /// 上一帧标题列表中因宽度不足被省略（`…`）的标题序号，悬停时显示完整标题提示。
+    pub(crate) markdown_toc_ellipsized: Vec<usize>,
     /// 上一帧 Markdown 预览左侧行号栏（含与正文的间距）的宽度，拖动把手据此定位。
     pub(crate) markdown_numbers: f32,
     /// PDF 预览缩略图栏中各页的位置，以及点击后正文滚动到的位置（逻辑像素）。
@@ -328,6 +330,7 @@ impl Hits {
             markdown_toc,
             markdown_toc_tops,
             markdown_toc_blocks,
+            markdown_toc_ellipsized,
             markdown_numbers,
             suggest_card,
             search_preview,
@@ -420,6 +423,7 @@ impl Hits {
         markdown_toc.clear();
         markdown_toc_tops.clear();
         markdown_toc_blocks.clear();
+        markdown_toc_ellipsized.clear();
         pdf_thumbs.clear();
         *gif_toggle = Rect::default();
         pdf_tools.clear();

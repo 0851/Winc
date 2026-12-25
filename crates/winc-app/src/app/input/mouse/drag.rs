@@ -8,6 +8,14 @@ use crate::app::scroll::{ScrollTarget, set_scroll_line};
 impl App {
     /// 记录鼠标所在的 Markdown 预览代码块和图片。
     pub(in crate::app) fn track_code_hover(&mut self, x: f32, y: f32) {
+        if matches!(self.pointer.drag, Drag::MarkdownTocDivider { .. }) {
+            if self.preview.markdown.code_hover.take().is_some()
+                | self.preview.markdown.image_hover.take().is_some()
+            {
+                self.request_redraw();
+            }
+            return;
+        }
         let code = (self.hits.markdown_codes.iter()).position(|r| r.contains(x, y));
         if code != self.preview.markdown.code_hover {
             self.preview.markdown.code_hover = code;
@@ -342,6 +350,9 @@ impl App {
                 self.request_redraw();
             }
             Drag::PluginPanelDivider { start, size } => self.drag_plugin_panel(size - (x - start)),
+            Drag::MarkdownTocDivider { start, size } => {
+                self.drag_markdown_toc(size + (x - start));
+            }
             Drag::PaneDivider { index } => self.drag_pane_divider(index, (x, y)),
             Drag::TerminalSplit { index } => self.drag_terminal_split(index, (x, y)),
             Drag::TerminalGroupSplit { index } => self.drag_terminal_group_split(index, (x, y)),

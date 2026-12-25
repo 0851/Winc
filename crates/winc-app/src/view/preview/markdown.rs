@@ -149,22 +149,40 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     // 有标题列表时正文左侧为指示条留出位置，留白不足时正文右移并变窄。钉住的列表占一列，
     // 同样由正文让出；让出后正文窄于 `TOC_PINNED_BODY` 时只保留指示条的位置。
     let numbers = number_room(app, frame);
+    let handles = drag::shows_handles(app);
+    let gutter_w = drag::left_gutter(app, numbers);
     let narrowed = |to: f32| (area.right() - pad - to).floor();
     let outline = shows_outline(app) && has_outline(&parsed);
     let bars = area.x + TOC_ROOM + numbers;
-    let pushed = area.x + TOC_PINNED_EDGE + TOC_PINNED_COLUMN + numbers;
-    let pinned = outline && app.state.markdown_toc_pinned && narrowed(pushed) >= TOC_PINNED_BODY;
-    let (mut left, mut width) = match (outline, pinned) {
-        (true, true) if left < pushed => (pushed, width.min(narrowed(pushed))),
-        (true, _) if left < bars => (bars, width.min(narrowed(bars)).max(1.0)),
+    let max_toc = (area.w - pad - TOC_PINNED_EDGE - gutter_w - TOC_PINNED_BODY).floor();
+    app.preview.markdown.toc_max_width = max_toc.clamp(0.0, TOC_PINNED_MAX);
+    let pinned_col = (outline && app.state.markdown_toc_pinned)
+        .then(|| match app.markdown_toc_width() {
+            Some(custom) if max_toc >= TOC_PINNED_MIN => {
+                Some(custom.clamp(TOC_PINNED_MIN, max_toc.min(TOC_PINNED_MAX)))
+            }
+            None if max_toc >= TOC_PINNED_COLUMN => Some(TOC_PINNED_COLUMN),
+            _ => None,
+        })
+        .flatten();
+    let pinned = pinned_col.is_some();
+    let (mut left, mut width) = match (outline, pinned_col) {
+        (true, Some(col)) => {
+            let pushed = area.x + TOC_PINNED_EDGE + col + numbers;
+            if left < pushed {
+                (pushed, width.min(narrowed(pushed)))
+            } else {
+                (left, width)
+            }
+        }
+        (true, None) if left < bars => (bars, width.min(narrowed(bars)).max(1.0)),
         _ => (left, width),
     };
     // 可以拖动块时，正文左侧依次预留把手、折叠箭头和行号栏的位置；仅当居中后的左侧留白不足时右移。
-    let handles = drag::shows_handles(app);
     if handles {
-        let floor = match (outline, pinned) {
-            (true, true) => area.x + TOC_PINNED_EDGE + TOC_PINNED_COLUMN,
-            (true, false) => area.x + TOC_ROOM,
+        let floor = match (outline, pinned_col) {
+            (true, Some(col)) => area.x + TOC_PINNED_EDGE + col,
+            (true, None) => area.x + TOC_ROOM,
             (false, _) => area.x + pad,
         };
         (left, width) = drag_view::make_room(numbers, (left, width), floor, area.right() - pad);
@@ -1052,16 +1070,21 @@ const TOC_INDENT: f32 = 12.0;
 const TOC_PIN: f32 = TOC_ROW;
 /// 钉住的标题列表最窄的宽度（逻辑像素）：放得下横线、图钉和约六个汉字；左侧留白比它还窄时
 /// 收成指示条。
-const TOC_PINNED_MIN: f32 = 140.0;
+pub(crate) const TOC_PINNED_MIN: f32 = 140.0;
+/// 钉住的标题列表拖动调宽的上限（逻辑像素）。
+pub(crate) const TOC_PINNED_MAX: f32 = 420.0;
 
 /// 展开的标题列表的最小和最大宽度（逻辑像素）；超出最大宽度的标题文字被省略。
 const TOC_WIDTHS: (f32, f32) = (180.0, 320.0);
 /// 正文为钉住的标题列表让出的列宽（逻辑像素），等于列表的最小宽度。取固定值，
 /// 使正文的位置不随标题长短变化；留白更宽时列表可以更宽，至多为 [`TOC_WIDTHS`] 的上限。
 const TOC_PINNED_COLUMN: f32 = TOC_WIDTHS.0;
-/// 钉住的标题列表两侧间距之和（逻辑像素）：左侧距预览区域 4，右侧距正文或行号 8，与
-/// [`draw_toc`] 的布局一致。
-const TOC_PINNED_EDGE: f32 = 12.0;
+/// 钉住的标题列表距预览区域左边的留白（逻辑像素）。
+const TOC_PINNED_LEFT: f32 = 4.0;
+/// 钉住的标题列表右边缘（分隔线）与正文/行号之间的留白（逻辑像素）：为标题折叠箭头和正文留出呼吸空间。
+const TOC_PINNED_GAP: f32 = 24.0;
+/// 钉住的标题列表两侧间距之和（逻辑像素），与 [`draw_toc`] 的布局一致。
+const TOC_PINNED_EDGE: f32 = TOC_PINNED_LEFT + TOC_PINNED_GAP;
 /// 让出一列后正文的最小宽度（逻辑像素），等于区域宽 600 逻辑像素、使用窄留白时的正文宽度；
 /// 不足时不让出，列表显示为指示条。
 const TOC_PINNED_BODY: f32 = 600.0 - 2.0 * PAD_NARROW;

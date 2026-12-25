@@ -29,7 +29,8 @@ impl App {
         let resized = self.state.panel_width != state.panel_width
             || self.state.panel_sizes != state.panel_sizes
             || self.state.section_heights != state.section_heights
-            || self.state.plugin_panel_width != state.plugin_panel_width;
+            || self.state.plugin_panel_width != state.plugin_panel_width
+            || self.state.markdown_toc_width != state.markdown_toc_width;
         self.state = state;
         self.panels.sizes_due |= resized;
         if matches!(self.pointer.drag, Drag::None) {
@@ -42,6 +43,7 @@ impl App {
         if std::mem::take(&mut self.panels.sizes_due) {
             self.restore_panel_sizes();
             self.forget_dragged_plugin_panel();
+            self.preview.markdown.toc_drag_width = None;
             self.relayout();
         }
     }
@@ -57,6 +59,7 @@ impl App {
         match self.pointer.drag {
             Drag::Splitter { .. } => self.remember_panel_width(),
             Drag::PluginPanelDivider { .. } => self.remember_plugin_panel_width(),
+            Drag::MarkdownTocDivider { .. } => self.remember_markdown_toc_width(),
             Drag::SectionDivider { .. } => self.remember_section_heights(),
             Drag::OutlineDivider { .. } => {
                 let height = self.panels.outline.height.round();

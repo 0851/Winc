@@ -203,13 +203,15 @@ pub(super) fn draw_toc(app: &mut App, frame: &mut Frame<'_>, area: Rect, body: R
         (hovered || pinned || closing.is_some()).then(|| widest_title(app, frame, titles, depth));
     let natural = widest
         .map(|w| (w + inner + TOC_DASH + 10.0 + 8.0 + TOC_PAD).clamp(TOC_WIDTHS.0, TOC_WIDTHS.1));
-    // 钉住的列表靠着正文放在左侧留白里，右边与正文之间留 8，留白不够时变窄（标题省略）；窄于
-    // [`TOC_PINNED_MIN`] 时收成指示条，不遮住正文。鼠标停留展开时卡片在指示条处展开、遮住指示条，
-    // 不超出预览的左边。可编辑的预览在正文左侧写原文行号：钉住的列表放在行号左边，不遮住行号。
-    let edge = left - numbers - 8.0;
-    let room = (edge - (area.x + 4.0)).max(0.0);
+    // 钉住的列表放在左侧留白里，右边与正文、行号及块拖动把手/折叠箭头之间留 [`TOC_PINNED_GAP`]，
+    // 留白不够时变窄（标题省略）；窄于 [`TOC_PINNED_MIN`] 时收成指示条，不遮住正文。鼠标停留展开时
+    // 卡片在指示条处展开、遮住指示条，不超出预览的左边。
+    let gutter = drag::left_gutter(app, numbers);
+    let edge = left - gutter - TOC_PINNED_GAP;
+    let room = (edge - (area.x + TOC_PINNED_LEFT)).max(0.0);
     // 正文过渡期间按过渡结束后的位置判断能否容纳列表；取消钉住时按过渡开始前的位置。
-    let fits_at = |left: f32| left - numbers - 8.0 - (area.x + 4.0) >= TOC_PINNED_MIN;
+    let fits_at =
+        |left: f32| left - gutter - TOC_PINNED_GAP - (area.x + TOC_PINNED_LEFT) >= TOC_PINNED_MIN;
     let fits = fits_at(app.preview.markdown.toc_left);
     let fitted = app.preview.markdown.toc_slide.is_some_and(fits_at);
     let stays = pinned && fits;
@@ -222,13 +224,18 @@ pub(super) fn draw_toc(app: &mut App, frame: &mut Frame<'_>, area: Rect, body: R
         }
         _ => f32::from(u8::from(stays)),
     };
-    let hover_x = (x0 - inner).max(area.x + 4.0);
-    let x = hover_x + (edge - natural.unwrap_or(0.0).min(room) - hover_x) * pinning;
+    let hover_x = (x0 - inner).max(area.x + TOC_PINNED_LEFT);
+    let pinned_x = area.x + TOC_PINNED_LEFT;
+    let custom_w = app.markdown_toc_width();
+    let x = hover_x + (pinned_x - hover_x) * pinning;
     let dash_x = (x0 - hover_x) + (inner - (x0 - hover_x)) * pinning;
     let text_x = dash_x + TOC_DASH + 10.0;
     let card_w = natural.map(|w| {
         let floating = w.min(area.right() - 16.0 - hover_x);
-        floating + (w.min(room) - floating) * pinning
+        let docked = custom_w
+            .map_or(w, |custom| custom.clamp(TOC_PINNED_MIN, TOC_PINNED_MAX))
+            .min(room);
+        floating + (docked - floating) * pinning
     });
     // 列表展开着时，指示条的各条由列表里的横线接替（从原位滑到各行），这里不再画。
     let open = hovered || stays || closing.is_some();
@@ -262,6 +269,7 @@ pub(super) fn draw_toc(app: &mut App, frame: &mut Frame<'_>, area: Rect, body: R
     let bars = Rect::new(x0 - 8.0, y0 - 8.0, TOC_CURRENT + 16.0, bars_h + 16.0);
 
     let mut hits = Vec::new();
+    let mut ellipsized = Vec::new();
     if let Some(w) = card_w.filter(|_| open) {
         let fit = ((area.h - 16.0 - TOC_PAD * 2.0) / TOC_ROW).floor().max(1.0) as usize;
         let rows = headings.len().min(fit);
@@ -335,7 +343,10 @@ pub(super) fn draw_toc(app: &mut App, frame: &mut Frame<'_>, area: Rect, body: R
                 // 第一行的右端是图钉按钮。
                 let pin_room = if n == 0 { TOC_PIN } else { 0.0 };
                 let room = (band.right() - 8.0 - pin_room - tx).max(0.0);
-                let title = crate::view::ellipsize(frame, &title.text, size, room);
+                let shown_title = crate::view::ellipsize(frame, &title.text, size, room);
+                if matches!(shown_title, std::borrow::Cow::Owned(_)) {
+                    ellipsized.push(i);
+                }
                 // 当前所在一节的标题加粗显示。
                 let font = if current == Some(i) {
                     Font::ui(size).bold()
@@ -343,7 +354,7 @@ pub(super) fn draw_toc(app: &mut App, frame: &mut Frame<'_>, area: Rect, body: R
                     Font::ui(size)
                 };
                 let baseline = crate::view::ui_baseline(app, band, size);
-                frame.text(font, (tx, baseline), &title, p.text, reveal);
+                frame.text(font, (tx, baseline), &shown_title, p.text, reveal);
                 if live {
                     hits.push((band, TocTarget::Heading(i)));
                 }
@@ -390,6 +401,29 @@ pub(super) fn draw_toc(app: &mut App, frame: &mut Frame<'_>, area: Rect, body: R
             let dash = Rect::new(card.x + dash_x, mid - thick / 2.0, len, thick);
             frame.rect_clipped(dash, thick / 2.0, color, area);
         }
+        // 钉住常驻时在目录右边缘绘制柔和细分隔线并登记拖动热区：支持左右拖宽与双击还原。
+        if stays && pinning >= 1.0 {
+            let dragging = app.dragging_markdown_toc();
+            let div_hover = app.pointer.hover == Hover::MarkdownToc(TocTarget::Divider);
+            let (line_w, line_color) = if dragging {
+                (2.0, p.accent.alpha(0.75))
+            } else if div_hover {
+                (1.5, p.accent.alpha(0.55))
+            } else {
+                (1.0, p.border.alpha(0.45))
+            };
+            let line_x = (card.right() - line_w / 2.0).round();
+            frame.rect_clipped(
+                Rect::new(line_x, area.y, line_w, area.h),
+                0.0,
+                line_color,
+                area,
+            );
+            hits.push((
+                Rect::new(card.right() - 4.0, area.y, 8.0, area.h),
+                TocTarget::Divider,
+            ));
+        }
         // 卡片的内边距也算在内：鼠标经过行与行之外的地方时列表不收起。
         if live {
             hits.push((card, TocTarget::Bars));
@@ -399,6 +433,7 @@ pub(super) fn draw_toc(app: &mut App, frame: &mut Frame<'_>, area: Rect, body: R
     app.hits.markdown_toc = hits;
     app.hits.markdown_toc_tops = headings.iter().map(|h| h.0).collect();
     app.hits.markdown_toc_blocks = titles.iter().map(|t| t.block).collect();
+    app.hits.markdown_toc_ellipsized = ellipsized;
     app.preview.markdown.toc_current = current;
 }
 
