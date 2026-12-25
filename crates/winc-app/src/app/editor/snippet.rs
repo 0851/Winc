@@ -301,9 +301,7 @@ impl App {
                         .is_none_or(|(_, _, kind)| kind == Kind::SnippetChoice) =>
             {
                 self.end_snippet();
-                if self.vim_mode() == Some(winc_vim::Mode::Insert) {
-                    self.vim_press(winc_vim::Key::named(winc_vim::Named::Esc));
-                }
+                self.vim_escape_insert();
                 true
             }
             _ => false,

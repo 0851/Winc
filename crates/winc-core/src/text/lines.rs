@@ -126,6 +126,28 @@ fn ending_of(line: RopeSlice<'_>) -> usize {
     }
 }
 
+fn is_line_break(c: char) -> bool {
+    matches!(
+        c,
+        '\n' | '\r' | '\x0b' | '\x0c' | '\u{0085}' | '\u{2028}' | '\u{2029}'
+    )
+}
+
+/// 两段字符序列的长度，以及各换行符的位置与种类是否完全一致。
+pub fn same_line_breaks(
+    mut old: impl Iterator<Item = char>,
+    mut new: impl Iterator<Item = char>,
+) -> bool {
+    loop {
+        match (old.next(), new.next()) {
+            (None, None) => return true,
+            (Some(x), Some(y))
+                if is_line_break(x) == is_line_break(y) && (!is_line_break(x) || x == y) => {}
+            _ => return false,
+        }
+    }
+}
+
 /// 一行内容：借用 rope 中的文本，或持有从磁盘读出的副本（大文件）。
 pub enum Line<'a> {
     /// 借用 rope 中的文本。

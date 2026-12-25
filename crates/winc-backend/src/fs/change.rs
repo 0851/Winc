@@ -189,14 +189,17 @@ pub fn copy_watched(
         return Err(io::ErrorKind::Interrupted.into());
     }
     let copied = match remote::pair(from, to)? {
-        None => std::fs::copy(from, to).or_else(|error| match error.kind() {
-            // 文件系统不支持修改权限：标准库在写入内容之前放弃，改为只复制内容。
-            io::ErrorKind::Unsupported => io::copy(
-                &mut std::fs::File::open(from)?,
-                &mut std::fs::File::create(to)?,
-            ),
-            _ => Err(error),
-        }),
+        None => {
+            super::check_readable(from)?;
+            std::fs::copy(from, to).or_else(|error| match error.kind() {
+                // 文件系统不支持修改权限：标准库在写入内容之前放弃，改为只复制内容。
+                io::ErrorKind::Unsupported => io::copy(
+                    &mut std::fs::File::open(from)?,
+                    &mut std::fs::File::create(to)?,
+                ),
+                _ => Err(error),
+            })
+        }
         Some((connection, from, to)) => connection.copy(&from, &to),
     }?;
     watch(copied);

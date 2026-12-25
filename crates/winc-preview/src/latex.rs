@@ -926,6 +926,17 @@ impl<'a> Conv<'a> {
                     self.advance_to(close);
                 }
             }
+            "cmidrule" => {
+                // `\cmidrule[线宽](两端缩短){a-b}`。
+                self.skip_opts();
+                if self.next_is('(') {
+                    self.skip_blank();
+                    if let Some(end) = self.close_of(self.pos, b'(', b')') {
+                        self.advance_to(end);
+                    }
+                }
+                self.skip_args();
+            }
             _ if names::DROP.contains(&name) => self.skip_args(),
             _ if names::SILENT.contains(&name) => {}
             _ => {

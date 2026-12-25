@@ -15,6 +15,7 @@ workspace-tree-name-taken = An item with this name already exists
 workspace-tree-cannot-rename = This item can’t be renamed
 workspace-tree-cannot-move = This item can’t be moved
 workspace-tree-move-into-itself = Can’t move an item into itself
+workspace-tree-move-across-disks = The destination is on a different disk or file system. Copy the item there, then delete the original.
 workspace-tree-name-taken-in = “{ $folder }” already contains an item with this name
 workspace-tree-target-outside = The destination isn’t in the current folder
 workspace-tree-copy-into-itself = Can’t copy an item into itself
@@ -737,7 +738,10 @@ workspace-recent-clear-detail = Only recent records will be removed. Files and f
 workspace-recent-more = More…
 workspace-recent-remote = { $name } ({ $host })
 
-workspace-picker-snippets = { $count } snippets
+workspace-picker-snippets = { $count ->
+    [one] { $count } snippet
+   *[other] { $count } snippets
+}
 workspace-picker-snippets-placeholder = Search snippets
 workspace-picker-no-matching-snippets = No matching snippets
 

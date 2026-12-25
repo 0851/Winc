@@ -526,10 +526,23 @@ impl Brackets {
     }
 
     /// 返回第 `line` 行上所有参与配对的括号，按列升序交出 `(行内字符列, 嵌套深度, 是否配对)`。
+    ///
+    /// 正确的代码中也会单独出现的括号没有配对时不交出：Shell 的 `case` 分支以 `)` 结尾，LaTeX 与
+    /// Typst 的正文可以含有 `[0, 1)` 这样的区间（花括号不在其列）。
     pub fn line_brackets(&self, line: usize) -> impl Iterator<Item = (usize, u32, bool)> + '_ {
         let (start, end) = self.line_range(line);
+        let (arms, prose) = match self.language.id {
+            "shell" | "dockerfile" | "makefile" | "justfile" => (true, false),
+            "latex" | "typst" => (false, true),
+            _ => (false, false),
+        };
         self.brackets[start..end]
             .iter()
+            .filter(move |b| {
+                let closes_arm = arms && !b.open && PAIRS[b.ty as usize].1 == ')';
+                let interval = prose && PAIRS[b.ty as usize].0 != '{';
+                b.partner != NONE || !(interval || closes_arm)
+            })
             .map(|b| (b.col as usize, b.level, b.partner != NONE))
     }
 

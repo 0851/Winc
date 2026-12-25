@@ -119,6 +119,14 @@ impl SourceMap {
         self.0 = out;
     }
 
+    /// 文字截短到前 `len` 个字节：去掉其后的各段，跨过终点的一段截短。
+    pub(super) fn truncate(&mut self, len: usize) {
+        self.0.retain(|a| a.text as usize <= len);
+        if let Some(last) = self.0.last_mut() {
+            last.len = last.len.min((len as u32).saturating_sub(last.text));
+        }
+    }
+
     /// 最靠前的原文位置。
     pub(super) fn first(&self) -> Option<usize> {
         self.0.iter().map(|a| a.source as usize).min()

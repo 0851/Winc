@@ -267,6 +267,7 @@ impl Section {
 }
 
 fn parse(text: &str) -> Parsed {
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let mut root = false;
     let mut sections: Vec<Section> = Vec::new();
     for line in text.lines() {

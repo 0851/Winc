@@ -4,6 +4,7 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use winc_backend::remote;
 use winc_core::Lines;
 use winc_pty::input;
 use winc_pty::protocol::Modes;
@@ -17,21 +18,20 @@ use super::{App, Focus, HeldInput, TermTab, os_bytes};
 /// 该间隔足以让解释器先读完粘贴序列，同时不产生可察觉的执行延迟。
 const PASTE_SETTLE: Duration = Duration::from_millis(30);
 
-/// 返回拖到终端上的 `path` 插入的文字：见 [`path_text`]，后跟一个空格。
-fn dropped_path_text(path: &Path) -> String {
-    format!("{} ", path_text(path))
-}
-
 /// 返回拖到或粘贴到终端中的文件 `path` 的文字：该文件在所在主机上的路径，按需加引号。
 ///
-/// Windows 本机的路径按 Windows 命令行的规则加双引号（[`windows_quote`]），其余按 shell 的规则
-/// 加单引号（[`shell_quote`]）。
+/// Windows 本机的路径，以及用 cmd 或 PowerShell 登录的 Windows 主机上的路径，按 Windows 命令行的
+/// 规则加双引号（[`windows_quote`]），其余按 shell 的规则加单引号（[`shell_quote`]）。
 pub(super) fn path_text(path: &Path) -> String {
-    let native = winc_backend::native_lossy(path);
-    if cfg!(windows) && !winc_backend::is_remote(path) {
+    let native = winc_backend::host_text(path);
+    let windows = match winc_backend::locate(path) {
+        Some(at) => remote::host(&at.target).is_some_and(|host| !host.posix_shell()),
+        None => cfg!(windows),
+    };
+    if windows {
         windows_quote(&native)
     } else {
-        shell_quote(Path::new(&*native))
+        shell_quote(Path::new(&native))
     }
 }
 
@@ -105,7 +105,11 @@ impl App {
         y: f32,
         paths: &[PathBuf],
     ) {
-        let text: String = paths.iter().map(|path| dropped_path_text(path)).collect();
+        let mut text = String::new();
+        for path in paths {
+            text.push_str(&path_text(path));
+            text.push(' ');
+        }
         if text.chars().any(char::is_control) {
             return;
         }

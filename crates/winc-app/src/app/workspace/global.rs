@@ -613,6 +613,7 @@ impl App {
     /// 结果中仍记录着旧路径：点击会打开不存在的文件，替换也会作用到旧路径上。不涉及结果中的文件
     /// 时不处理，删除时只移除其中的结果，其余情况重新搜索一遍。
     pub(in crate::app) fn result_paths_changed(&mut self, paths: &[PathBuf], deleted: bool) {
+        self.search_dialog.outdated |= self.search_dialog.engine.lists_under(paths);
         if !self.panels.global.engine.lists_under(paths) {
             return;
         }
@@ -626,6 +627,7 @@ impl App {
 
     /// 不能确定哪些文件有变化时调用，有结果时按当前条件重新搜索一遍。
     pub(super) fn files_changed_under_results(&mut self) {
+        self.search_dialog.outdated = true;
         if self.panels.global.engine.query().is_some() {
             self.run_global_search();
         }
@@ -823,7 +825,15 @@ impl App {
     /// 和内容改变后才匹配的文件）不处理，需要时由用户手动重新搜索。重新搜索在后台进行，搜完
     /// 由 [`Self::poll_global`] 更新结果列表；整体搜索进行中时不处理，规则见
     /// [`winc_editor::ProjectSearch::refresh_files`]。
+    ///
+    /// 查找对话框的结果中有这些文件时只记下结果已过时，再次打开时重新搜索。
     pub(super) fn results_touched(&mut self, paths: &[PathBuf]) {
+        let dialog = &mut self.search_dialog;
+        if !dialog.outdated && !dialog.engine.results.is_empty() {
+            let changed: HashSet<&Path> = paths.iter().map(PathBuf::as_path).collect();
+            let results = &dialog.engine.results;
+            dialog.outdated = results.iter().any(|f| changed.contains(f.path.as_path()));
+        }
         // 切换分支时一次可能变化上千个文件，结果中也可能有上千个文件：用集合查找，避免逐对比较。
         let in_results: HashSet<&Path> = self
             .panels

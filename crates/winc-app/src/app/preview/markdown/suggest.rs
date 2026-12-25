@@ -290,7 +290,13 @@ impl App {
             Some((_, _, Kind::LanguageServer))
         ) {
             match key {
-                Key::Named(NamedKey::Escape) => return self.escape_lsp_completion(),
+                Key::Named(NamedKey::Escape) => {
+                    let handled = self.escape_lsp_completion();
+                    if handled {
+                        self.vim_escape_insert();
+                    }
+                    return handled;
+                }
                 Key::Named(NamedKey::Tab | NamedKey::Enter) => self.refresh_completion_before_key(),
                 Key::Named(NamedKey::ArrowDown | NamedKey::ArrowUp) => {
                     self.refresh_completion_before_key();
@@ -300,7 +306,7 @@ impl App {
             }
         }
         let suggest = &mut self.preview.markdown.suggest;
-        let Some((id, start, kind)) = suggest.at else {
+        let Some((_, _, kind)) = suggest.at else {
             return false;
         };
         let n = suggest.hits.len();
@@ -371,7 +377,7 @@ impl App {
                 self.accept_suggest(selected);
             }
             Key::Named(NamedKey::Escape) => {
-                (suggest.at, suggest.dismissed) = (None, Some((id, start)));
+                self.dismiss_suggest();
             }
             _ => return false,
         }
@@ -383,8 +389,20 @@ impl App {
         {
             self.note_completion_selection_moved();
         }
+        if matches!(key, Key::Named(NamedKey::Escape)) {
+            self.vim_escape_insert();
+        }
         self.request_redraw();
         true
+    }
+
+    /// 关闭当前打开的建议卡片，并在当前起点处于编辑前不再自动弹出。
+    pub(in crate::app) fn dismiss_suggest(&mut self) {
+        if let Some((id, start, _)) = self.preview.markdown.suggest.at.take() {
+            self.preview.markdown.suggest.dismissed = Some((id, start));
+            self.hits.suggest_card = None;
+            self.request_redraw();
+        }
     }
 
     /// 鼠标 `(x, y)` 在列表上、项数多于可见行数时按滚轮位移 `dy` 滚动列表，返回是否已处理。

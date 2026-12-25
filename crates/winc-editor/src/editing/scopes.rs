@@ -432,12 +432,34 @@ fn starts_block_comment(trimmed: &str, language: &Language) -> bool {
 /// 是否为注释或预处理指令；这类行不是代码块的开头。
 ///
 /// 语言的行注释符，以及以 `#`、`*` 或块注释起始符开头的行都按注释处理。Python 的 `#` 注释、
-/// C 的 `#ifdef` 常顶格写在缩进的代码中间。
+/// C 的 `#ifdef` 常顶格写在缩进的代码中间。`starts_code_with_marks` 列出的语言除外。
 fn is_comment(trimmed: &str, language: &Language) -> bool {
     is_line_comment(trimmed, language)
         || starts_block_comment(trimmed, language)
-        || trimmed.starts_with(['#', '*'])
+        || (trimmed.starts_with(['#', '*']) && !starts_code_with_marks(language))
         || trimmed.starts_with("/*")
+}
+
+/// 代码行是否常以 `#` 或 `*` 开头：样式表的选择器、JavaScript 的私有成员和生成器方法、Typst 的
+/// 代码，以及含有这些代码的网页和组件。
+fn starts_code_with_marks(language: &Language) -> bool {
+    matches!(
+        language.id,
+        "css"
+            | "scss"
+            | "sass"
+            | "less"
+            | "wxss"
+            | "javascript"
+            | "typescript"
+            | "tsx"
+            | "vue"
+            | "svelte"
+            | "astro"
+            | "angular"
+            | "html"
+            | "typst"
+    )
 }
 
 /// 是否为紧接在块开头之后的续行：单独的 `{`，或以 `)`、`]` 开头（参数列表的收尾）。

@@ -462,9 +462,12 @@ impl App {
         let rects = self.panes.rects.iter().find(|r| r.id == pane).copied();
         // 前台窗格的平滑滚动留到换回来以后继续走。
         let glide = self.scroll.glide.take();
+        // 折叠动画同样留给前台窗格。
+        let fold_motion = self.motion.fold_motion.take();
         let switched = rects.is_some() && self.switch_pane(pane);
         let Some(rects) = rects.filter(|_| switched) else {
             self.scroll.glide = glide;
+            self.motion.fold_motion = fold_motion;
             return f(self);
         };
         let saved = (self.layout, self.git.merge.geometry());
@@ -490,6 +493,7 @@ impl App {
         self.rotate_terminal_group(terminal.0);
         self.terminal.panel_at = terminal.1;
         self.git.merge.set_geometry(saved.1);
+        self.motion.fold_motion = fold_motion;
         self.sync_wrap();
         self.scroll.glide = glide;
         result

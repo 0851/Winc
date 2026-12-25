@@ -727,9 +727,9 @@ enum Outcome {
     Last(Option<LastCommit>, PathBuf),
     /// 撤销上一次提交完成：成功或失败的原因、撤销的提交、在哪个仓库里撤销的。
     Undone(Result<(), String>, LastCommit, PathBuf),
-    /// 回滚完成：回滚的文件数，或者失败的原因；在哪个仓库里回滚的；其中只放弃了勾上的改动的
-    /// 文件，成功后取消勾选。
-    RolledBack(Result<usize, String>, PathBuf, Vec<PathBuf>),
+    /// 回滚完成：回滚的文件数，或者失败的原因，在哪个仓库里回滚的，整个回滚到 `HEAD` 的文件，
+    /// 只放弃了勾上的改动的文件（后两项见 [`App::forget_rolled_back`]）。
+    RolledBack(Result<usize, String>, PathBuf, Vec<PathBuf>, Vec<PathBuf>),
     /// 取回了一条储藏或一个提交改动的文件：请求序号（`peek_request`）、所在仓库（`None` 时
     /// 沿用当前仓库）、提交号、名字。
     PeekFiles(u64, Option<PathBuf>, String, String, peek::PeekFiles),

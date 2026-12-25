@@ -63,6 +63,13 @@ pub fn stage(
     line: Option<StageLine>,
 ) -> String {
     let unstaged = line_hunks_with(index, work, indent_heuristic);
+    // 上次提交一侧的行在暂存区中的位置，已不在暂存区中时无需处理。
+    let old_at = match line {
+        Some(StageLine::Old(at)) => {
+            carried(&line_hunks_with(head, index, indent_heuristic), at, true)
+        }
+        _ => None,
+    };
     let all = |len: usize| (0..len).collect::<BTreeSet<usize>>();
     let pick = |h: &LineHunk| match line {
         None if touches(&h.new, &hunk.new) => Pick::Apply,
@@ -74,20 +81,17 @@ pub fn stage(
                 new,
             })
         }
-        Some(StageLine::Old(at)) => {
-            // 该行在暂存区中的位置；已不在暂存区中时无需处理。
-            match carried(&line_hunks_with(head, index, indent_heuristic), at, true) {
-                Some(at) if h.old.contains(&at) => {
-                    let mut old = all(h.old.len());
-                    old.remove(&(at - h.old.start));
-                    Pick::Lines(LineSet {
-                        old,
-                        new: all(h.new.len()),
-                    })
-                }
-                _ => Pick::Skip,
+        Some(StageLine::Old(_)) => match old_at {
+            Some(at) if h.old.contains(&at) => {
+                let mut old = all(h.old.len());
+                old.remove(&(at - h.old.start));
+                Pick::Lines(LineSet {
+                    old,
+                    new: all(h.new.len()),
+                })
             }
-        }
+            _ => Pick::Skip,
+        },
         _ => Pick::Skip,
     };
     pick_changes(index, work, indent_heuristic, |_, old| {
@@ -107,6 +111,13 @@ pub fn unstage(
     line: Option<StageLine>,
 ) -> String {
     let staged = line_hunks_with(head, index, indent_heuristic);
+    // 工作区一侧的行在暂存区中的位置，尚未进入暂存区时无需处理。
+    let new_at = match line {
+        Some(StageLine::New(at)) => {
+            carried(&line_hunks_with(index, work, indent_heuristic), at, false)
+        }
+        _ => None,
+    };
     let one = |at: usize| BTreeSet::from([at]);
     let pick = |h: &LineHunk| match line {
         None if touches(&h.old, &hunk.old) => Pick::Skip,
@@ -114,16 +125,13 @@ pub fn unstage(
             old: one(at - h.old.start),
             new: BTreeSet::new(),
         }),
-        Some(StageLine::New(at)) => {
-            // 该行在暂存区中的位置；尚未进入暂存区时无需处理。
-            match carried(&line_hunks_with(index, work, indent_heuristic), at, false) {
-                Some(at) if h.new.contains(&at) => Pick::Lines(LineSet {
-                    old: BTreeSet::new(),
-                    new: one(at - h.new.start),
-                }),
-                _ => Pick::Apply,
-            }
-        }
+        Some(StageLine::New(_)) => match new_at {
+            Some(at) if h.new.contains(&at) => Pick::Lines(LineSet {
+                old: BTreeSet::new(),
+                new: one(at - h.new.start),
+            }),
+            _ => Pick::Apply,
+        },
         _ => Pick::Apply,
     };
     pick_changes(head, index, indent_heuristic, |_, old| {

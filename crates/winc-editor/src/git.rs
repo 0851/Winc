@@ -467,6 +467,15 @@ pub enum Head {
 /// 没被忽略的数据目录、虚拟环境可以有数十万个文件，每次刷新都重建全部条目会占用数百 MB 内存。
 pub const STATUS_LIMIT: usize = 10_000;
 
+/// 解决整个文件冲突时采用哪一侧的版本。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ConflictSide {
+    /// 当前一侧（`--ours` / 暂存阶段 `:2`）。
+    Ours,
+    /// 传入一侧（`--theirs` / 暂存阶段 `:3`）。
+    Theirs,
+}
+
 /// 一次 `git status` 的结果。
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Status {
@@ -500,6 +509,8 @@ pub struct Status {
     pub message: Option<String>,
     /// 进行中的变基的进度：（正在处理第几个提交，共几个）；不在变基中、无法读取时为 `None`。
     pub progress: Option<(u32, u32)>,
+    /// 变基期间正在重放的原分支或提交标识（用于提示冲突中「传入」一侧的来源）。
+    pub rebase_head: Option<String>,
     /// 有变化的文件超过 [`STATUS_LIMIT`] 个、`entries` 只含前一部分时为 `true`。
     pub truncated: bool,
     /// 仍含冲突标记（`<<<<<<<` … `>>>>>>>`）的冲突文件。
@@ -631,6 +642,49 @@ fn rebase_progress(git_dir: &Path) -> Option<(u32, u32)> {
     })
 }
 
+/// 返回进行中的变基正在重放的原分支名及短提交号（如 `feature · a1b2c3d`）。
+fn rebase_head(git_dir: &Path) -> Option<String> {
+    let clean = |rel: &str| {
+        let text = winc_backend::fs::read_to_string(git_dir.join(rel)).ok()?;
+        let trimmed = text.trim();
+        (!trimmed.is_empty()).then(|| trimmed.to_owned())
+    };
+    let branch = ["rebase-merge/head-name", "rebase-apply/head-name"]
+        .into_iter()
+        .find_map(clean)
+        .and_then(|raw| {
+            (raw != "detached HEAD")
+                .then(|| raw.strip_prefix("refs/heads/").unwrap_or(&raw).to_owned())
+        });
+    let commit = [
+        "REBASE_HEAD",
+        "rebase-merge/stopped-sha",
+        "rebase-apply/original-commit",
+    ]
+    .into_iter()
+    .find_map(clean)
+    .and_then(|oid| short_hash(&oid).map(str::to_owned));
+    match (branch, commit) {
+        (Some(branch), Some(commit)) => Some(format!("{branch} · {commit}")),
+        (Some(branch), None) => Some(branch),
+        (None, Some(commit)) => Some(commit),
+        (None, None) => None,
+    }
+}
+
+fn short_hash(text: &str) -> Option<&str> {
+    let trimmed = text.trim();
+    is_commit_hash(trimmed).then(|| &trimmed[..trimmed.len().min(7)])
+}
+
+fn merge_target_from_message(message: &str) -> Option<String> {
+    let line = message.lines().next()?.trim();
+    let rest = line.strip_prefix("Merge ")?;
+    let (_, after_quote) = rest.split_once('\'')?;
+    let (target, _) = after_quote.split_once('\'')?;
+    (!target.is_empty()).then(|| target.to_owned())
+}
+
 /// 仓库 `root` 的 `.git` 目录：工作树和子模块里 `.git` 是一个内容为 `gitdir: <路径>` 的文件。
 fn git_dir(root: &Path) -> Option<PathBuf> {
     let dot = root.join(".git");
@@ -650,6 +704,48 @@ pub fn git_common_dir(root: &Path) -> Option<PathBuf> {
 }
 
 impl Status {
+    /// 冲突两侧（「当前」与「传入」）对应的分支名或短提交号；无法确定时相应一侧为 `None`。
+    ///
+    /// 变基期间 `HEAD`（「当前」）是变基的目标基底，「传入」是正在重放的原分支提交。
+    pub fn conflict_targets(&self) -> [Option<String>; 2] {
+        let head_label = || match &self.head {
+            Some(Head::Branch(name)) if !name.is_empty() => Some(name.clone()),
+            Some(Head::Detached(short)) if !short.is_empty() => Some(format!("HEAD · {short}")),
+            _ => self
+                .oid
+                .as_deref()
+                .and_then(short_hash)
+                .map(|s| format!("HEAD · {s}")),
+        };
+        let stopped = || {
+            self.stopped_at
+                .as_deref()
+                .and_then(short_hash)
+                .map(str::to_owned)
+        };
+        match self.operation {
+            Some(Operation::Rebase) => {
+                let ours = self
+                    .oid
+                    .as_deref()
+                    .and_then(short_hash)
+                    .map(|s| format!("HEAD · {s}"))
+                    .or_else(|| Some("HEAD".to_owned()));
+                [ours, self.rebase_head.clone()]
+            }
+            Some(Operation::Merge) => {
+                let theirs = self
+                    .message
+                    .as_deref()
+                    .and_then(merge_target_from_message)
+                    .or_else(stopped);
+                [head_label(), theirs]
+            }
+            Some(Operation::CherryPick | Operation::Revert) => [head_label(), stopped()],
+            None => [head_label(), None],
+        }
+    }
+
     /// 文件树要用的状态：每个有变化的文件，以及它们所在的各级目录（直到 `root`，不含 `root`）。
     ///
     /// 目录取子项里最显眼的状态，但删除不传给目录：目录里删掉一个文件，目录本身不显示异常。
@@ -805,8 +901,11 @@ impl Git {
         let ((dir, operation), stdout) = crate::background::both(remote, marks, run);
         let mut status = parse_status(&stdout?, root)
             .ok_or_else(|| winc_i18n::t!("git-status-unreadable").to_owned())?;
-        if operation == Some(Operation::Rebase) {
-            status.progress = dir.as_deref().and_then(rebase_progress);
+        if operation == Some(Operation::Rebase)
+            && let Some(dir) = dir.as_deref()
+        {
+            (status.progress, status.rebase_head) =
+                crate::background::both(remote, || rebase_progress(dir), || rebase_head(dir));
         }
         if let Some((dir, operation)) = dir.as_deref().zip(operation) {
             let stopped_at = || operation.stopped_at(dir);
@@ -1002,6 +1101,9 @@ impl Git {
     ///
     /// 同 [`Git::operate`]；某一批失败时不再暂存其后的各批。
     pub fn stage(&self, root: &Path, paths: &[PathBuf]) -> Result<String, String> {
+        if self.sparse(root) {
+            return self.stage_sparse(root, paths);
+        }
         let mut said = String::new();
         for batch in path_batches(root, paths) {
             let mut args: Vec<OsString> = ["add", "--all", "--"].map(OsString::from).into();
@@ -1152,8 +1254,12 @@ impl Git {
     /// 为 `command` 设置 [`Git::with_askpass`] 指定的 askpass 程序。
     ///
     /// `git` 优先使用凭据助手，没有结果时才运行该程序。`SSH_ASKPASS_REQUIRE` 使 `ssh` 不依赖
-    /// `DISPLAY` 和控制终端。
+    /// 控制终端。
     fn ask_through(&self, root: &Path, command: &mut Command) {
+        // 没有 askpass 程序时也设置：`ssh` 需要输入时直接失败，不等待。
+        if locate::runs_here(root) {
+            winc_backend::remote::set_askpass_display(command);
+        }
         let Some(askpass) = &self.askpass else {
             return;
         };

@@ -269,3 +269,140 @@ fn added_lines_run_no_textconv_program() {
     }
     let _ = remove_repo(&dir);
 }
+
+/// 批量按一侧解决冲突：同时覆盖双方修改（`UU`）与修改/删除冲突（`DU`、`UD`），且不改动非冲突文件。
+#[test]
+fn resolve_conflicts_handles_content_and_modify_delete_sides() {
+    let Some(git) = real_git() else {
+        return;
+    };
+    let dir = crate::test_util::scratch("git-resolve-conflicts");
+    let root = winc_config::files::canonicalize(&dir).unwrap();
+    init_repo(&root);
+    set_identity(&root, "t", "t@t");
+    fixtures::append_config(&root, "[core]\n\tautocrlf = false\n");
+    let run = |args: &[&str]| {
+        let out = fixture_command(&root).args(args).output().unwrap();
+        assert!(
+            out.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    };
+
+    let both = root.join("both.txt");
+    let del_ours = root.join("del_ours.txt");
+    let del_theirs = root.join("del_theirs.txt");
+    let untouched = root.join("untouched.txt");
+    std::fs::write(&both, "base\n").unwrap();
+    std::fs::write(&del_ours, "base\n").unwrap();
+    std::fs::write(&del_theirs, "base\n").unwrap();
+    std::fs::write(&untouched, "keep\n").unwrap();
+    git.stage(
+        &root,
+        &[
+            both.clone(),
+            del_ours.clone(),
+            del_theirs.clone(),
+            untouched.clone(),
+        ],
+    )
+    .unwrap();
+    git.commit(&root, "base", false).unwrap();
+
+    run(&["checkout", "-b", "feature"]);
+    std::fs::write(&both, "feature\n").unwrap();
+    std::fs::write(&del_ours, "feature-modified\n").unwrap();
+    std::fs::remove_file(&del_theirs).unwrap();
+    git.stage(&root, &[both.clone(), del_ours.clone(), del_theirs.clone()])
+        .unwrap();
+    git.commit(&root, "feature changes", false).unwrap();
+
+    run(&["checkout", "main"]);
+    std::fs::write(&both, "main\n").unwrap();
+    std::fs::remove_file(&del_ours).unwrap();
+    std::fs::write(&del_theirs, "main-modified\n").unwrap();
+    git.stage(&root, &[both.clone(), del_ours.clone(), del_theirs.clone()])
+        .unwrap();
+    git.commit(&root, "main changes", false).unwrap();
+
+    let merged = fixture_command(&root)
+        .args(["merge", "feature"])
+        .output()
+        .unwrap();
+    assert!(!merged.status.success(), "expected merge conflicts");
+
+    let status = git.status(&root, &Cancel::default()).unwrap();
+    assert_eq!(status.operation, Some(Operation::Merge));
+    assert_eq!(
+        status.conflict_targets(),
+        [Some("main".into()), Some("feature".into())]
+    );
+
+    // 脏工作区非冲突文件传入 `resolve_conflicts` 时不得被覆盖或删除。
+    std::fs::write(&untouched, "keep-dirty\n").unwrap();
+
+    // `both` 与 `del_ours` 采用当前（`main`）：`both` 恢复为 `main`，`del_ours` 按当前侧删除；
+    // `del_theirs` 采用传入（`feature`）：按传入侧删除。
+    git.resolve_conflicts(
+        &root,
+        &[both.clone(), del_ours.clone(), untouched.clone()],
+        ConflictSide::Ours,
+    )
+    .unwrap();
+    git.resolve_conflicts(
+        &root,
+        std::slice::from_ref(&del_theirs),
+        ConflictSide::Theirs,
+    )
+    .unwrap();
+
+    assert_eq!(std::fs::read_to_string(&both).unwrap(), "main\n");
+    assert!(
+        !del_ours.exists(),
+        "DU conflict resolved as Ours must remove file"
+    );
+    assert!(
+        !del_theirs.exists(),
+        "UD conflict resolved as Theirs must remove file"
+    );
+    assert_eq!(std::fs::read_to_string(&untouched).unwrap(), "keep-dirty\n");
+
+    let after = git.status(&root, &Cancel::default()).unwrap();
+    assert!(after.entries.iter().all(|e| !e.conflicted()));
+
+    // 变基场景：`conflict_targets` 标出基底 `HEAD · <oid>` 与正在重放的分支 `feature · <oid>`。
+    git.abort_operation(&root, Operation::Merge).unwrap();
+    run(&["checkout", "-f", "feature"]);
+    let rebased = fixture_command(&root)
+        .args(["rebase", "main"])
+        .output()
+        .unwrap();
+    assert!(!rebased.status.success(), "expected rebase conflicts");
+    let rebase_status = git.status(&root, &Cancel::default()).unwrap();
+    assert_eq!(rebase_status.operation, Some(Operation::Rebase));
+    let [ours, theirs] = rebase_status.conflict_targets();
+    assert!(
+        ours.as_deref().is_some_and(|s| s.starts_with("HEAD · ")),
+        "{ours:?}"
+    );
+    assert!(
+        theirs
+            .as_deref()
+            .is_some_and(|s| s.starts_with("feature · ")),
+        "{theirs:?}"
+    );
+    git.resolve_conflicts(
+        &root,
+        &[both.clone(), del_ours.clone(), del_theirs.clone()],
+        ConflictSide::Theirs,
+    )
+    .unwrap();
+    assert_eq!(std::fs::read_to_string(&both).unwrap(), "feature\n");
+    assert_eq!(
+        std::fs::read_to_string(&del_ours).unwrap(),
+        "feature-modified\n"
+    );
+    assert!(!del_theirs.exists());
+    let _ = remove_repo(&dir);
+}

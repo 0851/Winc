@@ -690,6 +690,7 @@ impl App {
             self.withdraw_selection();
             // Vim 的历史与大写标记随之写入状态文件，进程意外中止时不丢失本次运行的内容。
             self.vim_persist();
+            self.window.session_due = true;
             self.hand_tree_drag_out();
             self.drop_drags();
         }
@@ -794,6 +795,9 @@ impl App {
             UserEvent::HexFetched => self.request_redraw(),
             UserEvent::Outline => self.poll_outline(),
             UserEvent::GitRollback(paths, to) => self.git_rollback(paths, to),
+            UserEvent::GitResolveConflicts(root, paths, side) => {
+                self.resolve_conflicts(root, paths, side);
+            }
             UserEvent::GitDiscardChecked(paths) => self.git_discard_checked(paths),
             UserEvent::GitSkip => {
                 self.run_branch_command(crate::app::input::context_menu::MenuCommand::GitSkip);

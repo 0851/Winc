@@ -8,6 +8,7 @@ mod lines;
 mod original;
 mod utf8;
 
+pub(crate) use lines::sorted_ranges;
 use original::*;
 pub(crate) use utf8::*;
 

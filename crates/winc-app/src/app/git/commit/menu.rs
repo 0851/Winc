@@ -480,6 +480,10 @@ impl App {
                 self.set_focus(Focus::Editor);
             }
             MenuCommand::GitRollbackFile => self.confirm_commit_rollback(paths),
+            MenuCommand::GitResolveConflict(side) => {
+                self.confirm_resolve_conflicts(root, paths, side);
+            }
+            MenuCommand::GitMarkResolved => self.mark_conflicts_resolved(root, paths),
             MenuCommand::GitStashFiles => self.ask_stash_files(root, paths),
             MenuCommand::CommitChangelistNew => self.open_new_changelist_prompt(root, paths),
             MenuCommand::CommitChangelistMove(target) => {

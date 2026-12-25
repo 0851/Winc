@@ -170,3 +170,21 @@ fn aligned_rows_keep_both_sides_together_at_hunk_padding() {
     // 可见行区间只含左侧改动中的那一行。
     assert_eq!(v.aligned_rows(LEFT, 1.0, 4.0), 1..2);
 }
+
+#[test]
+fn folding_a_block_keeps_a_following_other_side_change_visible() {
+    let language = winc_syntax::detect("a.py");
+    let old = "def alpha():\n    x = 1\n    return x\n\ndef beta():\n    return 2\n";
+    let new = "def alpha():\n    x = 1\n    return x\n\ndef added():\n    return 99\n\ndef beta():\n    return 2\n";
+    let mut v = DiffView::new(
+        DiffSide::new("old", old, None, language),
+        DiffSide::new("new", new, None, language),
+    );
+    let (_, changed, _) = v.toggle_code_fold_at((LEFT, 0), 0, 4);
+    assert!(changed, "左侧函数块应被折叠");
+    assert!(v.code_hidden(LEFT, 1));
+    assert!(v.code_hidden(RIGHT, 1));
+    // 折叠块之后右侧新增的函数块保持可见，不被折叠吞掉。
+    assert!(!v.code_hidden(RIGHT, 4));
+    assert!(!v.code_hidden(RIGHT, 5));
+}

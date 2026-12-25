@@ -20,7 +20,7 @@ mod shell_setup;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -513,13 +513,13 @@ enum Signal {
 /// 连接状况变化的通知。
 type Notify = Arc<dyn Fn(Signal) + Send + Sync>;
 
-/// 建立到 `target` 的连接并登记；`ssh` 的输入请求交给 `listener`，没有时不允许它提问。连接
-/// 状况变化时调用 `notify`。
+/// 建立到 `target` 的连接并登记。`ssh` 的输入请求交给 `login` 中的端点，没有时不允许它提问，其中的
+/// 标志是 `Passwords::filled`。连接状况变化时调用 `notify`。
 #[allow(clippy::too_many_arguments)]
 fn connect(
     target: &Target,
     integrate: bool,
-    listener: Option<&Listener>,
+    login: Option<(&Listener, &AtomicBool)>,
     notify: Option<&Notify>,
     abort: &remote::Abort,
     report: &dyn Fn(Stage),
@@ -536,7 +536,7 @@ fn connect(
     let _connecting = remote::Connecting::begin(target);
     let askpass = target
         .ssh_target()
-        .and_then(|_| listener.and_then(Listener::askpass));
+        .and_then(|_| login.and_then(|(listener, _)| listener.askpass()));
     // 探测间隔和连接时限只在用户没有为该主机设置时添加，不覆盖用户的设置。本机容器和 WSL 不经 ssh。
     let options = match target.ssh_target() {
         Some(ssh_host) => remote::Ssh {
@@ -547,11 +547,12 @@ fn connect(
     };
     let prepare = |mut command: Command| {
         if let Some(askpass) = &askpass {
-            // `SSH_ASKPASS_REQUIRE` 使 `ssh` 不依赖 `DISPLAY` 和控制终端。
+            // `SSH_ASKPASS_REQUIRE` 使 `ssh` 不依赖控制终端。
             command
                 .env("SSH_ASKPASS", &askpass.program)
                 .env("SSH_ASKPASS_REQUIRE", "force")
                 .env(ASKPASS_ENDPOINT, &askpass.endpoint);
+            remote::set_askpass_display(&mut command);
         }
         command
     };
@@ -585,6 +586,10 @@ fn connect(
     };
     let connection = match deployed {
         Err(ConnectError::Windows(shell)) => {
+            // 探测时的登录已经成功，再次登录时保存的密码仍可自动填入一次。
+            if let Some((_, filled)) = login {
+                filled.store(false, Ordering::Relaxed);
+            }
             let command = deploy
                 .windows_ssh_command(target, options)
                 .map_err(|e| e.to_string())?;
@@ -752,7 +757,7 @@ fn open(
     target: &Target,
     integrate: bool,
     folder: &str,
-    listener: Option<&Listener>,
+    login: Option<(&Listener, &AtomicBool)>,
     notify: Option<&Notify>,
     abort: &remote::Abort,
     report: &dyn Fn(Stage),
@@ -778,7 +783,7 @@ fn open(
         connect(
             target,
             integrate,
-            listener,
+            login,
             notify,
             abort,
             report,
@@ -793,7 +798,7 @@ fn open(
             connect(
                 target,
                 integrate,
-                listener,
+                login,
                 notify,
                 abort,
                 report,
@@ -1196,6 +1201,7 @@ impl App {
                 Arc::new(notify) as Notify
             });
             let passwords = passwords::Passwords::new(target.as_str(), allowed);
+            let filled = Arc::clone(&passwords.filled);
             let listener = match wake {
                 Some(proxy) if !quiet => Listener::bind(false, move |question| {
                     if let Some(question) = passwords.screen(question) {
@@ -1225,13 +1231,13 @@ impl App {
                     let _ = proxy.send_event(UserEvent::RemoteStage);
                 }
             });
-            let (listener, notify) = (listener.as_ref(), notify.as_ref());
+            let login = listener.as_ref().map(|listener| (listener, &*filled));
             let outcome = open(
                 &target,
                 integrate,
                 &folder,
-                listener,
-                notify,
+                login,
+                notify.as_ref(),
                 &abort,
                 &report,
                 &on_progress,

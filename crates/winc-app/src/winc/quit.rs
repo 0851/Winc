@@ -25,6 +25,14 @@ struct Asking {
     deferred: bool,
 }
 
+/// 运行期间上一次记入状态文件的窗口摘要，没变时跳过分配与写盘。
+pub(super) struct RecordedWindows {
+    folders: Vec<PathBuf>,
+    mark: (Option<WindowKey>, bool, usize),
+    head: bool,
+    standalone: Option<winc_config::Session>,
+}
+
 impl Winc {
     /// 推进退出流程：有窗口请求退出（⌘Q，`Closing::quit_requested`）时逐个请求其他窗口退出，
     /// 由各窗口自行完成保存询问；全部窗口均已退出时返回 `true`，此时应结束事件循环。
@@ -201,7 +209,7 @@ impl Winc {
         let reopen = current.is_none_or(|slot| slot.app.config.restore_folder != Some(false));
         let standalone = current
             .filter(|_| reopen)
-            .and_then(|slot| slot.app.standalone_session());
+            .and_then(|slot| slot.app.standalone_session(true));
         let others: Vec<PathBuf> = (self.windows.iter())
             .filter(|slot| reopen && !slot.app.is_settings_window() && Some(slot.key) != active)
             .filter_map(|slot| slot.app.session_key())
@@ -216,7 +224,9 @@ impl Winc {
     }
 
     /// 运行期间记下开着的窗口：各窗口的目录或当前窗口变了时写入状态文件，进程被结束或关机后
-    /// 下次启动仍打开它们。当前窗口的目录记入 `State::last`，其余的记入 `State::others`。
+    /// 下次启动仍打开它们。当前窗口的目录记入 `State::last`，其余的记入 `State::others`。窗口失去
+    /// 焦点时还记下它的现场，以及没有打开目录的窗口中的标签（`State::standalone`）：当前窗口优先，
+    /// 其次是最近用过的窗口。
     ///
     /// 每个事件处理完都调用，没变时不分配内存；写入在后台进行，退出时仍由
     /// [`Self::remember_windows`] 记下最终的现场。
@@ -224,6 +234,13 @@ impl Winc {
         let stored = self.template.as_ref().and_then(|t| t.state_path.as_ref());
         if stored.is_none() || self.quitting.is_some() || self.left_screen {
             return;
+        }
+        let mut left = false;
+        for slot in &mut self.windows {
+            if std::mem::take(&mut slot.app.window.session_due) {
+                slot.app.record_session(false);
+                left = true;
+            }
         }
         let active = self.active_editor_key();
         let Some(current) = self.windows.iter().find(|slot| Some(slot.key) == active) else {
@@ -239,18 +256,60 @@ impl Winc {
         let ordered = open()
             .filter(|(front, _)| *front)
             .chain(open().filter(|(front, _)| !front));
-        let recorded = self.recorded_windows.iter().map(PathBuf::as_path);
-        if ordered.clone().map(|(_, folder)| folder).eq(recorded) {
+        let standalone_count = (self.windows.iter())
+            .filter(|slot| {
+                reopen
+                    && !slot.app.is_settings_window()
+                    && !slot.app.window.hidden
+                    && slot.app.session_key().is_none()
+            })
+            .count();
+        let mark = (active, reopen, standalone_count);
+        let same_folders = self.recorded_windows.as_ref().is_some_and(|r| {
+            ordered
+                .clone()
+                .map(|(_, folder)| folder)
+                .eq(r.folders.iter().map(PathBuf::as_path))
+        });
+        if !left && same_folders && (self.recorded_windows.as_ref()).is_some_and(|r| r.mark == mark)
+        {
             return;
         }
         let head = current.app.session_path().is_some();
-        let folders: Vec<PathBuf> = ordered.map(|(_, folder)| folder.to_path_buf()).collect();
-        self.recorded_windows.clone_from(&folders);
+        let front = (reopen.then(|| current.app.standalone_session(false))).flatten();
+        let standalone = front.or_else(|| {
+            (self.windows.iter())
+                .filter(|slot| reopen && !slot.app.is_settings_window() && !slot.app.window.hidden)
+                .filter_map(|slot| Some((slot.active_at, slot.app.standalone_session(false)?)))
+                .max_by_key(|(at, _)| *at)
+                .map(|(_, session)| session)
+        });
+        let unchanged = same_folders
+            && self
+                .recorded_windows
+                .as_ref()
+                .is_some_and(|recorded| recorded.head == head && recorded.standalone == standalone);
+        let folders = (!unchanged).then(|| match &self.recorded_windows {
+            Some(recorded) if same_folders => recorded.folders.clone(),
+            _ => ordered.map(|(_, folder)| folder.to_path_buf()).collect(),
+        });
         for slot in &mut self.windows {
             if !slot.app.window.hidden {
                 slot.app.persist_window_frame();
             }
         }
+        let Some(folders) = folders else {
+            if let Some(recorded) = &mut self.recorded_windows {
+                recorded.mark = mark;
+            }
+            return;
+        };
+        self.recorded_windows = Some(RecordedWindows {
+            folders: folders.clone(),
+            mark,
+            head,
+            standalone: standalone.clone(),
+        });
         let Some(app) = active.and_then(|key| self.by_key(key)) else {
             return;
         };
@@ -263,7 +322,9 @@ impl Winc {
             {
                 state.last = Some(first.clone());
             }
-            let last = state.last.as_ref();
+            state.standalone = standalone;
+            // 启动时恢复没有目录的窗口中的标签就不打开 `last`，它和其他目录一样记入 `others`。
+            let last = state.last.as_ref().filter(|_| state.standalone.is_none());
             state.others = (folders.into_iter())
                 .filter(|folder| Some(folder) != last)
                 .collect();

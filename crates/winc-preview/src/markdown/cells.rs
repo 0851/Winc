@@ -391,7 +391,8 @@ pub fn change(text: &str, caret: usize, change: Change) -> Option<(String, usize
                 let range = if line[seg.end..].starts_with('|') {
                     seg.start..seg.end + 1
                 } else {
-                    seg.start.saturating_sub(1)..seg.end
+                    let pipe = usize::from(line[..seg.start].ends_with('|'));
+                    seg.start - pipe..seg.end
                 };
                 line.replace_range(range, "");
             }

@@ -115,6 +115,8 @@ fn sections_stage_and_edit_like_the_diff_tab() {
     let Some((mut app, root)) = git_app("git-combined-edit", true) else {
         return;
     };
+    // 勾选式：关闭默认的暂存区布局。
+    app.settings_toggle(Setting::GitStagingArea);
     assert!(app.run_action(Action::GitShowAllChanges));
     paint(&mut app);
     let main = section_of(&app, "src/main.rs");
@@ -375,5 +377,79 @@ fn image_diffs_compare_head_index_and_worktree() {
         .expect("the image remains clickable at its original size");
     click(&mut app, (rect.x + rect.w / 2.0, rect.y + rect.h / 2.0));
     assert!(view(&app, i).image.as_ref().unwrap().fit);
+    fs::remove_dir_all(root).unwrap();
+}
+
+/// 暂存区视图下，「未提交的更改」标签里各段的勾选框按该段比较的两份内容工作：在「更改」段
+/// 勾选第一处改动只暂存这一处，并拆出「暂存的更改」与「更改」两段；在「暂存的更改」段再点
+/// 勾选框则把这一处取消暂存。
+#[test]
+fn combined_checkboxes_follow_each_section_kind_in_staging_mode() {
+    use crate::app::git::DiffKind;
+
+    let Some((mut app, root)) = git_app("git-combined-staging-kind", true) else {
+        return;
+    };
+    assert!(app.git.commit.staging());
+    assert!(app.run_action(Action::GitShowAllChanges));
+    paint(&mut app);
+
+    let find_section = |app: &App, kind: DiffKind| {
+        app.combined_tab()
+            .unwrap()
+            .sections
+            .iter()
+            .position(|s| s.path.ends_with("src/main.rs") && s.kind == kind)
+    };
+    let unstaged = find_section(&app, DiffKind::Unstaged).expect("应有未暂存段");
+    assert_eq!(find_section(&app, DiffKind::Staged), None);
+
+    let check = section_hits(&app, unstaged)
+        .into_iter()
+        .find(|(_, t)| *t == DiffTarget::Include(0))
+        .unwrap()
+        .0;
+    click(&mut app, (check.x + check.w / 2.0, check.y + check.h / 2.0));
+    git_wait(&mut app, |app| {
+        find_section(app, DiffKind::Staged).is_some()
+    });
+    paint(&mut app);
+
+    let staged = find_section(&app, DiffKind::Staged).expect("部分暂存后应出现暂存段");
+    assert!(find_section(&app, DiffKind::Unstaged).is_some());
+    let cached = Command::new("git")
+        .arg("-C")
+        .arg(&root)
+        .args(["diff", "--cached", "--", "src/main.rs"])
+        .output()
+        .unwrap();
+    assert!(!cached.stdout.is_empty(), "第一处改动应已写入暂存区");
+
+    let unstage_check = section_hits(&app, staged)
+        .into_iter()
+        .find(|(_, t)| *t == DiffTarget::Include(0))
+        .unwrap()
+        .0;
+    click(
+        &mut app,
+        (
+            unstage_check.x + unstage_check.w / 2.0,
+            unstage_check.y + unstage_check.h / 2.0,
+        ),
+    );
+    git_wait(&mut app, |app| {
+        find_section(app, DiffKind::Staged).is_none()
+    });
+    paint(&mut app);
+
+    assert_eq!(find_section(&app, DiffKind::Staged), None);
+    assert!(find_section(&app, DiffKind::Unstaged).is_some());
+    let cached = Command::new("git")
+        .arg("-C")
+        .arg(&root)
+        .args(["diff", "--cached", "--", "src/main.rs"])
+        .output()
+        .unwrap();
+    assert!(cached.stdout.is_empty(), "取消暂存后暂存区应为空");
     fs::remove_dir_all(root).unwrap();
 }

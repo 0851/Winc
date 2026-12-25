@@ -226,7 +226,7 @@ fn read_manifest(path: &Path) -> Option<winc_config::Json> {
     let text = small
         .then(|| winc_backend::fs::read_to_string(path).ok())
         .flatten()?;
-    winc_config::Json::parse(&text)
+    winc_config::Json::parse(text.strip_prefix('\u{feff}').unwrap_or(&text))
 }
 
 /// 根目录 `root` 的 `package.json` 是否在依赖中列出 `vue`。

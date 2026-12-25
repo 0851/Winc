@@ -105,10 +105,7 @@ impl App {
             return false;
         }
         let (written, copy) = if paths.iter().any(|path| winc_backend::is_remote(path)) {
-            let lines: Vec<_> = paths
-                .iter()
-                .map(|p| winc_backend::native_lossy(p))
-                .collect();
+            let lines: Vec<_> = paths.iter().map(|p| winc_backend::host_text(p)).collect();
             let text = lines.join("\n");
             let written = self.clipboard.set_text(text.clone(), false);
             let copy = RemoteCopy {
@@ -214,10 +211,7 @@ impl App {
             }
             None => {
                 // 远端的文件写成那台主机上的路径，不写虚拟路径。
-                let paths: Vec<_> = files
-                    .iter()
-                    .map(|p| winc_backend::native_lossy(p))
-                    .collect();
+                let paths: Vec<_> = files.iter().map(|p| winc_backend::host_text(p)).collect();
                 self.run(Command::Paste(paths.join("\n")));
                 return;
             }

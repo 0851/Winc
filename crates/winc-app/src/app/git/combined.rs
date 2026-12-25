@@ -592,8 +592,12 @@ impl App {
         tab.oid = oid;
         // 按下标记的状态先换成编号：段增减、换了顺序以后仍然指向原来的文件。
         let id_of = |at: Option<usize>| Some(tab.sections.get(at?)?.id);
-        let (current, pressed, hovered) =
-            (id_of(tab.current), id_of(tab.pressed), id_of(tab.hovered));
+        let (current, pressed, hovered, inside) = (
+            id_of(tab.current),
+            id_of(tab.pressed),
+            id_of(tab.hovered),
+            id_of(tab.inside),
+        );
         let anchor = anchor.map(|(i, offset)| (i, id_of(Some(i)), offset));
         let section_hits: Vec<(u32, Vec<(Rect, DiffTarget)>)> = (tab.section_hits.drain(..))
             .filter_map(|(at, hits)| Some((tab.sections.get(at)?.id, hits)))
@@ -657,8 +661,12 @@ impl App {
             tab.sections.push(section);
         }
         let index_of = |id: Option<u32>| tab.sections.iter().position(|s| Some(s.id) == id);
-        (tab.current, tab.pressed, tab.hovered) =
-            (index_of(current), index_of(pressed), index_of(hovered));
+        (tab.current, tab.pressed, tab.hovered, tab.inside) = (
+            index_of(current),
+            index_of(pressed),
+            index_of(hovered),
+            index_of(inside),
+        );
         tab.section_hits = (section_hits.into_iter())
             .filter_map(|(id, hits)| Some((index_of(Some(id))?, hits)))
             .collect();
@@ -1301,6 +1309,7 @@ impl App {
         if tab.inside.is_some() {
             return None;
         }
+        let id = tab.sections[i].id;
         let Body::Ready(view) = std::mem::replace(&mut tab.sections[i].body, Body::Waiting) else {
             return None;
         };
@@ -1331,7 +1340,13 @@ impl App {
                 if (view.old.revision(), view.new.revision()) != before {
                     tab.section_edited();
                 }
-                tab.sections[i].body = Body::Ready(view);
+                // `f` 期间 `refresh_combined` 可能增删或重排各段，甚至已为这一段算好了新差异：
+                // 按段编号找回原段，只在它仍是占位状态时写回，避免写错段或用旧结果覆盖新结果。
+                if let Some(section) = tab.sections.iter_mut().find(|s| s.id == id)
+                    && matches!(section.body, Body::Waiting)
+                {
+                    section.body = Body::Ready(view);
+                }
             }
         }
         if scrolls && moved != 0.0 {

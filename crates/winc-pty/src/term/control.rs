@@ -50,6 +50,10 @@ impl Emulator {
     /// 把光标移到后面第 `n` 个制表位，没有更多制表位时移到最后一列。
     pub(super) fn tab(&mut self, n: usize) {
         let cursor = self.cursor();
+        // 光标已在最后一列等待换行，制表符不移动它，也不取消等待。
+        if cursor.pending_wrap {
+            return;
+        }
         let mut col = cursor.col;
         // `n` 来自程序的参数（最大 65535），光标到达最后一列后不再有制表位，提前结束循环。
         for _ in 0..n {
