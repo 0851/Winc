@@ -127,8 +127,16 @@ pub fn scan_repositories(dir: &Path, depth: usize, cancel: &Cancel) -> Vec<PathB
                 found.sort();
                 return found;
             }
-            let read = |index: usize| winc_backend::fs::read_dir(&group[index]);
+            let read = |index: usize| {
+                (!cancel.is_cancelled())
+                    .then(|| winc_backend::fs::read_dir(&group[index]).ok())
+                    .flatten()
+            };
             let listed = together(group.len(), REMOTE_TOGETHER, read);
+            if cancel.is_cancelled() {
+                found.sort();
+                return found;
+            }
             let mut candidates = Vec::new();
             for entries in listed.into_iter().flatten() {
                 for entry in entries.flatten().take(budget) {

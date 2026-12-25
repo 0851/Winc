@@ -179,7 +179,7 @@ fn list_paths(folder: &Path, typed: &str, prefix: &str) -> Vec<String> {
     let Ok(entries) = winc_backend::fs::read_dir(folder) else {
         return Vec::new();
     };
-    let mut found: Vec<String> = entries
+    let matched: Vec<_> = entries
         .filter_map(Result::ok)
         .filter_map(|entry| {
             let name = entry.name.clone().into_string().ok()?;
@@ -187,11 +187,29 @@ fn list_paths(folder: &Path, typed: &str, prefix: &str) -> Vec<String> {
             if !name.starts_with(prefix) || hidden {
                 return None;
             }
-            // 类别取自目录项，指向目录的符号链接再查一次。
-            let is_dir = entry.kind.is_dir()
-                || entry.kind.is_symlink() && winc_backend::fs::is_dir(entry.path());
+            Some((entry, name))
+        })
+        .collect();
+    // 各个符号链接指向的内容一次查完：远端的目录只需一次往返。
+    let links: Vec<PathBuf> = matched
+        .iter()
+        .filter(|(entry, _)| entry.kind.is_symlink())
+        .map(|(entry, _)| entry.path())
+        .collect();
+    let mut targets = winc_backend::fs::metadata_many(&links).into_iter();
+    let mut found: Vec<String> = matched
+        .into_iter()
+        .map(|(entry, name)| {
+            let is_dir = if entry.kind.is_symlink() {
+                targets
+                    .next()
+                    .and_then(Result::ok)
+                    .is_some_and(|meta| meta.is_dir())
+            } else {
+                entry.kind.is_dir()
+            };
             let slash = if is_dir { "/" } else { "" };
-            Some(format!("{typed}{name}{slash}"))
+            format!("{typed}{name}{slash}")
         })
         .collect();
     found.sort();

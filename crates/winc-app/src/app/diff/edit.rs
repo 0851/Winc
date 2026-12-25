@@ -80,7 +80,7 @@ impl App {
         {
             return Err(error.to_owned());
         }
-        let inserted = in_document_ending(&doc, base, inserted);
+        let inserted = in_document_ending(&doc, winc_core::LineEnding::detect(base), inserted);
         replace_lines(&mut doc, range, inserted).map_err(str::to_owned)?;
         let written = if private {
             doc.save_private(None)
@@ -537,7 +537,8 @@ impl App {
         match self.diff_source(&path, false) {
             Some(source) => {
                 let doc = &mut self.editor.documents[source];
-                let inserted = in_document_ending(doc, &base, inserted);
+                let inserted =
+                    in_document_ending(doc, winc_core::LineEnding::detect(&base), inserted);
                 if let Err(reason) = replace_lines(doc, h.new, inserted) {
                     self.flash(reason);
                     return;

@@ -216,7 +216,7 @@ impl Command {
                 | Command::ToggleBlockComment
                 | Command::Newline
                 | Command::LineBreakInsert
-                | Command::OpenLine { .. }
+                | Command::OpenLine { below: true }
         )
     }
 

@@ -60,6 +60,9 @@ pub(crate) fn together<T: Send>(
     limit: usize,
     work: impl Fn(usize) -> T + Sync,
 ) -> Vec<T> {
+    if limit <= 1 || count <= 1 {
+        return (0..count).map(work).collect();
+    }
     let next = std::sync::atomic::AtomicUsize::new(0);
     let take = || {
         let mut done = Vec::new();
