@@ -667,7 +667,7 @@ impl Views {
             }
             self.ink.invalidate(m.view);
             match (answer, job.kind) {
-                (Answer::Layout(book), _) => {
+                (Answer::Layout(mut book), _) => {
                     m.retry = None;
                     m.error = None;
                     let reverting = matches!(job.kind, Kind::Revert(..));
@@ -779,6 +779,10 @@ impl Views {
                     } else {
                         m.edit = None;
                     }
+                    book.picture = app
+                        .plugin_page(m.doc)
+                        .and_then(|page| page.file.as_deref())
+                        .is_some_and(crate::app::preview::images::is_picture_file);
                     m.book = Some(book);
                 }
                 (Answer::Rejected(reason), Kind::Edit(_, seq) | Kind::Revert(_, seq)) => {
@@ -1272,6 +1276,13 @@ impl App {
         let wake = views.tick(self, now);
         if !views.jobs.is_empty() || !views.mounts.is_empty() || !views.saved_ports.is_empty() {
             self.plugins.as_mut()?.code.views = Some(views)
+        }
+        // 批注会话开始或结束时工具栏随之出现或消失。
+        if self
+            .document_search_top()
+            .is_some_and(|y| y != self.layout.search.y)
+        {
+            self.relayout();
         }
         wake
     }

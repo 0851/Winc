@@ -39,11 +39,14 @@ impl App {
     /// 其余的键返回 `false`，交给编辑区按普通编辑处理（输入、删除、←→、⌘↑↓ 等都作用于文档）。
     pub(super) fn live_key(&mut self, key: &Key, cmd: bool, area: cpui_render::Rect) -> bool {
         self.parse_markdown_inline();
+        // Windows 上以左 `Ctrl`+`Alt` 输入字符时 `cmd` 已为假，这时的 `Alt` 属于字符输入（见 `App::types_altgr`）。
+        let alt = self.pointer.modifiers.alt_key()
+            && !(cfg!(windows) && !cmd && self.pointer.modifiers.control_key());
         // 刚打开预览尚未点击或输入进入编辑态时，方向键、翻页键与 Home/End 直接按当前视口滚动，
         // 不显示光标也不展开 Markdown 源码。
         if !self.live_editing()
             && !self.pointer.modifiers.shift_key()
-            && !self.pointer.modifiers.alt_key()
+            && !alt
             && self.scroll_markdown_key(key, cmd, area, false)
         {
             return true;
@@ -77,7 +80,7 @@ impl App {
         if self.live_table_key(key, cmd) {
             return true;
         }
-        if cmd || self.pointer.modifiers.alt_key() {
+        if cmd || alt {
             return false;
         }
         use winc_preview::markdown::cells::Step;

@@ -924,7 +924,6 @@ impl Screen<'_> {
             || self.app.bars.search.current_match()
                 != Some((self.selection.from(), self.selection.to())))
         .then_some(&self.selection);
-        let selections = primary.into_iter().chain(self.extra);
         // 按住修饰键时鼠标下的链接：下划线。
         let link = (self.app.pointer.link.as_ref())
             .filter(|link| {
@@ -937,19 +936,57 @@ impl Screen<'_> {
                     Some(self.app.palette.text),
                 )
             });
-        let selections = selections.chain(&self.yanked).map(|&s| (s, None));
-        for marked in selections.chain(link) {
+        let mut held = None;
+        let mut draw = |marked: (Selection, Option<Color>), held: &mut Option<WrappedLine>| {
             if marked.0.is_empty() {
-                continue;
+                return;
             }
             let (app, segments, columns, origin_x) =
                 (self.app, self.segments, self.columns, self.origin_x);
             if self.doc.is_wrapping() {
-                draw_wrapped_selection(app, frame, marked, segments, origin_x, &line_y);
+                draw_wrapped_selection(app, frame, marked, segments, origin_x, &line_y, held);
             } else {
                 draw_selection(app, frame, marked, segments, columns, origin_x, &row_y);
             }
+        };
+        if let Some(&selection) = primary {
+            draw((selection, None), &mut held);
         }
+        let mut rest = self.extra;
+        while let Some(first) = rest.first() {
+            // 起止都在同一行内的一串选区。跨行的选区单独绘制。
+            let line = self.doc.text().line_of(first.from());
+            let end = self.doc.text().line_end(line);
+            let count = rest.partition_point(|s| s.to() <= end).max(1);
+            let (mut run, after) = rest.split_at(count);
+            rest = after;
+            if count >= SELECTION_RUN {
+                let shown = self.shown_positions(line, &mut held);
+                run = &run[run.partition_point(|s| s.to() <= shown.start)..];
+                run = &run[..run.partition_point(|s| s.from() < shown.end)];
+            }
+            for &selection in run {
+                draw((selection, None), &mut held);
+            }
+        }
+        for marked in (self.yanked.map(|s| (s, None)).into_iter()).chain(link) {
+            draw(marked, &mut held);
+        }
+    }
+
+    /// 返回第 `line` 行在屏幕上的位置范围（左闭右开），两端各多取一个字符或一段。
+    ///
+    /// 该行内整个在范围之外的选区不可见。
+    fn shown_positions(&self, line: usize, held: &mut Option<WrappedLine>) -> Range<usize> {
+        if self.doc.is_wrapping() {
+            return WrappedLine::hold(held, self.app, line, self.line_y(line))
+                .map_or(0..usize::MAX, WrappedLine::shown);
+        }
+        let axis = self.app.metrics.text_x(self.origin_x);
+        let col_at = |x: f32| self.doc.col_under(line, axis.units(x), self.tab_width);
+        let start = self.doc.text().line_start(line);
+        let first = col_at(self.text_rect.x).saturating_sub(1);
+        start + first..start + col_at(self.text_rect.right()) + 2
     }
 
     /// 把合并冲突的标记行绘制为标题，点击区域记录到 `hits`。
@@ -980,6 +1017,9 @@ impl Screen<'_> {
         }
     }
 }
+
+/// 同一行上的选区达到该个数时，先略去屏幕之外的再逐个绘制。
+const SELECTION_RUN: usize = 8;
 
 /// 返回 `all`（按位置排序、互不重叠的选区）中与位置范围 `shown` 相交的部分。
 ///

@@ -424,18 +424,17 @@ fn draw_file_row(
     // 文件没有箭头：勾选框和同一层目录的勾选框对齐；平铺时没有层级，和组标题的勾选框
     // 对齐。
     let file_check = r.check_x(app, file_column(app, depth));
-    let name = entry
-        .path
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default();
+    let name = winc_editor::display_name(&entry.path).into_owned();
     let icon_x = file_check + ICON;
     let text_x = icon_x + icons::FOLDER_WIDTH + LABEL_GAP;
     let dir = (app.git.commit.flat())
         .then(|| entry.path.parent().and_then(|p| p.strip_prefix(root).ok()))
         .flatten()
         .filter(|p| !p.as_os_str().is_empty())
-        .map(|p| p.to_string_lossy());
+        .map(|p| match winc_backend::is_remote(root) {
+            true => winc_editor::display_path(&root.join(p), Some(root)).into(),
+            false => p.to_string_lossy(),
+        });
     let side = r.staging.then_some(group == Some(CommitGroup::Staged));
     let change = file_change(entry, side);
     let color = git_color(p, change);

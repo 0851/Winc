@@ -589,6 +589,18 @@ impl App {
         }
     }
 
+    /// 重新比较 Git 差异标签 `id` 并原地更新。`id` 不是 Git 差异标签，或者文件不在已知的仓库中时
+    /// 返回 `false`。
+    pub(in crate::app) fn refetch_diff_tab(&mut self, id: DocumentId) -> bool {
+        let tab = self.git.diff_tabs.get(&id);
+        let Some(tab) = tab.filter(|tab| self.repo_of(&tab.path).is_some()) else {
+            return false;
+        };
+        let (path, kind) = (tab.path.clone(), tab.kind);
+        self.fetch_diff(&path, Target::Refresh(id), kind);
+        true
+    }
+
     /// 在后台读取 `path` 的 Git 改动（上次提交 ↔ 工作区），完成后按 `target` 交给界面线程。
     pub(in crate::app) fn fetch_changes(&mut self, path: &Path, target: Target) {
         self.fetch_diff(path, target, DiffKind::Whole);
@@ -690,6 +702,14 @@ impl App {
                     continue;
                 }
             };
+            // 比较期间右侧的文档已关闭：结果可能含有放弃的修改，按磁盘上的内容重新比较。
+            if view.source.is_some()
+                && (view.new.path.as_deref())
+                    .is_some_and(|path| self.file_compare_document(path).is_none())
+            {
+                self.fetch_diff(&tab.path, prepared.target, tab.kind);
+                continue;
+            }
             let name = winc_editor::display_name(&tab.path).into_owned();
             let title = diff_title(&tab.path, tab.kind);
             // 合并差异标签的标题随正在查看的段变化，可能与单独的文件差异同名。

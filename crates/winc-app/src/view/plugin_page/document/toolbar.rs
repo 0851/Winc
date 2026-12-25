@@ -7,7 +7,7 @@ use std::sync::OnceLock;
 use winc_i18n::Locale;
 
 fn tip(bar: &Toolbar, b: Button) -> Arc<str> {
-    static LABELS: [OnceLock<[Arc<str>; 18]>; Locale::COUNT] =
+    static LABELS: [OnceLock<[Arc<str>; 21]>; Locale::COUNT] =
         [const { OnceLock::new() }; Locale::COUNT];
     let labels = LABELS[winc_i18n::locale().index()].get_or_init(|| {
         [
@@ -29,6 +29,9 @@ fn tip(bar: &Toolbar, b: Button) -> Arc<str> {
             Arc::from(t!("plugin-ink-redo")),
             Arc::from(t!("plugin-ink-save")),
             Arc::from(t!("plugin-ink-revert")),
+            Arc::from(t!("plugin-view-zoom-out")),
+            Arc::from(t!("plugin-view-zoom-reset")),
+            Arc::from(t!("plugin-view-zoom-in")),
         ]
     });
     let text = bar.tools[bar.active].kind == "text";
@@ -69,6 +72,9 @@ fn tip(bar: &Toolbar, b: Button) -> Arc<str> {
         Button::Redo => 15,
         Button::Save => 16,
         Button::Revert => 17,
+        Button::ZoomOut => 18,
+        Button::ZoomReset => 19,
+        Button::ZoomIn => 20,
     };
     labels[at].clone()
 }
@@ -139,6 +145,13 @@ fn symbol(
         Button::Redo => Icon::Redo,
         Button::Save => Icon::Save,
         Button::Revert => Icon::RotateCcw,
+        Button::ZoomOut => Icon::ZoomOut,
+        Button::ZoomIn => Icon::ZoomIn,
+        Button::ZoomReset => {
+            let w = frame.measure(Font::ui(app.fonts.ui_small), &bar.level);
+            ui_text_small(frame, app, x - w / 2., rect, &bar.level, c, clip);
+            return;
+        }
     };
     icons::stroke(frame, icon, (x, y), c, clip)
 }
@@ -146,21 +159,12 @@ fn symbol(
 pub(super) fn draw(
     app: &mut App,
     frame: &mut Frame<'_>,
-    (doc, id): (DocumentId, &Arc<str>),
+    (doc, id, keyboard): (DocumentId, &Arc<str>, bool),
     (view, bar): (u64, Toolbar),
     area: Rect,
     clip: Rect,
 ) -> Rect {
-    let n = bar.buttons().count();
-    let cols = ((area.w / 28.) as usize).clamp(1, n);
-    let rows = n
-        .div_ceil(cols)
-        .min(((area.h - 40.) / 27.).max(1.) as usize);
-    let cols = n.div_ceil(rows);
-    let width = (area.w / cols as f32).min(32.);
-    let height = 28f32.min(width.max(20.));
-    let h = height * rows as f32 + 6.;
-    let left = area.x + (area.w - width * cols as f32) * 0.5;
+    let h = bar.height(area);
     let p = app.palette.clone();
     frame.rect_clipped(Rect::new(area.x, area.y, area.w, h), 0., p.editor_bg, clip);
     frame.rect_clipped(
@@ -170,13 +174,7 @@ pub(super) fn draw(
         clip,
     );
     let stamp = app.page_hit_stamp(doc);
-    for (i, b) in bar.buttons().enumerate() {
-        let rect = Rect::new(
-            left + (i % cols) as f32 * width,
-            area.y + 2. + (i / cols) as f32 * height,
-            width,
-            height,
-        );
+    for (i, (b, rect)) in bar.buttons().zip(bar.places(area)).enumerate() {
         let hit = rect.intersect(clip);
         if hit.w <= 0. || hit.h <= 0. {
             continue;
@@ -193,7 +191,7 @@ pub(super) fn draw(
             p.text_muted
         };
         symbol(app, frame, (&bar, b), rect, colour, hit);
-        if bar.focus == Some(i) {
+        if keyboard && bar.focus == Some(i) {
             crate::view::dialog::focus_outline(
                 frame,
                 rect.inset(1., 1.),

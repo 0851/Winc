@@ -366,7 +366,7 @@ impl App {
         if let Some((_, _, at)) = wanted
             && !self.request_lsp(Feature::CardActions(at), move |doc, caps| {
                 caps.interactive.code_actions.then_some(())?;
-                super::actions::actions_request(doc, caps, at..at)
+                super::actions::actions_request(doc, caps, at..at, None, true)
             })
         {
             self.lsp.card.probe = None;

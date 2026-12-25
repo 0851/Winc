@@ -7,6 +7,7 @@
 use std::collections::VecDeque;
 use std::ops::Range;
 
+use ropey::Rope;
 use winc_core::Lines;
 use winc_core::edit::Change;
 
@@ -31,17 +32,7 @@ impl Document {
     ///
     /// 没有改动、文本不是 `rope` 或范围超出文本时返回 `None`。
     pub(crate) fn measure_change(&self, changes: &[Change], reverted: bool) -> Option<Measured> {
-        let mut span = chars_span(changes)?;
-        if reverted {
-            std::mem::swap(&mut span.old, &mut span.new);
-        }
-        let rope = (self.text.rope()).filter(|rope| span.old.end <= rope.len_chars())?;
-        Some(Measured {
-            bytes: rope.len_bytes(),
-            lines: rope.char_to_line(span.old.start)..rope.char_to_line(span.old.end) + 1,
-            single: changes.len() == 1,
-            span,
-        })
+        measure(self.text.rope()?, changes, reverted)
     }
 
     /// 处理一次改动之后的工作：`first` 是第一处改动的位置（字符偏移），`measured` 为改动前量取
@@ -95,6 +86,21 @@ impl Document {
     pub fn unchanged_chars_since(&self, revision: u64) -> usize {
         self.edits.unchanged_since(revision, self.revision).1
     }
+}
+
+/// 在改动之前的文本 `rope` 上量取按应用顺序排列的 `changes` 影响的范围，`reverted` 表示即将
+/// 撤回这些改动。没有改动或范围超出文本时返回 `None`。
+pub(crate) fn measure(rope: &Rope, changes: &[Change], reverted: bool) -> Option<Measured> {
+    let mut span = chars_span(changes)?;
+    if reverted {
+        std::mem::swap(&mut span.old, &mut span.new);
+    }
+    (span.old.end <= rope.len_chars()).then(|| Measured {
+        bytes: rope.len_bytes(),
+        lines: rope.char_to_line(span.old.start)..rope.char_to_line(span.old.end) + 1,
+        single: changes.len() == 1,
+        span,
+    })
 }
 
 /// 改动日志保留的最近改动条数（条，64）。

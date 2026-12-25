@@ -60,7 +60,7 @@ use pathspec::{merge_folders, nul_separated, path_batches};
 pub use trust::*;
 pub use worktree::*;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -496,6 +496,8 @@ pub struct Status {
     pub operation: Option<Operation>,
     /// 合并、拣选、还原停在的提交，即标记文件的内容，没有这些操作时为 `None`。
     pub stopped_at: Option<String>,
+    /// 这些操作的提交信息草稿（`MERGE_MSG`，去掉 `git` 附加的说明行），没有时为 `None`。
+    pub message: Option<String>,
     /// 进行中的变基的进度：（正在处理第几个提交，共几个）；不在变基中、无法读取时为 `None`。
     pub progress: Option<(u32, u32)>,
     /// 有变化的文件超过 [`STATUS_LIMIT`] 个、`entries` 只含前一部分时为 `true`。
@@ -504,6 +506,9 @@ pub struct Status {
     ///
     /// 提交这些文件会将冲突标记一并提交。读取状态时在后台同时读取这些文件。
     pub unresolved: Vec<PathBuf>,
+    /// 有冲突而 `git` 没有写入冲突标记，或标记不能识别的文件（见
+    /// [`Status::unmarked_conflicts`]）。
+    pub unmarked: HashSet<PathBuf>,
     /// 仓库的 `.git` 目录；工作树和子模块里是 `.git` 文件所指的目录。读不到时为 `None`。
     pub git_dir: Option<PathBuf>,
     /// 嵌套在仓库中、未被跟踪的其他仓库的根目录（见 [`nested_repositories`]）；它们不列在
@@ -553,6 +558,20 @@ impl Operation {
             Operation::Rebase => return None,
         };
         winc_backend::fs::read_to_string(git_dir.join(name)).ok()
+    }
+
+    /// 仓库目录 `git_dir` 里 `git` 为这次操作准备的提交信息（见 [`Status::message`]），变基不读取。
+    fn message(self, git_dir: &Path) -> Option<String> {
+        if self == Operation::Rebase {
+            return None;
+        }
+        let text = winc_backend::fs::read_to_string(git_dir.join("MERGE_MSG")).ok()?;
+        // 其他操作的说明行也在正文之前或中间，拣选的只在末尾，正文中 `#` 开头的行保留。
+        if self == Operation::CherryPick {
+            return Some(without_conflict_list(&text).trim().to_owned());
+        }
+        let kept: Vec<&str> = text.lines().filter(|l| !l.starts_with('#')).collect();
+        Some(kept.join("\n").trim().to_owned())
     }
 
     /// 从仓库目录 `git_dir` 里的标记文件看出正在进行的操作。
@@ -789,18 +808,19 @@ impl Git {
         if operation == Some(Operation::Rebase) {
             status.progress = dir.as_deref().and_then(rebase_progress);
         }
-        status.stopped_at =
-            (dir.as_deref().zip(operation)).and_then(|(dir, operation)| operation.stopped_at(dir));
+        if let Some((dir, operation)) = dir.as_deref().zip(operation) {
+            let stopped_at = || operation.stopped_at(dir);
+            (status.stopped_at, status.message) =
+                crate::background::both(remote, stopped_at, || operation.message(dir));
+        }
         status.user_email = email;
         (status.git_dir, status.operation) = (dir, operation);
         // 嵌套的仓库是另一个仓库，不是当前仓库未跟踪的文件：回滚未跟踪的文件时不得删除它。
         status.nested = nested_repositories(&mut status.entries);
-        status.unresolved = status
-            .entries
-            .iter()
-            .filter(|e| e.conflicted() && merge::file_has_conflicts(&e.path))
-            .map(|e| e.path.clone())
-            .collect();
+        let conflicted = status.entries.iter().filter(|e| e.conflicted());
+        let conflicted = conflicted.map(|e| e.path.clone()).collect();
+        status.unresolved = merge::unresolved_files(root, conflicted);
+        self.find_unmarked(root, &mut status, cancel);
         Ok(status)
     }
 
@@ -836,13 +856,6 @@ impl Git {
     /// `git` 报错时返回它的说明。
     pub fn abort_operation(&self, root: &Path, operation: Operation) -> Result<String, String> {
         self.operate(root, &[operation.command(), "--abort"])
-    }
-
-    /// 合并的提交信息草稿（`.git/MERGE_MSG`，去掉 `#` 开头的说明行）；不在合并中时为 `None`。
-    pub fn merge_message(&self, root: &Path) -> Option<String> {
-        let text = winc_backend::fs::read_to_string(git_dir(root)?.join("MERGE_MSG")).ok()?;
-        let kept: Vec<&str> = text.lines().filter(|l| !l.starts_with('#')).collect();
-        Some(kept.join("\n").trim().to_owned())
     }
 
     /// 本地和远程分支，本地的在前，各自按名字排列。
@@ -977,6 +990,7 @@ impl Git {
                 .env("GIT_ASKPASS", "false")
                 .env("SSH_ASKPASS", "false")
                 .env("SSH_ASKPASS_REQUIRE", "force");
+            remote::no_sign_in_window(command);
         })
     }
 
@@ -1273,7 +1287,7 @@ impl Git {
         command
     }
 
-    /// 返回文件在 `git` 中的模式：可执行文件为 `100755`，其余为 `100644`。
+    /// 返回普通文件在 `git` 中的模式：可执行文件为 `100755`，其余为 `100644`。
     ///
     /// 文件系统没有可执行位或 `core.fileMode` 为假时沿用暂存区中记录的模式。`tracked` 记下
     /// 这项设置，供同一仓库的下一个文件使用。
@@ -1287,7 +1301,7 @@ impl Git {
     ) -> Result<&'static str, String> {
         if let Ok(meta) = winc_backend::fs::metadata(path)
             && let Some(unix) = meta.unix
-            && *tracked.get_or_init(|| self.tracks_mode(root, cancel))
+            && *tracked.get_or_init(|| self.enabled(root, "core.fileMode", cancel))
         {
             return Ok(if unix.mode & 0o111 != 0 {
                 "100755"
@@ -1300,17 +1314,20 @@ impl Git {
             .args(["--literal-pathspecs", "ls-files", "--stage", "--"])
             .arg(relative);
         let entry = self.run(&mut command, SHOW_TIMEOUT, cancel)?;
-        Ok(if entry.starts_with(b"100755 ") {
-            "100755"
-        } else {
-            "100644"
+        // 磁盘上不建立符号链接（`core.symlinks` 为假）时，链接是一个内容为目标的普通文件。其他
+        // 情况下磁盘上的普通文件已经取代了链接。
+        Ok(match entry.get(..7) {
+            Some(b"100755 ") => "100755",
+            Some(b"120000 ") if !self.enabled(root, "core.symlinks", cancel) => "120000",
+            _ => "100644",
         })
     }
 
-    /// `git` 是否比较仓库 `root` 中文件的可执行位（`core.fileMode`），没有设置、读取失败时为真。
-    fn tracks_mode(&self, root: &Path, cancel: &Cancel) -> bool {
+    /// 仓库 `root` 是否开启配置 `key`（`core.fileMode`、`core.symlinks`），没有设置、读取失败时
+    /// 为真。
+    fn enabled(&self, root: &Path, key: &str, cancel: &Cancel) -> bool {
         let mut command = self.command(root);
-        command.args(["config", "--type=bool", "--get", "core.fileMode"]);
+        command.args(["config", "--type=bool", "--get", key]);
         self.run(&mut command, SHOW_TIMEOUT, cancel)
             .map_or(true, |value| value.trim_ascii() != b"false")
     }

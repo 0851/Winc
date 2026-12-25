@@ -176,6 +176,53 @@ fn width_of(piece: &str, tab_width: usize) -> usize {
         .sum()
 }
 
+/// 返回块 `block` 在各行上的部分 `rows` 作为寄存器内容的形式，以及块的宽度（显示列）。
+fn content_of<H: Host>(host: &H, block: Block, rows: &[Row]) -> (Content, usize) {
+    let tab_width = host.tab_width();
+    let text = host.text();
+    let pieces: Vec<String> = rows
+        .iter()
+        .map(|row| operator::normalized(text.substring(row.from, row.to)))
+        .collect();
+    let width = if block.to_end {
+        pieces
+            .iter()
+            .map(|piece| width_of(piece, tab_width))
+            .max()
+            .unwrap_or(1)
+            .max(1)
+    } else {
+        block.right - block.left + 1
+    };
+    // 不到左边界的行在寄存器中记作与块同宽的空格。
+    let padded: Vec<String> = (rows.iter().zip(&pieces))
+        .map(|(row, piece)| {
+            if row.short {
+                // 延伸到行尾的块多记一列。
+                " ".repeat(width + usize::from(block.to_end))
+            } else {
+                piece.clone()
+            }
+        })
+        .collect();
+    let content = Content {
+        kind: Kind::Blockwise(width),
+        text: padded.join("\n"),
+    };
+    (content, width)
+}
+
+/// 返回按块的内容粘贴到 `cursor` 处时的显示列。`before` 为真时在该处的字符之前。
+pub(super) fn paste_column<H: Host>(host: &H, cursor: usize, before: bool) -> usize {
+    let text = host.text();
+    let (start, end) = cells(host, cursor);
+    if before || text.line_len(text::line_of(text, cursor)) == 0 {
+        start
+    } else {
+        end + 1
+    }
+}
+
 impl Vim {
     /// 对块执行操作符；操作符不按块工作时返回假，由调用方按行处理。
     pub(super) fn block_operate(
@@ -210,41 +257,11 @@ impl Vim {
         let Some(top) = rows.first().copied() else {
             return true;
         };
-        let tab_width = host.tab_width();
-        let text = host.text();
-        let pieces: Vec<String> = rows
-            .iter()
-            .map(|row| operator::normalized(text.substring(row.from, row.to)))
-            .collect();
-        let width = if to_end {
-            pieces
-                .iter()
-                .map(|piece| width_of(piece, tab_width))
-                .max()
-                .unwrap_or(1)
-                .max(1)
-        } else {
-            block.right - block.left + 1
-        };
+        let (content, width) = content_of(host, block, &rows);
         let extent = Extent {
             kind: VisualKind::Block,
             lines: block.last - block.first + 1,
             cells: if to_end { usize::MAX } else { width },
-        };
-        // 不到左边界的行在寄存器中记作与块同宽的空格。
-        let padded: Vec<String> = (rows.iter().zip(&pieces))
-            .map(|(row, piece)| {
-                if row.short {
-                    // 延伸到行尾的块多记一列。
-                    " ".repeat(width + usize::from(to_end))
-                } else {
-                    piece.clone()
-                }
-            })
-            .collect();
-        let content = Content {
-            kind: Kind::Blockwise(width),
-            text: padded.join("\n"),
         };
         let last = rows.last().map_or(top.to, |row| row.to);
         self.end_visual(host);
@@ -508,29 +525,128 @@ impl Vim {
         }
     }
 
-    /// 把按块的寄存器内容 `content` 粘贴到光标处：各行依次插入到光标所在的显示列。
+    /// 可视模式下按块的粘贴：以寄存器的内容 `content` 替换块在各行上的部分，被替换的文本写入
+    /// 寄存器（`keep_registers` 为真时不写入）。
     ///
-    /// `before` 为真时插入在光标处的字符之前。返回粘贴内容第一个字符的位置，以及最后一行上
-    /// 粘贴内容之后的位置；修改没有应用时返回 `None`。
+    /// 不含换行的内容替换每一行上的部分。其余的内容在块删除之后粘贴一次：含换行的放在首行，按行
+    /// 的单独成行，按块的从首行起逐行放在块的左边界处。
+    pub(super) fn paste_over_block(
+        &mut self,
+        shared: &mut Shared,
+        host: &mut impl Host,
+        command: Command,
+        content: &Content,
+        visual: Visual,
+        keep_registers: bool,
+    ) {
+        let to_end = self.want == crate::motion::Want::End;
+        let block = block_of(host, visual, to_end, self.columns.take());
+        let rows = rows_of(host, block);
+        let Some(top) = rows.first().copied() else {
+            return;
+        };
+        let count = super::edit::times(command);
+        let multiline = content.text.contains('\n');
+        // 不含换行的内容在每一行上各放一份。
+        let every = content.kind == Kind::Charwise && !multiline;
+        let copies = count.saturating_mul(rows.len());
+        if every && content.text.len().saturating_mul(copies) > super::MAX_OUTPUT {
+            self.error(host, Message::TooLarge);
+            return;
+        }
+        let (replaced, _) = content_of(host, block, &rows);
+        let ending = host.line_ending().to_owned();
+        let piece = content.text.replace('\n', &ending);
+        let inserted = match content.kind {
+            Kind::Charwise => piece.repeat(count),
+            _ => String::new(),
+        };
+        let text = host.text();
+        // 只在一个空行上的块没有内容，不写入寄存器。
+        let written = !keep_registers && (rows.len() > 1 || text.line_len(top.line) > 0);
+        let mut changes: Vec<Change> = (rows.iter().rev())
+            .map(|row| Change {
+                start: row.from,
+                removed: text.substring(row.from, row.to),
+                inserted: match (every && !row.short) || row.line == top.line {
+                    true => inserted.clone(),
+                    false => String::new(),
+                },
+            })
+            .filter(|change| !change.removed.is_empty() || !change.inserted.is_empty())
+            .collect();
+        // 按行的内容粘贴到的行号：`p` 时在光标所在行之后，`P` 时在首行之前，块在首行上到达行尾
+        // 且不从行首开始时在首行之后。
+        let clamped = top.to == text.line_end(top.line) && top.from > text.line_start(top.line);
+        let below = match keep_registers {
+            true => block.first + usize::from(clamped),
+            false => text::line_of(text, visual.cursor) + 1,
+        };
+        if content.kind == Kind::Linewise {
+            let (start, inserted) = match below.checked_sub(1) {
+                Some(line) => (text.line_end(line), format!("{ending}{piece}")),
+                None => (0, format!("{piece}{ending}")),
+            };
+            changes.push(Change {
+                start,
+                removed: String::new(),
+                inserted: inserted.repeat(count),
+            });
+            changes.sort_by_key(|change| std::cmp::Reverse(change.start));
+        }
+        let grouped = matches!(content.kind, Kind::Blockwise(_));
+        self.end_visual(host);
+        if grouped {
+            host.begin_group();
+        }
+        if !self.edit(host, changes, top.from, block.first) {
+            if grouped {
+                host.end_group();
+            }
+            return;
+        }
+        if written {
+            let source = Source::Delete {
+                numbered: rows.len() > 1,
+            };
+            Self::write_register(shared, host, None, replaced, source);
+        }
+        let pos = match content.kind {
+            Kind::Charwise if multiline || inserted.is_empty() => top.from,
+            Kind::Charwise => {
+                movement::prev_grapheme(host.text(), top.from + inserted.chars().count())
+            }
+            Kind::Linewise => text::first_non_blank(host.text(), below),
+            Kind::Blockwise(width) => {
+                let at = (block.first, block.left);
+                let pasted = self.paste_block(host, content, width, count, top.from, at);
+                host.end_group();
+                match pasted {
+                    Some((first, _)) => first,
+                    None => return,
+                }
+            }
+        };
+        self.settle(host, pos);
+        self.remember(shared, command, None);
+    }
+
+    /// 把按块的寄存器内容 `content` 粘贴到 `at` 给出的行与显示列：各行依次插入到该列。
+    ///
+    /// `cursor` 是修改之前的光标。返回粘贴内容第一个字符的位置，以及最后一行上粘贴内容之后的
+    /// 位置。修改没有应用时返回 `None`。
     pub(super) fn paste_block(
         &mut self,
         host: &mut impl Host,
         content: &Content,
         width: usize,
         count: usize,
-        before: bool,
+        cursor: usize,
+        (line, column): (usize, usize),
     ) -> Option<(usize, usize)> {
         let text = host.text();
         let tab_width = host.tab_width();
-        let cursor = self.caret(host);
-        let line = text::line_of(text, cursor);
         let last = text::last_line(text);
-        let (start, end) = cells(host, cursor);
-        let column = if before || text.line_len(line) == 0 {
-            start
-        } else {
-            end + 1
-        };
         let ending = host.line_ending().to_owned();
         let pieces: Vec<&str> = content.lines().collect();
         let mut changes = Vec::new();

@@ -42,7 +42,7 @@ impl Plugins {
 impl App {
     /// 焦点在文本编辑区且输入法没有在组字时，把按下的键 `key`（物理键 `code`）发给获准读取
     /// 按键的运行中的进程。单独的修饰键不发送。
-    pub(in crate::app) fn code_editor_key(&mut self, key: &Key, code: PhysicalKey) {
+    pub(in crate::app) fn code_editor_key(&mut self, key: &Key, code: PhysicalKey, altgr: bool) {
         if !self.plugins.as_ref().is_some_and(|p| p.code.keys)
             || self.focus != Focus::Editor
             || self.preview_has_focus()
@@ -56,8 +56,8 @@ impl App {
         };
         let m = self.pointer.modifiers;
         let held = [
-            (m.control_key(), "ctrl"),
-            (m.alt_key(), "alt"),
+            (m.control_key() && !altgr, "ctrl"),
+            (m.alt_key() && !altgr, "alt"),
             (m.shift_key(), "shift"),
             (m.super_key(), "meta"),
         ];

@@ -242,6 +242,8 @@ impl App {
             self.plugin_root_changed(true, &[]);
             self.rescan_tree(|_| {});
             self.sync_documents(|_| true);
+            // 启动时就超出监视数量的，由 `changes_tick` 告知用户。
+            self.files_changed();
         }
     }
 
@@ -261,7 +263,7 @@ impl App {
             return Some(due);
         }
         self.disk.changes_due = None;
-        self.preview.markdown.links.clear();
+        self.forget_checked_links();
         if self.disk.watcher.as_ref().is_some_and(Watcher::take_limit) {
             let name = self.editor.root().map(winc_editor::display_name);
             let name = name.as_deref().unwrap_or_default();

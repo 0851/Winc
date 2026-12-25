@@ -133,6 +133,8 @@ pub(super) fn encode(out: &mut String, id: RequestId, uri: &str, request: &Inter
         Q::Actions {
             range: span,
             diagnostics,
+            only,
+            automatic,
         } => {
             out.push_str(r#","range":"#);
             range(out, *span);
@@ -186,7 +188,14 @@ pub(super) fn encode(out: &mut String, id: RequestId, uri: &str, request: &Inter
                 }
                 out.push('}');
             }
-            out.push_str("]}");
+            out.push(']');
+            if let Some(kind) = only {
+                out.push_str(r#","only":["#);
+                json::string(out, kind);
+                out.push(']');
+            }
+            let trigger = if *automatic { 2 } else { 1 };
+            let _ = write!(out, r#","triggerKind":{trigger}}}"#);
         }
         Q::Signature(query) => {
             named_position(out, query.position);

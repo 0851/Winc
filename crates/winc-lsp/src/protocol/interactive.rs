@@ -21,6 +21,8 @@ pub struct InteractiveOptions {
     pub highlights: bool,
     /// 是否支持代码操作。
     pub code_actions: bool,
+    /// 是否声明了全文自动修复（`codeActionKinds` 含 `source.fixAll` 或其子类别）。
+    pub fix_all: bool,
     /// 是否可以延迟获取代码操作内容。
     pub resolve_action: bool,
     /// 是否允许执行服务器命令。
@@ -306,10 +308,26 @@ pub struct CodeAction {
     pub(crate) original: Option<String>,
 }
 
+/// 协议操作类别 `kind` 是否是 `base` 或其子类别（`base.xxx`）。
+pub fn code_action_kind_within(kind: &str, base: &str) -> bool {
+    kind.strip_prefix(base)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
+}
+
 impl CodeAction {
     /// 是否仍需解析才能应用。
     pub fn needs_resolve(&self) -> bool {
         self.edit.is_none() && self.command.is_none() && self.original.is_some()
+    }
+
+    /// 是否为可用、带编辑（或可延迟获取编辑）的 `source.fixAll` 操作。
+    pub fn is_fix_all(&self, can_resolve: bool) -> bool {
+        self.disabled.is_none()
+            && self
+                .kind
+                .as_deref()
+                .is_none_or(|k| code_action_kind_within(k, "source.fixAll"))
+            && (self.edit.is_some() || (can_resolve && self.needs_resolve()))
     }
 }
 
@@ -378,6 +396,12 @@ pub(super) fn options(caps: Value<'_>, provider: impl Fn(&str) -> bool) -> Inter
             .is_some_and(|v| flag(v, "prepareProvider")),
         highlights: provider("documentHighlightProvider"),
         code_actions: provider("codeActionProvider"),
+        fix_all: caps
+            .field("codeActionProvider")
+            .map(|v| strings(v, "codeActionKinds"))
+            .unwrap_or_default()
+            .iter()
+            .any(|kind| code_action_kind_within(kind, "source.fixAll")),
         resolve_action: caps
             .field("codeActionProvider")
             .is_some_and(|v| flag(v, "resolveProvider")),
@@ -754,6 +778,10 @@ pub enum InteractiveRequest {
         range: Range,
         /// 适用于查询范围的诊断。
         diagnostics: Vec<Diagnostic>,
+        /// 限定返回的操作类别（如 `"source.fixAll"`）；`None` 表示不限定。
+        only: Option<&'static str>,
+        /// 是否由编辑器自动触发（对应协议 `triggerKind`：假为 1 显式调用，真为 2 自动触发）。
+        automatic: bool,
     },
     /// 取得代码操作所需的修改或命令。
     ResolveAction(Box<CodeAction>),
@@ -937,6 +965,9 @@ impl InteractiveRequest {
             Self::Highlights(_) => caps.highlights,
             Self::LinkedEditing(_) => caps.linked_editing,
             Self::Rename { .. } => caps.rename,
+            Self::Actions { only: Some(k), .. } if code_action_kind_within(k, "source.fixAll") => {
+                caps.fix_all
+            }
             Self::Actions { .. } => caps.code_actions,
             Self::ResolveAction(action) => caps.resolve_action && action.original.is_some(),
             Self::Execute(_) => caps.execute_command,

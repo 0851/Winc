@@ -160,6 +160,11 @@ impl PanePreview {
         self.markdown.release_bitmaps();
         self.pdf.release_bitmaps();
     }
+
+    /// 丢掉标题列表量过的宽度，换字体后调用。
+    pub(crate) fn forget_title_widths(&mut self) {
+        self.markdown.toc_titles = None;
+    }
 }
 
 impl PreviewState {

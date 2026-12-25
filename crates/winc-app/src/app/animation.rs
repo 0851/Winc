@@ -10,6 +10,10 @@ use std::time::{Duration, Instant};
 
 use super::*;
 
+/// 只有加载图标在转动时两帧的最短间隔，约每秒 30 帧。
+///
+/// 每帧重绘整个窗口，而操作可能持续数分钟：低于刷新率可以减少占用，转动仍然连贯。
+const SPIN_INTERVAL: Duration = Duration::from_millis(33);
 /// 侧栏展开、收起的动画时长（取自调参）。
 pub(super) const SIDEBAR_ANIMATION: Duration = Duration::from_millis(200);
 /// 目录展开、收起的动画时长（取自调参）。
@@ -393,7 +397,7 @@ impl App {
 
     /// 是否播放过渡动画：以设置（`ui.animations`）为准，没有设置时跟随系统的「减弱动态效果」。
     ///
-    /// 系统的设置只在 macOS 上读取，测试中视为未开启，使结果不随运行测试的机器变化。
+    /// 系统的设置只在 macOS 和 Windows 上读取，测试中视为未开启，使结果不随运行测试的机器变化。
     pub(crate) fn animations_on(&self) -> bool {
         let reduced = !cfg!(test) && system_reduces_motion();
         self.config.ui_animations.unwrap_or(!reduced)
@@ -474,7 +478,7 @@ impl App {
         settle(&mut self.preview.pdf.zoom_motion, |m| m.clock);
         settle(&mut self.preview.picture_view.zoom_motion, |m| m.clock);
         settle(&mut self.preview.pdf.strip_motion, |m| m.1);
-        settle(&mut self.preview.latex.status_motion, |m| m.2);
+        settle(&mut self.preview.pdf.status_motion, |m| m.2);
         if let Some(dialog) = &mut self.overlays.form_dialog {
             settle(&mut dialog.confirm_motion, |m| m.2);
         }
@@ -537,19 +541,24 @@ impl App {
         self.status.motion.settle();
     }
 
-    /// 一帧绘制完成后，如果仍有动画在进行，则安排下一帧。
+    /// 一帧绘制完成后，如果仍有动画在进行，则安排下一帧。只有加载图标在转动时按计时器每隔
+    /// [`SPIN_INTERVAL`] 绘制一帧。
     ///
     /// 存在显示链接时，由显示链接在下一次屏幕刷新时唤醒界面；否则按计时器，
     /// 在本帧开始时刻 `started` 之后经过一个 `frame_interval` 唤醒。
     pub(super) fn schedule_frame(&mut self, started: Instant) {
         let animating = self.animating();
+        let interval = self.frame.frame_interval;
+        self.frame.next_frame =
+            (!animating && self.spinning()).then(|| started + interval.max(SPIN_INTERVAL));
         #[cfg(any(target_os = "macos", windows))]
         if let Some(link) = &mut self.frame.display_link {
             link.set_running(animating);
-            self.frame.next_frame = None;
             return;
         }
-        self.frame.next_frame = animating.then(|| started + self.frame.frame_interval);
+        if animating {
+            self.frame.next_frame = Some(started + interval);
+        }
     }
 
     /// 本帧未能绘制时（呈现缓冲均被合成器占用，见 `Renderer::draw`）安排重绘。
@@ -567,7 +576,20 @@ impl App {
         self.frame.next_frame = Some(started + self.frame.frame_interval);
     }
 
-    /// 是否有动画正在进行，包括滚动条的淡入、淡出和变色。
+    /// 是否有加载图标在转动，或有插件市场的加载占位在闪动。持续到操作结束，时长没有上限，与
+    /// [`Self::animating`] 中的过渡分开判断。
+    pub(super) fn spinning(&self) -> bool {
+        self.notices.spinning()
+            || self.http_animating()
+            || self.plugin_buttons_spinning()
+            || self.plugin_settings_spinning()
+            || ((self.git.branch.running.is_some()
+                || self.commit_refreshing()
+                || self.git.commit.generating.running())
+                && self.commit_shown())
+    }
+
+    /// 是否有过渡动画正在进行，包括滚动条的淡入、淡出和变色。
     pub(super) fn animating(&self) -> bool {
         self.panels.sidebar.motion.is_some()
             || self.plugin_panel_moving()
@@ -638,7 +660,7 @@ impl App {
             || self.preview.pdf.zoom_motion.is_some()
             || self.preview.picture_view.zoom_motion.is_some()
             || self.preview.pdf.strip_motion.is_some()
-            || self.preview.latex.status_motion.is_some()
+            || self.preview.pdf.status_motion.is_some()
             || (self.overlays.form_dialog.as_ref()).is_some_and(|d| d.confirm_motion.is_some())
             || self.preview.pdf.tools.motion.is_some()
             || self.overlays.picker.fold.is_some()
@@ -691,14 +713,9 @@ impl App {
             || self.overlays.tooltip.leaving.is_some()
             || self.tooltip_fading_in()
             || (self.disk.loads.bar).is_some_and(|b| b.clock.is_some())
-            || self.http_animating()
-            || self.plugin_buttons_spinning()
+            || self.http_finishing()
             || self.plugin_settings_animating()
-            || ((self.git.branch.running.is_some()
-                || self.git.branch.finished.is_some()
-                || self.commit_refreshing()
-                || self.git.commit.generating.running())
-                && self.commit_shown())
+            || (self.git.branch.finished.is_some() && self.commit_shown())
     }
 }
 
@@ -828,13 +845,18 @@ impl Default for Blink {
     }
 }
 
-/// 系统是否开启了「减弱动态效果」；没有读取该设置的平台上为否。
+/// 系统是否开启了「减弱动态效果」，在 Windows 上为关闭了「动画效果」。没有读取该设置的平台上
+/// 为否。
 fn system_reduces_motion() -> bool {
     #[cfg(target_os = "macos")]
     {
         crate::macos::reduce_motion()
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(windows)]
+    {
+        !crate::windows::client_area_animation()
+    }
+    #[cfg(not(any(target_os = "macos", windows)))]
     {
         false
     }

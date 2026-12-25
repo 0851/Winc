@@ -106,10 +106,46 @@ impl App {
                 tabs.push((tab.id, side));
             }
         }
+        self.read_closed_side(doc, path.clone(), tabs);
+    }
+
+    /// 文件关闭后，右侧跟随它的各个差异不再对应编辑器中的版本。
+    ///
+    /// 差异显示的不是磁盘上的内容（放弃了未保存的修改、保存后没有再同步）时重新读取右侧。
+    pub(in crate::app) fn refresh_closed_diffs(&mut self, closed: &[Document]) {
+        let mut combined = closed.iter().any(Document::is_dirty);
+        for doc in closed {
+            let Some(path) = doc.path.as_ref() else {
+                continue;
+            };
+            combined |= self.leave_closed_sections(doc, path);
+            let mut stale = Vec::new();
+            for tab in &mut self.editor.documents {
+                let Some(view) = tab.diff.as_deref_mut().filter(|view| {
+                    view.file_pair.is_none() && view.new.path.as_ref() == Some(path)
+                }) else {
+                    continue;
+                };
+                if leave_closed(view, doc) {
+                    stale.push(tab.id);
+                }
+            }
+            stale.retain(|&id| !self.refetch_diff_tab(id));
+            let tabs = stale.into_iter().map(|id| (id, RIGHT)).collect();
+            self.read_closed_side(doc, path.clone(), tabs);
+        }
+        // 正换进标签的段由它自己的流程放回，此时不增减各段。
+        if combined && self.combined_tab().is_some_and(|tab| tab.inside.is_none()) {
+            self.refresh_combined();
+        }
+    }
+
+    /// 在后台读取已关闭的文档 `doc` 在磁盘上的内容，交给 `tabs` 中各比较标签的一侧。
+    fn read_closed_side(&mut self, doc: &Document, path: PathBuf, tabs: Vec<(DocumentId, usize)>) {
         if tabs.is_empty() {
             return;
         }
-        let path = path.clone();
+        let version = (doc.id, doc.revision);
         let encoding = doc.encoding;
         let sender = self.disk.compares.closed.0.clone();
         self.spawn_then(UserEvent::FilesCompared, move || {
@@ -140,13 +176,18 @@ impl App {
                 else {
                     continue;
                 };
-                let Some(pair) = &mut view.file_pair else {
-                    continue;
-                };
-                if pair.paths[side] != done.path || pair.versions[side] != Some(done.version) {
-                    continue;
+                match &mut view.file_pair {
+                    Some(pair)
+                        if pair.paths[side] == done.path
+                            && pair.versions[side] == Some(done.version) =>
+                    {
+                        pair.versions[side] = None;
+                    }
+                    None if view.new.path.as_ref() == Some(&done.path) && view.source.is_none() => {
+                        view.new.title = worktree_title(false).to_owned();
+                    }
+                    _ => continue,
                 }
-                pair.versions[side] = None;
                 if view.editing == Some(side) {
                     view.editing = None;
                 }
@@ -530,6 +571,27 @@ impl App {
         self.request_redraw();
     }
 
+    /// `from`（文件或目录）移到 `to` 之后，更新等待中的复制和复制记录中的路径，与
+    /// [`FilePair::paths`] 保持相同。
+    pub(in crate::app) fn file_copies_moved(&mut self, from: &Path, to: &Path) {
+        let transfers = &self.disk.compares.transfers;
+        if transfers.pending.is_none() && transfers.undo.is_empty() && transfers.redo.is_empty() {
+            return;
+        }
+        let (from, to) = (
+            self.editor.document_path(from),
+            self.editor.document_path(to),
+        );
+        let transfers = &mut self.disk.compares.transfers;
+        let steps = transfers.undo.iter_mut().chain(&mut transfers.redo);
+        let pending = transfers.pending.iter_mut().map(|t| &mut t.paths);
+        for path in steps.map(|step| &mut step.paths).chain(pending).flatten() {
+            if let Some(moved) = winc_editor::rebase(path, &from, &to) {
+                *path = moved;
+            }
+        }
+    }
+
     /// 立即同步比较标签 `tab`，并清掉按旧内容记下的点击区域。
     fn sync_file_pair_now(&mut self, tab: DocumentId) {
         if let Some(index) = self.editor.index_of(tab) {
@@ -537,6 +599,15 @@ impl App {
             self.hits.diff.clear();
         }
     }
+}
+
+/// 使差异 `view` 的右侧不再跟随已关闭的文档 `doc`，返回它显示的是否不是磁盘上的内容。
+pub(in crate::app) fn leave_closed(view: &mut DiffView, doc: &Document) -> bool {
+    let Some(shown) = view.source.take() else {
+        return false;
+    };
+    view.editing = None;
+    doc.is_dirty() || view.new.title == worktree_title(true) || shown != doc.revision
 }
 
 /// 在界面线程上换上各侧的新内容并重新比较；内容与显示的相同时只记下版本。
@@ -562,7 +633,7 @@ fn update_in_place(view: &mut DiffView, updates: [SideUpdate; 2]) {
 /// 把 `text` 中的换行（`\r\n`、单独的 `\r` 或 `\n`）统一为 `ending`；已经一致时借用原文。
 ///
 /// 两个文件的换行风格可以不同，复制过去的行沿用目标文件的风格。
-fn with_line_ending<'a>(text: &'a str, ending: &str) -> Cow<'a, str> {
+pub(in crate::app) fn with_line_ending<'a>(text: &'a str, ending: &str) -> Cow<'a, str> {
     let unified = if text.contains('\r') {
         Cow::Owned(text.replace("\r\n", "\n").replace('\r', "\n"))
     } else {

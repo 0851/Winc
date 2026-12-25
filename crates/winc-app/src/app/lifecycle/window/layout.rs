@@ -124,6 +124,9 @@ impl App {
                 .place_picker(self.overlays.picker.hits.len().clamp(1, most), top);
         }
         self.place_editor_parts();
+        if let Some(y) = self.document_search_top() {
+            self.layout.search.y = y;
+        }
         // 依附于触发位置的浮层在终端、窗格都排好以后再放。
         self.place_places();
         self.place_git_picker();

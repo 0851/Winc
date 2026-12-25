@@ -2,14 +2,14 @@
 //!
 //! 服务器进程由各窗口共用，见 `hub`。
 
-mod actions;
+pub(in crate::app) mod actions;
 mod association;
 pub(crate) mod card;
 mod commands;
 mod completion;
 mod config_fix;
 mod configured;
-mod edits;
+pub(in crate::app) mod edits;
 mod failure;
 pub(in crate::app) mod features;
 mod folding;

@@ -283,7 +283,8 @@ fn shell_kind(program: &[u8]) -> ShellKind {
 /// 给参数加上 `kind` 对应的 shell 的引号，使它按原样传给程序。
 ///
 /// PowerShell 中的参数一律写成单引号字符串：未加引号的 `,` 构成数组，`@` 开头是展开，`--%`
-/// 之后不再解析。以 `=` 开头的参数也加引号，zsh 会把未加引号的 `=name` 换成程序的路径。
+/// 之后不再解析。旧版本会改变的参数另有写法，见 [`powershell_native`]。以 `=` 开头的参数也加引号，
+/// zsh 会把未加引号的 `=name` 换成程序的路径。
 fn quote(arg: &str, kind: ShellKind) -> String {
     let plain = |c: char| c.is_ascii_alphanumeric() || "-_./=:@%+,".contains(c);
     if kind != ShellKind::PowerShell
@@ -297,12 +298,19 @@ fn quote(arg: &str, kind: ShellKind) -> String {
         ShellKind::Posix | ShellKind::Wsl => format!("'{}'", arg.replace('\'', r"'\''")),
         ShellKind::Fish => format!("'{}'", fish_single(arg)),
         ShellKind::Nu => format!("\"{}\"", nu_double(arg)),
+        ShellKind::PowerShell
+            if arg.is_empty()
+                || arg.contains('"')
+                || arg.ends_with('\\') && arg.contains(char::is_whitespace) =>
+        {
+            powershell_native(arg)
+        }
         ShellKind::PowerShell => format!("'{}'", powershell_single(arg)),
         ShellKind::Cmd => format!("\"{}\"", msvcrt_quoted(arg)),
     }
 }
 
-/// 返回 cmd 双引号内表示 `text` 的写法。程序按 Microsoft C 运行库的规则拆分命令行：`"` 前的
+/// 返回命令行的双引号内表示 `text` 的写法。程序按 Microsoft C 运行库的规则拆分命令行：`"` 前的
 /// 一串 `\` 要加倍才表示自身，包括结尾的右引号之前的那一串。`"` 本身写成 `""`。
 fn msvcrt_quoted(text: &str) -> String {
     let mut quoted = String::with_capacity(text.len() + 2);
@@ -326,6 +334,18 @@ fn msvcrt_quoted(text: &str) -> String {
     }
     quoted.extend(std::iter::repeat_n('\\', backslashes * 2));
     quoted
+}
+
+/// 返回 PowerShell 中把参数 `arg` 原样传给程序的写法，用于旧版本会改变的参数。
+///
+/// PowerShell 7.3 起按原样传递参数，`$PSNativeCommandArgumentPassing` 为真。更早的版本丢弃空参数，
+/// 不转义 `"` 和含空白的参数结尾的 `\`，参数要先写成程序拆分命令行时的写法。由运行命令行的
+/// PowerShell 选择写法。Windows 上 7.3 起的版本对 `.cmd`、`.bat` 等文件和 `cmd` 等少数程序仍丢弃
+/// 空参数，不转义 `"`，这里不处理。
+fn powershell_native(arg: &str) -> String {
+    let plain = powershell_single(arg);
+    let escaped = powershell_single(&msvcrt_quoted(arg));
+    format!("$(if($PSNativeCommandArgumentPassing){{'{plain}'}}else{{'\"{escaped}\"'}})")
 }
 
 /// 返回 PowerShell 单引号内表示 `text` 的写法：PowerShell 把 `'` 与 U+2018 至 U+201B 都当作
@@ -352,13 +372,34 @@ fn nu_double(text: &str) -> String {
 }
 
 /// 拼出交给 shell 的命令行：命令加上加了引号的参数。
+///
+/// cmd 把未加引号的程序名中的 `/` 当作选项的开头，以 `./` 或 `../` 开头的程序名改用 `\`。
 fn command_line(config: &RunConfig, kind: ShellKind) -> String {
     let mut line = config.command.clone();
+    if kind == ShellKind::Cmd && (line.starts_with("./") || line.starts_with("../")) {
+        let end = line.find(char::is_whitespace).unwrap_or(line.len());
+        line.replace_range(..end, &line[..end].replace('/', "\\"));
+    }
+    let script = kind == ShellKind::PowerShell && names_powershell_script(&config.command);
     for arg in &config.args {
         line.push(' ');
-        line.push_str(&quote(arg, kind));
+        match script {
+            true => line.push_str(&format!("'{}'", powershell_single(arg))),
+            false => line.push_str(&quote(arg, kind)),
+        }
     }
     line
+}
+
+/// 命令 `command` 运行的是否是 `.ps1` 脚本。脚本在 PowerShell 内执行，参数不经命令行拆分，各版本都
+/// 按原样收到。
+fn names_powershell_script(command: &str) -> bool {
+    let command = command.trim_start_matches(|c: char| c == '&' || c.is_whitespace());
+    let program = match command.chars().next() {
+        Some(quote @ ('\'' | '"')) => command[1..].split(quote).next(),
+        _ => command.split_whitespace().next(),
+    };
+    program.is_some_and(|program| program.to_ascii_lowercase().ends_with(".ps1"))
 }
 
 /// 返回启动方式 `launch` 使用的 shell 的类别。

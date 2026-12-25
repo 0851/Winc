@@ -49,6 +49,8 @@ struct PickedCommit {
     added: Vec<PathBuf>,
     /// 暂存区中已有内容而没有勾上的文件：提交前移出暂存区。
     dropped: Vec<PathBuf>,
+    /// 其中有冲突的文件：写入暂存区之前检查，见 [`refuse_unresolved`]。
+    conflicted: Vec<PathBuf>,
     /// 是否勾上了已暂存的删除（见 [`Entry::staged_deletion`]）：不必再暂存，提交时一并写入。
     already_staged: bool,
 }
@@ -116,6 +118,56 @@ impl App {
         self.request_redraw();
     }
 
+    /// 要提交的文件中有 `git` 没有写入冲突标记的冲突文件（见 [`Status::unmarked_conflicts`]）时，
+    /// 先询问是否按工作区里的版本提交，返回是否已接手这次提交。
+    ///
+    /// 提交时把这些文件加入暂存区，`git` 随即视为已解决，另一侧的更改不再保留。
+    pub(super) fn ask_unmarked(&mut self) -> bool {
+        const SHOWN: usize = 8;
+        let commit = &self.git.commit;
+        let (Some(status), Some(root)) = (&self.git.status, &self.git.root) else {
+            return false;
+        };
+        // 没写提交信息时不会提交，由提交的入口说明。
+        if commit.message_unwritten() && status.operation != Some(Operation::Rebase) {
+            return false;
+        }
+        let paths: Vec<PathBuf> = (status.unmarked_conflicts())
+            .filter(|e| commit.staging() || commit.picked(e))
+            .filter(|e| !commit.unmarked_agreed.contains(&e.path))
+            .map(|e| e.path.clone())
+            .collect();
+        if paths.is_empty() {
+            return false;
+        }
+        let names: Vec<String> = (paths.iter().take(SHOWN))
+            .filter_map(|path| winc_backend::relative_lossy(path, root))
+            .collect();
+        let mut names = names.join(t!("common-list-separator"));
+        if paths.len() > SHOWN {
+            names.push('…');
+        }
+        let message = t!("git-commit-unmarked-confirm", count = paths.len());
+        let detail = t!("git-commit-unmarked-confirm-detail", names = names);
+        let button = t!("git-commit-unmarked-confirm-button");
+        let shown = self.show_confirm(&message, &detail, button, move |ok| {
+            Some(UserEvent::GitCommitUnmarked(ok.then(|| paths.clone())))
+        });
+        self.git.commit.unmarked_asking = shown;
+        true
+    }
+
+    /// 没有冲突标记的冲突文件的确认框同意提交 `agreed` 中的文件，或取消（`None`）。
+    pub(in crate::app) fn unmarked_confirmed(&mut self, agreed: Option<Vec<PathBuf>>) {
+        self.git.commit.unmarked_asking = false;
+        let Some(agreed) = agreed else {
+            self.git.commit.drop_push_intent();
+            return;
+        };
+        self.git.commit.unmarked_agreed.extend(agreed);
+        self.git_commit_resumed();
+    }
+
     /// 勾选式下提交勾上的文件：把勾上的内容写入暂存区，再提交暂存区。
     ///
     /// 提交按磁盘上的内容：勾上的文件在编辑器中未保存的修改先保存。没写提交信息、一个都没勾时在
@@ -162,9 +214,13 @@ impl App {
             return;
         };
         // 勾上的冲突文件中仍有冲突标记时不提交，否则标记和两侧的内容会一并进入提交；这里读取刚
-        // 保存的磁盘内容。
+        // 保存的本机磁盘内容。远端仓库的冲突标记改在后台线程检查（见 `refuse_unresolved`）。
         let unresolved = (self.git.commit.picked_entries(status))
-            .filter(|e| e.conflicted() && winc_editor::git::merge::file_has_conflicts(&e.path))
+            .filter(|e| {
+                e.conflicted()
+                    && !winc_backend::is_remote(&e.path)
+                    && winc_editor::git::merge::file_has_conflicts(&e.path)
+            })
             .count();
         if unresolved > 0 {
             self.flash(t!("git-commit-unresolved-conflicts", count = unresolved));
@@ -179,6 +235,9 @@ impl App {
             }
             if entry.untracked() {
                 plan.added.push(entry.path.clone());
+            }
+            if entry.conflicted() {
+                plan.conflicted.push(entry.path.clone());
             }
         }
         let left = (status.entries.iter())
@@ -200,7 +259,9 @@ impl App {
         // 变基停下来时：勾上的文件标记为已解决，继续变基（git 用原来的提交信息）。
         if rebasing {
             let paths = plan.whole;
+            let conflicted = plan.conflicted;
             self.git_operate(t!("git-op-continue-rebase").to_owned(), move |git, root| {
+                refuse_unresolved(root, &conflicted)?;
                 if !paths.is_empty() {
                     git.stage(root, &paths)?;
                 }
@@ -227,6 +288,7 @@ impl App {
         let sender = state.results.0.clone();
         let indent_heuristic = self.editor.diff_indent_heuristic;
         self.git.commit.busy = true;
+        self.git.commit.unmarked_agreed.clear();
         let pushes = self.git.commit.push_after;
         self.run_git_job(move |git, root| {
             // 先提交当前仓库，再依次提交其他仓库勾上的文件；其中一个失败就停下，已经提交的保留。
@@ -319,6 +381,32 @@ fn commits_disk_content(entry: &Entry) -> bool {
     entry.unstaged != Some(Change::Deleted) && !entry.staged_deletion()
 }
 
+/// 暂存 `root` 中有冲突的文件 `conflicted`，即标记为已解决，没有时不做处理。
+///
+/// # Errors
+///
+/// 仍有冲突标记（见 [`refuse_unresolved`]）或 `git` 报错时返回原因。
+pub(super) fn stage_resolved(git: &Git, root: &Path, conflicted: &[PathBuf]) -> Result<(), String> {
+    if conflicted.is_empty() {
+        return Ok(());
+    }
+    refuse_unresolved(root, conflicted)?;
+    git.stage(root, conflicted).map(drop)
+}
+
+/// 远端仓库 `root` 中的 `conflicted` 仍有冲突标记时返回说明，在后台线程上调用。
+///
+/// 界面线程不能等待远端的内容，提交前在那里的检查只对本机的仓库有效。
+fn refuse_unresolved(root: &Path, conflicted: &[PathBuf]) -> Result<(), String> {
+    if !winc_backend::is_remote(root) {
+        return Ok(());
+    }
+    match winc_editor::git::merge::unresolved_files(root, conflicted.to_vec()).len() {
+        0 => Ok(()),
+        count => Err(t!("git-commit-unresolved-conflicts", count = count)),
+    }
+}
+
 /// 把 `plan` 写入暂存区并提交，返回新提交号的前 7 位。
 ///
 /// `merging` 为真（合并、拣选、还原进行中）时暂存区里已有自动合并的结果，只加入勾上的文件，不把
@@ -331,6 +419,7 @@ fn write_picked(
     merging: bool,
     indent_heuristic: bool,
 ) -> Result<String, String> {
+    refuse_unresolved(root, &plan.conflicted)?;
     // 先得出各文件的内容再写暂存区：其中一个失败时暂存区保持原样。
     let mut partial = Vec::with_capacity(plan.partial.len());
     for file in &plan.partial {
@@ -392,6 +481,15 @@ pub(super) fn discarded_content(
     )
 }
 
+/// 文件 `path`（显示为 `name`）是符号链接时返回说明：读写它得到的是所指文件的内容，只取一部分
+/// 改动会把链接换成普通文件。
+pub(super) fn refuse_link(path: &Path, name: &str) -> Result<(), String> {
+    match winc_backend::fs::is_symlink(path) {
+        true => Err(t!("git-partial-link", name = name)),
+        false => Ok(()),
+    }
+}
+
 /// 读出 `file` 在 `HEAD` 中的版本和磁盘上的内容，交给 `build` 按各段改动的提交方式（由勾掉的
 /// 记录得出）组成新内容，不是 UTF-8 文本时返回 `not_utf8` 按文件名给出的原因。
 fn rebuild_picked(
@@ -405,6 +503,7 @@ fn rebuild_picked(
     use winc_core::diff::{hunk_key, line_hunks_with, lines};
     let path = &file.path;
     let name = winc_editor::display_name(path).into_owned();
+    refuse_link(path, &name)?;
     let old_path = file.skipped.from.as_ref().unwrap_or(path);
     let head = git.head_content(root, old_path, &Cancel::default())?;
     let disk = winc_backend::fs::read(path)

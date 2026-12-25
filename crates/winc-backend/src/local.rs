@@ -24,6 +24,19 @@ pub use environment::environment;
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 
+/// 错误 `error` 是否表示 Windows 上文件正被其他程序打开，而对方不允许同时访问
+/// （`ERROR_SHARING_VIOLATION`）。其他平台上总是为否。
+pub(crate) fn is_sharing_violation(error: &std::io::Error) -> bool {
+    cfg!(windows) && error.raw_os_error() == Some(32)
+}
+
+/// 改名的错误 `error` 是否可能因为文件正被其他程序打开：目标被打开时 Windows 报拒绝访问，要改名的
+/// 文件被打开时见 [`is_sharing_violation`]。其他平台上总是为否。
+pub(crate) fn is_held_open(error: &std::io::Error) -> bool {
+    cfg!(windows) && error.kind() == std::io::ErrorKind::PermissionDenied
+        || is_sharing_violation(error)
+}
+
 /// 把写好的临时文件 `temp` 改名为 `path`，替换原有的文件。
 ///
 /// Windows 上目标正被打开时直接改名会报拒绝访问：先每隔几毫秒重试，累计约一秒；文件一直被
@@ -33,14 +46,23 @@ use std::path::{Path, PathBuf};
 ///
 /// 改名失败（Windows 上重试和移开都不行）时返回对应的 `std::io::Error`。
 pub fn replace_file(temp: &Path, path: &Path) -> std::io::Result<()> {
+    replace_file_within(temp, path, 20)
+}
+
+/// 同 [`replace_file`]，最多重试 `limit` 次，第 n 次之前等待 5n 毫秒。
+pub(crate) fn replace_file_within(temp: &Path, path: &Path, limit: u64) -> std::io::Result<()> {
     let mut tries = 0;
     loop {
         match std::fs::rename(temp, path) {
-            Err(e) if cfg!(windows) && e.kind() == std::io::ErrorKind::PermissionDenied => {
+            Err(e) if is_held_open(&e) => {
                 if path.is_dir() {
                     return Err(e);
                 }
-                if tries >= 20 {
+                if tries >= limit {
+                    // 被打开的是 `temp`，移开目标不能解决。
+                    if is_sharing_violation(&e) {
+                        return Err(e);
+                    }
                     return replace_aside(temp, path).map_err(|_| e);
                 }
                 tries += 1;
@@ -70,14 +92,20 @@ fn replace_aside(temp: &Path, path: &Path) -> std::io::Result<()> {
         let _ = std::fs::rename(&aside, path);
         return Err(e);
     }
+    remove_held(&aside);
+    Ok(())
+}
+
+/// 删除 `path`。Windows 上它被别的程序短暂打开着时删除会失败，稍等再试，仍删不掉时标为关闭后
+/// 删除（[`delete_on_close`]）。
+pub(crate) fn remove_held(path: &Path) {
     for tries in 1..=10 {
-        if std::fs::remove_file(&aside).is_ok() {
-            return Ok(());
+        if std::fs::remove_file(path).is_ok() || !cfg!(windows) {
+            return;
         }
         std::thread::sleep(std::time::Duration::from_millis(5 * tries));
     }
-    delete_on_close(&aside);
-    Ok(())
+    delete_on_close(path);
 }
 
 /// 原子发布尚不存在的新文件：目标已存在时保留原文件并返回 [`std::io::ErrorKind::AlreadyExists`]。
@@ -85,6 +113,8 @@ fn replace_aside(temp: &Path, path: &Path) -> std::io::Result<()> {
 /// 优先使用不覆盖目标的原子改名（Windows `MoveFileExW`、macOS `renamex_np(RENAME_EXCL)`、
 /// Linux `renameat2(RENAME_NOREPLACE)`），避免在 exFAT/FAT32/SMB 等不支持硬链接的卷上失败；
 /// 原子独占改名不可用时回退到硬链接，仍不支持硬链接时核对目标不存在后改名。
+///
+/// Windows 上 `temp` 正被其他程序打开时每隔几毫秒重试，累计约 0.2 秒。
 pub(crate) fn publish_new_file(temp: &Path, path: &Path) -> std::io::Result<()> {
     #[cfg(windows)]
     {
@@ -101,13 +131,21 @@ pub(crate) fn publish_new_file(temp: &Path, path: &Path) -> std::io::Result<()> 
         }
         let from = wide(temp)?;
         let to = wide(path)?;
-        #[allow(unsafe_code)]
-        // SAFETY: `from` 与 `to` 均为以 NUL 结尾的有效 UTF-16 字符串，调用期间有效。
-        let ok = unsafe { MoveFileExW(from.as_ptr(), to.as_ptr(), 0) };
-        if ok == 0 {
-            return Err(std::io::Error::last_os_error());
+        let mut tries = 0;
+        loop {
+            #[allow(unsafe_code)]
+            // SAFETY: `from` 与 `to` 均为以 NUL 结尾的有效 UTF-16 字符串，调用期间有效。
+            let ok = unsafe { MoveFileExW(from.as_ptr(), to.as_ptr(), 0) };
+            if ok != 0 {
+                return Ok(());
+            }
+            let error = std::io::Error::last_os_error();
+            if !is_sharing_violation(&error) || tries >= 8 {
+                return Err(error);
+            }
+            tries += 1;
+            std::thread::sleep(std::time::Duration::from_millis(5 * tries));
         }
-        Ok(())
     }
     #[cfg(unix)]
     {
@@ -358,6 +396,21 @@ pub fn create_temporary(
         }
     }
     Err(last.unwrap_or_else(|| std::io::Error::from(ErrorKind::AlreadyExists)))
+}
+
+/// 把原文件的权限 `permissions` 设到替换它的 `file` 上，文件系统不支持修改权限时保持不变。
+///
+/// # Errors
+///
+/// 其他原因的失败返回对应的 `io::Error`。
+pub fn restore_permissions(
+    file: &std::fs::File,
+    permissions: std::fs::Permissions,
+) -> std::io::Result<()> {
+    match file.set_permissions(permissions) {
+        Err(e) if e.kind() == std::io::ErrorKind::Unsupported => Ok(()),
+        result => result,
+    }
 }
 
 /// 把文件内容写入磁盘，保证其后的 `rename` 不会先于文件内容持久化。

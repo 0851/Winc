@@ -37,7 +37,13 @@ pub(super) fn draw_strip(
             if paint.focused(key) {
                 let ring = tab.inset(-1.0, 1.0);
                 let accent = app.palette.accent;
-                super::super::dialog::focus_outline(frame, ring, RADIUS_ROW + 2.0, accent, area);
+                super::super::dialog::focus_outline(
+                    frame,
+                    ring,
+                    RADIUS_ROW + 2.0,
+                    accent,
+                    paint.ring,
+                );
             }
         }
         push_hit(
@@ -87,7 +93,7 @@ pub(super) fn draw_head(
     if cursor && paint.focused(key) {
         let ring = rect.inset(-2.0, -2.0);
         let accent = app.palette.accent;
-        super::super::dialog::focus_outline(frame, ring, RADIUS_ROW + 2.0, accent, area);
+        super::super::dialog::focus_outline(frame, ring, RADIUS_ROW + 2.0, accent, paint.ring);
     }
     push_hit(
         app,

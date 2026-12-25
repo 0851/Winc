@@ -413,8 +413,14 @@ fn copy_symlink(from: &Path, to: &Path) -> io::Result<()> {
 }
 
 /// 其他平台上创建符号链接需要额外权限，复制链接指向的内容。
+///
+/// 本机上指向目录的链接复制链接本身：目录中的链接可能指回上级目录，复制内容不会结束。
 #[cfg(not(unix))]
 fn copy_symlink(from: &Path, to: &Path) -> io::Result<()> {
+    let local = !winc_backend::is_remote(from) && !winc_backend::is_remote(to);
+    if local && winc_backend::fs::metadata(from).is_ok_and(|meta| meta.is_dir()) {
+        return winc_backend::fs::copy_symlink(from, to);
+    }
     winc_backend::fs::copy(from, to).map(drop)
 }
 

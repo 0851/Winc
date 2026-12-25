@@ -298,4 +298,106 @@ mod tests {
         drop(app.disk.extra_watchers.drain(..));
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn shared_git_dir_changes_refresh_linked_worktrees_across_roots() {
+        let dir =
+            std::env::temp_dir().join(format!("winc-git-linked-refresh-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let a = dir.join("a");
+        let b = dir.join("b");
+        let c = dir.join("c");
+        let wt = dir.join("wt");
+        let wt_git_dir = b.join(".git/worktrees/wt");
+        std::fs::create_dir_all(a.join(".git")).unwrap();
+        std::fs::create_dir_all(c.join(".git")).unwrap();
+        std::fs::create_dir_all(&wt).unwrap();
+        std::fs::create_dir_all(&wt_git_dir).unwrap();
+        std::fs::write(a.join(".git/HEAD"), "ref: refs/heads/main\n").unwrap();
+        std::fs::write(b.join(".git/HEAD"), "ref: refs/heads/main\n").unwrap();
+        std::fs::write(c.join(".git/HEAD"), "ref: refs/heads/main\n").unwrap();
+        std::fs::write(wt_git_dir.join("HEAD"), "ref: refs/heads/feature\n").unwrap();
+        std::fs::write(wt_git_dir.join("commondir"), "../..\n").unwrap();
+        std::fs::write(
+            wt.join(".git"),
+            format!("gitdir: {}\n", wt_git_dir.display()),
+        )
+        .unwrap();
+
+        let config = winc_config::Config {
+            git_enabled: Some(true),
+            ..winc_config::Config::default()
+        };
+        let mut app = App::for_test(winc_editor::Editor::default(), config);
+        app.git.root = Some(a.clone());
+        app.git.repositories = vec![a.clone(), b.clone(), wt.clone(), c.clone()];
+        app.git.status = Some(Status {
+            git_dir: Some(a.join(".git")),
+            ..Status::default()
+        });
+        {
+            let mut summaries = app.git.summaries.lock().unwrap();
+            summaries.insert(
+                b.clone(),
+                Status {
+                    git_dir: Some(b.join(".git")),
+                    ..Status::default()
+                },
+            );
+            summaries.insert(
+                wt.clone(),
+                Status {
+                    git_dir: Some(wt_git_dir.clone()),
+                    ..Status::default()
+                },
+            );
+            summaries.insert(
+                c.clone(),
+                Status {
+                    git_dir: Some(c.join(".git")),
+                    ..Status::default()
+                },
+            );
+        }
+        app.git.running = Some(Cancel::default());
+        app.git.summaries_running = Some(Cancel::default());
+        let queue = Arc::new(Mutex::new(Some(VecDeque::new())));
+        app.git.summaries_queue = Arc::clone(&queue);
+
+        app.git_paths_changed(
+            &winc_editor::Changes {
+                git: true,
+                git_dirs: vec![b.join(".git")],
+                ..Default::default()
+            },
+            Some(&dir),
+        );
+        assert!(!app.git.again);
+        assert!(app.git.refresh_due.is_none());
+        assert_eq!(
+            queue.lock().unwrap().clone().unwrap(),
+            VecDeque::from([b.clone(), wt.clone()])
+        );
+
+        // 活跃仓库是兄弟目录中的附属工作树时，来自主仓库监视器的 `.git` 变化也应触发刷新。
+        app.git.root = Some(wt.clone());
+        app.git.status = Some(Status {
+            git_dir: Some(wt_git_dir),
+            ..Status::default()
+        });
+        app.git.again = false;
+        app.git.refresh_due = None;
+        queue.lock().unwrap().as_mut().unwrap().clear();
+
+        app.git_paths_changed(
+            &winc_editor::Changes {
+                git: true,
+                git_dirs: vec![b.join(".git")],
+                ..Default::default()
+            },
+            Some(&b),
+        );
+        assert!(app.git.again || app.git.refresh_due.is_some());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

@@ -467,24 +467,18 @@ impl App {
         if !doc.shows_text() || doc.is_large() {
             return None;
         }
-        self.repo_of(doc.path.as_deref()?)
+        self.repo_of_document(doc.path.as_deref()?)
     }
 
     /// 仓库 `root` 里的文件 `path` 是否未跟踪或被忽略：`git blame` 对它总是失败。仓库的状态还
     /// 没读到时按已跟踪算。
     fn blame_untracked(&self, root: &Path, path: &Path) -> bool {
-        let check = |status: &winc_editor::git::Status| {
-            let untracked = status.entries.iter();
-            let mut untracked = untracked.filter(|e| e.untracked());
+        let untracked = self.status_in(root, |status| {
+            let mut untracked = status.entries.iter().filter(|e| e.untracked());
             untracked.any(|e| path.starts_with(&e.path))
-                || status.ignored.iter().any(|i| path.starts_with(i))
-        };
-        if self.git.root.as_deref() == Some(root) {
-            return self.git.status.as_ref().is_some_and(check);
-        }
-        let summaries = self.git.summaries.lock();
-        let summaries = summaries.unwrap_or_else(std::sync::PoisonError::into_inner);
-        summaries.get(root).is_some_and(check)
+        });
+        // 绘制时调用：被忽略的路径可能有上万个，按集合查找。
+        untracked.unwrap_or(false) || self.git.is_ignored(path)
     }
 
     /// 在绘制前更新文档 `id` 的逐行追溯；未开启或结果已是最新时不做处理。
@@ -968,20 +962,24 @@ pub(crate) fn blame_time(commit: &BlameCommit, now: i64) -> String {
 /// 首尾未变的行沿用 `blame` 中的提交，中间修改过的行记为「未提交」。只按整行比较首尾相同的
 /// 部分，不运行 `git`；行数随改动增减。`git` 不追溯末尾换行符之后的空行，此处同样不补。
 fn shifted(blame: &Blame, old: &Rope, new: &Rope) -> Blame {
-    let head = old
-        .lines()
-        .zip(new.lines())
-        .take_while(|(a, b)| a == b)
-        .count();
     let (old_n, new_n) = (old.len_lines(), new.len_lines());
-    let mut tail = 0;
-    let (mut a, mut b) = (old.lines_at(old_n), new.lines_at(new_n));
-    while tail < old_n.min(new_n) - head {
-        match (a.prev(), b.prev()) {
-            (Some(x), Some(y)) if x == y => tail += 1,
-            _ => break,
-        }
-    }
+    let (old_len, new_len) = (old.len_bytes(), new.len_bytes());
+    let same = same_bytes(old, new, false);
+    let head = if same == old_len && same == new_len {
+        old_n
+    } else {
+        // 相同的部分止于 `\r\n` 中间的一侧，该行尚未结束。
+        old.byte_to_line(same).min(new.byte_to_line(same))
+    };
+    let same = same_bytes(old, new, true);
+    // 末尾相同的部分中从行首开始的行数，两侧取较少的一个。
+    let lines_from = |rope: &Rope, at: usize| {
+        let line = rope.byte_to_line(at);
+        rope.len_lines() - line - usize::from(rope.line_to_byte(line) < at)
+    };
+    let tail = lines_from(old, old_len - same)
+        .min(lines_from(new, new_len - same))
+        .min(old_n.min(new_n) - head);
     let mut commits = blame.commits.clone();
     let uncommitted = match commits.iter().position(|c| c.uncommitted) {
         Some(i) => i,
@@ -1012,6 +1010,50 @@ fn shifted(blame: &Blame, old: &Rope, new: &Rope) -> Blame {
         lines,
         origins,
         files: blame.files.clone(),
+    }
+}
+
+/// 返回两份文本开头（`back` 为真时是末尾）相同的字节数，按块比较。
+fn same_bytes(a: &Rope, b: &Rope, back: bool) -> usize {
+    let [mut a, mut b] = [a, b].map(|rope| match back {
+        true => rope.chunks_at_byte(rope.len_bytes()).0.reversed(),
+        false => rope.chunks(),
+    });
+    let (mut x, mut y): (&[u8], &[u8]) = (&[], &[]);
+    let mut same = 0;
+    loop {
+        if x.is_empty() {
+            match a.next() {
+                Some(chunk) => x = chunk.as_bytes(),
+                None => return same,
+            }
+        }
+        if y.is_empty() {
+            match b.next() {
+                Some(chunk) => y = chunk.as_bytes(),
+                None => return same,
+            }
+        }
+        let n = x.len().min(y.len());
+        let (p, q);
+        if back {
+            (x, p) = x.split_at(x.len() - n);
+            (y, q) = y.split_at(y.len() - n);
+        } else {
+            (p, x) = x.split_at(n);
+            (q, y) = y.split_at(n);
+        }
+        if p != q {
+            let pairs = p.iter().zip(q);
+            let equal = |(a, b): &(&u8, &u8)| a == b;
+            return same
+                + if back {
+                    pairs.rev().take_while(equal).count()
+                } else {
+                    pairs.take_while(equal).count()
+                };
+        }
+        same += n;
     }
 }
 

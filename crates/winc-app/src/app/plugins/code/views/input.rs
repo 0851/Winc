@@ -529,7 +529,12 @@ impl App {
         } else {
             self.active_view(doc)
         };
-        let Some(view) = view else { return false };
+        view.is_some_and(|view| self.zoom_view(view, up, pinch))
+    }
+
+    /// 缩放视图 `view` 并显示缩放比例：`pinch` 按比例连续缩放，`up` 切换一档，两者都没有时还原。
+    pub(super) fn zoom_view(&mut self, view: u64, up: Option<bool>, pinch: Option<f32>) -> bool {
+        let pos = self.pointer.mouse;
         let Some(m) = self
             .views_mut()
             .and_then(|v| v.mounts.iter_mut().find(|m| m.view == view))
@@ -538,14 +543,15 @@ impl App {
         };
         let Some(book) = &m.book else { return true };
         let p = &mut m.port;
-        let steps = [0.5, 0.67, 0.8, 1., 1.25, 1.5, 2.];
+        let mut steps = book.zooms().iter().map(|&z| f64::from(z));
+        let (min, max) = book.zoom_range();
         p.zoom = match (pinch, up) {
             (Some(delta), _) if delta.is_finite() => {
-                (p.zoom * (1. + f64::from(delta))).clamp(0.5, 2.)
+                (p.zoom * (1. + f64::from(delta))).clamp(min, max)
             }
             (Some(_), _) => return true,
-            (_, Some(true)) => steps.into_iter().find(|&z| z > p.zoom).unwrap_or(2.),
-            (_, Some(false)) => steps.into_iter().rev().find(|&z| z < p.zoom).unwrap_or(0.5),
+            (_, Some(true)) => steps.find(|&z| z > p.zoom).unwrap_or(max),
+            (_, Some(false)) => steps.rev().find(|&z| z < p.zoom).unwrap_or(min),
             _ => 1.,
         };
         let point = Some(if pinch.is_some() {
@@ -555,10 +561,12 @@ impl App {
         });
         p.resize(book, p.area, point);
         p.settle = Some(Instant::now() + Duration::from_millis(80));
-        let (id, y, max) = (m.id.clone(), p.y as f32, p.max);
+        let percent = annotations::percent(p.zoom);
+        let (doc, id, y, max) = (m.doc, m.id.clone(), p.y as f32, p.max);
         if let Some(page) = self.plugin_page_mut(doc) {
             page.view.set_offset(&id, y, max, false)
         }
+        self.flash(t!("plugin-view-zoom", zoom = percent));
         self.request_redraw();
         true
     }
@@ -672,6 +680,36 @@ impl App {
         }
         self.request_redraw();
         true
+    }
+
+    /// 编辑区右上角的查找条让开文档视图工具栏时的上沿。查找条未打开或其下没有铺满页面的文档视图
+    /// 时返回 `None`。
+    pub(in crate::app) fn document_search_top(&self) -> Option<f32> {
+        const GAP: f32 = 8.;
+        let (bar, editor) = (self.layout.search, self.layout.editor);
+        if bar.h <= 0. {
+            return None;
+        }
+        let (doc, area) = match self.preview_page() {
+            Some(doc) => (doc, self.preview_page_area()),
+            None => (
+                self.editor.active().filter(|d| page_input::is_page(d))?.id,
+                editor,
+            ),
+        };
+        let m = self
+            .views()?
+            .mounts
+            .iter()
+            .find(|m| m.doc == doc && !m.retired && m.spec.height.is_none())?;
+        let below = area.y == editor.y && area.right() > bar.x && area.x < bar.right();
+        let toolbar = m.edit.as_ref().filter(|_| below);
+        Some(editor.y + toolbar.map_or(0., |e| e.bar.height(area)) + GAP)
+    }
+
+    /// 查找的是插件页面或其中的文档视图：没有可替换的文字，也没有可筛选的行。
+    pub(crate) fn searches_page(&self) -> bool {
+        self.document_findable() || self.editor.active().is_some_and(page_input::is_page)
     }
 
     /// 当前标签中的文档是否接受查找操作。

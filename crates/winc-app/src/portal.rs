@@ -120,7 +120,8 @@ enum Answer {
     Unsupported,
 }
 
-/// `error` 是否表示门户不存在：总线上没有该服务、对象、接口或方法。
+/// `error` 是否表示门户不存在：总线上没有该服务、对象、接口或方法，或者服务没能启动
+/// （`NameHasNoOwner`）。
 fn missing(error: &zbus::Error) -> bool {
     use zbus::fdo::Error as Fdo;
     match error {
@@ -130,6 +131,7 @@ fn missing(error: &zbus::Error) -> bool {
                 | "org.freedesktop.DBus.Error.UnknownObject"
                 | "org.freedesktop.DBus.Error.UnknownInterface"
                 | "org.freedesktop.DBus.Error.UnknownMethod"
+                | "org.freedesktop.DBus.Error.NameHasNoOwner"
         ),
         zbus::Error::FDO(error) => matches!(
             **error,
@@ -137,6 +139,7 @@ fn missing(error: &zbus::Error) -> bool {
                 | Fdo::UnknownObject(_)
                 | Fdo::UnknownInterface(_)
                 | Fdo::UnknownMethod(_)
+                | Fdo::NameHasNoOwner(_)
         ),
         _ => false,
     }

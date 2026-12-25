@@ -109,21 +109,27 @@ impl App {
 
     /// 请求按钮是否在动画中：发送中且开着动画效果时转动，结束后淡回常态。
     pub(in crate::app) fn http_animating(&self) -> bool {
-        // 发送期间可以切换或关闭标签。只有仍在某个窗格中显示的请求文件需要逐帧重绘。
-        let shown = |id| {
-            self.editor.active().is_some_and(|doc| doc.id == id)
-                || self
-                    .editor
-                    .panes
-                    .others
-                    .iter()
-                    .any(|pane| pane.active == Some(id))
-        };
         self.http
             .running
             .as_ref()
-            .is_some_and(|r| shown(r.doc) && self.animations_on())
-            || self.http.finished.as_ref().is_some_and(|f| shown(f.doc))
+            .is_some_and(|r| self.http_shown(r.doc) && self.animations_on())
+            || self.http_finishing()
+    }
+
+    /// 请求按钮是否正在淡回常态。
+    pub(in crate::app) fn http_finishing(&self) -> bool {
+        (self.http.finished.as_ref()).is_some_and(|f| self.http_shown(f.doc))
+    }
+
+    /// 请求文件 `id` 是否显示在某个窗格中。发送期间可以切换或关闭标签，不显示时不需要重绘。
+    fn http_shown(&self, id: DocumentId) -> bool {
+        self.editor.active().is_some_and(|doc| doc.id == id)
+            || self
+                .editor
+                .panes
+                .others
+                .iter()
+                .any(|pane| pane.active == Some(id))
     }
 
     /// 当前标签页是否为 `.http` 请求文件。

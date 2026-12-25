@@ -803,6 +803,7 @@ impl App {
         if was_empty && !self.overlays.picker.index.is_empty() {
             self.jumps.resolver.clear_rules();
         }
+        self.forget_checked_links();
         self.reveal_filtered();
 
         let files = !self.picker_lists_commands()

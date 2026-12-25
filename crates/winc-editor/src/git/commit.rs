@@ -48,7 +48,7 @@ impl Git {
                 command.arg(source);
             }
             command.args(["--worktree", "--"]).args(batch);
-            self.run(&mut command, STATUS_TIMEOUT, &Cancel::default())?;
+            self.run(&mut command, OPERATION_TIMEOUT, &Cancel::default())?;
         }
         Ok(())
     }
@@ -74,7 +74,7 @@ impl Git {
                 command
                     .args(["rm", "--cached", "--quiet", "--"])
                     .args(batch);
-                self.run(&mut command, STATUS_TIMEOUT, &cancel)?;
+                self.run(&mut command, OPERATION_TIMEOUT, &cancel)?;
             }
         }
         if !paths.is_empty() {
@@ -82,7 +82,7 @@ impl Git {
                 let mut command = self.command(root);
                 let restore = ["restore", "--source=HEAD", "--staged", "--worktree", "--"];
                 command.args(restore).args(batch);
-                self.run(&mut command, STATUS_TIMEOUT, &cancel)?;
+                self.run(&mut command, OPERATION_TIMEOUT, &cancel)?;
             }
         }
         Ok(())
@@ -181,7 +181,7 @@ impl Git {
                 command.args(args).args(["--ignore-unmatch", "--"]);
             }
             command.args(batch);
-            self.run(&mut command, STATUS_TIMEOUT, &cancel)?;
+            self.run(&mut command, OPERATION_TIMEOUT, &cancel)?;
         }
         Ok(())
     }
@@ -376,11 +376,8 @@ impl Git {
     ) -> Result<(), String> {
         let cancel = Cancel::default();
         let relative = slash_path(root, path)?;
-        let mut command = self.command(root);
-        command
-            .args(["hash-object", "-w", "--stdin"])
-            .arg(joined_arg(&[OsStr::new("--path="), &relative]))
-            .stderr(Stdio::piped());
+        let mut command = self.hash_object(root, &relative, &content, &cancel);
+        command.stderr(Stdio::piped());
         let oid = match process::run(&mut command, content, STATUS_TIMEOUT, &cancel) {
             Ok(output) if output.status.success() => {
                 String::from_utf8_lossy(&output.stdout).trim().to_owned()
@@ -396,8 +393,71 @@ impl Git {
                 OsStr::new(&format!("{mode},{oid},")),
                 &relative,
             ]));
-        self.run(&mut command, STATUS_TIMEOUT, &cancel)?;
+        self.run(&mut command, OPERATION_TIMEOUT, &cancel)?;
         Ok(())
+    }
+
+    /// 返回登记 `content` 的 `git hash-object` 命令，套用路径 `relative` 的过滤器。
+    ///
+    /// 暂存区中的文件已含 CRLF 时，`git add` 不做自动的换行符转换。`hash-object` 不查看暂存区，
+    /// 总是转换成 LF，整个文件的每一行都会变化，因此这时关闭自动转换。属性写明要转换的
+    /// （`text`、`eol`）照常转换，与 `git add` 相同。
+    fn hash_object(
+        &self,
+        root: &Path,
+        relative: &OsStr,
+        content: &[u8],
+        cancel: &Cancel,
+    ) -> Command {
+        let kept = memchr::memmem::find(content, b"\r\n")
+            .and_then(|_| self.stored_crlf(root, relative, cancel));
+        let mut command = self.command(root);
+        match kept.as_deref() {
+            Some("") => _ = command.args(["-c", "core.autocrlf=false"]),
+            // 属性优先于 `core.autocrlf`，只能不用过滤器。
+            Some(text)
+                if text.starts_with("text=auto") && !self.has_filter(root, relative, cancel) =>
+            {
+                command.args(["hash-object", "-w", "--stdin", "--no-filters"]);
+                return command;
+            }
+            _ => {}
+        }
+        command
+            .args(["hash-object", "-w", "--stdin"])
+            .arg(joined_arg(&[OsStr::new("--path="), relative]));
+        command
+    }
+
+    /// 文件 `relative` 在暂存区中的内容含 CRLF 时返回它的换行符属性（例如 `text=auto`，没有时为
+    /// 空），不含或不在暂存区中时返回 `None`。
+    fn stored_crlf(&self, root: &Path, relative: &OsStr, cancel: &Cancel) -> Option<String> {
+        let mut command = self.command(root);
+        command
+            .args(["--literal-pathspecs", "ls-files", "--eol", "--"])
+            .arg(relative);
+        let stdout = self.run(&mut command, SHOW_TIMEOUT, cancel).ok()?;
+        // 每行为 `i/<暂存区> w/<工作区> attr/<属性><制表符><路径>`，各列以空格补齐。
+        let line = String::from_utf8_lossy(&stdout);
+        let (columns, _) = line.split_once('\t')?;
+        let (index, attributes) = columns.split_once("attr/")?;
+        (index.starts_with("i/crlf") || index.starts_with("i/mixed"))
+            .then(|| attributes.trim().to_owned())
+    }
+
+    /// 文件 `relative` 是否有换行符以外的转换：过滤器、`$Id$` 展开或工作区编码。读取失败时为真。
+    fn has_filter(&self, root: &Path, relative: &OsStr, cancel: &Cancel) -> bool {
+        let mut command = self.command(root);
+        command
+            .args(["check-attr", "-z", "filter", "ident"])
+            .args(["working-tree-encoding", "--"])
+            .arg(relative);
+        // 每个属性依次输出路径、属性名和值，各以 NUL 结尾。
+        self.run(&mut command, SHOW_TIMEOUT, cancel)
+            .map_or(true, |stdout| {
+                (stdout.split(|b| *b == 0).skip(2).step_by(3))
+                    .any(|value| !matches!(value, b"unspecified" | b"unset"))
+            })
     }
 
     /// 运行 `git commit`，提交信息由标准输入传入。远端的仓库没有提交者身份时按需借用本机的

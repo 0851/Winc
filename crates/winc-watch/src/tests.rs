@@ -58,9 +58,10 @@ fn changed_paths_become_nul_terminated_messages() {
     };
     let mut expected = Vec::new();
     for path in [&a, &b] {
-        expected.push(b'P');
-        expected.extend_from_slice(&path_bytes(path));
-        expected.push(0);
+        let mut message = vec![b'P'];
+        message.extend_from_slice(&path_bytes(path));
+        message.push(0);
+        expected.push(message);
     }
     assert_eq!(messages, expected);
 }
@@ -263,17 +264,23 @@ fn watch_root_reports_missing_directories_and_watch_limits() {
 fn events_are_dispatched_by_outcome() {
     let throttle = Arc::new(Mutex::new(Throttle::default()));
     let (emit, messages) = recorder();
+    let mut queued: Vec<Vec<u8>> = Vec::new();
     let path = std::env::temp_dir().join("winc-watch-event.txt");
     let event = Event::new(EventKind::Create(CreateKind::File)).add_path(path);
-    handle_event(Ok(event), &throttle, panic_exit, &emit);
+    handle_event(Ok(event), &throttle, panic_exit, &emit, &mut |message| {
+        queued.push(message);
+    });
     assert!(throttle.lock().unwrap().last.is_none());
-    assert_eq!(recorded(&messages).len(), 1);
-    assert_eq!(recorded(&messages)[0].first(), Some(&b'P'));
+    assert_eq!(queued.len(), 1);
+    assert_eq!(queued[0].first(), Some(&b'P'));
+    assert!(recorded(&messages).is_empty());
 
     let lost = Event::new(EventKind::Other).set_flag(Flag::Rescan);
-    handle_event(Ok(lost), &throttle, panic_exit, &emit);
+    handle_event(Ok(lost), &throttle, panic_exit, &emit, &mut |message| {
+        queued.push(message);
+    });
     assert!(throttle.lock().unwrap().last.is_some());
-    assert_eq!(recorded(&messages)[1], b"R\0");
+    assert_eq!(recorded(&messages)[0], b"R\0");
 
     let payload = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         handle_event(
@@ -281,6 +288,7 @@ fn events_are_dispatched_by_outcome() {
             &throttle,
             panic_exit,
             &emit,
+            &mut |message| queued.push(message),
         );
     }))
     .unwrap_err();
@@ -288,7 +296,30 @@ fn events_are_dispatched_by_outcome() {
         payload.downcast_ref::<String>().map(String::as_str),
         Some("exit 1")
     );
-    assert_eq!(recorded(&messages)[2], b"E\0");
+    assert_eq!(recorded(&messages)[1], b"R\0E\0");
+}
+
+#[test]
+fn changes_are_batched_without_duplicates() {
+    let (emit, messages) = recorder();
+    let changes = spawn_batcher(emit);
+    let message = |name: &str| {
+        let mut bytes = b"P".to_vec();
+        bytes.extend_from_slice(&path_bytes(&std::env::temp_dir().join(name)));
+        bytes.push(0);
+        bytes
+    };
+    let a = message("winc-watch-batch-a.txt");
+    let b = message("winc-watch-batch-b.txt");
+    let _ = changes.send(a.clone());
+    let _ = changes.send(a.clone());
+    let _ = changes.send(b.clone());
+    drop(changes);
+    wait_until(|| !recorded(&messages).is_empty());
+    let batch = recorded(&messages).concat();
+    assert_eq!(batch.len(), a.len() + b.len());
+    assert!(batch.windows(a.len()).any(|window| window == a));
+    assert!(batch.windows(b.len()).any(|window| window == b));
 }
 
 struct FailingWriter;
@@ -335,8 +366,7 @@ fn run_with_emits_start_and_handles_commands() {
     input.extend_from_slice(&path_bytes(&dir));
     input.push(0);
     let mut input = std::io::Cursor::new(input);
-    let mut park_step = || {};
-    let result = run_with(&dir, true, &mut input, &emit, &mut park_step);
+    let result = run_with(&dir, &mut input, &emit);
     assert!(result.is_ok());
     assert_eq!(
         recorded(&messages).first().map(Vec::as_slice),
@@ -347,33 +377,105 @@ fn run_with_emits_start_and_handles_commands() {
 
 #[test]
 fn run_reports_a_directory_it_cannot_watch() {
-    noop();
     let dir = std::env::temp_dir().join(format!("winc-watch-missing-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
-    assert!(run(&dir, true).is_err());
+    assert!(run(&dir).is_err());
 }
 
+#[cfg(not(windows))]
 #[test]
-fn run_with_waits_forever_when_commands_are_disabled() {
-    let dir = std::env::temp_dir().join(format!("winc-watch-park-{}", std::process::id()));
+fn watch_subtree_validates_failed_paths_and_skips_failed_direct_child() {
+    type FailFn = Box<dyn FnMut(&Path) -> Option<Error>>;
+    struct MockWatcher {
+        watched: Vec<PathBuf>,
+        unwatched: Vec<PathBuf>,
+        fail: FailFn,
+    }
+
+    impl notify::Watcher for MockWatcher {
+        fn new<F: notify::EventHandler>(
+            _event_handler: F,
+            _config: notify::Config,
+        ) -> notify::Result<Self> {
+            unimplemented!()
+        }
+
+        fn watch(&mut self, path: &Path, _recursive_mode: RecursiveMode) -> notify::Result<()> {
+            self.watched.push(path.to_path_buf());
+            if let Some(error) = (self.fail)(path) {
+                return Err(error);
+            }
+            Ok(())
+        }
+
+        fn unwatch(&mut self, path: &Path) -> notify::Result<()> {
+            self.unwatched.push(path.to_path_buf());
+            Ok(())
+        }
+
+        fn kind() -> notify::WatcherKind {
+            notify::WatcherKind::NullWatcher
+        }
+    }
+
+    let dir = std::env::temp_dir().join(format!("winc-watch-subtree-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    let (emit, messages) = recorder();
-    let (tx, rx) = std::sync::mpsc::channel();
-    let watch_dir = dir.clone();
-    let thread = std::thread::spawn(move || {
-        let mut input = std::io::Cursor::new(Vec::new());
-        let mut park_step = move || {
-            let _ = tx.send(());
-        };
-        let _ = run_with(&watch_dir, false, &mut input, &emit, &mut park_step);
-    });
-    rx.recv_timeout(Duration::from_secs(2)).unwrap();
-    thread.thread().unpark();
-    rx.recv_timeout(Duration::from_secs(2)).unwrap();
-    assert_eq!(
-        recorded(&messages).first().map(Vec::as_slice),
-        Some(&b"S\0"[..])
-    );
+    let secret = dir.join("secret");
+    let ok = dir.join("ok");
+    std::fs::create_dir_all(&secret).unwrap();
+    std::fs::create_dir_all(&ok).unwrap();
+
+    // 空路径与 `dir` 本身出错时直接返回错误，不降级遍历子目录。
+    let mut empty = MockWatcher {
+        watched: Vec::new(),
+        unwatched: Vec::new(),
+        fail: Box::new(|_| Some(Error::generic("boom"))),
+    };
+    assert!(watch_subtree(&mut empty, &dir, true).is_err());
+    assert_eq!(empty.watched, vec![dir.clone()]);
+
+    let root = dir.clone();
+    let mut self_fail = MockWatcher {
+        watched: Vec::new(),
+        unwatched: Vec::new(),
+        fail: Box::new(move |_| Some(Error::generic("root").add_path(root.clone()))),
+    };
+    assert!(watch_subtree(&mut self_fail, &dir, true).is_err());
+    assert_eq!(self_fail.watched, vec![dir.clone()]);
+
+    // 直接子目录 `secret` 失败时跳过它，只监视其余子目录 `ok`。
+    let root = dir.clone();
+    let failed = secret.clone();
+    let mut skip = MockWatcher {
+        watched: Vec::new(),
+        unwatched: Vec::new(),
+        fail: Box::new(move |path| {
+            (path == root).then(|| Error::generic("denied").add_path(failed.clone()))
+        }),
+    };
+    assert!(watch_subtree(&mut skip, &dir, true).is_ok());
+    assert_eq!(skip.watched, vec![dir.clone(), ok.clone()]);
+
+    // 兄弟子目录触发 `MaxFilesWatch` 时撤销 `dir` 的监视并返回错误。
+    let root = dir.clone();
+    let failed = secret.clone();
+    let limited_dir = ok.clone();
+    let mut limit = MockWatcher {
+        watched: Vec::new(),
+        unwatched: Vec::new(),
+        fail: Box::new(move |path| {
+            if path == root {
+                Some(Error::generic("denied").add_path(failed.clone()))
+            } else if path == limited_dir {
+                Some(Error::new(ErrorKind::MaxFilesWatch))
+            } else {
+                None
+            }
+        }),
+    };
+    let error = watch_subtree(&mut limit, &dir, true).unwrap_err();
+    assert!(matches!(error.kind, ErrorKind::MaxFilesWatch));
+    assert_eq!(limit.unwatched, vec![ok, dir.clone()]);
+
     let _ = std::fs::remove_dir_all(&dir);
 }

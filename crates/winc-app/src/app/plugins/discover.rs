@@ -134,7 +134,7 @@ fn distinct(rows: &mut [Row], shortened: &[usize]) {
 
 /// 读取列出命令的输出：每行一个值，去掉无效的行与重复的值，最多 [`MAX_DISCOVERED`] 项。
 fn parse_listing(output: &[u8]) -> Vec<(String, Option<String>)> {
-    let text = String::from_utf8_lossy(output);
+    let text = winc_backend::local::decode_console_output(output);
     let mut found: Vec<(String, Option<String>)> = Vec::new();
     for (value, label) in text.lines().filter_map(plugin::parse_discovered_line) {
         if found.len() == MAX_DISCOVERED {

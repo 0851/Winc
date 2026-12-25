@@ -239,8 +239,8 @@ impl Git {
                 Some(dir) => (dir, true),
                 None => (&*entry, false),
             };
-            let source = from.join(relative);
-            let target = to.join(relative);
+            let source = winc_backend::join(from, relative);
+            let target = winc_backend::join(to, relative);
             // 新工作树放在仓库里面（`git.worktreeRoot` 写了相对路径）时，被忽略的那个目录里就有
             // 新工作树自身，复制它会无休止地嵌套下去。
             if !globs.matched(&source, is_dir).is_whitelist()
@@ -256,7 +256,8 @@ impl Git {
         };
         let mut copied = 0;
         for relative in &entries {
-            let (source, target) = (from.join(relative), to.join(relative));
+            let source = winc_backend::join(from, relative);
+            let target = winc_backend::join(to, relative);
             let copy = || {
                 if let Some(parent) = target.parent() {
                     winc_backend::fs::create_dir_all(parent)?;
