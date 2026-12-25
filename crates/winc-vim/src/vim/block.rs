@@ -594,8 +594,15 @@ impl Vim {
             });
             changes.sort_by_key(|change| std::cmp::Reverse(change.start));
         }
+        let grouped = matches!(content.kind, Kind::Blockwise(_));
         self.end_visual(host);
+        if grouped {
+            host.begin_group();
+        }
         if !self.edit(host, changes, top.from, block.first) {
+            if grouped {
+                host.end_group();
+            }
             return;
         }
         if written {
@@ -612,7 +619,9 @@ impl Vim {
             Kind::Linewise => text::first_non_blank(host.text(), below),
             Kind::Blockwise(width) => {
                 let at = (block.first, block.left);
-                match self.paste_block(host, content, width, count, top.from, at) {
+                let pasted = self.paste_block(host, content, width, count, top.from, at);
+                host.end_group();
+                match pasted {
                     Some((first, _)) => first,
                     None => return,
                 }

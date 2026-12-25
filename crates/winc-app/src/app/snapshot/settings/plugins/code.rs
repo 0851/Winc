@@ -536,9 +536,22 @@ fn editor_keys_reach_only_granted_processes() {
     app.code_editor_key(
         &Key::Character("x".into()),
         PhysicalKey::Code(KeyCode::KeyX),
+        false,
     );
     assert_eq!(keys(&mut app, "acme.a"), 1);
     assert_eq!(keys(&mut app, "acme.b"), 0);
+    app.pointer.modifiers =
+        winit::keyboard::ModifiersState::CONTROL | winit::keyboard::ModifiersState::ALT;
+    app.code_editor_key(
+        &Key::Character("@".into()),
+        PhysicalKey::Code(KeyCode::KeyQ),
+        true,
+    );
+    let sent = app.code_fake_sent("acme.a");
+    assert!(
+        sent.iter()
+            .any(|body| body.contains("winc/editorKey") && body.contains("\"modifiers\":[]"))
+    );
     delete_for_test(&dir).unwrap();
 }
 

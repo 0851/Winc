@@ -664,13 +664,23 @@ fn copy_extended_attributes(source: &Path, target: &std::fs::File) {
     use std::os::unix::fs::OpenOptionsExt;
     const ACL: &CStr = c"system.posix_acl_access";
 
-    /// `call` 按给出的缓冲区和大小读取一次，大小为 0 时只返回需要的大小，失败时返回负数。
-    fn read(call: impl Fn(*mut u8, usize) -> isize) -> Option<Vec<u8>> {
-        let size = usize::try_from(call(std::ptr::null_mut(), 0)).ok()?;
+    /// `call` 按给出的缓冲区和大小读取一次，大小为 0 时只返回需要的大小，失败时返回负数并立即捕获 `errno`。
+    fn read(call: impl Fn(*mut u8, usize) -> isize) -> io::Result<Vec<u8>> {
+        let size = call(std::ptr::null_mut(), 0);
+        if size < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let size =
+            usize::try_from(size).map_err(|_| io::Error::from(io::ErrorKind::InvalidData))?;
         let mut bytes = vec![0; size];
-        let size = usize::try_from(call(bytes.as_mut_ptr(), size)).ok()?;
+        let size = call(bytes.as_mut_ptr(), size);
+        if size < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let size =
+            usize::try_from(size).map_err(|_| io::Error::from(io::ErrorKind::InvalidData))?;
         bytes.truncate(size);
-        Some(bytes)
+        Ok(bytes)
     }
     let Ok(source) = std::fs::OpenOptions::new()
         .read(true)
@@ -697,7 +707,7 @@ fn copy_extended_attributes(source: &Path, target: &std::fs::File) {
         .filter_map(|name| CStr::from_bytes_with_nul(name).ok());
     for name in [ACL, c"security.selinux"].into_iter().chain(user) {
         match value(&source, name) {
-            Some(new) if value(target, name).as_ref() != Some(&new) => {
+            Ok(new) if value(target, name).ok().as_ref() != Some(&new) => {
                 // SAFETY: 描述符有效，`name` 以 NUL 结尾，`new` 在调用期间有效，长度与传入的一致。
                 unsafe {
                     libc::fsetxattr(
@@ -709,9 +719,7 @@ fn copy_extended_attributes(source: &Path, target: &std::fs::File) {
                     );
                 }
             }
-            None if name == ACL
-                && io::Error::last_os_error().raw_os_error() == Some(libc::ENODATA) =>
-            {
+            Err(error) if name == ACL && error.raw_os_error() == Some(libc::ENODATA) => {
                 // SAFETY: 描述符有效，`name` 以 NUL 结尾。
                 unsafe { libc::fremovexattr(target.as_raw_fd(), name.as_ptr()) };
             }

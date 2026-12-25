@@ -779,38 +779,61 @@ impl App {
             if let Some(dir) = origin {
                 let own =
                     |dir: &Path, repo: &Path| dir.ends_with(".git") && dir.parent() == Some(repo);
-                // 变化都在列出的仓库自己的 `.git` 中时，只重读这些仓库和包含它们的仓库。当前仓库的
-                // 其他工作树与它共用 `.git`，同样重读。其余情况无法对应到仓库，全部重读。
+                // 变化都在列出的仓库自己的 `.git` 中时，只重读这些仓库、包含它们的仓库，以及共用这些
+                // `.git` 的工作树和子模块。其余情况无法对应到仓库，全部重读。
                 let known = !rescan
                     && !git_dirs.is_empty()
                     && (git_dirs.iter())
                         .all(|dir| self.git.repositories.iter().any(|repo| own(dir, repo)));
-                let shared = git_dirs.iter().any(|dir| own(dir, root));
-                // 变化的仓库中的子模块和工作树也重读：它们的 Git 目录在别处，其中的变化不单独报告。
+                let shared = git_dirs.iter().any(|dir| {
+                    own(dir, root) || self.git.worktrees.iter().any(|w| own(dir, &w.path))
+                });
                 let summaries = (self.git.summaries.lock()).unwrap_or_else(PoisonError::into_inner);
+                let worktrees =
+                    (self.git.summary_worktrees.lock()).unwrap_or_else(PoisonError::into_inner);
                 let inside = |repo: &Path| {
                     (git_dirs.iter().filter_map(|dir| dir.parent()))
                         .any(|dir| repo.starts_with(dir))
                 };
-                let linked = |repo: &Path| {
-                    let git_dir = summaries.get(repo).and_then(|s| s.git_dir.as_deref());
-                    git_dir != Some(repo.join(".git").as_path())
+                let git_dir_of = |repo: &Path| {
+                    let dir = if repo == root {
+                        self.git.status.as_ref().and_then(|s| s.git_dir.as_deref())
+                    } else {
+                        summaries.get(repo).and_then(|s| s.git_dir.as_deref())
+                    };
+                    dir.filter(|gd| !gd.ends_with(".git") || gd.parent() == Some(repo))
                 };
                 let touched = |repo: &Path| {
                     git_dirs.iter().any(|dir| dir.starts_with(repo))
-                        || (inside(repo) && linked(repo))
-                        || (shared && self.git.worktrees.iter().any(|w| w.path == repo))
+                        || match git_dir_of(repo) {
+                            Some(gd) => git_dirs.iter().any(|dir| gd.starts_with(dir)),
+                            None => {
+                                inside(repo)
+                                    || (shared && self.git.worktrees.iter().any(|w| w.path == repo))
+                                    || (git_dirs.iter().filter_map(|dir| dir.parent()))
+                                        .filter_map(|main| worktrees.get(main))
+                                        .flatten()
+                                        .any(|w| w.path == repo)
+                            }
+                        }
+                };
+                let in_origin = |repo: &Path| {
+                    overlaps(repo, dir)
+                        || git_dir_of(repo).is_some_and(|gd| overlaps(gd, dir))
+                        || (repo == root
+                            && self.git.worktrees.iter().any(|w| overlaps(&w.path, dir)))
+                        || touched(repo)
                 };
                 for repo in &self.git.repositories {
                     if repo != root
-                        && overlaps(repo, dir)
+                        && in_origin(repo)
                         && (!known || touched(repo))
                         && !others.contains(repo)
                     {
                         others.push(repo.clone());
                     }
                 }
-                overlaps(root, dir)
+                in_origin(root) && (!known || git_dir_of(root).is_none() || touched(root))
             } else {
                 self.git.others_wanted = true;
                 true

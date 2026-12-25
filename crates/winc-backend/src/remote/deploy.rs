@@ -815,22 +815,64 @@ impl<R: BufRead> BufRead for Kept<'_, R> {
 /// 返回 `output` 中不属于引导脚本的各行。不支持 `WSL_UTF8` 的 `wsl.exe` 以 UTF-16 输出，含有
 /// NUL 时按 UTF-16LE 解码。
 fn unmarked(output: &[u8]) -> String {
-    let text: Vec<u8> = output
-        .split_inclusive(|&byte| byte == b'\n')
-        .filter(|line| !line.starts_with(MARKER))
-        .flatten()
-        .copied()
-        .collect();
-    if !text.contains(&0) {
-        return String::from_utf8_lossy(&text).into_owned();
+    let keep_lines = |text: &str, out: &mut String| {
+        for line in text.split_inclusive('\n') {
+            if !line.as_bytes().starts_with(MARKER) {
+                out.push_str(line);
+            }
+        }
+    };
+    if !output.contains(&0) {
+        let mut out = String::new();
+        keep_lines(&String::from_utf8_lossy(output), &mut out);
+        return out;
     }
-    let units: Vec<u16> = text
+    let is_utf16le = |bytes: &[u8]| {
+        if !bytes.len().is_multiple_of(2) {
+            return false;
+        }
+        let sample = &bytes[..bytes.len().min(64)];
+        let odd_nuls = sample
+            .iter()
+            .skip(1)
+            .step_by(2)
+            .filter(|&&b| b == 0)
+            .count();
+        let even_nuls = sample.iter().step_by(2).filter(|&&b| b == 0).count();
+        odd_nuls > even_nuls
+    };
+    let mut out = String::new();
+    let mut rest = output;
+    // 先取出前段不含 NUL 的 UTF-8 各行（如远端 shell 或引导脚本的输出），不破坏后续 UTF-16LE 的双字节对齐。
+    while let Some(end) = rest.iter().position(|&byte| byte == b'\n') {
+        let line = &rest[..=end];
+        // 在遇到不含 NUL 的单字节 `\n` 时，也避免把以 `U+xx0A` 开头的 UTF-16LE 字符（如「上」）从中间拆开。
+        let breaks_utf16 = end == 0 && is_utf16le(rest);
+        if line.contains(&0) || rest.get(end + 1) == Some(&0) || breaks_utf16 {
+            break;
+        }
+        let Ok(text) = std::str::from_utf8(line) else {
+            break;
+        };
+        if !line.starts_with(MARKER) {
+            out.push_str(text);
+        }
+        rest = &rest[end + 1..];
+    }
+    if !rest.contains(&0) {
+        keep_lines(&String::from_utf8_lossy(rest), &mut out);
+        return out;
+    }
+    // `Kept` 只从头部截断，`wsl.exe` 的 UTF-16LE 输出在末尾天然双字节对齐；剩余奇数个字节时去掉头部残余的半个码元。
+    let aligned = &rest[rest.len() % 2..];
+    let units: Vec<u16> = aligned
         .as_chunks()
         .0
         .iter()
         .map(|&unit| u16::from_le_bytes(unit))
         .collect();
-    String::from_utf16_lossy(&units)
+    keep_lines(&String::from_utf16_lossy(&units), &mut out);
+    out
 }
 
 /// 结束并回收没有成为连接的子进程，连同它启动的进程。
@@ -1171,5 +1213,23 @@ mod tests {
         let script: &[u8] = b"winc:need Linux-x86_64\n";
         let step = bootstrap(&mut &*script, &mut Vec::new(), &deploy, &|_| {}).unwrap();
         assert!(matches!(step, Step::FetchFailed(reason) if reason == "offline"));
+    }
+
+    #[test]
+    fn unmarked_decodes_mixed_utf8_and_utf16le_without_misalignment() {
+        let encode = |text: &str| {
+            text.encode_utf16()
+                .flat_map(u16::to_le_bytes)
+                .collect::<Vec<u8>>()
+        };
+        let utf16 = encode("上\nerror\r\n");
+        let mut mixed = Vec::new();
+        mixed.extend_from_slice(b"hi\n");
+        mixed.extend_from_slice(b"winc:host Linux-x86_64\n");
+        mixed.extend_from_slice(&utf16);
+        assert_eq!(unmarked(&mixed), "hi\n上\nerror\r\n");
+
+        let truncated = encode("hello\r\nworld");
+        assert_eq!(unmarked(&truncated[1..]), "ello\r\nworld");
     }
 }

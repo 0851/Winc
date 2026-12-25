@@ -135,6 +135,14 @@ pub fn run(root: &Path) -> notify::Result<()> {
 /// 无法监视 `dir` 本身，或超出系统允许的监视数量时返回 `notify::Error`。后一种情况下撤销已经
 /// 登记的监视，不占用其他程序的名额。
 pub fn watch_tree(watcher: &mut impl notify::Watcher, dir: &Path) -> notify::Result<()> {
+    watch_subtree(watcher, dir, cfg!(target_os = "linux"))
+}
+
+fn watch_subtree(
+    watcher: &mut impl notify::Watcher,
+    dir: &Path,
+    split_on_child_error: bool,
+) -> notify::Result<()> {
     let Err(error) = watcher.watch(dir, RecursiveMode::Recursive) else {
         return Ok(());
     };
@@ -143,16 +151,21 @@ pub fn watch_tree(watcher: &mut impl notify::Watcher, dir: &Path) -> notify::Res
         let _ = watcher.unwatch(dir);
         return Err(error);
     }
-    // 出错的是 `dir` 本身时没有可以分别监视的子目录。
-    if !cfg!(target_os = "linux") || error.paths.first().is_some_and(|path| path == dir) {
+    // 只有明确指出 `dir` 下的子目录出错时才改为分别监视其余子目录，空路径或 `dir` 本身直接报错。
+    let failed = error.paths.first().map(PathBuf::as_path);
+    if !split_on_child_error || !failed.is_some_and(|path| path != dir && path.starts_with(dir)) {
         return Err(error);
     }
     let Ok(entries) = std::fs::read_dir(dir) else {
         return Err(error);
     };
     for entry in entries.flatten() {
+        let path = entry.path();
+        if Some(path.as_path()) == failed {
+            continue;
+        }
         if entry.file_type().is_ok_and(|kind| kind.is_dir())
-            && let Err(error) = watch_tree(watcher, &entry.path())
+            && let Err(error) = watch_subtree(watcher, &path, split_on_child_error)
             && limited(&error)
         {
             let _ = watcher.unwatch(dir);
