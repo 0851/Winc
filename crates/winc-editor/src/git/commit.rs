@@ -91,6 +91,124 @@ impl Git {
         Ok(())
     }
 
+    /// 将冲突文件 `paths` 整份采用 `side` 一侧的版本，并更新暂存区标记为已解决。
+    ///
+    /// - 目标一侧存在该文件时：检出该侧内容并暂存（`git checkout --ours/--theirs` + `git add`）。
+    /// - 目标一侧为子模块（`160000`）时：将暂存区更新为该侧记录的提交并检出子模块工作区。
+    /// - 目标一侧已删除或不存在该文件（如 `DU` 选当前、`UD` 选传入、`DD`）时：运行 `git rm -f`
+    ///   删除工作区副本并解除未合并状态。
+    /// - 已不在未合并索引阶段中的路径跳过，避免误改其他文件。
+    ///
+    /// # Errors
+    ///
+    /// 仓库不受信任或 `git` 报错时返回说明。
+    pub fn resolve_conflicts(
+        &self,
+        root: &Path,
+        paths: &[PathBuf],
+        side: ConflictSide,
+    ) -> Result<String, String> {
+        self.require_trust(root)?;
+        if paths.is_empty() {
+            return Ok(String::new());
+        }
+        let target_stage = match side {
+            ConflictSide::Ours => b"2",
+            ConflictSide::Theirs => b"3",
+        };
+        let flag = match side {
+            ConflictSide::Ours => "--ours",
+            ConflictSide::Theirs => "--theirs",
+        };
+        let cancel = Cancel::default();
+        let to_path = parse::path_in(root);
+        let mut unmerged = HashSet::new();
+        let mut present = HashSet::new();
+        let mut submodules: HashMap<PathBuf, String> = HashMap::new();
+        for batch in path_batches(root, paths) {
+            let mut command = self.command(root);
+            command
+                .args(["ls-files", "--unmerged", "-z", "--"])
+                .args(batch);
+            let out = self.run(&mut command, STATUS_TIMEOUT, &cancel)?;
+            for record in out.split(|&b| b == 0).filter(|r| !r.is_empty()) {
+                let Some(tab) = record.iter().position(|&b| b == b'\t') else {
+                    continue;
+                };
+                let mut parts = record[..tab].split(|&b| b == b' ');
+                let (Some(mode), Some(oid), Some(stage)) =
+                    (parts.next(), parts.next(), parts.next())
+                else {
+                    continue;
+                };
+                let abs = to_path(&record[tab + 1..]);
+                unmerged.insert(abs.clone());
+                if stage == target_stage {
+                    if mode == b"160000" {
+                        submodules.insert(abs, String::from_utf8_lossy(oid).into_owned());
+                    } else {
+                        present.insert(abs);
+                    }
+                }
+            }
+        }
+        let mut checkout = Vec::new();
+        let mut sub_updates = Vec::new();
+        let mut remove = Vec::new();
+        let mut seen = HashSet::new();
+        for path in paths {
+            if !unmerged.contains(path) || !seen.insert(path) {
+                continue;
+            }
+            if present.contains(path) {
+                checkout.push(path.clone());
+            } else if submodules.contains_key(path) {
+                sub_updates.push(path.clone());
+            } else {
+                remove.push(path.clone());
+            }
+        }
+        if !checkout.is_empty() {
+            for batch in path_batches(root, &checkout) {
+                let mut args: Vec<OsString> = ["checkout", flag, "--"].map(OsString::from).into();
+                args.extend(batch);
+                self.operate(root, &args)?;
+            }
+            self.stage(root, &checkout)?;
+        }
+        if !sub_updates.is_empty() {
+            for path in &sub_updates {
+                if let Some(oid) = submodules.get(path) {
+                    let rel = slash_path(root, path)?;
+                    let info = joined_arg(&[
+                        OsStr::new("160000,"),
+                        OsStr::new(oid),
+                        OsStr::new(","),
+                        rel.as_os_str(),
+                    ]);
+                    let args: [OsString; 3] = ["update-index".into(), "--cacheinfo".into(), info];
+                    self.operate(root, &args)?;
+                }
+            }
+            self.update_submodules(root, &sub_updates)?;
+        }
+        if !remove.is_empty() {
+            let sparse = self.sparse(root).then_some("--sparse");
+            for batch in path_batches(root, &remove) {
+                let mut args: Vec<OsString> = ["rm", "-f", "--quiet", "--ignore-unmatch"]
+                    .map(OsString::from)
+                    .into();
+                if let Some(sparse) = sparse {
+                    args.push(OsString::from(sparse));
+                }
+                args.push(OsString::from("--"));
+                args.extend(batch);
+                self.operate(root, &args)?;
+            }
+        }
+        Ok(String::new())
+    }
+
     /// 仓库 `root` 是否为稀疏检出，且 `git add`、`git rm` 要加 `--sparse` 才处理检出范围之外的文件
     /// （`git` 2.34 起）。没有稀疏检出的规则文件时不运行 `git`。
     pub(super) fn sparse(&self, root: &Path) -> bool {

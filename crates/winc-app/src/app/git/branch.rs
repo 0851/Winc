@@ -215,6 +215,8 @@ pub(super) enum Then {
     ConfirmForceDelete(String, bool),
     /// 重命名分支完成：把收藏记录从旧分支名迁移到新分支名。
     RenamedBranch(String, String),
+    /// 解决了冲突文件：同步这些路径在编辑器中已打开的文档与三栏视图，并刷新所属仓库状态。
+    ResolvedConflicts(PathBuf, Vec<PathBuf>),
 }
 
 /// 一次操作的结果。

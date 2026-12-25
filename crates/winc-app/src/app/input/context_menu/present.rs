@@ -972,8 +972,9 @@ impl App {
             MenuTarget::CommitFile(root, paths) => {
                 let Some(path) = paths.first() else { return };
                 let multi = paths.len() > 1;
+                let all_conflicted = self.all_commit_paths_conflicted(root, paths);
                 let mut menu = if multi {
-                    commit_selection_menu(paths.iter().any(|p| self.may_exist(p)))
+                    commit_selection_menu(paths.iter().any(|p| self.may_exist(p)), all_conflicted)
                 } else {
                     commit_file_menu(
                         self.may_exist(path),
@@ -986,15 +987,13 @@ impl App {
                     .iter()
                     .position(|e| matches!(e, MenuEntry::Item(MenuCommand::GitRollbackFile, _)))
                 {
-                    if !self.git.commit.staging() {
-                        let conflict = self
-                            .status_in(root, |s| {
-                                s.entries.iter().any(|e| e.path == *path && e.conflicted())
-                            })
-                            .unwrap_or(false);
-                        if multi || !conflict {
-                            menu.insert(at, self.changelist_move_submenu(root));
-                        }
+                    if all_conflicted {
+                        let mut items = self.conflict_menu_items(root, paths);
+                        items.push(MenuEntry::Separator);
+                        items.push(MenuEntry::Item(MenuCommand::GitRollbackFile, true));
+                        menu.splice(at..=at, items);
+                    } else if !self.git.commit.staging() {
+                        menu.insert(at, self.changelist_move_submenu(root));
                     } else if !multi {
                         let stage = self
                             .status_in(root, |s| {

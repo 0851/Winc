@@ -728,6 +728,7 @@ fn draw_tab(
     } else {
         p.text_muted
     };
+    let show_close = app.tab_close_button_visible();
     let close = tab_close(tab);
     if let Some((_, field)) = rename.as_mut().filter(|(id, _)| *id == doc.id) {
         let field_rect = Rect::new(cx, tab.y + 2.0, (close.x - 4.0 - cx).max(0.0), tab.h - 4.0);
@@ -762,7 +763,7 @@ fn draw_tab(
             );
         }
     }
-    if doc.is_dirty() && !hovered {
+    if doc.is_dirty() && (!hovered || (!show_close && !doc.is_pinned())) {
         let dot = Rect::new(close.x + 5.0, close.y + 5.0, 6.0, 6.0);
         frame.rect_clipped(dot, 3.0, p.modified_dot, view);
     } else if doc.is_pinned() {
@@ -773,7 +774,7 @@ fn draw_tab(
         }
         let color = if on { p.text_muted } else { p.text_dim };
         icons::pin(frame, center(close), color, view);
-    } else if hovered || active {
+    } else if show_close && (hovered || active) {
         draw_tab_close(
             frame,
             p,

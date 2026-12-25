@@ -897,3 +897,18 @@ git-generate-prompt-failed = 无法访问提交信息提示词：{ $error }
 
 git-log-repositories-all = 全部仓库
 git-log-repositories-count = { $count } 个仓库
+
+git-conflict-use-current = 采用当前版本
+git-conflict-use-current-target = 采用当前版本（{ $target }）
+git-conflict-use-incoming = 采用传入版本
+git-conflict-use-incoming-target = 采用传入版本（{ $target }）
+git-conflict-resolve-current-one = 对「{ $name }」采用当前版本？
+git-conflict-resolve-current-many = 对 { $count } 个冲突文件采用当前版本？
+git-conflict-resolve-incoming-one = 对「{ $name }」采用传入版本？
+git-conflict-resolve-incoming-many = 对 { $count } 个冲突文件采用传入版本？
+git-conflict-resolve-detail = 所选文件在工作区中的内容将被所选版本覆盖并标记为已解决，此操作无法撤销。
+git-conflict-resolve-detail-target = 所选文件在工作区中的内容将被替换为「{ $target }」侧的版本并标记为已解决，此操作无法撤销。
+git-conflict-resolve-detail-rebase = 变基期间，「当前」为变基目标基底（{ $ours }），「传入」为正在重放的提交（{ $theirs }）。所选文件在工作区中的内容将被覆盖并标记为已解决，此操作无法撤销。
+git-op-accept-current = 采用当前版本（{ $count } 个文件）
+git-op-accept-incoming = 采用传入版本（{ $count } 个文件）
+git-op-mark-resolved-many = 标记 { $count } 个文件为已解决

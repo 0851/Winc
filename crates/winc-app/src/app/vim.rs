@@ -810,6 +810,26 @@ impl App {
         self.vim_press_as(key, true)
     }
 
+    /// 当前处于 Vim 插入模式时向 Vim 层发送 `Esc` 以退出插入模式。
+    pub(in crate::app) fn vim_escape_insert(&mut self) {
+        if self.vim_mode() == Some(Mode::Insert) {
+            self.vim_press(winc_vim::Key::named(winc_vim::Named::Esc));
+        }
+    }
+
+    /// `Esc` 取消尚未弹出列表的补全查询与签名卡片；Vim 插入模式下不截留该按键，使其继续交给
+    /// Vim 层退出插入模式。返回此次 `Esc` 是否已完整消费。
+    pub(in crate::app) fn dismiss_editor_completion_on_escape(&mut self) -> bool {
+        let in_vim_insert = self.vim_mode() == Some(Mode::Insert);
+        let completion = self.escape_lsp_completion();
+        let signature = if completion && !in_vim_insert {
+            false
+        } else {
+            self.dismiss_lsp_signature()
+        };
+        (completion || signature) && !in_vim_insert
+    }
+
     /// [`Self::vim_press`] 的实现，`remap` 为真时按键经过用户的映射。
     fn vim_press_as(&mut self, key: winc_vim::Key, remap: bool) -> bool {
         self.vim_sync();
@@ -819,6 +839,7 @@ impl App {
         let Some(mut state) = self.vim.take() else {
             return false;
         };
+        let was_insert = state.vim.mode() == Mode::Insert;
         let lines = self.vim_document().map_or(0, |doc| doc.text().line_count());
         if let Some(held) = &mut state.side {
             held.record(key, remap);
@@ -830,7 +851,14 @@ impl App {
                 vim.key_unmapped(shared, host, key)
             }
         });
-        self.vim_finish(state, lines, result)
+        let left_insert = was_insert && state.vim.mode() != Mode::Insert;
+        let claimed = self.vim_finish(state, lines, result);
+        if left_insert {
+            self.escape_lsp_completion();
+            self.dismiss_lsp_signature();
+            self.dismiss_suggest();
+        }
+        claimed
     }
 
     /// Vim 层处理按键之后放回状态 `state` 并应用其结果 `result`：执行期间的提示与动作，打开等待

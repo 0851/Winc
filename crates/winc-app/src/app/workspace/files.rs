@@ -182,7 +182,17 @@ impl App {
 
         // 被拖动的标签最后绘制、压在其他标签之上，因此从后向前查找，先判断被拖动的标签。
         let hit = self.hits.tabs.iter().rev().find(|h| h.tab.contains(x, y))?;
-        Some((hit.index, hit.close.inset(-2.0, -2.0).contains(x, y)))
+        // 关闭按钮隐藏时，固定的标签仍在原位置保留图钉点击（用于取消固定）。
+        let has_action = self.tab_close_button_visible()
+            || self
+                .editor
+                .documents
+                .get(hit.index)
+                .is_some_and(winc_editor::Document::is_pinned);
+        Some((
+            hit.index,
+            has_action && hit.close.inset(-2.0, -2.0).contains(x, y),
+        ))
     }
 
     pub(in crate::app) fn open_preloaded_path(&mut self, path: &Path, opened: winc_editor::Opened) {
@@ -245,6 +255,11 @@ impl App {
     /// 设置中是否启用了双击关闭标签（`editor.closeTabOnDoubleClick`）。
     pub(in crate::app) fn close_tab_on_double_click(&self) -> bool {
         self.config.close_tab_on_double_click == Some(true)
+    }
+
+    /// 设置中是否显示编辑器标签页上的关闭按钮（`editor.tabActionCloseVisibility`，默认开启）。
+    pub(crate) fn tab_close_button_visible(&self) -> bool {
+        self.config.tab_action_close_visibility != Some(false)
     }
 
     /// 返回前台窗格中预览标签的序号。没有预览标签，或者它不在前台窗格、已固定、已关闭或已修改时

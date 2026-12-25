@@ -57,6 +57,26 @@ impl App {
                     .map_or("", |l| l.name.as_str());
                 MenuLabel::plain(name)
             }
+            MenuCommand::GitResolveConflict(side) => {
+                let root = match self.overlays.context_menu.as_ref().map(|m| &m.target) {
+                    Some(MenuTarget::CommitFile(root, _)) => Some(root.as_path()),
+                    _ => self.git.root.as_deref(),
+                };
+                let targets = root
+                    .and_then(|r| self.status_in(r, winc_editor::git::Status::conflict_targets))
+                    .unwrap_or([None, None]);
+                let title = match side {
+                    winc_editor::git::ConflictSide::Ours => match targets[0].as_deref() {
+                        Some(target) => t!("git-conflict-use-current-target", target = target),
+                        None => t!("git-conflict-use-current").to_owned(),
+                    },
+                    winc_editor::git::ConflictSide::Theirs => match targets[1].as_deref() {
+                        Some(target) => t!("git-conflict-use-incoming-target", target = target),
+                        None => t!("git-conflict-use-incoming").to_owned(),
+                    },
+                };
+                MenuLabel::plain(&title)
+            }
             MenuCommand::PluginButton(index) => MenuLabel::plain(&self.plugin_button_title(index)),
             MenuCommand::OpenWith(index) => MenuLabel::plain(&self.open_with_label(index)),
             MenuCommand::Language(index)
