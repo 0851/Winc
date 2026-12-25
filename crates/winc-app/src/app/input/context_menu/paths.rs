@@ -1,5 +1,7 @@
 //! 对文件和目录的操作：复制路径与引用、在目录中查找、改名、删除。菜单、快捷键和文件树共用。
 
+use std::fmt::Write as _;
+
 use winc_core::text::Lines;
 use winc_editor::diff_view::{DiffView, LEFT, RIGHT};
 use winc_i18n::t;
@@ -34,9 +36,17 @@ impl App {
 
     /// 返回 `path` 相对于它所在的目录（打开的目录或附加的目录）的路径；不在这些目录内或就是
     /// 目录本身时返回 `None`。
+    ///
+    /// 路径与工作区目录可能采用不同写法（如 `/var` 与 `/private/var`、远端路径的编码写法），
+    /// 先用 `winc_editor::canonical_path` 对齐再取相对路径，避免在 Git 仓库中取不到相对路径。
     pub(crate) fn relative_path(&self, path: &Path) -> Option<String> {
         let folder = self.editor.workspace.as_ref()?.folder_of(path)?;
-        let relative = winc_backend::relative_lossy(path, folder)?;
+        if let Some(relative) = winc_backend::relative_lossy(path, folder) {
+            return (!relative.is_empty()).then_some(relative);
+        }
+        let real_path = winc_editor::canonical_path(path);
+        let real_folder = winc_editor::canonical_path(folder);
+        let relative = winc_backend::relative_lossy(&real_path, &real_folder)?;
         (!relative.is_empty()).then_some(relative)
     }
 
@@ -60,7 +70,11 @@ impl App {
         } else {
             paths.iter().map(|p| winc_backend::host_text(p)).collect()
         };
-        let lines = lines.iter().map(|line| separator.apply(line)).collect();
+        let lines: Vec<String> = lines.iter().map(|line| separator.apply(line)).collect();
+        if relative && !paths.is_empty() && lines.is_empty() {
+            self.flash(t!("workspace-file-outside-folders"));
+            return;
+        }
         let notice = if relative {
             t!("menu-copied-relative-path")
         } else {
@@ -72,9 +86,12 @@ impl App {
     /// 复制 `paths` 里各项的文件名或目录名，一行一个。没有名字的项（如根目录）跳过，一个都不剩
     /// 时不复制。
     pub(in crate::app) fn copy_file_names(&mut self, paths: &[PathBuf]) {
-        let names = paths.iter().filter_map(|path| winc_editor::file_name(path));
-        let lines = names.map(std::borrow::Cow::into_owned).collect();
-        self.copy_path_lines(lines, t!("menu-copied-file-name"));
+        let separator = self.path_separator_of(Setting::CopyPathSeparator);
+        let names = paths
+            .iter()
+            .filter_map(|path| winc_editor::file_name(path))
+            .map(|name| separator.apply(&name));
+        self.copy_path_lines(names.collect(), t!("menu-copied-file-name"));
     }
 
     /// 把 `lines` 按行复制到剪贴板并显示提示 `notice`，`lines` 为空时不复制。
@@ -85,6 +102,83 @@ impl App {
 
         self.set_clipboard(lines.join("\n"), false);
         self.flash(notice);
+    }
+
+    /// 当前差异能否复制差异代码：文字差异且有改动。未提交的更改合并视图也按其当前段判断。
+    pub(crate) fn can_copy_diff_code(&self) -> bool {
+        if self.combined_active()
+            && let Some(i) = self.combined_tab().and_then(|t| t.current)
+            && let Some(section) = self.combined_tab().and_then(|t| t.sections.get(i))
+        {
+            return match &section.body {
+                crate::app::git::combined::Body::Ready(view) => {
+                    view.image.is_none() && !view.hunks.is_empty()
+                }
+                _ => false,
+            };
+        }
+        self.editor
+            .active()
+            .and_then(|d| d.diff.as_deref())
+            .is_some_and(|view| view.image.is_none() && !view.hunks.is_empty())
+    }
+
+    /// 打开差异时，在标题栏中提供「复制差异代码」：把当前视图里的全部改动按 Git 差异格式
+    /// （`---`/`+++` 文件头与 `@@` 段头，每行以 `-`/`+` 开头）复制到剪贴板。
+    pub(in crate::app) fn copy_diff_code(&mut self) {
+        if (self.in_combined_current(|app| app.copy_diff_code())).is_some() {
+            return;
+        }
+        let Some(doc) = self.editor.active() else {
+            return;
+        };
+        let Some(view) = doc.diff.as_deref() else {
+            return;
+        };
+        if view.image.is_some() || view.hunks.is_empty() {
+            return;
+        }
+        let name = view
+            .repo_path
+            .as_deref()
+            .or_else(|| view.file_path())
+            .map(|path| winc_editor::display_path(path, self.git.root.as_deref()));
+        let old_name = name.as_deref().unwrap_or("a");
+        let new_name = name.as_deref().unwrap_or("b");
+        let mut out = format!("--- {old_name}\n+++ {new_name}\n");
+        for hunk in &view.hunks {
+            let old_start = hunk.old.start + view.old.first_line + 1;
+            let old_count = hunk.old.end - hunk.old.start;
+            let new_start = hunk.new.start + view.new.first_line + 1;
+            let new_count = hunk.new.end - hunk.new.start;
+            let _ = writeln!(
+                out,
+                "@@ -{}{} +{}{} @@",
+                old_start,
+                if old_count == 1 {
+                    String::new()
+                } else {
+                    format!(",{old_count}")
+                },
+                new_start,
+                if new_count == 1 {
+                    String::new()
+                } else {
+                    format!(",{new_count}")
+                }
+            );
+            for line in hunk.old.clone() {
+                let _ = write!(out, "-{}", view.old.text.line(line));
+            }
+            for line in hunk.new.clone() {
+                let _ = write!(out, "+{}", view.new.text.line(line));
+            }
+            if !out.ends_with('\n') {
+                out.push('\n');
+            }
+        }
+        self.set_clipboard(out, false);
+        self.flash(t!("menu-copied-diff-code"));
     }
 
     /// 复制代码引用：路径加行号，如 `src/app.rs:12`；选了几行时是 `src/app.rs:12-18`，选区停在

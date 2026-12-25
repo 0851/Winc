@@ -233,6 +233,8 @@ pub enum MenuCommand {
     CopyPath,
     CopyRelativePath,
     CopyFileName,
+    /// 差异视图：复制当前显示的差异代码（Git 差异格式）到剪贴板。
+    CopyDiffCode,
     /// 将文件树中选中的文件复制为 Markdown 提示词。
     CopyAsPrompt,
     /// 编辑区：复制 `路径:行`。

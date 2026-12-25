@@ -831,16 +831,18 @@ impl App {
                     return;
                 }
                 let blame = self.diff_blamable();
+                let copy_diff = self.can_copy_diff_code();
                 let mut menu = if self.file_pair_active() {
                     let on_hunk = self.file_pair_hunk().is_some();
                     vec![
                         MenuEntry::Item(MenuCommand::Copy, true),
+                        MenuEntry::Item(MenuCommand::CopyDiffCode, copy_diff),
                         MenuEntry::Separator,
                         MenuEntry::Item(MenuCommand::DiffCopyToLeft, on_hunk),
                         MenuEntry::Item(MenuCommand::DiffCopyToRight, on_hunk),
                     ]
                 } else {
-                    diff_menu(right, self.diff_caret_hunk().is_some(), blame)
+                    diff_menu(right, self.diff_caret_hunk().is_some(), blame, copy_diff)
                 };
                 // 差异对应的文件在仓库中：末尾列出文件历史、与上一版本比较和与分支比较。
                 let path = self
@@ -893,6 +895,7 @@ impl App {
                         save_as: savable(doc),
                         opened: path.is_some(),
                         copy: file.is_some(),
+                        diff: self.can_copy_diff_code(),
                         relative: file.is_some_and(|p| self.relative_path(p).is_some()),
                         rename: targets.len() == 1 && App::can_rename_tab(doc),
                         reveal: self.document_reveal_path(*id).is_some(),

@@ -55,7 +55,9 @@ impl App {
 
         match menu.target {
             MenuTarget::PageCopy(doc, field) => {
-                if command == MenuCommand::Copy
+                if command == MenuCommand::CopyDiffCode {
+                    self.copy_diff_code();
+                } else if command == MenuCommand::Copy
                     && self.page_visible(doc)
                     && self.page_copy_target(doc) == Some(MenuTarget::PageCopy(doc, field))
                 {
@@ -316,6 +318,7 @@ impl App {
                         .and_then(|v| v.file_path())
                         .map(Path::to_path_buf);
                     match (command, path) {
+                        (MenuCommand::CopyDiffCode, _) => self.copy_diff_code(),
                         (MenuCommand::FileHistory, Some(path)) => self.git_file_history(&path),
                         (MenuCommand::CompareWithPrevious, Some(path)) => {
                             self.git_compare_with_previous(path);
@@ -942,7 +945,6 @@ impl App {
                 .is_some_and(|w| w.multi_selected())
         {
             let selection = self.editor.workspace.as_ref().map(|w| w.selection());
-            let selection = selection.unwrap_or_default();
             match command {
                 MenuCommand::OpenFiles => self.open_tree_selection(),
                 MenuCommand::CompareFiles => {
@@ -956,10 +958,14 @@ impl App {
                 }
                 MenuCommand::Delete => self.ask_delete_all(self.tree_targets(), false),
                 MenuCommand::Download => self.pick(Pick::Download(self.tree_targets())),
-                MenuCommand::CopyPath => self.copy_paths(&selection, false),
-                MenuCommand::CopyRelativePath => self.copy_paths(&selection, true),
-                MenuCommand::CopyFileName => self.copy_file_names(&selection),
-                MenuCommand::CopyAsPrompt => self.copy_as_prompt(selection),
+                MenuCommand::CopyPath => self.copy_paths(&self.tree_targets(), false),
+                MenuCommand::CopyRelativePath => self.copy_paths(&self.tree_targets(), true),
+                MenuCommand::CopyFileName => self.copy_file_names(&self.tree_targets()),
+                MenuCommand::CopyAsPrompt => {
+                    if let Some(selection) = selection {
+                        self.copy_as_prompt(selection);
+                    }
+                }
                 _ => {}
             }
             return;
@@ -1136,6 +1142,7 @@ impl App {
                     self.run_link_file_command(command, &path);
                 }
             }
+            MenuCommand::CopyDiffCode => self.copy_diff_code(),
             MenuCommand::FindReferences => self.find_references(),
             MenuCommand::FindInFiles => {
                 self.run_action(Action::FindInFiles);
@@ -1286,6 +1293,7 @@ impl App {
                     self.copy_path(&path, command == MenuCommand::CopyRelativePath);
                 }
             }
+            MenuCommand::CopyDiffCode => self.copy_diff_code(),
             MenuCommand::CopyFileName => {
                 if let Some(path) = self.document_file_target(id).map(Path::to_owned) {
                     self.copy_file_names(&[path]);

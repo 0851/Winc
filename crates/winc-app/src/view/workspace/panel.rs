@@ -1294,6 +1294,7 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
                     with_key(t!("workspace-tip-next-file"), Some(Action::NextDiffFile))
                 }
                 DiffTarget::OpenFile => t!("workspace-tip-open-file").to_owned(),
+                DiffTarget::CopyDiffCode => t!("cmd-copy-diff-code").to_owned(),
                 DiffTarget::ImageZoom => t!("git-image-diff-zoom").to_owned(),
                 DiffTarget::Blame(side, line) => match app.combined_tab().and_then(|t| t.hovered) {
                     Some(i) if app.combined_active() => app.combined_blame_tip(i, side, line)?,

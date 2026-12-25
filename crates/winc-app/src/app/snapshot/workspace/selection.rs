@@ -18,7 +18,11 @@ fn selected_names(app: &App) -> Vec<String> {
 }
 
 /// 按着 `modifiers` 单击文件树第 `index` 行。
-fn click_row_with(app: &mut App, index: usize, modifiers: ModifiersState) {
+pub(in crate::app::snapshot) fn click_row_with(
+    app: &mut App,
+    index: usize,
+    modifiers: ModifiersState,
+) {
     app.pointer.modifiers = modifiers;
     let at = tree_row_center(app, index);
     click(app, at);
