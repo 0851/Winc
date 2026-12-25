@@ -293,7 +293,7 @@ pub fn guide(programs: &[&str], dir: &Path, has: impl Fn(&str) -> bool) -> Optio
         };
 
         if let Some(project) = install.package.and_then(|p| project_install(p, dir)) {
-            let target = winc_backend::native_lossy(&project.dir);
+            let target = winc_backend::host_text(&project.dir);
             let cd = format!("cd {}", shell_quote(&target));
             section(project.title, &[cd, project.command]);
         }
@@ -340,7 +340,7 @@ fn project_install(package: Package, dir: &Path) -> Option<ProjectInstall> {
                 .find(|level| winc_backend::fs::is_file(level.join("package.json")))?;
             let manager = node_manager(level);
             let text = winc_backend::fs::read_to_string(level.join("package.json")).ok()?;
-            let json = Json::parse(&text)?;
+            let json = Json::parse(text.strip_prefix('\u{feff}').unwrap_or(&text))?;
             Some(if super::tools::declares_dependency(&json, name) {
                 ProjectInstall {
                     title: t!("format-install-project-declared"),

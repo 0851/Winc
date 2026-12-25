@@ -15,6 +15,7 @@ workspace-tree-name-taken = 已存在同名项
 workspace-tree-cannot-rename = 无法重命名此项
 workspace-tree-cannot-move = 无法移动此项
 workspace-tree-move-into-itself = 无法移到其自身内部
+workspace-tree-move-across-disks = 目标位于其他磁盘或文件系统。请先复制过去，再删除原来的项目。
 workspace-tree-name-taken-in = 「{ $folder }」中已有同名项
 workspace-tree-target-outside = 目标不在当前目录中
 workspace-tree-copy-into-itself = 无法复制到其自身内部

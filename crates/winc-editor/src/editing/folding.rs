@@ -25,6 +25,7 @@ use winc_core::{Lines, Selection};
 
 use crate::document::Document;
 use crate::document::content::Content;
+use crate::document::large::sorted_ranges;
 use crate::document::lsp::Inlays;
 use crate::editing::long_lines::{Limits, WholeLines};
 use crate::editing::modal::Marks;
@@ -785,6 +786,21 @@ pub(crate) fn settle(
     parked.edit_wraps(text, (lines.start, last, last), (whole, inlays));
 }
 
+impl Tracked<'_> {
+    /// 在整批修改 `changes` 之前移动标记，返回是否已移动。各处不按位置排列时不移动。
+    fn edit_marks(&mut self, changes: &[(usize, usize, &str)]) -> bool {
+        let Some(ranges) = sorted_ranges(changes) else {
+            return false;
+        };
+        // 从后往前处理，各处的位置都是整批修改之前的位置。
+        for &(from, to, inserted) in ranges.iter().rev() {
+            let (from, to) = (from as usize, to as usize);
+            self.marks.edit(&*self.text, from, to - from, inserted);
+        }
+        true
+    }
+}
+
 impl EditBuffer for Tracked<'_> {
     /// 替换文本并更新跟踪的位置。接入语言服务器时，先按修改前的文本记录同步范围。
     fn replace(&mut self, start: usize, removed: usize, inserted: &str) {
@@ -823,8 +839,7 @@ impl EditBuffer for Tracked<'_> {
             (self.text.line_of(start), self.text.line_of(end))
         });
         if !self.marks.is_empty() {
-            self.marks
-                .edit(&*self.text, start, removed, inserted.chars().count());
+            self.marks.edit(&*self.text, start, removed, inserted);
         }
         let parked_lines = (!self.parked.is_empty()).then(|| {
             let first = self.text.line_of(start);
@@ -876,6 +891,7 @@ impl EditBuffer for Tracked<'_> {
             && self.folds.wrap.is_none()
             && !marked
             && !parked
+            && (self.marks.is_empty() || self.edit_marks(changes))
         {
             // 整批修改不逐处调整列索引，全部丢弃。
             self.whole.forget();

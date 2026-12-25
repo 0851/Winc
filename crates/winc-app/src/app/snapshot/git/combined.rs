@@ -115,6 +115,8 @@ fn sections_stage_and_edit_like_the_diff_tab() {
     let Some((mut app, root)) = git_app("git-combined-edit", true) else {
         return;
     };
+    // 勾选式：关闭默认的暂存区布局。
+    app.settings_toggle(Setting::GitStagingArea);
     assert!(app.run_action(Action::GitShowAllChanges));
     paint(&mut app);
     let main = section_of(&app, "src/main.rs");

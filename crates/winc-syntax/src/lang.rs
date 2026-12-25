@@ -244,6 +244,14 @@ impl Language {
             other => other,
         })
     }
+
+    /// 内容是否以正文、日志或补丁片段为主，其中的括号不一定成对。
+    pub fn is_prose(&self) -> bool {
+        matches!(
+            self.id,
+            "text" | "markdown" | "mdx" | "restructuredtext" | "asciidoc" | "log" | "diff"
+        )
+    }
 }
 
 /// 纯文本的元数据，也是各语言没有写出的字段的默认值。

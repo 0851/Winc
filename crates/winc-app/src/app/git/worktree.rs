@@ -503,6 +503,13 @@ impl App {
             | Then::History(_)
             | Then::Warn(_)
             | Then::RenamedBranch(..) => return,
+            Then::ResolvedConflicts(root, paths) => {
+                self.sync_resolved_conflict_docs(&paths);
+                if self.git.root.as_deref() != Some(root.as_path()) {
+                    self.git_read_summaries();
+                    return;
+                }
+            }
             Then::Refresh => {}
             Then::Open(path, true) => self.open_in_new_window(&path),
             Then::Open(path, false) => return self.switch_folder(&path),

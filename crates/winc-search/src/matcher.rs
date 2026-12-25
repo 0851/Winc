@@ -37,7 +37,10 @@ pub struct Replacement {
 impl Replacement {
     /// 解析替换文字。`\n` 换成 `line_ending`，`\t` 换成制表符，`\\` 换成单个反斜杠。
     /// 未被转义的反斜杠加一位数字记为分组引用。
-    pub fn new(template: &str, line_ending: &str) -> Self {
+    ///
+    /// `$` 后的数字紧接字母、数字或下划线时，`regex` 中有这个名字的分组则按组名引用，否则只取
+    /// 开头的数字作为组号，写成 `${1}` 的形式。
+    pub fn new(template: &str, line_ending: &str, regex: &Pattern) -> Self {
         let mut text = String::with_capacity(template.len());
         let mut groups = Vec::new();
         let mut chars = template.chars();
@@ -51,6 +54,23 @@ impl Replacement {
                     groups.push((text.len(), usize::from(digit as u8 - b'0')));
                     text.push('\\');
                     text.push(digit);
+                }
+                ('$', Some('$')) => text.push_str("$$"),
+                ('$', Some('0'..='9')) => {
+                    let rest = chars.as_str();
+                    let word = rest.trim_start_matches(|c: char| c.is_alphanumeric() || c == '_');
+                    let word = &rest[..rest.len() - word.len()];
+                    let after = word.trim_start_matches(|c: char| c.is_ascii_digit());
+                    if after.is_empty() || regex.has_group(word) {
+                        text.push('$');
+                        continue;
+                    }
+                    let digits = word.len() - after.len();
+                    text.push_str("${");
+                    text.push_str(&word[..digits]);
+                    text.push('}');
+                    chars = rest[digits..].chars();
+                    continue;
                 }
                 _ => {
                     text.push(c);
@@ -182,6 +202,14 @@ impl Pattern {
             // 其位置更准确。
             Err(fancy) if error.contains("not supported") => Err(fancy.to_string()),
             Err(_) => Err(error),
+        }
+    }
+
+    /// 是否有名为 `name` 的分组。
+    fn has_group(&self, name: &str) -> bool {
+        match self {
+            Pattern::Plain(regex) => regex.capture_names().flatten().any(|group| group == name),
+            Pattern::Fancy(regex) => regex.capture_names().flatten().any(|group| group == name),
         }
     }
 

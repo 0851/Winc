@@ -166,7 +166,7 @@ impl App {
     ///
     /// 读取和比较在后台进行（大文件需要重新建索引，普通文件需要逐行比较），完成后由
     /// [`App::finish_take_disk_version`] 换上。
-    fn take_disk_version(&mut self, id: DocumentId) {
+    pub(in crate::app) fn take_disk_version(&mut self, id: DocumentId) {
         let Some(take) = self
             .editor
             .document(id)

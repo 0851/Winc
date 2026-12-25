@@ -187,6 +187,8 @@ pub enum Setting {
     FullTabNames,
     /// 在标签栏最左侧显示后退和前进按钮（`editor.tabBarNavigation`）。
     TabBarNavigation,
+    /// 在编辑器标签页上显示关闭按钮（`editor.tabActionCloseVisibility`）。
+    TabActionCloseVisibility,
     /// 双击编辑器的标签时关闭该标签（`editor.closeTabOnDoubleClick`）。
     CloseTabOnDoubleClick,
     /// 单击当前标签时重命名其文件（`editor.renameOnTabClick`）。

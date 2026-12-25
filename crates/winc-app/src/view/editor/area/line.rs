@@ -1449,9 +1449,9 @@ impl Screen<'_> {
     }
 }
 
-/// 返回文档是否应启用彩虹括号着色：跳过纯文本、Markdown 与分隔符表格，避免正文括号误着色。
+/// 返回文档是否应启用彩虹括号着色：跳过正文类语言与分隔符表格，避免正文括号误着色。
 pub(in crate::view::editor) fn supports_bracket_colorization(doc: &Document) -> bool {
-    doc.delimiter().is_none() && !matches!(doc.highlighter.language().id, "text" | "markdown")
+    doc.delimiter().is_none() && !doc.highlighter.language().is_prose()
 }
 
 /// 收集第 `line` 行在 `[first_col, first_col + len)` 范围内的彩虹括号列（相对 `first_col`）与颜色。

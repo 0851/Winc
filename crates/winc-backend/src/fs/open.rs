@@ -194,6 +194,19 @@ impl From<std::fs::File> for Handle {
     }
 }
 
+fn check_regular(metadata: &Metadata) -> io::Result<()> {
+    if metadata.is_dir() {
+        return Err(io::ErrorKind::IsADirectory.into());
+    }
+    if !metadata.is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "not a regular file",
+        ));
+    }
+    Ok(())
+}
+
 /// 打开 `path` 用于读取，并读出开头至多 `sniff` 字节。
 ///
 /// # Errors
@@ -207,12 +220,7 @@ pub fn open(path: impl AsRef<Path>, sniff: usize) -> io::Result<Opened> {
         let connection = remote::connection(&at.target)?;
         let (metadata, real, prefix) = connection.open(&at.path, PREFIX)?;
         // 与本机一致：目录不能当作文件打开读取。
-        if metadata.is_dir() {
-            return Err(io::ErrorKind::IsADirectory.into());
-        }
-        if !metadata.is_file() {
-            return Err(io::ErrorKind::InvalidInput.into());
-        }
+        check_regular(&metadata)?;
         // OPEN 读满时不一定已到文件末尾，后续以 READ 的结束标志为准。
         let complete = prefix.len() < PREFIX as usize;
         return Ok(Opened {
@@ -222,8 +230,10 @@ pub fn open(path: impl AsRef<Path>, sniff: usize) -> io::Result<Opened> {
             prefix: (prefix, complete),
         });
     }
+    super::check_readable(path)?;
     let mut file = std::fs::File::open(path)?;
     let metadata = Metadata::from(&file.metadata()?);
+    check_regular(&metadata)?;
     let mut head = Vec::with_capacity(sniff);
     (&mut file).take(sniff as u64).read_to_end(&mut head)?;
     Ok(Opened {

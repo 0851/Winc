@@ -489,9 +489,24 @@ impl Vim {
             let insert = insertion(start, format!("{ending}{moved}"));
             (vec![removal, insert], dest + count - 1)
         };
+        // 移动的行上的标记，记为所在的行与范围首行的距离和所在的列。
+        let marks: Vec<(char, usize, usize)> = ('a'..='z')
+            .chain(['<', '>'])
+            .filter_map(|name| {
+                let (line, col) = text.pos_to_line_col(host.mark(name)?);
+                (first..=last)
+                    .contains(&line)
+                    .then(|| (name, line - first, col))
+            })
+            .collect();
         let cursor = self.caret(host);
         if !self.edit(host, changes, cursor, first.min(dest)) {
             return Err(Failed);
+        }
+        let start = landed + 1 - count;
+        for (name, line, col) in marks {
+            let pos = host.text().line_start(start + line) + col;
+            host.set_mark(name, pos);
         }
         let text = host.text();
         let pos = text::first_non_blank(text, landed.min(text::last_line(text)));
@@ -578,7 +593,19 @@ impl Vim {
         let force = line.bang;
         // 给出文件名时写出全部的行，不支持只写其中一部分的范围。
         let whole = (0, text::last_line(host.text()));
-        if line.cmd == Cmd::Write && path.is_some() && given.is_some_and(|s| s.lines() != whole) {
+        let unsupported = match line.cmd {
+            // 不支持把文本交给外部命令，也不支持追加到文件末尾。
+            Cmd::Write => {
+                args.starts_with('!')
+                    || args.starts_with(">>")
+                    || path.is_some() && given.is_some_and(|s| s.lines() != whole)
+            }
+            // 只能写入当前的文件再关闭，也只能关闭当前的标签。
+            Cmd::WriteQuit => path.is_some(),
+            Cmd::BufferDelete | Cmd::TabClose => path.is_some() || given.is_some(),
+            _ => false,
+        };
+        if unsupported {
             return self.fail(host, Message::Unsupported);
         }
         // 范围或参数给出的数。

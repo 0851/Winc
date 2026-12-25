@@ -5,8 +5,8 @@
 //! 绝对路径，按 [`host_path`](crate::host_path) 换算。
 //!
 //! 修改文件的操作在读取请求的线程上逐个执行，其中用时没有上限的保存、复制和整个删除各用一个线程。
-//! 列目录、成批取文件信息等只读的请求交给几个读取线程，运行命令各用一个线程，其间取消、心跳和
-//! 其他请求仍然应答。
+//! 列目录、取文件信息、读取内容等只读的请求交给几个读取线程，运行命令各用一个线程，其间取消、
+//! 心跳和其他请求仍然应答。
 
 use std::collections::HashMap;
 use std::io::{self, Read, Write};
@@ -50,8 +50,9 @@ pub(super) type Output = Arc<Replies>;
 
 /// 执行只读请求的线程数（个）。
 ///
-/// 列目录、成批取文件信息和文件开头的内容都要读磁盘，在慢的磁盘上会占住读取请求的线程，取消和
-/// 心跳也得等着。几个线程足以让展开目录、打开文件同时进行，又不会让一个连接占用过多线程。
+/// 列目录、取文件信息和文件内容都要读磁盘，在慢的磁盘或没有应答的网络目录上会占住读取请求的
+/// 线程，取消和心跳也得等着。几个线程足以让展开目录、打开文件同时进行，又不会让一个连接占用
+/// 过多线程。
 const READERS: usize = 4;
 
 /// 执行只读请求的几个线程：从队列取请求，各自写出应答。
@@ -87,11 +88,16 @@ impl Readers {
     }
 }
 
-/// 是否是只读的请求：列目录，或只含读取的 [`kind::BATCH`]。载荷不合格式时为假，由读取请求的
-/// 线程应答错误。
+/// 是否是只读的请求：列目录、取文件信息、读取内容，或只含读取的 [`kind::BATCH`]。成批请求的载荷
+/// 不合格式时为假，由读取请求的线程应答错误。
 fn reads_only(frame: &Frame) -> bool {
     match frame.kind {
-        kind::READ_DIR | kind::OPEN => true,
+        kind::READ_DIR
+        | kind::OPEN
+        | kind::METADATA
+        | kind::SYMLINK_METADATA
+        | kind::READ
+        | kind::READ_LINK => true,
         kind::BATCH => (|| {
             let mut input = Reader::new(&frame.payload);
             for _ in 0..input.u32()? {
@@ -124,8 +130,8 @@ fn answer_read(frame: &Frame, output: &Output) -> io::Result<()> {
             Err(Failure::Request(error)) => reply(output, frame.id, Err(error)),
             Err(Failure::Output(error)) => Err(error),
         },
-        kind::OPEN => reply(output, frame.id, handle(frame)),
-        _ => reply(output, frame.id, batch(&frame.payload)),
+        kind::BATCH => reply(output, frame.id, batch(&frame.payload)),
+        _ => reply(output, frame.id, handle(frame)),
     }
 }
 
@@ -680,15 +686,9 @@ fn read(payload: &[u8]) -> io::Result<(Vec<u8>, bool)> {
             "read too large",
         ));
     }
-    // 只读取普通文件：打开命名管道会一直等到另一端出现，占住读取请求的线程。
-    if !std::fs::metadata(&path)?.is_file() {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "not a regular file",
-        ));
-    }
-    let mut data = vec![0; len as usize];
+    // `fs::open` 先拒绝命名管道、设备和目录，不占住执行请求的线程。
     let handle = crate::fs::open(path, 0)?.into_handle();
+    let mut data = vec![0; len as usize];
     let read = handle.read_full(offset, &mut data)?;
     data.truncate(read);
     Ok((data, read < len as usize))
@@ -817,7 +817,7 @@ fn batch(payload: &[u8]) -> io::Result<Vec<u8>> {
     for _ in 0..input.u32()? {
         let (kind, payload) = (input.u8()?, input.bytes()?.to_vec());
         let result = match kind {
-            // 这些类型不在读取请求的线程上直接应答，或有多帧的应答。
+            // 这些类型不由 `handle` 执行，或有多帧的应答。
             kind::EXEC
             | kind::CONNECT
             | kind::CANCEL
@@ -917,6 +917,16 @@ fn this_program() -> io::Result<PathBuf> {
     Ok(program)
 }
 
+/// 使 `command` 启动的旧版 `ssh` 也运行 `SSH_ASKPASS` 指定的程序，只在 Windows 上生效。
+///
+/// OpenSSH 8.4 之前的版本不识别 `SSH_ASKPASS_REQUIRE`，没有 `DISPLAY` 时改从控制台读取，而命令的
+/// 控制台没有窗口，用户无从输入。这里在没有 `DISPLAY` 时补上一个占位的值。
+pub fn set_askpass_display(command: &mut Command) {
+    if cfg!(windows) && std::env::var_os("DISPLAY").is_none() {
+        command.env("DISPLAY", "winc");
+    }
+}
+
 /// 运行 `frame` 请求的命令：输出分段写到 `output`，结束时返回退出码；`job` 被要求结束时
 /// 强制结束命令并返回 [`io::ErrorKind::Interrupted`]。
 fn exec(frame: &Frame, job: &Arc<Job>, output: &Output) -> io::Result<Vec<u8>> {
@@ -988,7 +998,7 @@ fn exec(frame: &Frame, job: &Arc<Job>, output: &Output) -> io::Result<Vec<u8>> {
         return run_builtin(run, stdin, (frame.id, output), job, paced);
     }
     // 命令需要用户输入时运行服务进程自身来提问（`git` 和它启动的 `ssh` 各认一个变量）；
-    // `SSH_ASKPASS_REQUIRE` 使 `ssh` 不依赖 `DISPLAY` 和控制终端。通道随命令结束而关闭。
+    // `SSH_ASKPASS_REQUIRE` 使 `ssh` 不依赖控制终端。通道随命令结束而关闭。
     // 通道建不起来（临时目录不可写）时命令仍然运行，只是需要输入时会失败。
     let relay = ask
         .then(|| Relay::open(frame.id, job, output).ok())
@@ -1000,6 +1010,7 @@ fn exec(frame: &Frame, job: &Arc<Job>, output: &Output) -> io::Result<Vec<u8>> {
             .env("SSH_ASKPASS", &this)
             .env("SSH_ASKPASS_REQUIRE", "force")
             .env(super::ASKPASS_SOCKET, relay.address());
+        set_askpass_display(&mut command);
     }
 
     // 取消时连同命令启动的子进程一起结束，否则子进程继续占着输出的管道。

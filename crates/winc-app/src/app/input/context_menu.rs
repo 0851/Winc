@@ -645,6 +645,10 @@ pub enum MenuCommand {
     GitCommitFile,
     /// 提交视图里的文件：回滚这一个文件（先确认）。
     GitRollbackFile,
+    /// 提交视图里的冲突文件：整份采用当前（`Ours`）或传入（`Theirs`）版本并标记为已解决（先确认）。
+    GitResolveConflict(winc_editor::git::ConflictSide),
+    /// 提交视图里的冲突文件：将冲突标记已清除的文件直接标记为已解决（`git add`）。
+    GitMarkResolved,
     /// 提交视图：储藏选中的文件（先输入说明）。
     GitStashFiles,
     /// 提交视图、文件树：把未跟踪的文件或目录按给定的范围加入 `.gitignore` 或

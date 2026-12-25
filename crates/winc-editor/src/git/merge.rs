@@ -503,9 +503,11 @@ impl SideAlign {
             at = conflict.end + 1;
         }
         copy(at..text.len_lines(), &mut resolved);
+        // 第一行有冲突时 BOM 留在冲突的内容里，两侧的文字不含 BOM，比较时忽略。
+        let resolved = resolved.strip_prefix('\u{feff}').unwrap_or(&resolved);
         let mut align = SideAlign {
             conflicts: aligned,
-            hunks: line_hunks_with(&resolved, side, indent_heuristic),
+            hunks: line_hunks_with(resolved, side, indent_heuristic),
             blocks: Vec::new(),
             segments: Vec::new(),
         };

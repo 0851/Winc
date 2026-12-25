@@ -110,7 +110,10 @@ theme-import-preview = Theme Preview
 theme-import-save = Save and Apply
 theme-import-copy = Save as a Copy and Apply
 theme-import-replace = Replace Existing Theme and Apply
-theme-import-skipped = Skipped { $count } rules or styles (e.g. language-specific colors, semantic tokens, font styles).
+theme-import-skipped = { $count ->
+    [one] Skipped { $count } rule or style (e.g. language-specific colors, semantic tokens, font styles).
+   *[other] Skipped { $count } rules or styles (e.g. language-specific colors, semantic tokens, font styles).
+}
 theme-import-invalid-file = Expected a VS Code color theme or extension manifest.
 theme-import-invalid-color = Expected a hexadecimal color.
 theme-import-too-large = The theme files exceed the import size limit.
@@ -229,6 +232,7 @@ settings-diff-indent-heuristic = Split Diffs by Indentation
 settings-status-bar = Status Bar
 settings-full-tab-names = Full File Names
 settings-tab-bar-navigation = Navigation Buttons
+settings-tab-action-close-visibility = Tab Close Button
 settings-close-tab-on-double-click = Double-Click to Close Tabs
 settings-rename-on-tab-click = Rename on Tab Click
 settings-new-file-on-double-click = Double-Click Tab Bar to Create File
@@ -493,6 +497,7 @@ settings-diff-indent-heuristic-desc = Move pure insertions and deletions to a mo
 settings-status-bar-desc = Show the cursor position, encoding, branch and more at the bottom
 settings-full-tab-names-desc = Show full file names in tabs instead of shortening them
 settings-tab-bar-navigation-desc = Show Back and Forward buttons on the left of the tab bar
+settings-tab-action-close-visibility-desc = Show the close button on editor tabs; only affects the button on tabs, not shortcuts or commands
 settings-close-tab-on-double-click-desc = Double-click a tab to close it instead of keeping a preview tab
 settings-rename-on-tab-click-desc = Click the current tab to rename its file. The Rename item in the tab menu still works
 settings-new-file-on-double-click-desc = Double-click empty space in the tab bar to create an untitled file instead of zooming the window
@@ -697,7 +702,10 @@ settings-keys-skipped-title = Skipped Shortcuts
 settings-keys-import-file = Import from File…
 settings-keys-keymap-files = Keymap Files
 settings-keys-keymap-description = The default shortcuts, or import them from another editor on this computer
-settings-keys-keymap-changed = Shortcuts changed for { $count } commands
+settings-keys-keymap-changed = { $count ->
+    [one] Shortcuts changed for { $count } command
+   *[other] Shortcuts changed for { $count } commands
+}
 settings-keys-edit = Edit
 settings-keys-reset = Reset
 settings-keys-vim = View Conflict

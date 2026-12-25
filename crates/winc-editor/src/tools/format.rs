@@ -591,13 +591,13 @@ enum Origin<'a> {
 }
 
 /// 返回展开命令 `command` 中开头的 `~/` 所用的主目录：文件 `file` 在远端主机上时是那台主机上
-/// 用户的主目录（那台主机上的写法），否则是本机的 `HOME`。
+/// 用户的主目录（那台主机上的写法），否则是本机用户的主目录。
 ///
 /// 远端的主目录只在命令中有 `~` 时查询，第一次要等远端应答。不允许等待的线程上、Windows 主机
 /// 上或问不出来时返回 `None`，`~` 原样保留。
 fn command_home(command: &str, file: &Path) -> Option<PathBuf> {
     if !winc_backend::is_remote(file) {
-        return std::env::var_os("HOME").map(PathBuf::from);
+        return (std::env::var_os("HOME").map(PathBuf::from)).or_else(std::env::home_dir);
     }
     if !command.contains('~') || !winc_backend::remote::may_block() {
         return None;
@@ -986,7 +986,7 @@ impl Formatter {
         // 远端主机上的工具只接受那台主机上的路径。
         let remote = winc_backend::is_remote(&plan.file);
         let file = if remote {
-            PathBuf::from(winc_backend::native_lossy(&plan.file).into_owned())
+            PathBuf::from(winc_backend::host_text(&plan.file))
         } else {
             plan.file.clone()
         };

@@ -333,6 +333,7 @@ pub(super) const EDITOR: &[Field] = &[
     bool_field!("statusBar", status_bar),
     bool_field!("fullTabNames", full_tab_names),
     bool_field!("tabBarNavigation", tab_bar_navigation),
+    bool_field!("tabActionCloseVisibility", tab_action_close_visibility),
     bool_field!("closeTabOnDoubleClick", close_tab_on_double_click),
     bool_field!("renameOnTabClick", rename_on_tab_click),
     bool_field!("newFileOnDoubleClick", new_file_on_double_click),

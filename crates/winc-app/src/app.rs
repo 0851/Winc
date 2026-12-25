@@ -435,6 +435,8 @@ pub enum UserEvent {
     GitCommit,
     /// 确认框中已确认的回滚：要回滚的文件和回滚的目标。
     GitRollback(Vec<PathBuf>, crate::app::git::commit::RollbackTo),
+    /// 确认框中已确认的冲突批量解决：仓库根目录、冲突文件列表和采用的一侧。
+    GitResolveConflicts(PathBuf, Vec<PathBuf>, winc_editor::git::ConflictSide),
     /// 确认框中已确认的恢复文件：仓库的根目录、版本和文件的路径。
     GitRestoreFile(PathBuf, String, PathBuf),
     /// 确认框中已确认的放弃勾上的更改：变更列表中的这些文件。
