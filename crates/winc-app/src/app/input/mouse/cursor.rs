@@ -195,9 +195,14 @@ impl App {
         } else if matches!(self.pointer.drag, Drag::Scrollbar { .. }) {
             // 拖动滚动条期间鼠标经过文字和链接时保持箭头。
             CursorIcon::Default
-        } else if matches!(self.pointer.drag, Drag::ImageResize)
-            || self.pointer.hover == Hover::ImageHandle
-        {
+        } else if matches!(
+            self.pointer.drag,
+            Drag::ImageResize | Drag::MarkdownTocDivider { .. }
+        ) || matches!(
+            self.pointer.hover,
+            Hover::ImageHandle
+                | Hover::MarkdownToc(crate::app::preview::markdown::TocTarget::Divider)
+        ) {
             CursorIcon::ColResize
         } else if let Some(drag) = self.tree_dragging() {
             // 鼠标在文件树内但放置没有效果（目标在被拖项自身之内，或被拖项已在该目录中）时显示

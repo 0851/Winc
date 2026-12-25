@@ -236,7 +236,9 @@ impl Hover {
                         | debug::DebugHit::CopyOutput
                         | debug::DebugHit::ClearOutput
                 )
-                | Hover::MarkdownToc(preview::markdown::TocTarget::Pin)
+                | Hover::MarkdownToc(
+                    preview::markdown::TocTarget::Pin | preview::markdown::TocTarget::Heading(_),
+                )
                 | Hover::MarkdownInsert(..)
                 | Hover::MarkdownLink(_)
                 | Hover::MarkdownLinkText(_)

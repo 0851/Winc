@@ -100,6 +100,7 @@ impl App {
                 range,
                 check: FormatCheck::default(),
             }),
+            lsp: None,
         });
         self.send_plugin_call(id);
         Ok(())

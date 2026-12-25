@@ -370,6 +370,65 @@ impl App {
         self.preview.markdown.anchor_flash = None;
     }
 
+    /// 当前是否正在拖动钉住 Markdown 目录的右边缘分隔线。
+    pub(crate) fn dragging_markdown_toc(&self) -> bool {
+        matches!(
+            self.pointer.drag,
+            crate::app::Drag::MarkdownTocDivider { .. }
+        )
+    }
+
+    /// 指针 `(x, y)` 是否位于或正拖动 Markdown 目录区域（含钉住目录整列、分隔线热区及悬浮卡片）。
+    pub(crate) fn over_markdown_toc(&self, x: f32, y: f32) -> bool {
+        let md = &self.preview.markdown;
+        let in_pinned_col = self.state.markdown_toc_pinned
+            && md.toc_list.card.w > 0.0
+            && x <= md.toc_list.card.right() + 6.0;
+        self.dragging_markdown_toc()
+            || matches!(self.pointer.hover, crate::app::Hover::MarkdownToc(_))
+            || in_pinned_col
+            || md.toc_list.card.contains(x, y)
+            || md.toc_list.track.contains(x, y)
+    }
+
+    /// 返回当前生效的钉住 Markdown 目录自定义宽度（拖动期间用临时值，否则用持久化状态）。
+    pub(crate) fn markdown_toc_width(&self) -> Option<f32> {
+        self.dragging_markdown_toc()
+            .then_some(self.preview.markdown.toc_drag_width)
+            .flatten()
+            .or(self.state.markdown_toc_width)
+            .filter(|w| w.is_finite() && *w > 0.0)
+    }
+
+    /// 拖动 Markdown 钉住目录右边缘时按目标宽度更新临时宽度。
+    pub(in crate::app) fn drag_markdown_toc(&mut self, wanted: f32) {
+        let min = crate::view::preview::markdown::TOC_PINNED_MIN;
+        let max = self
+            .preview
+            .markdown
+            .toc_max_width
+            .clamp(min, crate::view::preview::markdown::TOC_PINNED_MAX);
+        self.preview.markdown.toc_drag_width = Some(wanted.clamp(min, max).round());
+        self.request_redraw();
+    }
+
+    /// 拖动 Markdown 钉住目录结束：把最终宽度记进状态文件。
+    pub(in crate::app) fn remember_markdown_toc_width(&mut self) {
+        if let Some(width) = self.preview.markdown.toc_drag_width.take() {
+            let width = width.round();
+            self.update_state(move |state| state.markdown_toc_width = Some(width));
+        }
+    }
+
+    /// 双击 Markdown 钉住目录右边缘：恢复自动适配宽度。
+    pub(in crate::app) fn reset_markdown_toc_width(&mut self) {
+        self.preview.markdown.toc_drag_width = None;
+        if self.state.markdown_toc_width.is_some() {
+            self.update_state(|state| state.markdown_toc_width = None);
+        }
+        self.request_redraw();
+    }
+
     /// 跳转到预览中的锚点 `anchor`（标题、脚注、脚注引用）；找不到时提示。
     ///
     /// 标题滚动到预览顶部。脚注和脚注引用滚动到预览上部三分之一处，上方保留一段上下文。目标像

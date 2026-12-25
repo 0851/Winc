@@ -286,6 +286,9 @@ impl App {
         // 拖动文件树中的项或标签时没有悬停目标；文件树中高亮的是放置目标目录，而不是鼠标所在的行。
         match self.pointer.drag {
             Drag::Scrollbar { bar, .. } => return Hover::Scrollbar(bar),
+            Drag::MarkdownTocDivider { .. } => {
+                return Hover::MarkdownToc(crate::app::preview::markdown::TocTarget::Divider);
+            }
             Drag::DiffSplit { .. } => return Hover::None,
             _ if self.tree_dragging().is_some()
                 || self.commit_dragging().is_some()
